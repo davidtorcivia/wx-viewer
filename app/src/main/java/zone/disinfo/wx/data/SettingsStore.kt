@@ -31,6 +31,19 @@ class SettingsStore(context: Context) {
     }
 }
 
+/**
+ * A background check may have stored a newer device fix than the one this copy was made from, and
+ * saving an unrelated switch must not put the old position back.
+ */
+internal fun AppSettings.keepingNewerFix(
+    stored: Place?,
+    now: Long = System.currentTimeMillis(),
+): AppSettings =
+    if (locationEnabled && stored != null &&
+        stored.updatedAt > (currentPlace?.updatedAt ?: 0) && stored.updatedAt <= now)
+        copy(currentPlace = stored)
+    else this
+
 /** String codec can be exercised in ordinary JVM tests without Android. */
 object SettingsCodec {
     fun encode(settings: AppSettings): String {

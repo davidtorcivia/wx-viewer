@@ -15,12 +15,16 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.alerts.AlertScheduler
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.location.UNNAMED_CURRENT_PLACE
+import zone.disinfo.wx.location.currentPlace
+import zone.disinfo.wx.location.isSamePlace
 
 /** Screen state is immutable; a cancelled request can never repaint a newer place. */
 data class WxState(
@@ -58,6 +62,22 @@ data class WxState(
         listOfNotNull(settings.currentPlace?.takeIf { settings.locationEnabled }) + settings.places
 
     val place: Place? = places.firstOrNull { it.id == selectedPlaceId } ?: places.firstOrNull()
+
+    /** For a move to somewhere else: none of the old place's weather may appear under the new name. */
+    internal fun withoutWeather() =
+        copy(
+            forecast = null,
+            history = null,
+            warnings = emptyList(),
+            warningsUnavailable = false,
+            rainNowcast = null,
+            rainStatus = null,
+        )
+}
+
+/** Warnings without an expiry stay until the next successful check replaces them. */
+internal fun List<OfficialAlert>.unexpired(now: Long = System.currentTimeMillis()) = filter {
+    it.expiresAt == null || it.expiresAt > now
 }
 
 class WxViewModel(application: Application) : AndroidViewModel(application) {
@@ -83,6 +103,10 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
     private var rainGeneration = 0
     private var rainJob: Job? = null
     private var chipJob: Job? = null
+    private var warningJob: Job? = null
+    private var placeNameJob: Job? = null
+    /** Set while a place removed from the screen can still be put back there by an undo. */
+    private var removedSelection: String? = null
     private var lastNetworkAvailability: NetworkAvailability? = null
 
     init {
@@ -172,17 +196,9 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPlace(id: String) {
         if (state.places.none { it.id == id }) return
-        if (state.selectedPlaceId == id && state.forecast != null) return
-        state =
-            state.copy(
-                selectedPlaceId = id,
-                forecast = null,
-                history = null,
-                warnings = emptyList(),
-                rainNowcast = null,
-                rainStatus = null,
-                error = null,
-            )
+        removedSelection = null
+        if (state.selectedPlaceId == id && (state.forecast != null || state.loading)) return
+        state = state.withoutWeather().copy(selectedPlaceId = id, error = null)
         refresh()
     }
 
@@ -260,6 +276,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                             state.copy(
                                 loading = false,
                                 cached = state.forecast != null,
+                                warningsUnavailable = true,
                                 error =
                                     if (state.forecast == null) "Offline · no saved forecast"
                                     else "Offline",
@@ -306,11 +323,15 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     launch {
                         try {
                             val warnings = repository.officialAlerts(place)
-                            if (token == generation) state = state.copy(warnings = warnings)
+                            if (token == generation) {
+                                state = state.copy(warningsUnavailable = false)
+                                showWarnings(warnings)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            /* Do not invent an all-clear. */
+                            // Never leave an empty list to pass for an all-clear.
+                            if (token == generation) state = state.copy(warningsUnavailable = true)
                         }
                     }
                 }
@@ -327,6 +348,19 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 // Superseded place/server requests must never finish a newer refresh indicator.
                 if (token == generation) state = state.copy(loading = false, refreshing = false)
             }
+        }
+    }
+
+    /** Each warning leaves the screen when it expires, whether or not a request succeeds again. */
+    private fun showWarnings(warnings: List<OfficialAlert>) {
+        val now = System.currentTimeMillis()
+        val current = warnings.unexpired(now)
+        state = state.copy(warnings = current)
+        warningJob?.cancel()
+        val next = current.mapNotNull { it.expiresAt }.minOrNull() ?: return
+        warningJob = viewModelScope.launch {
+            delay(next - now)
+            showWarnings(state.warnings)
         }
     }
 
@@ -425,12 +459,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         clearRadarMapCache(getApplication())
                     } == true
                 state =
-                    state.copy(
-                        forecast = null,
-                        history = null,
-                        warnings = emptyList(),
-                        rainNowcast = null,
-                        rainStatus = null,
+                    state.withoutWeather().copy(
                         cached = false,
                         loading = false,
                         refreshing = false,
@@ -514,7 +543,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         state = state.copy(searching = true, searchError = null, searchResults = emptyList())
         val repository = WeatherRepository(getApplication(), state.settings.serverUrl)
         searchJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(200)
+            delay(200)
             try {
                 state =
                     state.copy(searchResults = repository.search(query.trim()), searching = false)
@@ -541,6 +570,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removePlace(id: String) {
         val settings = state.settings
+        val wasSelected = state.selectedPlaceId == id
         updateSettings(
             settings.copy(
                 places = settings.places.filterNot { it.id == id },
@@ -548,116 +578,137 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     settings.alerts.copy(enabledPlaceIds = settings.alerts.enabledPlaceIds - id),
             )
         )
-        if (state.selectedPlaceId == id) {
-            state =
-                state.copy(
-                    selectedPlaceId = state.places.firstOrNull()?.id.orEmpty(),
-                    forecast = null,
-                    history = null,
-                    warnings = emptyList(),
-                    rainNowcast = null,
-                    rainStatus = null,
-                )
-            refresh()
-        }
+        removedSelection = id.takeIf { wasSelected }
+    }
+
+    /** Undoes [removePlace]; [alertsEnabled] is the choice the place had before it was removed. */
+    fun restorePlace(place: Place, index: Int, alertsEnabled: Boolean) {
+        val settings = state.settings
+        if (settings.places.any { it.id == place.id }) return
+        val alerts = settings.alerts
+        updateSettings(
+            settings.copy(
+                places =
+                    settings.places.toMutableList().apply { add(index.coerceIn(0, size), place) },
+                alerts =
+                    if (alertsEnabled)
+                        alerts.copy(enabledPlaceIds = alerts.enabledPlaceIds + place.id)
+                    else alerts,
+            )
+        )
+        if (removedSelection == place.id) selectPlace(place.id)
     }
 
     fun updateSettings(settings: AppSettings) {
-        val previousSettings = state.settings
-        val serverChanged = settings.serverUrl != previousSettings.serverUrl
-        try {
-            store.save(settings)
-        } catch (error: IllegalArgumentException) {
-            state = state.copy(error = error.message ?: "These settings couldn't be saved")
-            return
-        }
-        val normalized = store.load()
-        state = state.copy(settings = normalized)
-        if (
-            serverChanged ||
-                normalized.places != previousSettings.places ||
-                normalized.currentPlace != previousSettings.currentPlace ||
-                normalized.locationEnabled != previousSettings.locationEnabled
-        )
-            refreshChipTemperatures()
+        val saved =
+            try {
+                store.update { stored -> settings.keepingNewerFix(stored.currentPlace) }
+            } catch (error: IllegalArgumentException) {
+                state = state.copy(error = error.message ?: "These settings couldn't be saved")
+                return
+            }
+        adopt(saved)
         AlertScheduler.sync(getApplication())
-        if (serverChanged) {
-            searchJob?.cancel()
-            state =
-                state.copy(
-                    forecast = null,
-                    history = null,
-                    warnings = emptyList(),
-                    rainNowcast = null,
-                    rainStatus = null,
-                    searchResults = emptyList(),
-                    searchError = null,
-                )
-            refresh()
-        }
     }
 
     /** Reconcile choices and location fixes made while Android Settings or a worker was active. */
     fun reloadSettings() {
         state = state.copy(permissionRevision = state.permissionRevision + 1)
-        val next = store.load()
+        showWarnings(state.warnings)
+        adopt(store.load())
+        if (state.settings.currentPlace?.name == UNNAMED_CURRENT_PLACE &&
+            placeNameJob?.isActive != true) nameCurrentPlace()
+        val stale =
+            state.forecast?.let { System.currentTimeMillis() - it.fetchedAt > 5 * 60_000L } == true
+        if (stale && !state.loading) refresh()
+    }
+
+    /** The one place settings reach the screen, so its weather always follows the place shown. */
+    private fun adopt(next: AppSettings) {
         val previous = state.settings
-        val needsRefresh =
-            !state.loading &&
-                state.forecast?.let { System.currentTimeMillis() - it.fetchedAt > 5 * 60_000L } ==
-                    true
-        if (next == previous) {
-            if (needsRefresh) refresh()
-            return
-        }
-        val moved = state.place?.isCurrent == true && next.currentPlace != previous.currentPlace
+        if (next == previous) return
+        val before = state.place
         state = state.copy(settings = next)
+        val after = state.place
+        state = state.copy(selectedPlaceId = after?.id.orEmpty())
+        val serverChanged = next.serverUrl != previous.serverUrl
         if (
-            next.places != previous.places ||
+            serverChanged ||
+                next.places != previous.places ||
                 next.currentPlace != previous.currentPlace ||
-                next.serverUrl != previous.serverUrl ||
                 next.locationEnabled != previous.locationEnabled
         )
             refreshChipTemperatures()
-        if (moved || next.serverUrl != previous.serverUrl || needsRefresh) {
+        if (serverChanged) {
+            searchJob?.cancel()
             state =
-                state.copy(
-                    forecast = null,
-                    history = null,
-                    warnings = emptyList(),
-                    rainNowcast = null,
-                    rainStatus = null,
-                )
-            refresh()
+                state.copy(searching = false, searchResults = emptyList(), searchError = null)
         }
+        val moved =
+            before?.id != after?.id || before != null && after != null && !isSamePlace(before, after)
+        if (serverChanged || moved) state = state.withoutWeather()
+        if (serverChanged || moved || before?.lat != after?.lat || before?.lon != after?.lon)
+            refresh()
+        val fix = next.currentPlace
+        if (fix != null && fix.updatedAt != previous.currentPlace?.updatedAt) nameCurrentPlace()
     }
 
     fun setLocating(active: Boolean) {
-        state = state.copy(locating = active, error = null)
+        state =
+            if (active)
+                state.copy(locating = true, locationError = null, locationNeedsSettings = false)
+            else state.copy(locating = false)
     }
 
-    fun reportLocationError(message: String) {
-        state = state.copy(locating = false, error = message)
+    fun reportLocationError(message: String, needsSettings: Boolean = false) {
+        state =
+            state.copy(
+                locating = false,
+                locationError = message,
+                locationNeedsSettings = needsSettings,
+            )
     }
 
+    /** A position the person asked for with a location button; it also becomes the place shown. */
     fun locationReceived(lat: Double, lon: Double, measuredAt: Long) {
-        val current = Place("here", "Current location", lat, lon, true, measuredAt)
-        updateSettings(state.settings.copy(locationEnabled = true, currentPlace = current))
+        // Location may have been switched off while this fix was on its way.
+        if (!state.locating) return
+        val requests = generation
+        saveFix(lat, lon, measuredAt)
         state = state.copy(locating = false)
-        selectPlace(current.id)
+        if (state.selectedPlaceId != "here") selectPlace("here")
+        else if (generation == requests) refresh()
+    }
+
+    /** A position found quietly on return to the app. The place being read stays selected. */
+    fun locationRefreshed(lat: Double, lon: Double, measuredAt: Long) {
+        if (!state.settings.locationEnabled) return
+        saveFix(lat, lon, measuredAt)
+        // A missing permission is still missing; an earlier failed search is no longer true.
+        if (!state.locationNeedsSettings) state = state.copy(locationError = null)
+    }
+
+    private fun saveFix(lat: Double, lon: Double, measuredAt: Long) {
+        val fix = currentPlace(lat, lon, measuredAt, state.settings.currentPlace)
+        updateSettings(state.settings.copy(locationEnabled = true, currentPlace = fix))
+    }
+
+    private fun nameCurrentPlace() {
+        val place = state.settings.currentPlace?.takeIf { state.settings.locationEnabled } ?: return
         val server = state.settings.serverUrl
-        viewModelScope.launch {
+        placeNameJob?.cancel()
+        placeNameJob = viewModelScope.launch {
             try {
-                val name = WeatherRepository(getApplication(), server).reverseGeocode(lat, lon)
-                val currentPlace = state.settings.currentPlace
+                val name =
+                    WeatherRepository(getApplication(), server)
+                        .reverseGeocode(place.lat, place.lon)
+                val latest = state.settings.currentPlace
                 if (
                     !name.isNullOrBlank() &&
                         server == state.settings.serverUrl &&
-                        currentPlace?.updatedAt == measuredAt
+                        latest?.updatedAt == place.updatedAt
                 ) {
-                    updateSettings(
-                        state.settings.copy(currentPlace = currentPlace.copy(name = name))
-                    )
+                    updateSettings(state.settings.copy(currentPlace = latest.copy(name = name)))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -674,17 +725,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 alerts = state.settings.alerts.copy(currentLocationEnabled = false),
             )
         )
-        if (state.selectedPlaceId == "here") {
-            state =
-                state.copy(
-                    selectedPlaceId = state.settings.places.firstOrNull()?.id.orEmpty(),
-                    forecast = null,
-                    history = null,
-                    warnings = emptyList(),
-                    rainNowcast = null,
-                    rainStatus = null,
-                )
-            refresh()
-        }
+        state =
+            state.copy(locating = false, locationError = null, locationNeedsSettings = false)
     }
 }

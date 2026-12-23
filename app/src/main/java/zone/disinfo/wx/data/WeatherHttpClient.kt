@@ -3,18 +3,24 @@ package zone.disinfo.wx.data
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class WeatherHttpResponse(val body: String, val cacheStatus: String? = null)
 
-/** Shared, bounded HTTPS transport; cancellation disconnects the active socket. */
-class WeatherHttpClient {
+/**
+ * Bounded HTTPS transport; cancellation disconnects the active socket. Clients share one set of
+ * slots unless given their own, so slow bulk downloads can be kept from delaying live weather.
+ */
+class WeatherHttpClient(private val slots: Semaphore = sharedSlots) {
+    /** Waiting for a slot has its own allowance, equal to the one the request itself then gets. */
     suspend fun get(
         url: String,
         readTimeoutMs: Int = 25_000,
@@ -23,8 +29,18 @@ class WeatherHttpClient {
         require(readTimeoutMs in 1_000..180_000 && totalTimeoutMs in 1_000..180_000) {
             "Invalid request timeout"
         }
-        return withTimeoutOrNull(totalTimeoutMs) { getCancellable(url, readTimeoutMs) }
-            ?: throw IOException("The weather server took too long to respond")
+        var acquired = false
+        try {
+            withTimeoutOrNull(totalTimeoutMs) {
+                slots.acquire()
+                acquired = true
+            }
+            if (!acquired) throw WeatherTimeoutException()
+            return withTimeoutOrNull(totalTimeoutMs) { getCancellable(url, readTimeoutMs) }
+                ?: throw WeatherTimeoutException()
+        } finally {
+            if (acquired) slots.release()
+        }
     }
 
     private suspend fun getCancellable(url: String, readTimeoutMs: Int): WeatherHttpResponse =
@@ -36,6 +52,7 @@ class WeatherHttpClient {
             val active = AtomicReference<HttpURLConnection?>(null)
             val future = executor.submit {
                 var connection: HttpURLConnection? = null
+                var finished = false
                 try {
                     if (!continuation.isActive) return@submit
                     connection = parsed.openConnection() as HttpURLConnection
@@ -50,7 +67,14 @@ class WeatherHttpClient {
                         setRequestProperty("Accept", "application/json")
                         setRequestProperty("User-Agent", "WX-Viewer-Android/1.0")
                     }
-                    val code = connection.responseCode
+                    val code =
+                        try {
+                            connection.responseCode
+                        } catch (error: SocketTimeoutException) {
+                            throw WeatherTimeoutException(error)
+                        } catch (error: IOException) {
+                            throw WeatherUnreachableException(error)
+                        }
                     if (code !in 200..299) {
                         val message =
                             when (code) {
@@ -74,6 +98,7 @@ class WeatherHttpClient {
                             bytes.write(buffer, 0, count)
                         }
                     }
+                    finished = true
                     val response =
                         WeatherHttpResponse(
                             bytes.toString(Charsets.UTF_8.name()),
@@ -84,7 +109,8 @@ class WeatherHttpClient {
                     if (continuation.isActive) continuation.resumeWithException(error)
                 } finally {
                     active.set(null)
-                    connection?.disconnect()
+                    // A fully read connection goes back to the pool for the next request.
+                    if (!finished) connection?.disconnect()
                 }
             }
             continuation.invokeOnCancellation {
@@ -96,10 +122,19 @@ class WeatherHttpClient {
     companion object {
         private const val MAX_RESPONSE_BYTES = 5 * 1024 * 1024
         private val executor =
-            Executors.newFixedThreadPool(4) { runnable ->
+            Executors.newCachedThreadPool { runnable ->
                 Thread(runnable, "wx-http").apply { isDaemon = true }
             }
+        private val sharedSlots = Semaphore(4)
     }
 }
+
+/** The request failed before any response, so the server never answered it. */
+class WeatherUnreachableException(cause: Throwable? = null) :
+    IOException("Couldn't reach the weather server", cause)
+
+/** Ambiguous: the server may be slow, or the connection may have gone quiet. */
+class WeatherTimeoutException(cause: Throwable? = null) :
+    IOException("The weather server took too long to respond", cause)
 
 class WeatherHttpException(val statusCode: Int, message: String) : IOException(message)

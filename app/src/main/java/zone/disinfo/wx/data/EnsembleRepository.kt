@@ -8,12 +8,15 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -106,6 +109,34 @@ data class EnsembleData(
 
 data class PrecipTypeHour(val timeMillis: Long, val kind: String?)
 
+/** The server is still cutting this run and expects to be asked again shortly. */
+class EnsembleBuildingException : IOException("This run is still being prepared. Try again shortly")
+
+internal const val BUILDING_POLL_MILLIS = 4_500L
+internal const val BUILDING_WAIT_MILLIS = 60_000L
+
+internal suspend fun <T> retryWhileBuilding(
+    pollMillis: Long = BUILDING_POLL_MILLIS,
+    waitMillis: Long = BUILDING_WAIT_MILLIS,
+    request: suspend () -> T,
+): T {
+    val deadline = System.nanoTime() + waitMillis * 1_000_000L
+    while (true) {
+        try {
+            return request()
+        } catch (building: EnsembleBuildingException) {
+            if (System.nanoTime() + pollMillis * 1_000_000L > deadline) throw building
+        }
+        delay(pollMillis)
+    }
+}
+
+/** A run being cut answers 202 with {"building": true} in place of its data. */
+internal fun requireBuilt(body: String) {
+    if (body.length < 1_000 && runCatching { JSONObject(body).optBoolean("building") }
+            .getOrDefault(false)) throw EnsembleBuildingException()
+}
+
 /** A timestamp-aligned, bounded shared cache for the overview and full plume screens. */
 object EnsembleRepository {
     private val cacheLock = Any()
@@ -113,6 +144,10 @@ object EnsembleRepository {
     private val cache = LinkedHashMap<String, EnsembleData>(96, .75f, true)
     private val networkLocks = Array(32) { Mutex() }
     private val ptypeCache = LinkedHashMap<String, Pair<List<PrecipTypeHour>, Long>>(24, .75f, true)
+    /** Plumes can take the server half a minute each, so they never hold a live-weather slot. */
+    private val http = WeatherHttpClient(Semaphore(3))
+    /** Leaves a slot for the current run however many earlier runs are asked for first. */
+    private val priorRunSlots = Semaphore(2)
     private const val REFRESH_MILLIS = 15 * 60_000L
     private const val HOT_BYTES = 12 * 1024 * 1024
 
@@ -150,6 +185,9 @@ object EnsembleRepository {
     /**
      * Cached data reaches collectors before any HTTP request. Collection owns refresh lifetime,
      * so changing screens cancels refresh and cannot publish into a different station/run.
+     *
+     * [awaitBuild] keeps asking for about a minute while the server is still cutting the run.
+     * [onBuilding] reports that wait, so a screen can say so instead of showing no data.
      */
     fun observe(
         server: String,
@@ -159,6 +197,8 @@ object EnsembleRepository {
         parameter: String,
         force: Boolean = false,
         allowPreviousCycle: Boolean = false,
+        awaitBuild: Boolean = cycle.epoch >= EnsembleCycle.latest(model).epoch,
+        onBuilding: () -> Unit = {},
     ): Flow<EnsembleData> = flow {
         val identity = key(server, station, model, cycle, parameter)
         val generation = DisplayCache.generation
@@ -180,20 +220,55 @@ object EnsembleRepository {
             if (saved == null) throw IOException("Offline: this ensemble has not been downloaded")
             return@flow
         }
-        val fresh = try {
-            val mutex = networkLocks[(identity.hashCode() and Int.MAX_VALUE) % networkLocks.size]
-            mutex.withLock {
-                val newer = synchronized(cacheLock) { cache[identity] }
-                if (newer != null && newer.fetchedAt > (saved?.fetchedAt ?: 0L)) newer
-                else fetch(server, station, model, cycle, parameter, identity, generation)
-            }
+        val savedAt = saved?.takeIf { it.cycle == cycle }?.fetchedAt ?: 0L
+        suspend fun download() = oneAtATime(identity, historical) {
+            val newer = synchronized(cacheLock) { cache[identity] }
+            if (newer != null && newer.fetchedAt > savedAt) newer
+            else fetch(server, station, model, cycle, parameter, identity, generation)
+        }
+        // Whatever is already on screen outlives a failed refresh.
+        suspend fun orSaved(request: suspend () -> EnsembleData?): EnsembleData? = try {
+            request()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             if (saved == null) throw error
             null
         }
+        var building = false
+        var fresh = orSaved {
+            try {
+                download()
+            } catch (_: EnsembleBuildingException) {
+                building = true
+                null
+            }
+        }
+        if (building) {
+            onBuilding()
+            if (saved == null && allowPreviousCycle) {
+                // The last complete run is worth showing for the minute this one takes.
+                saved = optional(server, station, model, cycle.previous(), parameter)
+                if (DisplayCache.generation != generation) return@flow
+                if (saved != null) emit(saved!!)
+            }
+            fresh = orSaved {
+                if (!awaitBuild) throw EnsembleBuildingException()
+                delay(BUILDING_POLL_MILLIS)
+                retryWhileBuilding { download() }
+            }
+        }
         if (fresh != null && DisplayCache.generation == generation) emit(fresh)
+    }
+
+    private suspend fun <T> oneAtATime(
+        identity: String,
+        historical: Boolean,
+        request: suspend () -> T,
+    ): T {
+        val mutex = networkLocks[(identity.hashCode() and Int.MAX_VALUE) % networkLocks.size]
+        return if (historical) priorRunSlots.withPermit { mutex.withLock { request() } }
+        else mutex.withLock { request() }
     }
 
     private suspend fun cached(server: String, station: String, model: String,
@@ -218,13 +293,14 @@ object EnsembleRepository {
                               cycle: EnsembleCycle, parameter: String, identity: String,
                               generation: Long): EnsembleData {
         val base = normalizeServerUrl(server)
-        val response = WeatherHttpClient().get(
+        val response = http.get(
             "$base/api/$model/$station/${cycle.run}/$parameter?date=${cycle.date}",
             readTimeoutMs = 130_000,
             totalTimeoutMs = 145_000,
         )
         if (response.cacheStatus.equals("STALE", ignoreCase = true))
             throw IOException("The ensemble server is temporarily returning stale data")
+        requireBuilt(response.body)
         val fetchedAt = System.currentTimeMillis()
         val data = withContext(Dispatchers.Default) {
             val json = try { JSONObject(response.body) }
@@ -305,17 +381,18 @@ object EnsembleRepository {
             return@flow
         }
         val result = try {
-            val mutex = networkLocks[(identity.hashCode() and Int.MAX_VALUE) % networkLocks.size]
-            mutex.withLock {
+            val historical = cycle.epoch < EnsembleCycle.latest("refs").epoch
+            suspend fun download() = oneAtATime(identity, historical) {
                 val newer = synchronized(cacheLock) { ptypeCache[identity] }
                 if (newer != null && newer.second > (saved?.second ?: 0L)) newer.first
                 else {
-                    val response = WeatherHttpClient().get(
+                    val response = http.get(
                         "${normalizeServerUrl(server)}/api/refs/$station/${cycle.run}/ptype?date=${cycle.date}",
                         readTimeoutMs = 130_000, totalTimeoutMs = 145_000,
                     )
                     if (response.cacheStatus.equals("STALE", ignoreCase = true))
                         throw IOException("Precipitation types are temporarily stale")
+                    requireBuilt(response.body)
                     val fetchedAt = System.currentTimeMillis()
                     val data = parseTypes(response.body)
                     if (DisplayCache.generation == generation) {
@@ -329,6 +406,7 @@ object EnsembleRepository {
                     data
                 }
             }
+            if (historical) download() else retryWhileBuilding { download() }
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) { if (saved == null) throw error else null }
         if (result != null && DisplayCache.generation == generation) emit(result)
