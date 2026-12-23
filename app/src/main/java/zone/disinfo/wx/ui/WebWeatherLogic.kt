@@ -85,21 +85,57 @@ internal fun observationAge(time: Long, now: Long): String {
     else ", ${minutes/60} h${if(minutes%60 == 0) "" else " ${minutes%60} min"} ago"
 }
 
-internal fun sourceHeadline(
+/**
+ * The hours without the model's rain where a live, dry radar covers most of them. A snowstorm under
+ * way keeps its hours: radar sees little of the snow in the mountains.
+ */
+internal fun underRadar(
+    hours: List<WeatherHour>,
+    live: RainNowcast?,
+    storm: Storm?,
+    now: Long,
+): List<WeatherHour> {
+    val samples = live?.freshMinutes(now)
+    if (live == null || samples.isNullOrEmpty() || live.rain != null) return hours
+    // An unknown minute is not a dry one.
+    if (samples.any { it.dbz == null && it.rateMmH == null }) return hours
+    if (storm != null && storm.state != StormState.OVER && storm.mostlySnow) return hours
+    return hours.map {
+        if (it.timeMillis + WX_HOUR / 2 < live.coverageEndsAt && wetHour(it))
+            it.copy(precipIn = 0.0, snowIn = 0.0, snowy = false, reflectivityDbz = null)
+        else it
+    }
+}
+
+/** The one thing to know, and the rest of it. */
+internal data class HeroStory(val lead: String, val rest: String) {
+    val text: String
+        get() = listOf(lead, rest).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+/**
+ * Leads with precipitation that is falling or about to, else the wettest time ahead, else the sky.
+ */
+internal fun heroStory(
     forecast: Forecast?,
     live: RainNowcast?,
     place: Place,
     units: DisplayUnits,
     now: Long,
-): String {
-    forecast ?: return ""
+): HeroStory {
+    forecast ?: return HeroStory("", "")
     val zone = forecast.timeZone
     val current = observationRow(forecast, now)
     val night = webSunAltitude(now, place.lat, place.lon) < -.8
     val ahead =
-        forecast.hours.filter {
-            it.timeMillis + WX_HOUR > now && it.timeMillis < now + 12 * WX_HOUR
-        }
+        underRadar(
+            forecast.hours.filter {
+                it.timeMillis + WX_HOUR > now && it.timeMillis < now + 12 * WX_HOUR
+            },
+            live,
+            forecast.storm,
+            now,
+        )
     val model =
         if (ahead.isEmpty()) ""
         else if (wetHour(ahead.first())) {
@@ -117,10 +153,25 @@ internal fun sourceHeadline(
         if (live?.hasTypedRates == true) (it.rateMmH ?: -1.0) >= WET_RATE_MMH
         else (it.dbz ?: -100.0) >= 20
     }
+    val clock = PlaceClock(zone, now, units)
+    val storm =
+        forecast.storm?.takeIf { it.state != StormState.OVER && now - it.timeMillis <= 4 * WX_HOUR }
+    val stormStart =
+        stormFacts(storm, clock)
+            .firstOrNull { it.label == "Starts" }
+            ?.let {
+                "${if (storm?.mostlySnow == true) "Snow" else "Rain"} starting " +
+                    it.value.replaceFirstChar { c -> if (it.value[0].isLetter()) c.lowercase() else c.toString() }
+            }
+    // A pause in the radar's two hours is not the end of a storm that outlasts them.
+    val outlasts = live != null && (storm?.endsBy ?: 0) > live.coverageEndsAt
     val soon =
-        live?.takeIf { wet }?.let { sourceLiveHeadline(it, now, units) }
+        live?.takeIf { wet }?.let { sourceLiveHeadline(it, now, units, outlasts) }
             ?: when {
                 wet -> "Precipitation detected; type or timing is uncertain"
+                stormStart != null -> stormStart
+                // The storm's own figures say this with a window instead of a single hour.
+                storm?.state == StormState.ON -> ""
                 else -> model
             }
     val days = forecast.days.filter { it.date != weatherDate(now, zone).toString() }
@@ -167,10 +218,11 @@ internal fun sourceHeadline(
                 if (live.rain != null) "" else weatherSky(current.cloud, night)
             else -> weatherCondition(current, night)
         }
-    return listOf(condition, soon, outlook)
-        .filter { it.isNotBlank() }
-        .joinToString(". ")
-        .let { if (it.isBlank()) it else "$it." }
+    val thunder = live?.lightning?.let { it.recent && (it.km ?: 99.0) <= 16 } == true
+    val sky = if (thunder) "Thunderstorms" else condition
+    val odds = pickOdds(forecast.odds, clock)?.text.orEmpty()
+    val parts = (if (soon.isNotBlank()) listOf(soon, sky, outlook, odds) else listOf(outlook, sky, odds)).filter { it.isNotBlank() }.map { "$it." }
+    return HeroStory(parts.firstOrNull().orEmpty(), parts.drop(1).joinToString(" "))
 }
 
 internal fun webSunAltitude(time: Long, lat: Double, lon: Double): Double {
@@ -187,7 +239,12 @@ internal fun webSunAltitude(time: Long, lat: Double, lon: Double): Double {
 }
 
 /** Mirrors the web's nextHour wording; unknown phase data never becomes invented rain. */
-private fun sourceLiveHeadline(live: RainNowcast, now: Long, units: DisplayUnits): String? {
+private fun sourceLiveHeadline(
+    live: RainNowcast,
+    now: Long,
+    units: DisplayUnits,
+    outlasts: Boolean,
+): String? {
     val event = live.activeRain(now) ?: return null
     val start = event.startMillis ?: live.timeMillis
     val at = ((start - live.timeMillis) / 60_000.0).roundToInt().coerceAtLeast(0)
@@ -215,10 +272,12 @@ private fun sourceLiveHeadline(live: RainNowcast, now: Long, units: DisplayUnits
     val sentence =
         if (start > now)
             "$what starting in ${until(start)}" +
-                (event.endMillis?.let {
+                (event.endMillis?.takeUnless { outlasts }?.let {
                     ", for about ${span(((it - start) / 60_000.0).roundToInt())}"
                 } ?: "")
-        else "$what " + (event.endMillis?.let { "ending in ${until(it)}" } ?: "for the next $whole")
+        else if (event.endMillis == null) "$what for the next $whole"
+        else if (outlasts) what
+        else "$what ending in ${until(event.endMillis)}"
     val depth = if (kind.isSnow) (event.rateMmH ?: 0.0) * 10 / 25.4 else 0.0
     return sentence + if (depth >= .1) ", up to ${units.precip(depth, snow = true)} an hour" else ""
 }

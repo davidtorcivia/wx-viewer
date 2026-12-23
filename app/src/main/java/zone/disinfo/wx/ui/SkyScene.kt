@@ -6,7 +6,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -14,13 +13,15 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 import zone.disinfo.wx.data.PrecipKind
 
 /**
- * The sky over a place, from what is actually known: sun altitude, total cloud and precipitation.
+ * The hero's field: the temperature's color, lit by the sun or left dark, under the cloud and
+ * precipitation that are actually reported.
  *
  * Text sits directly on it, so every color it paints behind text keeps an OKLab lightness inside
  * [DAY_BAND] (dark ink) or [NIGHT_BAND] (light ink). Nothing falls between the two, which is what
@@ -38,6 +39,7 @@ private const val FULL_RATE_IN = .3
 @Immutable
 internal data class SkyConditions(
     val sunAltitude: Double,
+    val tempF: Double? = null,
     /** Percent, or null when nobody has said. Unknown cloud draws no cloud. */
     val cloud: Double? = null,
     val precipitation: PrecipKind? = null,
@@ -72,36 +74,6 @@ internal data class SkyPalette(
         get() = stops.last()
 }
 
-private class SkyKey(val altitude: Double, zenith: Long, horizon: Long) {
-    val zenith = Color(zenith)
-    val horizon = Color(horizon)
-}
-
-private val daySky =
-    listOf(
-        SkyKey(-3.0, 0xff9daacb, 0xfffea47c),
-        SkyKey(2.0, 0xff9cb2d8, 0xffffc386),
-        SkyKey(10.0, 0xff84bbe7, 0xfff1e4bf),
-        SkyKey(30.0, 0xff6fb2e9, 0xffbfe5f5),
-    )
-private val nightSky =
-    listOf(
-        SkyKey(-18.0, 0xff080f1c, 0xff12202f),
-        SkyKey(-8.0, 0xff0d1e3e, 0xff134862),
-        SkyKey(-3.0, 0xff1d3259, 0xff7d3317),
-    )
-
-private class SkyPair(val zenith: Color, val horizon: Color)
-
-private fun pair(zenith: Long, horizon: Long) = SkyPair(Color(zenith), Color(horizon))
-
-private val overcastDay = pair(0xffabb2b8, 0xffcecac2)
-private val overcastNight = pair(0xff171b20, 0xff332c26)
-private val rainDay = pair(0xff9eadba, 0xffafbdc6)
-private val rainNight = pair(0xff0b1723, 0xff1b2b36)
-private val snowDay = pair(0xffd3d8de, 0xffebeff2)
-private val snowNight = pair(0xff282e38, 0xff414853)
-
 /** Pins lightness into a band and leaves hue alone; an in-gamut result is part of the promise. */
 internal fun Color.inBand(band: ClosedFloatingPointRange<Float>): Color {
     val lab = convert(ColorSpaces.Oklab)
@@ -113,77 +85,49 @@ internal fun Color.inBand(band: ClosedFloatingPointRange<Float>): Color {
 internal val Color.okLightness: Float
     get() = convert(ColorSpaces.Oklab).red
 
-/** A dark theme at noon keeps the sky's hue but moves it down into the night band. */
-private fun Color.dimmedDay(): Color {
-    val lab = convert(ColorSpaces.Oklab)
-    val l = (.24f + (lab.red - DAY_BAND.start) * .86f).coerceIn(NIGHT_BAND)
-    return Color(l, lab.green * .8f, lab.blue * .8f, alpha, ColorSpaces.Oklab)
-        .convert(ColorSpaces.Srgb)
-}
-
-private fun List<SkyKey>.at(altitude: Double): SkyPair {
-    if (altitude <= first().altitude) return SkyPair(first().zenith, first().horizon)
-    for (i in 1 until size) {
-        val b = this[i]
-        if (altitude <= b.altitude) {
-            val a = this[i - 1]
-            val t = ((altitude - a.altitude) / (b.altitude - a.altitude)).toFloat()
-            return SkyPair(lerp(a.zenith, b.zenith, t), lerp(a.horizon, b.horizon, t))
-        }
-    }
-    return SkyPair(last().zenith, last().horizon)
-}
-
-private fun SkyPair.toward(other: SkyPair, t: Float) =
-    SkyPair(lerp(zenith, other.zenith, t), lerp(horizon, other.horizon, t))
-
+/**
+ * Temperature decides the hue, the sun decides the lightness, and cloud drains the color. The
+ * temperature is the message, so nothing else is allowed a hue of its own.
+ */
 internal fun skyPalette(conditions: SkyConditions, darkTheme: Boolean): SkyPalette {
     val sunlit = conditions.sunAltitude > DAY_SKY_ALTITUDE
     val night = darkTheme || !sunlit
-    val overcast = ((conditions.cloud ?: 0.0) / 100).coerceIn(0.0, 1.0).pow(1.5).toFloat() * .85f
-    var sky =
-        (if (sunlit) daySky else nightSky)
-            .at(conditions.sunAltitude)
-            .toward(if (sunlit) overcastDay else overcastNight, overcast)
-    val kind = conditions.precipitation
-    if (kind != null) {
-        val wet = (conditions.rateInPerHour / FULL_RATE_IN).coerceIn(.35, 1.0).toFloat()
-        val target =
-            if (kind.isSnow) if (sunlit) snowDay else snowNight
-            else if (sunlit) rainDay else rainNight
-        sky = sky.toward(target, wet)
-    }
     val band = if (night) NIGHT_BAND else DAY_BAND
-    fun settle(color: Color) = (if (night && sunlit) color.dimmedDay() else color).inBand(band)
-    // A plain sRGB blend of two in-band ends can dip out of the band; twelve OKLab stops cannot.
-    val stops =
-        List(12) { i ->
-            // The horizon's color hugs the horizon instead of washing halfway up the sky.
-            settle(lerp(sky.zenith, sky.horizon, (i / 11f).pow(1.35f)))
-        }
-    fun shifted(color: Color, delta: Float): Color {
-        val lab = color.convert(ColorSpaces.Oklab)
-        return Color(
-                (lab.red + delta).coerceIn(band),
-                lab.green * .55f,
-                lab.blue * .55f,
-                1f,
-                ColorSpaces.Oklab,
-            )
-            .convert(ColorSpaces.Srgb)
+    val temp = conditions.tempF?.takeIf { it.isFinite() }
+    val hue = temp?.let(::fieldHue) ?: 85.0
+    val overcast = ((conditions.cloud ?: 0.0) / 100).coerceIn(0.0, 1.0).pow(1.5)
+    val kind = conditions.precipitation
+    val chroma =
+        if (temp == null) .012
+        else
+            (rampAt(temp)[1] * if (night) .95 else 1.05).coerceIn(.075, if (night) .125 else .14) *
+                (1 - (if (kind != null) .4 else .35) * max(overcast, if (kind != null) 1.0 else 0.0))
+    // Full night is deeper than a dark theme at noon.
+    val depth = if (sunlit) 0.0 else ((-conditions.sunAltitude + DAY_SKY_ALTITUDE) / 12).coerceIn(0.0, 1.0)
+    val top: Double
+    val bottom: Double
+    if (night) {
+        top = .31 - .05 * depth
+        bottom = .37 - .02 * depth
+    } else {
+        val dim = if (kind != null && !kind.isSnow) .03 else 0.0
+        top = .80 - dim
+        bottom = .885 - dim
     }
-    val middle = stops[5]
+    fun field(l: Double, share: Double = 1.0) = oklch(l, chroma * share, hue).inBand(band)
+    val stops = List(12) { i -> field(top + (bottom - top) * (i / 11.0).pow(1.2), if (night) .8 + .2 * i / 11 else 1.0) }
+    val middle = (top + bottom) / 2
     return SkyPalette(
         night = night,
         stops = stops,
         ink = if (night) Color(0xfff7f3ea) else Color(0xff141312),
         inkSoft = if (night) Color(0xffd8d3c7) else Color(0xff3a3833),
-        cloud = shifted(middle, if (night) .055f else .06f),
-        cloudEdge = shifted(middle, if (night) .015f else -.02f),
-        streak = shifted(middle, if (night) .17f else -.13f),
-        flake = shifted(middle, if (night) .2f else .13f),
-        sun = settle(Color(if (night) 0xffffd9a0 else 0xfffff3d2)),
-        glow = settle(lerp(stops[8], Color(0xffffe9b8), if (night) .25f else .6f)),
+        cloud = field(middle + if (night) .06 else .075, if (night) .95 else .6),
+        cloudEdge = field(middle + if (night) .025 else .03, if (night) 1.0 else .8),
+        streak = field(middle + if (night) .08 else -.08, 1.1),
+        flake = field(middle + if (night) .2 else .13, .4),
+        sun = oklch(if (night) .42 else .95, if (night) .06 else .05, 88.0).inBand(band),
+        glow = oklch(if (night) .40 else .925, .07, 88.0).inBand(band),
         starsVisible =
             if (sunlit || kind != null) 0f
             else
@@ -300,6 +244,8 @@ private fun DrawScope.drawLuminary(
             (bottom * (1 - sin(Math.toRadians(altitude.coerceIn(-6.0, 90.0))) * .93)).toFloat(),
         )
     if (conditions.sunAltitude > DAY_SKY_ALTITUDE) {
+        // A dark theme's band has no room for sunlight, only for a brown smudge.
+        if (palette.night) return
         val center = place(conditions.sunAltitude, conditions.sunProgress)
         val reach = size.width * .62f
         val strength = (1 - veil * .9).toFloat()
@@ -314,16 +260,19 @@ private fun DrawScope.drawLuminary(
             reach,
             center,
         )
-        drawCircle(palette.sun.copy(alpha = strength), 23.dp.toPx(), center)
+        val radius = 23.dp.toPx()
+        if (!keepOut.hits(center, radius)) drawCircle(palette.sun.copy(alpha = strength), radius, center)
     } else if (conditions.moonAltitude > 0) {
         val center = place(conditions.moonAltitude, conditions.moonProgress)
         val radius = 15.dp.toPx()
-        // Bright only where nothing has to be read across it.
-        val covered = keepOut.hits(center, radius + 6.dp.toPx())
-        val lit =
-            if (covered) palette.flake.inBand(NIGHT_BAND)
-            else lerp(palette.horizon, Color(0xfff4ecd6), (1 - veil * .7).toFloat())
-        drawMoon(center, radius, conditions.moonPhase, lit)
+        // Too bright to read across, and too dim to recognize any other way.
+        if (keepOut.hits(center, radius + 6.dp.toPx())) return
+        drawMoon(
+            center,
+            radius,
+            conditions.moonPhase,
+            lerp(palette.horizon, Color(0xfff4ecd6), (1 - veil * .7).toFloat()),
+        )
     }
 }
 
@@ -345,31 +294,28 @@ private fun DrawScope.drawMoon(center: Offset, radius: Float, phase: Double, lit
     drawPath(path, lit)
 }
 
-/** Flat stratus whose summed width is the cloud percentage, so 24% covers 24%. */
+/** Soft banks with no edge to mistake for a shape. More and wider with more reported cloud. */
 private fun DrawScope.drawClouds(cloud: Double?, palette: SkyPalette, bottom: Float) {
     val covered = ((cloud ?: return) / 100).coerceIn(0.0, 1.0).toFloat()
-    if (covered < .05f) return
-    val rows = 6
-    for (row in 0 until rows) {
-        // Rows differ, but their average is the reported cover.
-        val spread = (clouds.z[row] - .5f) * .7f * min(covered, 1 - covered) * 2
-        val width = size.width * (covered + spread).coerceIn(0f, 1f)
-        val height = (20 + 22 * clouds.z[rows + row]).dp.toPx()
-        val top = bottom * (.03f + row * .125f + clouds.y[row] * .035f)
-        val left = (size.width - width) * clouds.x[row]
-        val radius = CornerRadius(height / 2, height / 2)
-        val inset = if (width > size.width * .97f) height else 0f
-        drawRoundRect(
-            Brush.verticalGradient(
-                0f to palette.cloud.copy(alpha = .8f),
-                1f to palette.cloudEdge.copy(alpha = 0f),
-                startY = top,
-                endY = top + height,
-            ),
-            Offset(left - inset, top),
-            Size(width + inset * 2, height),
-            radius,
-        )
+    if (covered < .08f) return
+    val count = (2 + covered * (clouds.x.size - 2)).roundToInt()
+    for (i in 0 until count) {
+        val halfWidth = size.width * (.28f + .5f * covered * (.5f + clouds.z[i]))
+        val halfHeight = halfWidth * (.2f + .1f * clouds.z[clouds.z.lastIndex - i])
+        val center = Offset(clouds.x[i] * size.width, bottom * (.02f + .8f * clouds.y[i]))
+        withTransform({ scale(1f, halfHeight / halfWidth, center) }) {
+            drawCircle(
+                Brush.radialGradient(
+                    0f to palette.cloud.copy(alpha = .7f),
+                    .5f to palette.cloudEdge.copy(alpha = .4f),
+                    1f to palette.cloudEdge.copy(alpha = 0f),
+                    center = center,
+                    radius = halfWidth,
+                ),
+                halfWidth,
+                center,
+            )
+        }
     }
 }
 

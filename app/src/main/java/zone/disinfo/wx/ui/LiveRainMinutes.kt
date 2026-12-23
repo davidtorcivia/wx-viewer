@@ -7,7 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -23,13 +23,13 @@ fun LiveRainMinutes(
     modifier: Modifier = Modifier,
     units: DisplayUnits = Units.IMPERIAL,
     nowMillis: Long = System.currentTimeMillis(),
+    ink: Color = MaterialTheme.colorScheme.onSurface,
+    markColor: (PrecipKind) -> Color = Wx.colors.dark.let { dark -> { precipitationColor(it, dark) } },
 ) {
     val now = nowMillis
     if (nowcast.rain == null || !nowcast.isFresh(now)) return
     val n = nowcast.dbz.size - 1
     val skip = max(0, ((now / 1000.0 - nowcast.timeMillis / 1000.0) / 60).roundToInt())
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .3f
-    val ink = MaterialTheme.colorScheme.onSurface
     val kinds =
         (skip until min(nowcast.dbz.size, skip + n))
             .filter { i ->
@@ -73,7 +73,7 @@ fun LiveRainMinutes(
                     else ((nowcast.dbz[i]!! - 10) / 40).coerceAtLeast(.2)
                 val height = (min(1.0, fraction) * 100).roundToInt() / 100f * size.height
                 drawRect(
-                    precipitationColor(kind, dark),
+                    markColor(kind),
                     Offset(k * bar, size.height - height),
                     Size(bar, height),
                 )
@@ -84,8 +84,9 @@ fun LiveRainMinutes(
             (0 until n step every).forEach { k ->
                 WebText(
                     if (k == 0) "now" else units.timeOf(now + k * 60_000L, zone),
-                    11f,
+                    12f,
                     weight = 500,
+                    color = ink,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )

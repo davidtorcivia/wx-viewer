@@ -62,6 +62,12 @@ object WeatherParser {
                     cloud = day.number("cloud"),
                     precipType = day.string("ptype"),
                     nightPop = day.number("pop_night"),
+                    highRange = OutlookParser.range(day, "hi_range"),
+                    lowRange = OutlookParser.range(day, "lo_range"),
+                    precipRange = OutlookParser.range(day, "qpf_range"),
+                    snowRange = OutlookParser.range(day, "snow_range"),
+                    freezeChance = day.number("freeze"),
+                    thunder = day.number("thunder"),
                 )
             }
         val zone =
@@ -89,6 +95,9 @@ object WeatherParser {
             station = station,
             dailySourceRun = root.string("daily_run"),
             hourlyStepMillis = hourly?.number("step")?.times(1000)?.toLong() ?: 3_600_000L,
+            odds = OutlookParser.odds(root),
+            hazards = OutlookParser.hazards(root),
+            storm = OutlookParser.storm(root),
         )
     }
 
@@ -115,6 +124,9 @@ object WeatherParser {
                 snowIn = value("snow", i),
                 snowy = hourly.optJSONArray("snowflag")?.opt(i) as? Boolean,
                 reflectivityDbz = value("dbz", i),
+                tempSpread = OutlookParser.spread(hourly, "tmp", i),
+                windSpread = OutlookParser.spread(hourly, "wind", i),
+                thunder = value("thunder", i),
             )
         }
     }

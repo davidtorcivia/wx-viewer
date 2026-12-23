@@ -1,6 +1,8 @@
 package zone.disinfo.wx.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,7 +11,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,12 +28,20 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -119,12 +133,22 @@ fun WxApp(
             else -> page = "Weather"
         }
     }
-    WxTheme(state.settings.themeMode) {
+    var heroSky by remember { mutableStateOf<HeroSky?>(null) }
+    val sunUp by
+        produceState(true, state.place, state.settings.themeMode) {
+            val place = state.place
+            while (state.settings.themeMode == ThemeMode.SKY && place != null) {
+                val now = System.currentTimeMillis()
+                value = webSunAltitude(now, place.lat, place.lon) > DAY_SKY_ALTITUDE
+                delay(60_000L - now % 60_000L)
+            }
+        }
+    WxTheme(state.settings.themeMode, sunUp, heroSky?.night) {
         Scaffold(
             topBar = {
-                Column(Modifier.statusBarsPadding()) {
-                    val ink = MaterialTheme.colorScheme.onSurface
-                    val paper = MaterialTheme.colorScheme.surface
+                val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
+                val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
+                Column(Modifier.background(paper).statusBarsPadding()) {
                     LaunchedEffect(state.place?.id, state.places) {
                         val index = state.places.indexOfFirst { it.id == state.place?.id }
                         if (index >= 0) placeScroll.animateScrollToItem(index)
@@ -206,7 +230,7 @@ fun WxApp(
                                         .height(56.dp)
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(Color.Transparent, paper)
+                                                listOf(paper.copy(alpha = 0f), paper)
                                             )
                                         )
                                 )
@@ -222,52 +246,30 @@ fun WxApp(
                                         .background(ink.copy(alpha = .06f), CircleShape)
                                         .testTag("find_place"),
                             ) {
-                                Icon(Icons.Outlined.Search, "Find a place", Modifier.size(22.dp))
+                                Icon(Icons.Outlined.Search, "Find a place", Modifier.size(22.dp), tint = ink)
                             }
                             IconButton(
                                 onClick = { showSettings = true },
                                 modifier = Modifier.size(48.dp).testTag("settings"),
                             ) {
-                                Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp))
+                                Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp), tint = ink)
                             }
                         }
                     }
-                    if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                    if (state.loading) LinearProgressIndicator(
+                            Modifier.fillMaxWidth().height(2.dp),
+                            color = ink,
+                            trackColor = ink.copy(alpha = .15f),
+                        )
                 }
             },
             bottomBar = {
                 if (!showSettings) {
-                    Column {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .14f)
-                        )
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            tonalElevation = 0.dp,
-                        ) {
-                            listOf(
-                                    "Weather" to Icons.Outlined.WbSunny,
-                                    "Radar" to Icons.Outlined.Radar,
-                                    "Plumes" to Icons.Outlined.ShowChart,
-                                    "Alerts" to Icons.Outlined.NotificationsNone,
-                                )
-                                .forEach { (title, icon) ->
-                                    NavigationBarItem(
-                                        selected = page == title,
-                                        onClick = { page = title },
-                                        icon = { Icon(icon, null, Modifier.size(23.dp)) },
-                                        label = { WebText(title, 11f, 76f, if (page == title) 650 else 500,
-                                            color = if (page == title) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1) },
-                                        modifier = Modifier.testTag("tab_${title.lowercase()}"),
-                                        colors =
-                                            NavigationBarItemDefaults.colors(
-                                                indicatorColor =
-                                                    MaterialTheme.colorScheme.surfaceVariant
-                                            ),
-                                    )
-                                }
-                        }
+                    WxNavigationBar(page) { title ->
+                        // A map link from Plumes picks the layer once; the tab always opens live radar.
+                        radarLayer = null
+                        radarTime = null
+                        page = title
                     }
                 }
             },
@@ -339,6 +341,7 @@ fun WxApp(
                                     fullPlumeStation = it
                                     page = "Plumes"
                                 },
+                                onSky = { heroSky = it },
                             )
                     }
                 }
@@ -384,6 +387,63 @@ fun WxApp(
     }
 }
 
+private val destinations =
+    listOf(
+        "Weather" to Icons.Outlined.WbSunny,
+        "Radar" to Icons.Outlined.Radar,
+        "Plumes" to Icons.Outlined.ShowChart,
+        "Alerts" to Icons.Outlined.NotificationsNone,
+    )
+
+/** The top rule is a horizon; a small sun stands on it over the current page. */
+@Composable
+private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
+    val colors = Wx.colors
+    val index = destinations.indexOfFirst { it.first == page }.coerceAtLeast(0)
+    val position by animateFloatAsState(index + .5f, tween(260), label = "tab sun")
+    Box {
+        NavigationBar(containerColor = colors.paper, tonalElevation = 0.dp) {
+            destinations.forEach { (title, icon) ->
+                val selected = page == title
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelect(title) },
+                    icon = { Icon(icon, null, Modifier.size(23.dp)) },
+                    label = {
+                        WebText(
+                            title,
+                            12f,
+                            76f,
+                            if (selected) 750 else 500,
+                            color = if (selected) colors.ink else colors.inkSoft,
+                            maxLines = 1,
+                        )
+                    },
+                    modifier = Modifier.testTag("tab_${title.lowercase()}"),
+                    colors =
+                        NavigationBarItemDefaults.colors(
+                            selectedIconColor = colors.ink,
+                            unselectedIconColor = colors.inkSoft,
+                            indicatorColor = Color.Transparent,
+                        ),
+                )
+            }
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val line = 1.dp.toPx()
+            drawRect(colors.rule, size = Size(size.width, line))
+            val radius = 6.dp.toPx()
+            // NavigationBar puts 8dp between its equal cells.
+            val gap = 8.dp.toPx()
+            val cell = (size.width - gap * (destinations.size - 1)) / destinations.size
+            val x = position * cell + (position - .5f) * gap
+            clipRect(top = line) {
+                drawCircle(if (colors.dark) colors.advisory else colors.ink, radius, Offset(x, line))
+            }
+        }
+    }
+}
+
 @Composable
 private fun SearchDialog(
     state: WxState,
@@ -392,67 +452,119 @@ private fun SearchDialog(
     onLocate: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { WebText("Find a place", 30f, 58f, 800) },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp)) {
-                OutlinedTextField(
-                    query,
-                    {
-                        query = it
-                        model.search(it)
-                    },
-                    label = { Text("City, ZIP or street address") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
-                    modifier = Modifier.fillMaxWidth().testTag("place_search"),
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val colors = Wx.colors
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogBars(colors.dark)
+        Column(
+            Modifier.fillMaxSize()
+                .background(colors.paper)
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                WebText(
+                    "Find a place",
+                    30f,
+                    56f,
+                    780,
+                    Modifier.weight(1f).semantics { heading() },
+                    lineHeight = 34f,
                 )
-                TextButton(onClick = onLocate) {
-                    Icon(Icons.Outlined.MyLocation, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Use my location")
-                }
+                TextButton(onClick = onDismiss) { WebText("Done", 16f, 90f, 700) }
+            }
+            OutlinedTextField(
+                query,
+                {
+                    query = it
+                    model.search(it)
+                },
+                label = { Text("City, ZIP or street address") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
+                keyboardOptions =
+                    KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Search,
+                    ),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .focusRequester(focus)
+                        .testTag("place_search"),
+            )
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .heightIn(min = 56.dp)
+                    .clickable(role = Role.Button, onClick = onLocate),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(Icons.Outlined.MyLocation, null, Modifier.size(22.dp))
+                WebText("Use my location", 17f, 92f, 620)
+            }
+            HorizontalDivider(color = colors.rule)
+            // Reserves its height, so results do not jump when the bar goes away.
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
                 if (state.searching)
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 10.dp))
-                state.searchError?.let {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                LazyColumn {
-                    items(state.searchResults, key = { it.id }) { p ->
-                        TextButton(
-                            onClick = {
-                                model.addPlace(p)
+                    LinearProgressIndicator(Modifier.fillMaxSize(), trackColor = colors.sunk)
+            }
+            val searched = query.trim().length >= 2 && !state.searching
+            val message =
+                state.searchError
+                    ?: if (searched && state.searchResults.isEmpty())
+                        "No places match \u201c${query.trim()}\u201d. Try a nearby city or a ZIP code."
+                    else null
+            message?.let {
+                WebText(
+                    it,
+                    15f,
+                    modifier =
+                        Modifier.padding(vertical = 18.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    color =
+                        if (state.searchError != null) MaterialTheme.colorScheme.error
+                        else colors.inkSoft,
+                    lineHeight = 21f,
+                )
+            }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                items(state.searchResults, key = { it.id }) { place ->
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button) {
+                                model.addPlace(place)
                                 onDismiss()
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                WebText(p.name.substringBefore(','), 16f, weight = 500)
-                                p.name
-                                    .substringAfter(',', "")
-                                    .trim()
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let {
-                                        WebText(
-                                            it,
-                                            12f,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
                             }
-                        }
+                            .heightIn(min = 64.dp)
+                            .padding(vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        WebText(place.name.substringBefore(','), 18f, 84f, 620)
+                        val region = place.name.substringAfter(',', "").trim()
+                        if (region.isNotBlank()) WebText(region, 14f, color = colors.inkSoft)
                     }
+                    HorizontalDivider(color = colors.rule)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
+        }
+    }
+}
+
+/** A dialog has its own window, which does not inherit the activity's icon colors. */
+@Composable
+private fun DialogBars(dark: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
 }

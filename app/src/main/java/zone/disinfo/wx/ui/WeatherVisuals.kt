@@ -24,7 +24,7 @@ private val temperatureRamp =
         doubleArrayOf(95.0, .53, .18, 22.0),
         doubleArrayOf(110.0, .42, .15, 12.0),
     )
-private fun rampAt(temp: Double): DoubleArray {
+internal fun rampAt(temp: Double): DoubleArray {
     if (temp <= temperatureRamp.first()[0]) return temperatureRamp.first().copyOfRange(1, 4)
     for (i in 1 until temperatureRamp.size) {
         val a = temperatureRamp[i - 1]
@@ -61,13 +61,32 @@ fun temperatureColor(temp: Double?): Color {
 }
 
 /**
- * The same hue as [temperatureColor] with lightness pinned, so text set on it stays legible:
- * dark ink by day (L .80), light ink at night (L .38).
+ * The field's hue by temperature: green through the comfortable 65 to 75, turning quickly to gold
+ * above. The same table as the web's `fieldHue`, so a place is the same color in both.
  */
+private val fieldHues =
+    listOf(
+        -10.0 to 290.0, 10.0 to 272.0, 20.0 to 262.0, 32.0 to 238.0, 45.0 to 205.0, 55.0 to 180.0,
+        65.0 to 152.0, 75.0 to 138.0, 80.0 to 85.0, 85.0 to 60.0, 90.0 to 42.0, 95.0 to 30.0,
+        110.0 to 15.0,
+    )
+
+internal fun fieldHue(temp: Double): Double {
+    if (temp <= fieldHues.first().first) return fieldHues.first().second
+    for (i in 1 until fieldHues.size) {
+        val (t1, h1) = fieldHues[i]
+        if (temp <= t1) {
+            val (t0, h0) = fieldHues[i - 1]
+            return h0 + (h1 - h0) * (temp - t0) / (t1 - t0)
+        }
+    }
+    return fieldHues.last().second
+}
+
+/** The land under the hero's sky: the field's own hue, far enough from it in lightness to be land. */
 internal fun groundColor(temp: Double?, night: Boolean): Color {
-    val v = temp?.let(::rampAt)
-    return if (night) oklch(.38, min(v?.get(1) ?: .012, .085), v?.get(2) ?: 85.0)
-    else oklch(.80, min(v?.get(1) ?: .012, .12), v?.get(2) ?: 85.0)
+    val chroma = temp?.let { rampAt(it)[1].coerceIn(.08, if (night) .12 else .15) } ?: .012
+    return oklch(if (night) .42 else .72, chroma, temp?.let(::fieldHue) ?: 85.0)
 }
 
 fun degrees(f: Double?, units: DisplayUnits): String =

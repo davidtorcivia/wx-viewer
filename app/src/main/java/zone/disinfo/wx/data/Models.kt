@@ -26,6 +26,10 @@ data class WeatherHour(
     val snowy: Boolean? = null,
     val reflectivityDbz: Double? = null,
     val text: String? = null,
+    val tempSpread: HourSpread? = null,
+    val windSpread: HourSpread? = null,
+    /** Percent chance of lightning within ten miles, in the six hours this hour belongs to. */
+    val thunder: Double? = null,
 )
 
 data class WeatherDay(
@@ -40,6 +44,13 @@ data class WeatherDay(
     val cloud: Double? = null,
     val precipType: String? = null,
     val nightPop: Double? = null,
+    /** Eight outcomes in ten land inside each range. */
+    val highRange: ValueRange? = null,
+    val lowRange: ValueRange? = null,
+    val precipRange: ValueRange? = null,
+    val snowRange: ValueRange? = null,
+    val freezeChance: Double? = null,
+    val thunder: Double? = null,
 )
 
 data class Observation(
@@ -71,6 +82,9 @@ data class Forecast(
     val dailySourceRun: String? = null,
     /** Actual source cadence, retained for honest local-day coverage checks. */
     val hourlyStepMillis: Long = 3_600_000L,
+    val odds: PrecipitationOdds? = null,
+    val hazards: Hazards? = null,
+    val storm: Storm? = null,
 )
 
 /** Current-hour fallback only; a fresh download does not make an expired forecast current. */

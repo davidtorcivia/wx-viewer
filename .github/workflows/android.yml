@@ -59,7 +59,7 @@ jobs:
           bash ./gradlew --build-cache --parallel --max-workers=4
           '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
           :app:assembleDebug :app:assembleDebugAndroidTest :app:assemblePreview
-          :macrobenchmark:assembleBenchmark :macrobenchmark:testPlaybackShapeOracle :app:lintDebug
+          :macrobenchmark:assembleBenchmark :macrobenchmark:testPlaybackShapeOracle :app:testDebugUnitTest :app:lintDebug
       - name: Verify preview and record exact package hashes
         run: |
           bash scripts/verify-preview-apk.sh app/build/outputs/apk/preview/app-preview.apk

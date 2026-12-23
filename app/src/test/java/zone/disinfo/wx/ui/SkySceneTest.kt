@@ -25,11 +25,12 @@ class SkySceneTest {
         var worstSoft = 99.0
         var where = ""
         val kinds = listOf(null) + PrecipKind.entries
-        for (dark in listOf(false, true)) for (altitude in -60..80) for (cloud in
+        for (dark in listOf(false, true)) for (altitude in listOf(-60, -18, -9, -4, -3, -2, 5, 40, 80)) for (temp in
+            listOf(null) + (-40..120 step 4).map { it.toDouble() }) for (cloud in
             listOf(null, 0.0, 20.0, 50.0, 80.0, 100.0)) for (kind in kinds) for (rate in
             if (kind == null) listOf(0.0) else listOf(.01, .15, 1.0)) {
             val sky =
-                SkyConditions(altitude.toDouble(), cloud, kind, rateInPerHour = rate)
+                SkyConditions(altitude.toDouble(), temp, cloud, kind, rateInPerHour = rate)
             val palette = skyPalette(sky, dark)
             // What the GPU paints between two stops is an sRGB blend of them.
             val painted =
@@ -55,6 +56,17 @@ class SkySceneTest {
             val temp = tenth / 10.0
             assertTrue("day $temp", contrast(Color(0xff141312), groundColor(temp, false)) >= 4.5)
             assertTrue("night $temp", contrast(Color(0xfff7f3ea), groundColor(temp, true)) >= 4.5)
+        }
+    }
+
+    /** The land has to stand out from the sky behind it at the same temperature. */
+    @Test
+    fun landIsDarkerThanADaySkyAndLighterThanANightSky() {
+        for (temp in -20..110 step 5) {
+            val day = skyPalette(SkyConditions(30.0, temp.toDouble()), false)
+            val night = skyPalette(SkyConditions(-40.0, temp.toDouble()), true)
+            assertTrue(day.horizon.okLightness - groundColor(temp.toDouble(), false).okLightness > .08f)
+            assertTrue(groundColor(temp.toDouble(), true).okLightness - night.horizon.okLightness > .05f)
         }
     }
 

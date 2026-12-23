@@ -44,7 +44,7 @@ class WeatherOverviewPolishTest {
         for (live in listOf(null, nowcast(), nowcast().copy(
             rateMmH = List(121) { null }, kinds = List(121) { null },
         ))) {
-            assertEquals("Partly cloudy.", sourceHeadline(forecast, live, place, Units.IMPERIAL, now))
+            assertEquals("Partly cloudy.", heroStory(forecast, live, place, Units.IMPERIAL, now).text)
         }
         val state = mutableStateOf(WxState(
             settings = AppSettings(places = listOf(place), locationEnabled = false),
@@ -73,18 +73,18 @@ class WeatherOverviewPolishTest {
     @Test
     fun activePrecipitationKeepsItsTypeAndUncertainWetDataKeepsItsWarning() {
         for (kind in PrecipKind.entries.filter { it != PrecipKind.UNKNOWN }) {
-            val text = sourceHeadline(forecast, nowcast(kind), place, Units.IMPERIAL, now)
+            val text = heroStory(forecast, nowcast(kind), place, Units.IMPERIAL, now).text
             assertTrue("Activity must identify ${kind.label}: $text", text.contains(kind.label, ignoreCase = true))
             assertTrue(text.contains("ending in"))
         }
         val uncertain = nowcast(PrecipKind.RAIN).copy(kinds = List(121) { PrecipKind.UNKNOWN },
             rain = RainEvent(null, now + 30 * 60_000L, "light", PrecipKind.UNKNOWN, 1.0))
-        assertTrue(sourceHeadline(forecast, uncertain, place, Units.IMPERIAL, now)
+        assertTrue(heroStory(forecast, uncertain, place, Units.IMPERIAL, now).text
             .contains("Precipitation detected; type or timing is uncertain"))
         val futureRain = forecast.copy(hours = forecast.hours.mapIndexed { index, hour ->
             if (index == 3) hour.copy(precipIn = .1) else hour
         })
-        assertTrue(sourceHeadline(futureRain, null, place, Units.IMPERIAL, now).contains("Rain starting around"))
+        assertTrue(heroStory(futureRain, null, place, Units.IMPERIAL, now).text.contains("Rain starting around"))
     }
 
     @Test
@@ -99,7 +99,7 @@ class WeatherOverviewPolishTest {
             live.value = nowcast().copy(rain = live.value.rain)
         }
         compose.onNodeWithTag("live_precipitation").assertDoesNotExist()
-        assertEquals("Partly cloudy.", sourceHeadline(forecast, live.value, place, Units.IMPERIAL, now))
+        assertEquals("Partly cloudy.", heroStory(forecast, live.value, place, Units.IMPERIAL, now).text)
     }
 
     @Test

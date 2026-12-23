@@ -186,11 +186,15 @@ internal tailrec fun Context.activity(): Activity? =
         else -> null
     }
 
-/** [sunUp] drives only [ThemeMode.SKY], which is light by day and dark by night at the place. */
+/**
+ * [sunUp] drives only [ThemeMode.SKY], which is light by day and dark by night at the place.
+ * [topIsDark] is what sits under the status bar when that is not the theme's own paper.
+ */
 @Composable
 fun WxTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     sunUp: Boolean = true,
+    topIsDark: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val dark =
@@ -205,7 +209,7 @@ fun WxTheme(
     val view = LocalView.current
     SideEffect {
         view.context.activity()?.window?.let { window ->
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !dark
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !(topIsDark ?: dark)
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
             @Suppress("DEPRECATION")
             window.navigationBarColor = colors.background.toArgb()

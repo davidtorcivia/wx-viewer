@@ -1,70 +1,74 @@
 package zone.disinfo.wx.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.data.*
+
+/** What the app bar needs to continue the hero's sky. Null once the page has scrolled past it. */
+@Immutable internal data class HeroSky(val color: Color, val ink: Color, val night: Boolean)
+
+/** The rest of the hero is land. */
+private const val SKY_SHARE = .8f
+
+private fun SkyPalette.at(fraction: Float): Color {
+    val position = fraction.coerceIn(0f, 1f) * (stops.size - 1)
+    val index = position.toInt().coerceAtMost(stops.size - 2)
+    return lerp(stops[index], stops[index + 1], position - index)
+}
+
+private fun chartSpread(hour: WeatherHour): ChartEnsemblePoint? {
+    val spread = hour.tempSpread ?: return null
+    return ChartEnsemblePoint(
+        hour.timeMillis,
+        hour.tempF ?: return null,
+        spread.p10,
+        spread.p25,
+        spread.p75,
+        spread.p90,
+    )
+}
 
 /**
  * The mobile overview's content order and geometry, with Android navigation outside this surface.
  */
 @Composable
-fun WebWeatherScreen(
+internal fun WebWeatherScreen(
     state: WxState,
     onRefresh: () -> Unit,
     onOpenRadar: () -> Unit,
     onFullPlumes: (String) -> Unit,
+    onSky: (HeroSky?) -> Unit = {},
 ) {
     val place = state.place ?: return
     val forecast = state.forecast
@@ -88,12 +92,20 @@ fun WebWeatherScreen(
         remember(forecast, now / WX_HOUR) {
             forecast?.hours?.filter { it.timeMillis + WX_HOUR > now }?.take(49).orEmpty()
         }
+    val landRows =
+        remember(rows, state.rainNowcast, now) {
+            underRadar(rows, state.rainNowcast?.takeIf { it.isFresh(now) }, forecast?.storm, now)
+        }
     var selectedTime by rememberSaveable(place.id) { mutableStateOf<Long?>(null) }
     var openDetail by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
-    var ensemble by
+    // The forecast's own ranges are calibrated and for this exact spot. The nearest airport's
+    // ensemble stands in only where the server sends none.
+    val hourSpread = remember(forecast) { forecast?.hours.orEmpty().mapNotNull(::chartSpread) }
+    var stationEnsemble by
         remember(state.settings.serverUrl, forecast?.station) {
             mutableStateOf<List<ChartEnsemblePoint>>(emptyList())
         }
+    val ensemble = hourSpread.ifEmpty { stationEnsemble }
     val listState = rememberLazyListState()
     var ensembleRefreshRevision by
         remember(state.settings.serverUrl, forecast?.station?.id) {
@@ -104,13 +116,18 @@ fun WebWeatherScreen(
         lifecycle,
         state.settings.serverUrl,
         forecast?.station,
+        hourSpread.isEmpty(),
         state.networkAvailability,
         state.refreshRevision,
     ) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val station = forecast?.station
-            if (station == null || (station.km ?: Double.POSITIVE_INFINITY) > 40) {
-                ensemble = emptyList()
+            if (
+                hourSpread.isNotEmpty() ||
+                    station == null ||
+                    (station.km ?: Double.POSITIVE_INFINITY) > 40
+            ) {
+                stationEnsemble = emptyList()
                 return@repeatOnLifecycle
             }
             // A manual revision bypasses the freshness interval once. Resuming the same
@@ -127,7 +144,7 @@ fun WebWeatherScreen(
                         force = force,
                     )
                     .collect {
-                        ensemble = it.chartPoints()
+                        stationEnsemble = it.chartPoints()
                     }
             } catch (error: CancellationException) {
                 throw error
@@ -145,8 +162,61 @@ fun WebWeatherScreen(
         selectedTime = null
         openDetail = null
     }
-    val ink = MaterialTheme.colorScheme.onSurface
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .3f
+    val clock = remember(zone, now, units) { PlaceClock(zone, now, units) }
+    val context = LocalContext.current
+    val changed by
+        produceState<String?>(null, place, forecast, units, state.cached) {
+            val latest = forecast ?: return@produceState
+            value =
+                withContext(Dispatchers.IO) {
+                    val store = SeenForecasts(context)
+                    val seen = store.read(place)
+                    // A saved copy is only on screen until the fresh one arrives.
+                    if (!state.cached && !latest.dailyBuilding)
+                        store.write(place, rememberVisit(seen, latest, System.currentTimeMillis()))
+                    changeSince(seen, latest, PlaceClock(zone, System.currentTimeMillis(), units))
+                }
+        }
+    val air by
+        produceState<AirReport?>(null, place, state.settings.serverUrl, state.refreshRevision, state.networkAvailability) {
+            try {
+                value = AirRepository.report(state.settings.serverUrl, place)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                /* Older servers have no air report, and the page is whole without one. */
+            }
+        }
+    val odds = remember(forecast, clock) { oddsBlocks(forecast?.odds, clock) }
+    val hazards = remember(forecast, clock) { forecast?.let { hazardGroups(it, clock) }.orEmpty() }
+    val dark = Wx.colors.dark
+    val live = state.rainNowcast?.takeIf { it.isFresh(now) }
+    val conditions =
+        remember(forecast, live, place, selectedTime, now) {
+            val hour = selectedTime?.let { weatherRowAt(forecast?.hours.orEmpty(), it) }
+            if (hour != null) skyConditions(hour, null, place, hour.timeMillis)
+            else skyConditions(forecast?.let { observationRow(it, now) }, live, place, now)
+        }
+    val palette = remember(conditions, dark) { skyPalette(conditions, dark) }
+    val reportSky by rememberUpdatedState(onSky)
+    LaunchedEffect(palette, listState) {
+        // The bar above continues the sky while the sky is what scrolls beneath it.
+        snapshotFlow {
+                val info = listState.layoutInfo
+                val top = info.visibleItemsInfo.firstOrNull()
+                when (top?.key) {
+                    null,
+                    "saved_status" -> 0f
+                    "hero" -> (-top.offset.toFloat() / (top.size * SKY_SHARE)).takeIf { it < 1f }
+                    else -> null
+                }
+            }
+            .collect { fraction ->
+                reportSky(fraction?.let { HeroSky(palette.at(it), palette.ink, palette.night) })
+            }
+    }
+    DisposableEffect(Unit) { onDispose { reportSky(null) } }
+    val scope = rememberCoroutineScope()
     val showSavedStatus =
         state.error != null ||
             state.cached && forecast != null && now - forecast.fetchedAt > 15 * 60_000
@@ -164,7 +234,8 @@ fun WebWeatherScreen(
         previouslyShowingSavedStatus = showSavedStatus
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val heroMinimum = maxHeight
+        // Leaves the next section showing, so the page visibly continues.
+        val heroMinimum = maxHeight * .86f
         WeatherRefreshBox(
             isRefreshing = state.refreshing,
             placeName = place.name,
@@ -222,7 +293,7 @@ fun WebWeatherScreen(
                     item(key = "saved_status", contentType = "status") {
                         Row(
                             Modifier.fillMaxWidth()
-                                .background(ink.copy(alpha = .06f))
+                                .background(palette.zenith)
                                 .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -246,182 +317,46 @@ fun WebWeatherScreen(
                                         }
                                     "Saved $age" + (phase?.let { " · $it" } ?: "")
                                 } else state.error ?: "Weather unavailable"
-                            WebText(status, 12f, weight = 500, modifier = Modifier.weight(1f))
+                            WebText(
+                                status,
+                                13f,
+                                weight = 500,
+                                modifier = Modifier.weight(1f),
+                                color = palette.ink,
+                            )
                             TextButton(onClick = onRefresh, enabled = !state.refreshing) {
-                                WebText("Retry", 12f, weight = 600)
+                                WebText("Retry", 14f, weight = 700, color = palette.ink)
                             }
                         }
                     }
                 item(key = "hero", contentType = "hero") {
-                    val current = forecast?.let { observationRow(it, now) }
-                    val selected = selectedTime?.let { weatherRowAt(forecast?.hours.orEmpty(), it) }
-                    val live = state.rainNowcast?.takeIf { it.isFresh(now) }
-                    val temp = selected?.tempF ?: current?.tempF
-                    val stops =
-                        remember(rows, current?.tempF, dark) {
-                            val sample = rows.take(25)
-                            val n = (sample.size - 1).coerceAtLeast(1)
-                            (0..sample.lastIndex step 2).mapNotNull { i ->
-                                val window =
-                                    sample
-                                        .subList(
-                                            (i - 1).coerceAtLeast(0),
-                                            (i + 2).coerceAtMost(sample.size),
-                                        )
-                                        .mapNotNull { it.tempF }
-                                if (window.isEmpty()) null
-                                else i.toFloat() / n to groundColor(window.average(), dark)
+                    WeatherHero(
+                        forecast,
+                        state.history,
+                        live,
+                        state.loading,
+                        state.warnings,
+                        state.warningsUnavailable,
+                        place,
+                        units,
+                        zone,
+                        now,
+                        landRows,
+                        selectedTime,
+                        {
+                            selectedTime = it
+                            openDetail = null
+                        },
+                        onWarnings = {
+                            scope.launch {
+                                listState.animateScrollToItem(if (showSavedStatus) 2 else 1)
                             }
-                        }
-                    val brush =
-                        remember(stops, current?.tempF, dark) {
-                            if (stops.size >= 2) Brush.horizontalGradient(*stops.toTypedArray())
-                            else
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        groundColor(current?.tempF, dark),
-                                        groundColor(current?.tempF, dark),
-                                    )
-                                )
-                        }
-                    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = heroMinimum).background(brush)) {
-                        val density = LocalDensity.current
-                        val temperatureText = degrees(temp, units)
-                        val textMeasurer = rememberTextMeasurer()
-                        val temperatureLayout = textMeasurer.measure(
-                            temperatureText,
-                            style = webTextStyle(260f, 52f, 820, 239.2f, -7.8f),
-                            softWrap = false,
-                            maxLines = 1,
-                        )
-                        val availableTemperatureWidth = with(density) { (maxWidth - 32.dp).toPx() }
-                        val heroScale = (availableTemperatureWidth / temperatureLayout.size.width.coerceAtLeast(1)).coerceAtMost(1f)
-                        val heroLineHeight = with(density) { (239.2f * heroScale).sp.toDp() }
-                        val stripHeight = with(density) { 39.2.sp.toDp() } + 18.dp
-                        val hourCellWidth = max(48f, 42f * density.fontScale).dp
-                        Row(Modifier.fillMaxWidth().height(10.dp).align(Alignment.TopCenter)) {
-                            rows.take(24).forEach { r ->
-                                Box(
-                                    Modifier.weight(1f)
-                                        .fillMaxHeight()
-                                        .background(
-                                            ink.copy(
-                                                alpha =
-                                                    ((r.cloud ?: 0.0) / 100 * .85)
-                                                        .coerceIn(0.0, 1.0)
-                                                        .toFloat()
-                                            )
-                                        )
-                                )
-                            }
-                        }
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = stripHeight + 24.dp)
-                        ) {
-                            val label =
-                                if (selected != null)
-                                    "${if(weatherDate(selected.timeMillis,zone)==weatherDate(now,zone))"Today"else clock(selected.timeMillis,zone,"EEE")} ${units.hourText(selected.timeMillis,zone)} · forecast"
-                                else
-                                    forecast?.observation?.takeIf { it.tempF != null }?.let {
-                                        "Now · observed ${units.timeOf(it.timeMillis,zone)} ${clock(it.timeMillis,zone,"z")}${observationAge(it.timeMillis,now)} · ${place.name}"
-                                    } ?: if (temp != null) "Now · forecast · ${place.name}" else "Now · ${place.name}"
-                            WebText(label, 14f, weight = 500)
-                            WebText(
-                                temperatureText,
-                                260f * heroScale,
-                                52f,
-                                820,
-                                Modifier.padding(top = 6.dp)
-                                    .offset(x = (-10.4f * heroScale).dp)
-                                    // CSS permits negative leading; Compose otherwise retains the
-                                    // font's 269dp natural line box even with 239.2sp lineHeight.
-                                    .height(heroLineHeight)
-                                    .wrapContentHeight(Alignment.CenterVertically, unbounded = true)
-                                    .testTag("hero_temperature"),
-                                lineHeight = 239.2f * heroScale,
-                                maxLines = 1,
-                                letterSpacing = -7.8f * heroScale,
-                            )
-                            val headline = sourceHeadline(forecast, live, place, units, now)
-                            if (headline.isNotBlank())
-                                WebText(
-                                    headline,
-                                    20f,
-                                    92f,
-                                    500,
-                                    Modifier.padding(top = 22.dp),
-                                    lineHeight = 23f,
-                                )
-                            else if (forecast == null && !state.loading)
-                                WebText(
-                                    "Forecast unavailable. Try again in a moment.",
-                                    20f,
-                                    92f,
-                                    500,
-                                    Modifier.padding(top = 22.dp),
-                                    lineHeight = 23f,
-                                )
-                            if (live?.rain != null)
-                                LiveRainMinutes(
-                                    live,
-                                    zone,
-                                    Modifier.fillMaxWidth().padding(top = 14.dp),
-                                    units,
-                                    nowMillis = now,
-                                )
-                            // Quiet when there is no precipitation activity. Feed availability
-                            // remains in the overview's accessible state, not a standing banner.
-                        }
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                            .heightIn(min = stripHeight).align(Alignment.BottomCenter)) {
-                            rows
-                                .take(24)
-                                .filterIndexed { index, _ -> index % 2 == 0 }
-                                .forEachIndexed { index, row ->
-                                    val active =
-                                        selectedTime?.let {
-                                            it >= row.timeMillis && it < row.timeMillis + WX_HOUR
-                                        } == true
-                                    val color = if (active) MaterialTheme.colorScheme.surface else ink
-                                    Column(
-                                        Modifier.width(hourCellWidth)
-                                            .background(
-                                                if (active) ink
-                                                else if (index % 2 == 0) ink.copy(alpha = .05f)
-                                                else Color.Transparent
-                                            )
-                                            .clickable(role = Role.Button) {
-                                                val time = if (index == 0) null else row.timeMillis
-                                                selectedTime = if (selectedTime == time) null else time
-                                                openDetail = null
-                                            }
-                                            .semantics(mergeDescendants = true) {
-                                                this.selected = active
-                                                contentDescription = "${units.hourText(row.timeMillis, zone)}, ${degrees(row.tempF, units)}"
-                                            }
-                                            .testTag("hour_strip_$index")
-                                            .padding(start = 6.dp, top = 8.dp, bottom = 10.dp)
-                                    ) {
-                                        WebText(
-                                            units.hourOf(row.timeMillis, zone),
-                                            11f,
-                                            weight = 500,
-                                            color = color,
-                                            maxLines = 1,
-                                        )
-                                        WebText(
-                                            degrees(row.tempF, units),
-                                            18f,
-                                            64f,
-                                            820,
-                                            color = color,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                        }
-                    }
+                        },
+                        conditions = conditions,
+                        palette = palette,
+                        minHeight = heroMinimum,
+                        changed = changed,
+                    )
                 }
                 if (state.warnings.isNotEmpty())
                     item(key = "warnings", contentType = "warnings") {
@@ -429,46 +364,90 @@ fun WebWeatherScreen(
                             Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            state.warnings.forEach { warning ->
-                                SourceWarning(warning, zone, units, now)
+                            state.warnings.sortedBy(::severityRank).forEach { warning ->
+                                WarningCard(warning, zone, units, now)
                             }
                         }
                     }
                 if (forecast != null) {
-                    item(key = "spiral", contentType = "spiral") {
-                        WebTemperatureSpiral(
-                            state.history?.hours.orEmpty(),
-                            forecast.hours,
-                            forecast.observation,
-                            place,
-                            selectedTime,
-                            {
-                                selectedTime = it
-                                openDetail = null
-                            },
-                            units,
-                            zone,
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-                            nowMillis = now,
-                        )
-                    }
-                    item(key = "conditions", contentType = "conditions") {
-                        WebConditionCells(
-                            forecast,
-                            place,
-                            units,
-                            selectedTime,
-                            ensemble,
-                            openDetail,
-                            { openDetail = it },
-                            Modifier.padding(horizontal = 16.dp).padding(top = 24.dp),
-                            now,
-                        )
-                    }
+                    val expected = forecast.odds
+                    if (expected != null && odds.isNotEmpty())
+                        item(key = "odds", contentType = "odds") {
+                            OddsSection(
+                                expected,
+                                odds,
+                                clock,
+                                Modifier.padding(horizontal = 16.dp).padding(top = 32.dp),
+                            )
+                        }
+                    if (hazards.isNotEmpty())
+                        item(key = "hazards", contentType = "hazards") {
+                            HazardSection(hazards, Modifier.padding(horizontal = 16.dp).padding(top = 32.dp))
+                        }
                     if (rows.size >= 2)
                         item(key = "hourly", contentType = "hourly") {
+                        Column(Modifier.padding(horizontal = 16.dp).padding(top = 40.dp)) {
+                            SectionHeading("Hour by hour", rule = true)
                             WebHourlyChart(
-                                rows,
+                                    rows,
+                                    selectedTime,
+                                    {
+                                        selectedTime = it
+                                        openDetail = null
+                                    },
+                                    units,
+                                    zone,
+                                    ensemble,
+                                    Modifier.padding(top = 12.dp),
+                                    nowMillis = now,
+                                    place = place,
+                                )
+                        }
+                        }
+                    if (forecast.days.isNotEmpty())
+                        item(key = "daily", contentType = "daily") {
+                        Column(Modifier.padding(horizontal = 16.dp).padding(top = 40.dp)) {
+                            SectionHeading("Next days", rule = true)
+                            WebDailyForecast(
+                                    forecast,
+                                    units,
+                                    Modifier.padding(top = 4.dp),
+                                    now,
+                                )
+                        }
+                        }
+                    item(key = "conditions", contentType = "conditions") {
+                        Column(Modifier.padding(horizontal = 16.dp).padding(top = 40.dp)) {
+                            SectionHeading("Right now", rule = true)
+                            WebConditionCells(
+                                forecast,
+                                place,
+                                units,
+                                selectedTime,
+                                ensemble,
+                                openDetail,
+                                { openDetail = it },
+                                Modifier.padding(top = 12.dp),
+                                now,
+                            )
+                            air?.let {
+                                AirCells(
+                                    it,
+                                    weatherDate(now, zone).toString(),
+                                    units,
+                                    Modifier.padding(top = 24.dp),
+                                )
+                            }
+                        }
+                    }
+                    item(key = "spiral", contentType = "spiral") {
+                        Column(Modifier.padding(horizontal = 16.dp).padding(top = 40.dp)) {
+                            SectionHeading("Yesterday to tomorrow", rule = true)
+                            WebTemperatureSpiral(
+                                state.history?.hours.orEmpty(),
+                                forecast.hours,
+                                forecast.observation,
+                                place,
                                 selectedTime,
                                 {
                                     selectedTime = it
@@ -476,21 +455,11 @@ fun WebWeatherScreen(
                                 },
                                 units,
                                 zone,
-                                ensemble,
-                                Modifier.padding(horizontal = 16.dp).padding(top = 52.dp),
+                                Modifier.fillMaxWidth().padding(top = 12.dp),
                                 nowMillis = now,
-                                place = place,
                             )
                         }
-                    if (forecast.days.isNotEmpty())
-                        item(key = "daily", contentType = "daily") {
-                            WebDailyForecast(
-                                forecast,
-                                units,
-                                Modifier.padding(horizontal = 16.dp).padding(top = 32.dp),
-                                now,
-                            )
-                        }
+                    }
                     item(key = "radar_plumes", contentType = "radar_plumes") {
                         Column(
                             Modifier.padding(horizontal = 16.dp).padding(top = 36.dp),
@@ -543,161 +512,3 @@ fun WebWeatherScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SourceWarning(warning: OfficialAlert, zone: String, units: DisplayUnits, now: Long) {
-    var expanded by rememberSaveable(warning.id) { mutableStateOf(false) }
-    val paper = MaterialTheme.colorScheme.surface
-    val dark = paper.luminance() < .3f
-    val severity = warning.severity.lowercase()
-    val severityColor =
-        when (severity) {
-            "extreme",
-            "severe" -> if (dark) Color(0xffc2362a) else Color(0xffd8412f)
-            "moderate" -> if (dark) Color(0xffc0661c) else Color(0xffec8a2f)
-            else -> if (dark) Color(0xffb89a2a) else Color(0xffe7c64a)
-        }
-    // CSS color-mix(in oklch, severity 22%, paper), with shorter-hue interpolation.
-    val background =
-        remember(severityColor, paper) {
-            fun oklch(color: Color): DoubleArray {
-                fun linear(v: Float): Double =
-                    if (v <= .04045f) v / 12.92 else ((v + .055) / 1.055).pow(2.4)
-                val r = linear(color.red)
-                val g = linear(color.green)
-                val b = linear(color.blue)
-                val l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b)
-                val m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b)
-                val ss = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b)
-                val lightness = .2104542553 * l + .7936177850 * m - .0040720468 * ss
-                val aa = 1.9779984951 * l - 2.4285922050 * m + .4505937099 * ss
-                val bb = .0259040371 * l + .7827717662 * m - .8086757660 * ss
-                return doubleArrayOf(
-                    lightness,
-                    hypot(aa, bb),
-                    (Math.toDegrees(atan2(bb, aa)) + 360) % 360,
-                )
-            }
-            val a = oklch(paper)
-            val b = oklch(severityColor)
-            val hueDelta = (b[2] - a[2] + 540) % 360 - 180
-            webOklch(a[0] + (b[0] - a[0]) * .22, a[1] + (b[1] - a[1]) * .22, a[2] + hueDelta * .22)
-        }
-    val parts =
-        remember(warning.description) {
-            warning.description.split(Regex("\\n\\s*\\n")).mapNotNull { chunk ->
-                val match =
-                    Regex("^\\s*(?:\\*\\s*)?([A-Z][A-Z ]*?)\\.\\.\\.([\\s\\S]*)$").find(chunk)
-                val key = match?.groupValues?.get(1).orEmpty()
-                val text =
-                    (match?.groupValues?.get(2) ?: chunk)
-                        .replace(Regex("^\\s*\\*\\s*"), "")
-                        .replace(Regex("\\s*\\n\\s*"), " ")
-                        .trim()
-                if (
-                    text.isBlank() ||
-                        Regex("^The National Weather Service .* has issued an?$").matches(text)
-                )
-                    null
-                else key to text
-            }
-        }
-    val lead = parts.firstOrNull { it.first == "WHAT" } ?: parts.firstOrNull()
-    val rest = parts.filter { it !== lead }
-    val action =
-        if (rest.isEmpty()) Modifier
-        else
-            Modifier.clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-    Column(
-        Modifier.fillMaxWidth()
-            .background(background, RoundedCornerShape(6.dp))
-            .then(action)
-            .testTag("warning_${warning.id}")
-            .padding(horizontal = 18.dp, vertical = 14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            FlowRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                WebText(
-                    warning.title.substringBefore(" issued "),
-                    22f,
-                    70f,
-                    800,
-                    Modifier.alignByBaseline(),
-                )
-                warning.expiresAt?.let { end ->
-                    val until =
-                        if (weatherDate(end, zone) == weatherDate(now, zone))
-                            "${units.timeOf(end,zone)} today"
-                        else "${clock(end,zone,"EEE")} ${units.timeOf(end,zone)}"
-                    WebText(
-                        "until $until",
-                        14f,
-                        weight = 500,
-                        modifier = Modifier.alignByBaseline(),
-                    )
-                }
-            }
-            if (rest.isNotEmpty()) {
-                CardExpansionHint(
-                    expanded,
-                    MaterialTheme.colorScheme.onSurface,
-                    Modifier.padding(start = 8.dp, top = 6.dp)
-                        .testTag("warning_hint_${warning.id}"),
-                )
-            }
-        }
-        lead?.let {
-            WebText(it.second, 15f, modifier = Modifier.padding(top = 6.dp), lineHeight = 21f)
-        }
-        AnimatedVisibility(
-            expanded && rest.isNotEmpty(),
-            enter =
-                expandVertically(
-                    animationSpec = tween(350, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))
-                ),
-            exit =
-                shrinkVertically(
-                    animationSpec = tween(350, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))
-                ),
-        ) {
-            Column(Modifier.testTag("warning_detail_${warning.id}")) {
-                rest.forEach { (label, text) ->
-                    val paragraph = buildAnnotatedString {
-                        if (label.isNotBlank()) {
-                            withStyle(
-                                SpanStyle(
-                                    fontFamily = webFont(96f, 700),
-                                    fontWeight = FontWeight(700),
-                                )
-                            ) {
-                                append(label.lowercase().replaceFirstChar { it.uppercase() })
-                            }
-                            appendInlineContent("alert-label-gap", " ")
-                        }
-                        append(text)
-                    }
-                    Text(
-                        paragraph,
-                        Modifier.padding(top = 10.dp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = webTextStyle(size = 14f, lineHeight = 20.3f),
-                        inlineContent =
-                            mapOf(
-                                "alert-label-gap" to
-                                    InlineTextContent(
-                                        Placeholder(8.sp, 1.sp, PlaceholderVerticalAlign.Center)
-                                    ) {
-                                        Spacer(Modifier.fillMaxSize())
-                                    }
-                            ),
-                    )
-                }
-            }
-        }
-    }
-}

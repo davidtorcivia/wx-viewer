@@ -86,6 +86,7 @@ data class RainNowcast(
     val rateMmH: List<Double?> = emptyList(),
     val kinds: List<PrecipKind?> = emptyList(),
     val hasTypedRates: Boolean = false,
+    val lightning: Lightning? = null,
 ) {
     // The final sample is the endpoint, not permission to extend coverage another minute.
     val coverageEndsAt: Long
@@ -286,6 +287,7 @@ object RainNowcastParser {
             rateMmH = rates,
             kinds = kinds,
             hasTypedRates = hasTypedRates,
+            lightning = OutlookParser.lightning(root),
         )
     }
 
