@@ -9,28 +9,62 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
+import java.time.LocalDate
 import kotlin.math.*
 import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
+
+private val DayStyle = webTextStyle(24f, 58f, 800, 26f)
+private val DayNoteStyle = webTextStyle(11f, 70f, 500, 14f)
+private val ChanceStyle = webTextStyle(12f, 62f, 700, 14f)
+
+/** Weekday names repeat after a week, so those rows also carry their date. */
+internal fun dayNote(date: LocalDate, today: LocalDate, period: DailyTemperaturePeriod): String =
+    when {
+        date == today ->
+            when (period) {
+                DailyTemperaturePeriod.REST_OF_DAY -> "Rest of day"
+                DailyTemperaturePeriod.PARTIAL_REST_OF_DAY -> "Partial day"
+                DailyTemperaturePeriod.FULL_DAY -> "Full day"
+            }
+        date >= today.plusDays(7) ->
+            clock(date.atTime(12, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(), "UTC", "MMM d")
+        else -> ""
+    }
+
+/** "Chance of rain: 5% by day, 29% overnight." */
+internal fun chanceSentence(periods: List<PrecipPeriod>, date: LocalDate, now: Long): String {
+    val parts =
+        periods
+            .filter { it.date == date && it.endMillis > now && it.chance != null }
+            .joinToString(", ") {
+                "${it.chance!!.roundToInt()}% ${if (it.night) "overnight" else "by day"}"
+            }
+    val kind = wettestPeriod(periods, date, now)?.kind ?: return ""
+    return "Chance of ${kind.label}: $parts."
+}
 
 @Composable
 fun WebDailyForecast(
@@ -39,41 +73,33 @@ fun WebDailyForecast(
     modifier: Modifier = Modifier,
     nowMillis: Long = System.currentTimeMillis(),
 ) {
-    val today = weatherDate(nowMillis, forecast.timeZone).toString()
+    val today = weatherDate(nowMillis, forecast.timeZone)
     val outlook = remember(forecast, nowMillis) { dailyTemperatureForecasts(forecast, nowMillis) }
+    val periods = remember(forecast) { precipPeriods(forecast) }
     val days = outlook.map { it.day }
     // Keep rows visible even when the source has no temperatures at all.
     val values = days.flatMap { listOfNotNull(it.lowF, it.highF) }
     val low = values.minOrNull()?.minus(2) ?: 0.0
     val high = values.maxOrNull()?.plus(2) ?: 1.0
-    val ink = MaterialTheme.colorScheme.onSurface
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .3f
-    val wetColor = precipitationColor(PrecipKind.RAIN, dark)
+    val freezing = values.isNotEmpty() && 32.0 in low + 2..high - 2
+    val colors = Wx.colors
+    val ink = colors.ink
     val context = LocalContext.current
     val face = remember(context) { ResourcesCompat.getFont(context, R.font.anybody_variable) }
-    val density = LocalDensity.current.density
-    val lowPaint =
-        remember(face, density, ink) {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = face
-                fontFeatureSettings = "tnum"
-                fontVariationSettings = "'wght' 500, 'wdth' 64.0"
-                textSize = 14 * density
-                color = ink.toArgb()
-                textAlign = Paint.Align.RIGHT
-            }
+    val metrics = LocalDensity.current
+    val density = metrics.density
+    val measure = rememberTextMeasurer()
+    fun label(sizeSp: Float, weight: Int, width: Float, align: Paint.Align) =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = face
+            fontFeatureSettings = "tnum"
+            fontVariationSettings = "'wght' $weight, 'wdth' $width"
+            textSize = with(metrics) { sizeSp.sp.toPx() }
+            color = ink.toArgb()
+            textAlign = align
         }
-    val highPaint =
-        remember(face, density, ink) {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = face
-                fontFeatureSettings = "tnum"
-                fontVariationSettings = "'wght' 800, 'wdth' 58.0"
-                textSize = 20 * density
-                color = ink.toArgb()
-                textAlign = Paint.Align.LEFT
-            }
-        }
+    val lowPaint = remember(face, metrics, ink) { label(14f, 500, 64f, Paint.Align.RIGHT) }
+    val highPaint = remember(face, metrics, ink) { label(20f, 800, 58f, Paint.Align.LEFT) }
     // Share measured gutters across days so the scale stays aligned, including -100°/100°.
     // Keep the existing normal-weather gutters: all recovered rain width goes to the bars.
     val leftGutter =
@@ -98,65 +124,122 @@ fun WebDailyForecast(
                     } ?: 0f) + 7 * density,
             )
         }
-    Column(modifier.fillMaxWidth().testTag("daily_forecast")) {
-        outlook.forEach { item ->
-            val day = item.day
-            val periodLabel = when (item.period) {
-                DailyTemperaturePeriod.REST_OF_DAY -> "Rest of day"
-                DailyTemperaturePeriod.PARTIAL_REST_OF_DAY -> "Partial day"
-                DailyTemperaturePeriod.FULL_DAY -> "Full day"
-            }
-            val temperatureDescription = when {
-                day.lowF == null && day.highF == null -> "Temperature forecast unavailable"
-                day.lowF == null -> "Low unavailable; high ${degrees(day.highF, units)}"
-                day.highF == null -> "Low ${degrees(day.lowF, units)}; high unavailable"
-                else -> "Low ${degrees(day.lowF, units)}; high ${degrees(day.highF, units)}"
-            }
-
-            var expanded by rememberSaveable(day.date) { mutableStateOf(false) }
-            val title =
-                if (day.date == today) "Today"
-                else clock(weatherDayTime(day, forecast.timeZone), forecast.timeZone, "EEE")
-            val wet = (day.pop ?: 0.0) >= 30 && (day.precipIn ?: 0.0) >= .01
-            val icon =
-                when {
-                    wet && day.precipType == "snow" -> "snow"
-                    wet -> "rain"
-                    day.cloud == null -> ""
-                    day.cloud < 25 -> "clear"
-                    day.cloud < 60 -> "partly"
-                    else -> "cloudy"
-                }
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(
-                        if (expanded) ink.copy(alpha = .06f) else Color.Transparent,
-                        RoundedCornerShape(6.dp),
+    fun title(item: DailyTemperatureForecast): String =
+        if (item.day.date == today.toString()) "Today"
+        else clock(weatherDayTime(item.day, forecast.timeZone), forecast.timeZone, "EEE")
+    val nameWidth =
+        remember(outlook, metrics) {
+            val widest =
+                outlook.maxOfOrNull { item ->
+                    val note = dayNote(LocalDate.parse(item.day.date), today, item.period)
+                    max(
+                        measure.measure(title(item), DayStyle).size.width,
+                        measure.measure(note, DayNoteStyle).size.width,
                     )
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .testTag("day_${day.date}")
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().height(54.dp).testTag("day_header_${day.date}"),
-                    verticalAlignment = Alignment.CenterVertically,
+                } ?: 0
+            (with(metrics) { widest.toDp() } + 8.dp).coerceAtLeast(60.dp)
+        }
+    val moonSize = with(metrics) { 9.sp.toDp() }
+    val chanceWidth =
+        remember(outlook, periods, metrics) {
+            val widest =
+                outlook.maxOfOrNull { item ->
+                    val top = wettestPeriod(periods, LocalDate.parse(item.day.date), nowMillis)
+                    val text = top?.chance?.let { "${it.roundToInt()}%" }.orEmpty()
+                    with(metrics) { measure.measure(text, ChanceStyle).size.width.toDp() } +
+                        if (top?.night == true) moonSize + 2.dp else 0.dp
+                } ?: 0.dp
+            widest.coerceAtLeast(36.dp)
+        }
+    val rowHeight = (with(metrics) { 26.sp.toDp() + 14.sp.toDp() } + 10.dp).coerceAtLeast(54.dp)
+
+    /** Fractions of the shared temperature scale, between the label gutters. */
+    fun across(width: Float, value: Double): Float =
+        leftGutter +
+            ((value - low) / (high - low) * (width - leftGutter - rightGutter).coerceAtLeast(1f))
+                .toFloat()
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val beside = nameWidth + 30.dp + chanceWidth + 18.dp
+        val plot = maxWidth - beside - with(metrics) { (leftGutter + rightGutter).toDp() }
+        // Enlarged text can leave the bars no room beside it; they then take a line of their own.
+        val stacked = metrics.fontScale > 1.15f && plot < 90.dp
+        Column(Modifier.fillMaxWidth().testTag("daily_forecast")) {
+            if (freezing) {
+                val text = "${degrees(32.0, units)} freezing"
+                Canvas(
+                    Modifier.padding(
+                            start = if (stacked) 0.dp else nameWidth + 30.dp,
+                            end = if (stacked) 0.dp else chanceWidth + 18.dp,
+                        )
+                        .fillMaxWidth()
+                        .height(with(metrics) { 14.sp.toDp() } + 6.dp)
+                        .semantics { contentDescription = "Freezing line at ${degrees(32.0, units)}" }
                 ) {
-                    Column(Modifier.width(60.dp).padding(start = 8.dp)) {
-                        WebText(title, 24f, 58f, 800, maxLines = 1)
-                        if (day.date == today)
+                    val name = measure.measure(text, DayNoteStyle)
+                    val at = across(size.width, 32.0)
+                    drawText(
+                        name,
+                        colors.inkSoft,
+                        Offset(
+                            (at - name.size.width / 2).coerceIn(0f, max(0f, size.width - name.size.width)),
+                            0f,
+                        ),
+                    )
+                    drawLine(
+                        colors.edge.copy(alpha = .55f),
+                        Offset(at, size.height - 5.dp.toPx()),
+                        Offset(at, size.height),
+                        1.dp.toPx(),
+                    )
+                }
+            }
+            outlook.forEach { item ->
+                val day = item.day
+                val date = LocalDate.parse(day.date)
+                val note = dayNote(date, today, item.period)
+                val wettest = wettestPeriod(periods, date, nowMillis)
+                val chance = wettest?.chance
+                val kind = wettest?.kind ?: PrecipKind.RAIN
+                val periodLabel = if (date == today) note else "Full day"
+                val temperatureDescription = when {
+                    day.lowF == null && day.highF == null -> "Temperature forecast unavailable"
+                    day.lowF == null -> "Low unavailable; high ${degrees(day.highF, units)}"
+                    day.highF == null -> "Low ${degrees(day.lowF, units)}; high unavailable"
+                    else -> "Low ${degrees(day.lowF, units)}; high ${degrees(day.highF, units)}"
+                }
+                var expanded by rememberSaveable(day.date) { mutableStateOf(false) }
+                val wet = (chance ?: 0.0) >= 30 && (day.precipIn ?: 0.0) >= .01
+                val icon =
+                    when {
+                        wet && kind == PrecipKind.SNOW -> "snow"
+                        wet && kind == PrecipKind.FREEZING_RAIN -> "ice"
+                        wet -> "rain"
+                        day.cloud == null -> ""
+                        day.cloud < 25 -> "clear"
+                        day.cloud < 60 -> "partly"
+                        else -> "cloudy"
+                    }
+                val name = @Composable {
+                    Column(Modifier.width(nameWidth)) {
+                        WebText(title(item), 24f, 58f, 800, lineHeight = 26f, maxLines = 1)
+                        if (note.isNotBlank())
                             WebText(
-                                periodLabel, 9f, 80f, 500,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                note, 11f, 70f, 500,
+                                color = colors.inkSoft,
+                                lineHeight = 14f,
                                 maxLines = 1,
                                 modifier = Modifier.testTag("day_period_${day.date}"),
                             )
                     }
                     Box(Modifier.width(30.dp)) {
-                        if (icon.isNotBlank()) SourceWeatherGlyph(icon, Modifier.size(24.dp), dark)
+                        if (icon.isNotBlank())
+                            SourceWeatherGlyph(icon, Modifier.size(24.dp), colors.dark)
                     }
+                }
+                val temperature = @Composable { size: Modifier ->
                     Canvas(
-                        Modifier.weight(1f)
-                            .fillMaxHeight()
+                        size
                             .testTag("day_temperature_${day.date}")
                             .semantics {
                                 contentDescription =
@@ -165,14 +248,24 @@ fun WebDailyForecast(
                     ) {
                         val d = density
                         val c = drawContext.canvas.nativeCanvas
-                        val plot = (size.width - leftGutter - rightGutter).coerceAtLeast(1f)
-                        fun x(value: Double) =
-                            leftGutter + ((value - low) / (high - low) * plot).toFloat()
+                        val plotEnd = this.size.width - rightGutter
+                        // Digits share one baseline, centered on the bar.
+                        val center = this.size.height / 2 + d
+                        val baseline = center + highPaint.textSize * .36f
+                        fun freezingLine(from: Float, to: Float) {
+                            if (!freezing) return
+                            val at = across(this.size.width, 32.0)
+                            val line = colors.edge.copy(alpha = .55f)
+                            // Step around the digits instead of striking them through.
+                            val gap = if (at in from..to) highPaint.textSize * .55f else 0f
+                            drawLine(line, Offset(at, 0f), Offset(at, center - gap), d)
+                            drawLine(line, Offset(at, center + gap), Offset(at, this.size.height), d)
+                        }
                         if (day.highF != null && day.lowF != null && day.highF >= day.lowF) {
-                            val a = day.lowF
+                            val a = across(this.size.width, day.lowF)
                             // A very small range still has a visible bar and two separate labels.
-                            val x1 = max(x(a) + 6 * d, x(day.highF)).coerceAtMost(leftGutter + plot)
-                            val x0 = min(x(a), x1 - 6 * d)
+                            val x1 = max(a + 6 * d, across(this.size.width, day.highF)).coerceAtMost(plotEnd)
+                            val x0 = min(a, x1 - 6 * d)
                             val paint =
                                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                     shader =
@@ -181,118 +274,129 @@ fun WebDailyForecast(
                                             0f,
                                             max(x0 + 1, x1),
                                             0f,
-                                            temperatureColor(a).toArgb(),
+                                            temperatureColor(day.lowF).toArgb(),
                                             temperatureColor(day.highF).toArgb(),
                                             Shader.TileMode.CLAMP,
                                         )
                                 }
-                            c.drawRoundRect(
-                                x0,
-                                18 * d,
-                                x1,
-                                38 * d,
-                                10 * d,
-                                10 * d,
-                                paint,
+                            val lowText = degrees(day.lowF, units)
+                            val highText = degrees(day.highF, units)
+                            freezingLine(
+                                x0 - 8 * d - lowPaint.measureText(lowText),
+                                x1 + 8 * d + highPaint.measureText(highText),
                             )
-                            fun number(value: Double, at: Float, p: Paint) {
-                                c.drawText(
-                                    degrees(value, units),
-                                    at,
-                                    14 * d - p.fontMetrics.ascent,
-                                    p,
-                                )
-                            }
-                            number(day.lowF, x0 - 5 * d, lowPaint)
-                            number(day.highF, x1 + 5 * d, highPaint)
+                            c.drawRect(x0, center - 6 * d, x1, center + 6 * d, paint)
+                            c.drawText(lowText, x0 - 5 * d, baseline, lowPaint)
+                            c.drawText(highText, x1 + 5 * d, baseline, highPaint)
                         } else {
                             // A missing high must not hide a known low, and one value must
                             // never paint a false zero-width range. Keep missing data visible.
                             val label = if (day.lowF == null && day.highF == null) "Temp unavailable"
                                 else "L ${degrees(day.lowF, units)}   H ${degrees(day.highF, units)}"
-                            val p = Paint(lowPaint).apply {
-                                textAlign = Paint.Align.CENTER
-                                textSize = 12 * d
-                            }
-                            val maxWidth = (size.width - 8 * d).coerceAtLeast(1f)
+                            val p = Paint(lowPaint).apply { textAlign = Paint.Align.CENTER }
+                            val maxWidth = (this.size.width - 8 * d).coerceAtLeast(1f)
                             if (p.measureText(label) > maxWidth) p.textSize *= maxWidth / p.measureText(label)
-                            c.drawText(label, size.width / 2, size.height / 2 - (p.ascent() + p.descent()) / 2, p)
+                            freezingLine(0f, this.size.width)
+                            c.drawText(label, this.size.width / 2, center - (p.ascent() + p.descent()) / 2, p)
                         }
                     }
-                    Canvas(
-                        Modifier.width(36.dp)
-                            .height(22.dp)
-                            .testTag("day_precipitation_${day.date}")
-                            .semantics {
-                                contentDescription =
-                                    day.pop?.let {
-                                        "${it.roundToInt()} percent chance of precipitation"
-                                    } ?: "Precipitation chance unavailable"
+                }
+                val rainChance = @Composable {
+                    Column(Modifier.width(chanceWidth), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) {
+                        Canvas(
+                            Modifier.width(36.dp)
+                                .height(22.dp)
+                                .testTag("day_precipitation_${day.date}")
+                                .semantics {
+                                    contentDescription =
+                                        chance?.let {
+                                            "${it.roundToInt()} percent chance of precipitation" +
+                                                if (wettest.night) " overnight" else ""
+                                        } ?: "Precipitation chance unavailable"
+                                }
+                        ) {
+                            // Twenty 5% marks remain countable; five columns fit beside a wider range.
+                            val active = ((chance ?: 0.0) / 5).roundToInt().coerceIn(0, 20)
+                            val wetColor = precipitationColor(kind, colors.dark)
+                            for (i in 0 until 20) drawRect(
+                                if (i < active) wetColor else ink.copy(alpha = .18f),
+                                Offset((4 + i % 5 * 6).dp.toPx(), (i / 5 * 6).dp.toPx()),
+                                Size(4.dp.toPx(), 4.dp.toPx()),
+                            )
+                        }
+                        // The line keeps its place when empty, so the marks stay level down the list.
+                        Row(
+                            Modifier.height(with(metrics) { 14.sp.toDp() }).clearAndSetSemantics {},
+                            Arrangement.spacedBy(2.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            if (chance != null && chance.roundToInt() >= 10) {
+                                if (wettest.night)
+                                    SourceWeatherGlyph("clear-night", Modifier.size(moonSize), colors.dark)
+                                WebText(
+                                    "${chance.roundToInt()}%", 12f, 62f, 700,
+                                    color =
+                                        when (kind) {
+                                            PrecipKind.SNOW -> colors.snowText
+                                            PrecipKind.FREEZING_RAIN -> colors.iceText
+                                            else -> colors.rainText
+                                        },
+                                    lineHeight = 14f,
+                                    maxLines = 1,
+                                )
                             }
-                    ) {
-                        // Twenty 5% marks remain countable; five columns fit beside a wider range.
-                        val active = ((day.pop ?: 0.0) / 5).roundToInt().coerceIn(0, 20)
-                        for (i in 0 until 20) drawRect(
-                            if (i < active) wetColor else ink.copy(alpha = .13f),
-                            androidx.compose.ui.geometry.Offset(
-                                (4 + i % 5 * 6).dp.toPx(),
-                                (i / 5 * 6).dp.toPx(),
-                            ),
-                            androidx.compose.ui.geometry.Size(4.dp.toPx(), 4.dp.toPx()),
-                        )
+                        }
                     }
+                }
+                val hint = @Composable {
                     CardExpansionHint(
                         expanded,
                         ink,
                         Modifier.padding(end = 6.dp).testTag("day_hint_${day.date}"),
                     )
                 }
-                CardExpansion(expanded) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 14.dp)
-                            .testTag("day_detail_${day.date}")
-                    ) {
-                        val rows = item.hours
-                        val complete = item.completeHours
-                        if (day.date == today) {
-                            val explanation = when (item.period) {
-                                DailyTemperaturePeriod.REST_OF_DAY -> "Temperature outlook from this hour to midnight"
-                                DailyTemperaturePeriod.PARTIAL_REST_OF_DAY -> "Partial hourly outlook; some remaining temperatures are unavailable"
-                                DailyTemperaturePeriod.FULL_DAY -> "Full-day forecast; remaining hourly temperatures are unavailable"
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                        .testTag("day_${day.date}")
+                ) {
+                    if (stacked)
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("day_header_${day.date}")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                name()
+                                Spacer(Modifier.weight(1f))
+                                rainChance()
+                                hint()
                             }
-                            WebText(explanation, 12f, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 8.dp))
+                            temperature(
+                                Modifier.fillMaxWidth().height(with(metrics) { 28.sp.toDp() })
+                            )
                         }
-                        if (complete) HourlyDayRibbon(rows, units, forecast.timeZone)
-                        else
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(36.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                day.cloud?.let { DayStat("Cloud cover", "${it.roundToInt()}%", it) }
-                                day.windMph?.let { DayStat("Wind", wind(it, units)) }
-                                day.gustMph
-                                    ?.takeIf { it - (day.windMph ?: 0.0) >= 5 }
-                                    ?.let { DayStat("Gusts", wind(it, units)) }
-                                val snow = (day.snowIn ?: 0.0) >= .1
-                                day.pop?.let {
-                                    DayStat(
-                                        "Chance of ${if(snow)"snow"else"rain"}",
-                                        "${it.roundToInt()}%",
-                                        it,
-                                    )
-                                }
-                                if ((day.precipIn ?: 0.0) >= .01 || snow)
-                                    DayStat(
-                                        if (snow) "Snow" else "Rain",
-                                        units.precip(
-                                            if (snow) day.snowIn ?: 0.0 else day.precipIn ?: 0.0,
-                                            snow,
-                                        ),
-                                    )
-                                else if ((day.pop ?: 0.0) < 20) DayStat("Rain", "Dry")
-                            }
+                    else
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .height(rowHeight)
+                                .testTag("day_header_${day.date}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            name()
+                            temperature(Modifier.weight(1f).fillMaxHeight())
+                            rainChance()
+                            hint()
+                        }
+                    CardExpansion(expanded) {
+                        DayDetail(
+                            item,
+                            chanceSentence(periods, date, nowMillis),
+                            date == today,
+                            units,
+                            forecast.timeZone,
+                        )
                     }
                 }
             }
@@ -301,39 +405,74 @@ fun WebDailyForecast(
 }
 
 @Composable
-private fun DayStat(label: String, value: String, percent: Double? = null) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    Column(Modifier.widthIn(min = 120.dp).padding(top = 2.dp)) {
-        WebText(label, 12f, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        WebText(value, 24f, 60f, 820)
-        percent?.let { p ->
-            Box(
-                Modifier.width(120.dp)
-                    .padding(top = 4.dp)
-                    .height(4.dp)
-                    .background(ink.copy(alpha = .06f))
-            ) {
-                Box(
-                    Modifier.fillMaxHeight()
-                        .fillMaxWidth((p / 100).coerceIn(0.0, 1.0).toFloat())
-                        .background(ink)
-                )
+private fun DayDetail(
+    item: DailyTemperatureForecast,
+    chance: String,
+    isToday: Boolean,
+    units: DisplayUnits,
+    zone: String,
+) {
+    val day = item.day
+    val soft = Wx.colors.inkSoft
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(top = 4.dp, bottom = 18.dp)
+            .testTag("day_detail_${day.date}"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (isToday) {
+            val explanation = when (item.period) {
+                DailyTemperaturePeriod.REST_OF_DAY -> "Temperature outlook from this hour to midnight"
+                DailyTemperaturePeriod.PARTIAL_REST_OF_DAY -> "Partial hourly outlook; some remaining temperatures are unavailable"
+                DailyTemperaturePeriod.FULL_DAY -> "Full-day forecast; remaining hourly temperatures are unavailable"
             }
+            WebText(explanation, 12f, color = soft)
         }
+        if (item.completeHours) {
+            HourlyDayRibbon(item.hours, units, zone)
+            WebText("Top to bottom: temperature, cloud cover, rain or snow.", 12f, color = soft)
+        }
+        if (chance.isNotBlank()) WebText(chance, 14f)
+        if (!item.completeHours)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val snow = (day.snowIn ?: 0.0) >= .1
+                if ((day.precipIn ?: 0.0) >= .01 || snow)
+                    DayStat(
+                        if (snow) "Snow" else "Rain",
+                        units.precip((if (snow) day.snowIn else day.precipIn) ?: 0.0, snow),
+                    )
+                day.cloud?.let { DayStat("Cloud cover", "${it.roundToInt()}%") }
+                day.windMph?.let { DayStat("Wind", wind(it, units)) }
+                day.gustMph
+                    ?.takeIf { it - (day.windMph ?: 0.0) >= 5 }
+                    ?.let { DayStat("Gusts", wind(it, units)) }
+            }
+    }
+}
+
+@Composable
+private fun DayStat(label: String, value: String) {
+    Column {
+        WebText(label, 12f, color = Wx.colors.inkSoft)
+        WebText(value, 24f, 60f, 820)
     }
 }
 
 @Composable
 private fun HourlyDayRibbon(rows: List<WeatherHour>, units: DisplayUnits, zone: String) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .3f
-    val wetColor = precipitationColor(PrecipKind.RAIN, dark)
+    val colors = Wx.colors
+    val ink = colors.ink
     val context = LocalContext.current
     val face = remember(context) { ResourcesCompat.getFont(context, R.font.anybody_variable) }
+    val metrics = LocalDensity.current
+    val scale = metrics.fontScale.coerceAtLeast(1f)
     Canvas(
         Modifier.fillMaxWidth()
             .padding(top = 4.dp)
-            .height(97.dp)
+            .height((58 + 39 * scale).dp)
             .testTag("daily_hourly_ribbon")
             .semantics {
                 contentDescription = "Hourly temperature, cloud cover, precipitation and time"
@@ -343,61 +482,43 @@ private fun HourlyDayRibbon(rows: List<WeatherHour>, units: DisplayUnits, zone: 
         val c = drawContext.canvas.nativeCanvas
         val step = (size.width + d) / rows.size
         val w = step - d
-        fun text(
-            value: String,
-            x: Float,
-            y: Float,
-            sizeSp: Float,
-            weight: Int,
-            width: Float,
-            color: Color,
-        ) {
-            val p =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    typeface = face
-                    fontFeatureSettings = "tnum"
-                    fontVariationSettings = "'wght' $weight, 'wdth' $width"
-                    textSize = sizeSp * d
-                    this.color = color.toArgb()
-                    textAlign = Paint.Align.CENTER
-                }
-            c.drawText(value, x, y - p.fontMetrics.ascent, p)
-        }
+        fun paint(sizeSp: Float, weight: Int, width: Float) =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = face
+                fontFeatureSettings = "tnum"
+                fontVariationSettings = "'wght' $weight, 'wdth' $width"
+                textSize = with(metrics) { sizeSp.sp.toPx() }
+                color = ink.toArgb()
+                textAlign = Paint.Align.CENTER
+            }
+        val tempPaint = paint(12f, 800, 64f)
+        val hourPaint = paint(11f, 600, 96f)
+        val widest = rows.maxOf { hourPaint.measureText(units.hourOf(it.timeMillis, zone)) }
+        val every = listOf(3, 6).firstOrNull { it * step >= widest + 4 * d } ?: 12
+        // The top band and the hour line grow with the text; cloud and rain keep their height.
+        val top = (5 + 21 * scale) * d
+        fun fill(color: Color, x: Float, y: Float, width: Float, height: Float) =
+            drawRect(color, Offset(x, y), Size(width, height))
         rows.forEachIndexed { i, r ->
             val x = i * step
-            drawRect(
-                temperatureColor(r.tempF),
-                androidx.compose.ui.geometry.Offset(x, 0f),
-                androidx.compose.ui.geometry.Size(w, 26 * d),
-            )
-            if (i % 3 == 0)
-                text(degrees(r.tempF, units), x + w / 2, 5 * d, 12f, 800, 64f, Color(0xff141312))
-            drawRect(
-                ink.copy(alpha = .06f),
-                androidx.compose.ui.geometry.Offset(x, 29 * d),
-                androidx.compose.ui.geometry.Size(w, 26 * d),
-            )
+            fill(groundColor(r.tempF, colors.dark), x, 0f, w, top)
+            fill(ink.copy(alpha = .06f), x, top + 3 * d, w, 26 * d)
             val cloud = (r.cloud ?: 0.0).coerceIn(0.0, 100.0).toFloat() / 100 * 26 * d
-            drawRect(
-                ink.copy(alpha = .38f),
-                androidx.compose.ui.geometry.Offset(x, 55 * d - cloud),
-                androidx.compose.ui.geometry.Size(w, cloud),
-            )
-            drawRect(
-                ink.copy(alpha = .06f),
-                androidx.compose.ui.geometry.Offset(x, 58 * d),
-                androidx.compose.ui.geometry.Size(w, 18 * d),
-            )
+            fill(ink.copy(alpha = .38f), x, top + 29 * d - cloud, w, cloud)
+            fill(ink.copy(alpha = .06f), x, top + 32 * d, w, 18 * d)
             if ((r.precipIn ?: 0.0) >= .01) {
                 val h = min(100.0, 20 + (r.precipIn ?: 0.0) * 400).toFloat() / 100 * 18 * d
-                drawRect(
-                    wetColor,
-                    androidx.compose.ui.geometry.Offset(x + w * .2f, 76 * d - h),
-                    androidx.compose.ui.geometry.Size(w * .6f, h),
+                fill(if (r.snowy == true) colors.snow else colors.rain, x + w * .2f, top + 50 * d - h, w * .6f, h)
+            }
+            if (i % every == 0) {
+                c.drawText(degrees(r.tempF, units), x + w / 2, top / 2 - (tempPaint.ascent() + tempPaint.descent()) / 2, tempPaint)
+                c.drawText(
+                    units.hourOf(r.timeMillis, zone),
+                    x + w / 2,
+                    top + 53 * d - hourPaint.fontMetrics.ascent,
+                    hourPaint,
                 )
             }
-            if (i % 3 == 0)
-                text(units.hourOf(r.timeMillis, zone), x + w / 2, 79 * d, 11f, 600, 96f, ink)
         }
     }
 }

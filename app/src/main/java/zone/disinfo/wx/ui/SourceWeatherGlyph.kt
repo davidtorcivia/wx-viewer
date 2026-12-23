@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.PathParser
+import zone.disinfo.wx.data.PrecipKind
 
 /**
  * Native rendering of overview.html's exact solid weather symbols, including their layered
@@ -23,15 +24,17 @@ fun SourceWeatherGlyph(
     modifier: Modifier = Modifier,
     dark: Boolean = MaterialTheme.colorScheme.surface.luminance() < .3f,
 ) {
-    val sun = (if (dark) webOklch(.82, .15, 75.0) else webOklch(.8, .16, 72.0)).toArgb()
-    val moon = (if (dark) webOklch(.86, .06, 95.0) else webOklch(.8, .07, 95.0)).toArgb()
-    val cloud = (if (dark) webOklch(.7, .012, 85.0) else webOklch(.8, .012, 85.0)).toArgb()
-    val cloudBack = (if (dark) webOklch(.52, .01, 85.0) else webOklch(.88, .008, 85.0)).toArgb()
-    val cloudWet = (if (dark) webOklch(.6, .025, 250.0) else webOklch(.66, .02, 250.0)).toArgb()
-    val cloudStorm = (if (dark) webOklch(.42, .03, 270.0) else webOklch(.45, .03, 270.0)).toArgb()
-    val rain = (if (dark) webOklch(.72, .13, 245.0) else webOklch(.58, .14, 248.0)).toArgb()
-    val snow = (if (dark) webOklch(.82, .08, 230.0) else webOklch(.66, .11, 235.0)).toArgb()
-    val bolt = (if (dark) webOklch(.85, .16, 90.0) else webOklch(.83, .17, 88.0)).toArgb()
+    // The parts that carry the meaning clear 3:1 on either paper; only the rear cloud is faint.
+    val sun = (if (dark) webOklch(.82, .15, 75.0) else webOklch(.64, .16, 58.0)).toArgb()
+    val moon = (if (dark) webOklch(.86, .06, 95.0) else webOklch(.62, .08, 85.0)).toArgb()
+    val cloud = (if (dark) webOklch(.7, .012, 85.0) else webOklch(.63, .012, 85.0)).toArgb()
+    val cloudBack = (if (dark) webOklch(.52, .01, 85.0) else webOklch(.8, .01, 85.0)).toArgb()
+    val cloudWet = webOklch(.6, .025, 250.0).toArgb()
+    val cloudStorm = (if (dark) webOklch(.55, .03, 270.0) else webOklch(.45, .03, 270.0)).toArgb()
+    val rain = precipitationColor(PrecipKind.RAIN, dark).toArgb()
+    val snow = precipitationColor(PrecipKind.SNOW, dark).toArgb()
+    val ice = precipitationColor(PrecipKind.FREEZING_RAIN, dark).toArgb()
+    val bolt = (if (dark) webOklch(.85, .16, 90.0) else webOklch(.63, .14, 75.0)).toArgb()
     Canvas(modifier.size(24.dp)) {
         val canvas = drawContext.canvas.nativeCanvas
         canvas.save()
@@ -76,9 +79,10 @@ fun SourceWeatherGlyph(
                 shape("cloud", cloud)
                 canvas.restore()
             }
-            "rain" -> {
+            "rain",
+            "ice" -> {
                 shape("cloud-up", cloudWet)
-                shape("rain", rain)
+                shape("rain", if (key == "ice") ice else rain)
             }
             "snow" -> {
                 shape("cloud-up", cloudWet)
