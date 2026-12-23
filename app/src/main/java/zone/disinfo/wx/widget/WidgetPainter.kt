@@ -19,13 +19,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.*
-import zone.disinfo.wx.R
 import zone.disinfo.wx.ui.*
 
 private const val SIDE = 14f
-private const val DIGIT_WIDTH = 52f
-private const val DIGIT_WEIGHT = 820
-private const val CONDENSED = 62f
+private const val DIGIT_WEIGHT = 600
+private const val DIGIT_TRACKING = -.02f
+
+/** Sizes tried, in order, before a line is shortened. */
+private const val FULL = 1f
+private const val SMALLER = .94f
+private const val SMALLEST = .87f
+
+/** The font setting that even the largest one may fall back to before words are cut. */
+private const val ENLARGED = 1.1f
 
 /** The spaces inside "around 8 PM", which reads badly across two lines. */
 private val unbroken = Regex("(?<=\\baround) | (?=[AP]M\\b)")
@@ -33,7 +39,7 @@ private val unbroken = Regex("(?<=\\baround) | (?=[AP]M\\b)")
 /** RemoteViews text cannot use the app's variable font, so the whole widget is one picture. */
 internal class WidgetPainter(context: Context) {
     private val metrics = context.resources.displayMetrics
-    private val face = context.resources.getFont(R.font.anybody_variable)
+    private val face = baseTypeface(context)
 
     /** Sizes are in dp. A widget larger than [maxPixels] is drawn coarser, never cropped. */
     fun paint(
@@ -59,19 +65,21 @@ internal class WidgetPainter(context: Context) {
     private fun sp(size: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics) / metrics.density
 
-    private inner class Style(sizeSp: Float, val width: Float, val weight: Int, val color: Color) {
+    private inner class Style(sizeSp: Float, val weight: Int, val color: Color) {
         val size = sp(sizeSp)
-        val lineHeight = size * 1.25f
-        val paint = textPaint(size, width, weight, color)
+        val lineHeight = size * 1.2f
+        val least = (ENLARGED * sizeSp / size).coerceIn(.5f, SMALLEST)
+        val paint = textPaint(size, weight, color)
 
-        fun cut(width: Float) = if (width == this.width) paint else textPaint(size, width, weight, color)
+        /** Small steps keep the line's height, so neighbouring widgets line up. */
+        fun lineHeight(scale: Float) = if (scale < SMALLEST) lineHeight * scale else lineHeight
+
+        fun at(scale: Float) = if (scale == FULL) paint else textPaint(size * scale, weight, color)
     }
 
-    private fun textPaint(size: Float, width: Float, weight: Int, color: Color) =
+    private fun textPaint(size: Float, weight: Int, color: Color) =
         TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = face
-            fontFeatureSettings = "tnum"
-            fontVariationSettings = "'wght' $weight, 'wdth' $width"
+            typeface = textFace(face, weight, size)
             textSize = size
             this.color = color.toArgb()
         }
@@ -82,17 +90,25 @@ internal class WidgetPainter(context: Context) {
     }
 
     /**
-     * The first wording that fits, trying a slightly narrower cut of each before the next, and a
-     * condensed one before giving up.
+     * The first wording that fits, trying each a touch smaller before the next, and all of them
+     * smaller again before giving up. A step down that saves a line is worth taking. The letters
+     * themselves are never squeezed.
      */
     private fun fitOrNull(wordings: List<String>, style: Style, width: Float, maxLines: Int = 1): Block? {
-        for (cuts in listOf(listOf(style.width, style.width - 14), listOf(CONDENSED))) {
-            for (words in wordings) for (cut in cuts) {
-                val paint = style.cut(cut)
-                val lines = wrap(words, paint, width)
-                if (lines.size <= maxLines && lines.all { paint.measureText(it) <= width })
-                    return Block(lines, paint, style.lineHeight)
-            }
+        for (scales in listOf(listOf(FULL, SMALLER), listOf(SMALLEST), listOf(style.least))) {
+            for (words in wordings)
+                scales
+                    .mapNotNull { scale ->
+                        val paint = style.at(scale)
+                        val lines = wrap(words, paint, width)
+                        // A single word between two longer lines reads as a mistake.
+                        val stranded = lines.size == 3 && lines[1].none { it.isWhitespace() }
+                        if (lines.size <= maxLines && !stranded && lines.all { paint.measureText(it) <= width })
+                            Block(lines, paint, style.lineHeight(scale))
+                        else null
+                    }
+                    .minByOrNull { it.lines.size }
+                    ?.let { return it }
         }
         return null
     }
@@ -101,9 +117,9 @@ internal class WidgetPainter(context: Context) {
     private fun fit(wordings: List<String>, style: Style, width: Float, maxLines: Int = 1): Block? {
         if (wordings.isEmpty()) return null
         for (count in 1..maxLines) fitOrNull(wordings, style, width, count)?.let { return it }
-        val paint = style.cut(CONDENSED)
+        val paint = style.at(style.least)
         val short = TextUtils.ellipsize(wordings.last(), paint, width, TextUtils.TruncateAt.END)
-        return Block(listOf(short.toString()), paint, style.lineHeight)
+        return Block(listOf(short.toString()), paint, style.lineHeight(style.least))
     }
 
     private fun wrap(text: String, paint: TextPaint, width: Float): List<String> {
@@ -126,12 +142,12 @@ internal class WidgetPainter(context: Context) {
         init {
             val ink = Rect()
             // Measured large because text bounds are whole numbers.
-            val probe = textPaint(1000f, DIGIT_WIDTH, DIGIT_WEIGHT, color)
-            probe.letterSpacing = -.03f
+            val probe = textPaint(1000f, DIGIT_WEIGHT, color)
+            probe.letterSpacing = DIGIT_TRACKING
             probe.getTextBounds(text, 0, text.length, ink)
             val factor = min(room / ink.width(), tallest / ink.height())
-            paint = textPaint(1000f * factor, DIGIT_WIDTH, DIGIT_WEIGHT, color)
-            paint.letterSpacing = -.03f
+            paint = textPaint(1000f * factor, DIGIT_WEIGHT, color)
+            paint.letterSpacing = DIGIT_TRACKING
             width = ink.width() * factor
             height = ink.height() * factor
             left = ink.left * factor
@@ -154,13 +170,13 @@ internal class WidgetPainter(context: Context) {
         val inkSoft = palette?.inkSoft ?: theme.inkSoft
         val pad = if (h < 72) 7f else 12f
 
-        val nameStyle = Style(if (h < 110) 13f else 15f, 92f, 700, ink)
-        val statusStyle = Style(12f, 96f, 450, inkSoft)
-        val headlineStyle = Style(if (h < 110 || w < 200) 13f else 16f, 94f, 560, ink)
-        val rangeStyle = Style(12f, 96f, 500, ink)
-        val messageStyle = Style(if (h < 72) 15f else 19f, 76f, 700, ink)
-        val hourStyle = Style(12f, 88f, 500, ink)
-        val hourTempStyle = Style(18f, 64f, 820, ink)
+        val nameStyle = Style(if (h < 110) 13f else 15f, 620, ink)
+        val statusStyle = Style(12.5f, 460, inkSoft)
+        val headlineStyle = Style(if (h < 110 || w < 200) 13.5f else 16f, 520, ink)
+        val rangeStyle = Style(12.5f, 460, ink)
+        val messageStyle = Style(if (h < 72) 14.5f else 18f, 620, ink)
+        val hourStyle = Style(12f, 460, ink)
+        val hourTempStyle = Style(16f, 620, ink)
 
         val bandHeight = hourStyle.lineHeight + hourTempStyle.lineHeight + 13
         val smallestSky = 2 * pad + nameStyle.lineHeight + statusStyle.lineHeight + 46
@@ -234,7 +250,8 @@ internal class WidgetPainter(context: Context) {
             val digits = Digits(temperature, (w - 2 * SIDE - 12) * .42f, min(room - 4, 62f), ink)
             val x = SIDE + max(digits.width, min(48f, w * .3f)) + 12
             val width = w - x - SIDE + 4
-            val status = fit(content.status, statusStyle, width, 2)
+            val status =
+                fit(content.status, statusStyle, width, if (2 * statusStyle.lineHeight <= room) 2 else 1)
             val name = fit(content.place, nameStyle, width)
             val title = listOfNotNull(name, status).takeIf { it.height() <= room } ?: listOfNotNull(status)
             val column = title + outlook(width, room - title.height(), 2)
@@ -253,7 +270,7 @@ internal class WidgetPainter(context: Context) {
             stack(title, SIDE, pad - 2)
             if (sideBySide)
                 place(status, SIDE + width - status.width, pad - 2 + (name.height - status.height) / 2)
-            val digits = Digits(temperature, width * .46f, min(room, 104f), ink)
+            val digits = Digits(temperature, width * if (w < 300) .52f else .46f, min(room, 104f), ink)
             val x = SIDE + digits.width + 14
             val column = outlook(w - SIDE - x, room, 3)
             place(digits, SIDE, sky - pad)
@@ -272,15 +289,23 @@ internal class WidgetPainter(context: Context) {
             val room = sky - 2 * pad - title.height() - 6
             val below = outlook(width, room - 42 - 7, 3)
             val gap = if (below.isEmpty()) 0f else 7f
-            val digits = Digits(temperature, width, min(room - below.height() - gap, 104f), ink)
+            val tallest = min(room - below.height() - gap, 104f)
+            fun beside(digits: Digits): List<Block> {
+                val x = SIDE + digits.width + 10
+                return outlook(w - 10 - x, digits.height + 6, 2)
+            }
+            val largest = Digits(temperature, width, tallest, ink)
+            // With no room under them, slightly smaller digits can leave some at their side.
+            val digits =
+                listOf(largest, Digits(temperature, width * .56f, tallest, ink))
+                    .firstOrNull { below.isEmpty() && beside(it).isNotEmpty() } ?: largest
             val floor = sky - pad - below.height() - gap
             stack(title, SIDE, pad - 2)
             place(digits, SIDE, floor)
             stack(below, SIDE, sky - pad - below.height())
             if (below.isEmpty()) {
-                val x = SIDE + digits.width + 10
-                val beside = outlook(w - 10 - x, digits.height + 6, 2)
-                stack(beside, x, floor - digits.height / 2 - beside.height() / 2)
+                val words = beside(digits)
+                stack(words, SIDE + digits.width + 10, floor - digits.height / 2 - words.height() / 2)
             }
         }
 
@@ -301,7 +326,9 @@ internal class WidgetPainter(context: Context) {
         }
 
         fun drawGround(canvas: Canvas, palette: SkyPalette) {
-            val cell = max(hourStyle.paint.measureText("12PM") + 7, 36f)
+            val widest =
+                content.hours.maxOfOrNull { hourTempStyle.paint.measureText(it.temperature) } ?: 0f
+            val cell = max(max(hourStyle.paint.measureText("12PM"), widest) + 7, 36f)
             val count = ((w - SIDE) / cell).toInt().coerceIn(1, 8)
             val hours = content.hours.take(count)
             val step = (w - SIDE) / hours.size.coerceAtLeast(1)
