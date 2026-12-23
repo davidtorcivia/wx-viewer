@@ -2,8 +2,14 @@ package zone.disinfo.wx.ui
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
@@ -26,6 +32,7 @@ import zone.disinfo.wx.data.Forecast
 import zone.disinfo.wx.data.NetworkAvailability
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.ThemeMode
+import zone.disinfo.wx.data.WeatherHistory
 import zone.disinfo.wx.data.WeatherParser
 import zone.disinfo.wx.forecastFixture
 
@@ -79,7 +86,68 @@ class WeatherMomentE2eTest {
         assertFalse(canGoBack())
     }
 
+    @Test
+    fun aChosenHourThatIsOverReturnsToNowEvenWhereAStationReportedIt() {
+        prepareWeather()
+        // The forecast still holds the hours that are over, and the station has read them all.
+        val now = System.currentTimeMillis()
+        val over = forecast.hours.filter { it.timeMillis + WX_HOUR <= now }
+        weather.value =
+            weather.value.copy(
+                history = WeatherHistory("KTEST", "Test station", 3.0, over.map { it.copy(tempF = -40.0) })
+            )
+        var registry by mutableStateOf(SaveableStateRegistry(null) { true })
+        var open by mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                if (open) Weather()
+            }
+        }
+        compose.waitForIdle()
+        val atNow = temperature()
+        val passed = over.last { degrees(it.tempF, weather.value.settings.displayUnits) != atNow }.timeMillis
+        node("hour_strip_3").performClick()
+        compose.waitForIdle()
+        assertTrue(canGoBack())
+
+        // Hours go by while the page is away: what it kept is now a moment in the past.
+        compose.runOnIdle {
+            val chosen =
+                forecast.hours.filter { it.timeMillis + WX_HOUR > now }[6].timeMillis
+            var kept = 0
+            val later =
+                registry.performSave().mapValues { (_, values) ->
+                    values.map { if (it == chosen) passed.also { kept++ } else it }
+                }
+            assertEquals("The page must have kept the chosen hour", 1, kept)
+            open = false
+            registry = SaveableStateRegistry(later) { true }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { open = true }
+        compose.waitForIdle()
+        assertEquals(atNow, temperature())
+        assertFalse("Back must not be spent on a choice nobody can see", canGoBack())
+        // A registry hands out what nobody took back, so this also shows that the page read it.
+        assertTrue(
+            "The page must have taken the past hour back and dropped it",
+            compose.runOnIdle { registry.performSave() }.values.none { passed in it },
+        )
+    }
+
     private fun showWeather() {
+        prepareWeather()
+        restoration.setContent { Weather() }
+        compose.waitForIdle()
+    }
+
+    @Composable
+    private fun Weather() {
+        back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+        WxTheme(ThemeMode.LIGHT) { WebWeatherScreen(weather.value, {}, {}, {}) }
+    }
+
+    private fun prepareWeather() {
         val context = InstrumentationRegistry.getInstrumentation().context
         val now = System.currentTimeMillis()
         forecast = WeatherParser.forecast(forecastFixture(context, now).toString(), now).copy(station = null)
@@ -97,11 +165,6 @@ class WeatherMomentE2eTest {
                     networkAvailability = NetworkAvailability.OFFLINE,
                 )
             )
-        restoration.setContent {
-            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            WxTheme(ThemeMode.LIGHT) { WebWeatherScreen(weather.value, {}, {}, {}) }
-        }
-        compose.waitForIdle()
     }
 
     private fun publish(next: Forecast) {

@@ -99,6 +99,39 @@ class WeatherTimeStateTest {
     }
 
     @Test
+    fun aPickedHourIsOverAfterAnHourAlsoInAForecastOfEveryThirdOne() {
+        val sparse =
+            Forecast(
+                hours = (0..20).map { WeatherHour(origin + it * 3 * hour, tempF = 60.0 + it) },
+                timeZone = "America/New_York",
+                hourlyStepMillis = 3 * hour,
+            )
+        val state = picked(3)
+        val during = origin + 4 * hour - 1
+        assertEquals(origin + 3 * hour, state.moment(landForecast(sparse, null, during), during))
+        val after = origin + 4 * hour
+        val land = landForecast(sparse, null, after)
+        assertNull(state.moment(land, after))
+        state.forgetIfOver(land, after, readingsPending = false)
+        assertNull(state.picked)
+    }
+
+    @Test
+    fun anHourTheNewForecastNoLongerReachesBackToIsNowUntilItIsThereAgain() {
+        val state = picked(0)
+        for (first in 1..2) {
+            val later = landForecast(forecast.copy(hours = hours(first..80)), null, now)
+            assertNull(state.moment(later, now))
+            state.forgetIfOver(later, now, readingsPending = false)
+        }
+        assertEquals(origin, state.moment(blind, now))
+        // A gap further on is a moment of its own: the land goes on under it.
+        val holed = hours(0..80).filter { it.timeMillis != origin + 6 * hour }
+        val gap = landForecast(forecast.copy(hours = holed), null, now)
+        assertEquals(origin + 6 * hour, picked(6).moment(gap, now))
+    }
+
+    @Test
     fun anHourThatPassesOnScreenReturnsToNowForGood() {
         val state = picked(1)
         val later = now + 2 * hour

@@ -35,11 +35,14 @@ internal class WeatherTimeState private constructor(picked: Long?, private var r
 
     /**
      * The picked moment as far as [land] knows it, or null for now. Beyond the last known moment it
-     * is that moment; an hour that is over counts only if a station reported it.
+     * is that moment; before the first one there is only now. An hour that is over counts only if
+     * [land] has a station's reading of it, so a page that cannot draw readings must leave them out.
      */
     fun moment(land: LandForecast, now: Long): Long? {
         val time = picked ?: return null
-        if (isOver(time, land, now)) return time.takeIf(land::hasReading)
+        if (isOver(time, now)) return time.takeIf(land::hasReading)
+        val first = land.hours.firstOrNull { it.known && it.end > now }
+        if (first != null && time < first.start) return null
         val axis = land.axis ?: return time
         return if (time < axis.end) time else axis.stops.last()
     }
@@ -50,7 +53,7 @@ internal class WeatherTimeState private constructor(picked: Long?, private var r
      */
     fun forgetIfOver(land: LandForecast, now: Long, readingsPending: Boolean) {
         val time = picked ?: return
-        if (isOver(time, land, now) && !land.hasReading(time) && !(restored && readingsPending)) followNow()
+        if (isOver(time, now) && !land.hasReading(time) && !(restored && readingsPending)) followNow()
     }
 
     /** What stands under the reading line. */
@@ -58,8 +61,8 @@ internal class WeatherTimeState private constructor(picked: Long?, private var r
 
     fun atNow(land: LandForecast, now: Long): Boolean = abs(time(land, now) - now) < HOUR / 2
 
-    private fun isOver(time: Long, land: LandForecast, now: Long) =
-        time + land.stepMillis.coerceAtLeast(HOUR) <= now
+    /** A picked moment is an hour, also where the forecast gives only every third one. */
+    private fun isOver(time: Long, now: Long) = time + HOUR <= now
 
     companion object {
         val Saver: Saver<WeatherTimeState, Long> =

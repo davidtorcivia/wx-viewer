@@ -101,15 +101,13 @@ internal fun WebWeatherScreen(
         remember(rows, state.rainNowcast, now) {
             underRadar(rows, state.rainNowcast?.takeIf { it.isFresh(now) }, forecast?.storm, now)
         }
-    // By the quarter hour: some zones have their midnight there.
-    val land =
-        remember(forecast, state.history, now / (WX_HOUR / 4)) {
-            landForecast(forecast, state.history, now)
-        }
+    // By the quarter hour: some zones have their midnight there. Without the station's readings:
+    // this page looks its chosen hour up in the forecast, so an hour that is over must mean now.
+    val land = remember(forecast, now / (WX_HOUR / 4)) { landForecast(forecast, null, now) }
     val weatherTime = rememberWeatherTime(place.id)
     val selectedTime = weatherTime.moment(land, now)
     LaunchedEffect(land, selectedTime) {
-        weatherTime.forgetIfOver(land, now, readingsPending = state.history == null)
+        weatherTime.forgetIfOver(land, now, readingsPending = false)
     }
     var openDetail by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
     // The forecast's own ranges are calibrated and for this exact spot. The nearest airport's
