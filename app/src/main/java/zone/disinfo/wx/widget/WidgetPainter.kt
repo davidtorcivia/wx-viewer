@@ -1,0 +1,509 @@
+package zone.disinfo.wx.widget
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ComposeShader
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.TypedValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.*
+import zone.disinfo.wx.R
+import zone.disinfo.wx.ui.*
+
+private const val SIDE = 14f
+private const val DIGIT_WIDTH = 52f
+private const val DIGIT_WEIGHT = 820
+private const val CONDENSED = 62f
+
+/** The spaces inside "around 8 PM", which reads badly across two lines. */
+private val unbroken = Regex("(?<=\\baround) | (?=[AP]M\\b)")
+
+/** RemoteViews text cannot use the app's variable font, so the whole widget is one picture. */
+internal class WidgetPainter(context: Context) {
+    private val metrics = context.resources.displayMetrics
+    private val face = context.resources.getFont(R.font.anybody_variable)
+
+    /** Sizes are in dp. A widget larger than [maxPixels] is drawn coarser, never cropped. */
+    fun paint(
+        content: WidgetContent,
+        width: Float,
+        height: Float,
+        dark: Boolean,
+        maxPixels: Int,
+    ): Bitmap {
+        val scale = min(metrics.density, sqrt(maxPixels / (width * height)))
+        val bitmap =
+            Bitmap.createBitmap(
+                (width * scale).toInt().coerceAtLeast(1),
+                (height * scale).toInt().coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888,
+            )
+        val canvas = Canvas(bitmap)
+        canvas.scale(scale, scale)
+        Scene(content, width, height, dark).draw(canvas)
+        return bitmap
+    }
+
+    private fun sp(size: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics) / metrics.density
+
+    private inner class Style(sizeSp: Float, val width: Float, val weight: Int, val color: Color) {
+        val size = sp(sizeSp)
+        val lineHeight = size * 1.25f
+        val paint = textPaint(size, width, weight, color)
+
+        fun cut(width: Float) = if (width == this.width) paint else textPaint(size, width, weight, color)
+    }
+
+    private fun textPaint(size: Float, width: Float, weight: Int, color: Color) =
+        TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = face
+            fontFeatureSettings = "tnum"
+            fontVariationSettings = "'wght' $weight, 'wdth' $width"
+            textSize = size
+            this.color = color.toArgb()
+        }
+
+    private class Block(val lines: List<String>, val paint: TextPaint, val lineHeight: Float) {
+        val height = lines.size * lineHeight
+        val width = lines.maxOf { paint.measureText(it) }
+    }
+
+    /**
+     * The first wording that fits, trying a slightly narrower cut of each before the next, and a
+     * condensed one before giving up.
+     */
+    private fun fitOrNull(wordings: List<String>, style: Style, width: Float, maxLines: Int = 1): Block? {
+        for (cuts in listOf(listOf(style.width, style.width - 14), listOf(CONDENSED))) {
+            for (words in wordings) for (cut in cuts) {
+                val paint = style.cut(cut)
+                val lines = wrap(words, paint, width)
+                if (lines.size <= maxLines && lines.all { paint.measureText(it) <= width })
+                    return Block(lines, paint, style.lineHeight)
+            }
+        }
+        return null
+    }
+
+    /** For text that must appear: a second line if allowed, and only then an ellipsis. */
+    private fun fit(wordings: List<String>, style: Style, width: Float, maxLines: Int = 1): Block? {
+        if (wordings.isEmpty()) return null
+        for (count in 1..maxLines) fitOrNull(wordings, style, width, count)?.let { return it }
+        val paint = style.cut(CONDENSED)
+        val short = TextUtils.ellipsize(wordings.last(), paint, width, TextUtils.TruncateAt.END)
+        return Block(listOf(short.toString()), paint, style.lineHeight)
+    }
+
+    private fun wrap(text: String, paint: TextPaint, width: Float): List<String> {
+        val lines = mutableListOf<String>()
+        for (word in text.replace(unbroken, "\u00a0").split(' ')) {
+            val joined = lines.lastOrNull()?.let { "$it $word" }
+            if (joined != null && paint.measureText(joined) <= width) lines[lines.lastIndex] = joined
+            else lines += word
+        }
+        return lines
+    }
+
+    private inner class Digits(val text: String, room: Float, tallest: Float, color: Color) {
+        val width: Float
+        val height: Float
+        private val left: Float
+        private val bottom: Float
+        private val paint: TextPaint
+
+        init {
+            val ink = Rect()
+            // Measured large because text bounds are whole numbers.
+            val probe = textPaint(1000f, DIGIT_WIDTH, DIGIT_WEIGHT, color)
+            probe.letterSpacing = -.03f
+            probe.getTextBounds(text, 0, text.length, ink)
+            val factor = min(room / ink.width(), tallest / ink.height())
+            paint = textPaint(1000f * factor, DIGIT_WIDTH, DIGIT_WEIGHT, color)
+            paint.letterSpacing = -.03f
+            width = ink.width() * factor
+            height = ink.height() * factor
+            left = ink.left * factor
+            bottom = ink.bottom * factor
+        }
+
+        fun draw(canvas: Canvas, x: Float, inkBottom: Float) =
+            canvas.drawText(text, x - left, inkBottom - bottom, paint)
+    }
+
+    private inner class Scene(
+        val content: WidgetContent,
+        val w: Float,
+        val h: Float,
+        val dark: Boolean,
+    ) {
+        val theme = wxColors(dark)
+        val palette = content.sky?.let { skyPalette(it, dark) }
+        val ink = palette?.ink ?: theme.ink
+        val inkSoft = palette?.inkSoft ?: theme.inkSoft
+        val pad = if (h < 72) 7f else 12f
+
+        val nameStyle = Style(if (h < 110) 13f else 15f, 92f, 700, ink)
+        val statusStyle = Style(12f, 96f, 450, inkSoft)
+        val headlineStyle = Style(if (h < 110 || w < 200) 13f else 16f, 94f, 560, ink)
+        val rangeStyle = Style(12f, 96f, 500, ink)
+        val messageStyle = Style(if (h < 72) 15f else 19f, 76f, 700, ink)
+        val hourStyle = Style(12f, 88f, 500, ink)
+        val hourTempStyle = Style(18f, 64f, 820, ink)
+
+        val bandHeight = hourStyle.lineHeight + hourTempStyle.lineHeight + 13
+        val smallestSky = 2 * pad + nameStyle.lineHeight + statusStyle.lineHeight + 46
+        val showHours = content.hours.size >= 2 && h - bandHeight >= smallestSky
+        val sky =
+            when {
+                content.sky == null -> h
+                showHours -> h - bandHeight
+                else -> h - min(7f, h * .07f)
+            }
+
+        val texts = mutableListOf<RectF>()
+        val drawing = mutableListOf<(Canvas) -> Unit>()
+
+        fun draw(canvas: Canvas) {
+            // Text is placed first, so stars and a bright moon can keep clear of it.
+            when {
+                content.temperature == null -> layMessage()
+                w >= 150 && sky < 112 -> layRow(content.temperature)
+                w >= 200 -> layWide(content.temperature)
+                else -> layColumn(content.temperature)
+            }
+            if (palette == null) canvas.drawColor(theme.paper.toArgb())
+            else {
+                drawSky(canvas, palette)
+                drawGround(canvas, palette)
+            }
+            drawing.forEach { it(canvas) }
+        }
+
+        fun place(block: Block, x: Float, top: Float) {
+            texts += RectF(x, top, x + block.width, top + block.height)
+            drawing += { canvas ->
+                val font = block.paint.fontMetrics
+                val baseline = (block.lineHeight - font.descent - font.ascent) / 2
+                block.lines.forEachIndexed { i, line ->
+                    canvas.drawText(line, x, top + i * block.lineHeight + baseline, block.paint)
+                }
+            }
+        }
+
+        fun place(digits: Digits, x: Float, bottom: Float) {
+            texts += RectF(x, bottom - digits.height, x + digits.width, bottom)
+            drawing += { canvas -> digits.draw(canvas, x, bottom) }
+        }
+
+        fun stack(blocks: List<Block>, x: Float, top: Float) {
+            var y = top
+            for (block in blocks) {
+                place(block, x, y)
+                y += block.height
+            }
+        }
+
+        /** Headline, then range; the range gives way first, then the headline's length. */
+        fun outlook(width: Float, room: Float, headlineLines: Int): List<Block> {
+            val range = fitOrNull(content.range, rangeStyle, width)
+            for (extra in listOf(range, null).distinct())
+                for (count in headlineLines downTo 1) {
+                    val headline = fitOrNull(content.headline, headlineStyle, width, count) ?: continue
+                    val lines = listOfNotNull(headline, extra)
+                    if (lines.height() <= room) return lines
+                }
+            return listOfNotNull(range).takeIf { it.height() <= room }.orEmpty()
+        }
+
+        fun List<Block>.height() = sumOf { it.height.toDouble() }.toFloat()
+
+        fun layRow(temperature: String) {
+            val room = sky - 2 * pad + 4
+            val digits = Digits(temperature, (w - 2 * SIDE - 12) * .42f, min(room - 4, 62f), ink)
+            val x = SIDE + max(digits.width, min(48f, w * .3f)) + 12
+            val width = w - x - SIDE + 4
+            val status = fit(content.status, statusStyle, width, 2)
+            val name = fit(content.place, nameStyle, width)
+            val title = listOfNotNull(name, status).takeIf { it.height() <= room } ?: listOfNotNull(status)
+            val column = title + outlook(width, room - title.height(), 2)
+            place(digits, SIDE, (sky + digits.height) / 2)
+            stack(column, x, (sky - column.height()) / 2)
+        }
+
+        fun layWide(temperature: String) {
+            val width = w - 2 * SIDE
+            val name = fit(content.place, nameStyle, width)
+            val status = fit(content.status, statusStyle, width)
+            val sideBySide = name != null && status != null && name.width + status.width + 16 <= width
+            val title = if (sideBySide) listOfNotNull(name) else listOfNotNull(name, status)
+            val room = sky - 2 * pad - title.height() - 8
+            if (room < 44) return layRow(temperature)
+            stack(title, SIDE, pad - 2)
+            if (sideBySide)
+                place(status, SIDE + width - status.width, pad - 2 + (name.height - status.height) / 2)
+            val digits = Digits(temperature, width * .46f, min(room, 104f), ink)
+            val x = SIDE + digits.width + 14
+            val column = outlook(w - SIDE - x, room, 3)
+            place(digits, SIDE, sky - pad)
+            stack(column, x, sky - pad - column.height() + 3)
+        }
+
+        fun layColumn(temperature: String) {
+            val width = w - 2 * SIDE
+            val name = fit(content.place, nameStyle, width)
+            val status = fit(content.status, statusStyle, width, 2)
+            val least = 28f
+            val whole = listOfNotNull(name, status)
+            // At the largest font scales the digits keep their room and the name gives way.
+            val title =
+                if (sky - 2 * pad - whole.height() - 6 >= least) whole else listOfNotNull(status)
+            val room = sky - 2 * pad - title.height() - 6
+            val below = outlook(width, room - 42 - 7, 3)
+            val gap = if (below.isEmpty()) 0f else 7f
+            val digits = Digits(temperature, width, min(room - below.height() - gap, 104f), ink)
+            val floor = sky - pad - below.height() - gap
+            stack(title, SIDE, pad - 2)
+            place(digits, SIDE, floor)
+            stack(below, SIDE, sky - pad - below.height())
+            if (below.isEmpty()) {
+                val x = SIDE + digits.width + 10
+                val beside = outlook(w - 10 - x, digits.height + 6, 2)
+                stack(beside, x, floor - digits.height / 2 - beside.height() / 2)
+            }
+        }
+
+        fun layMessage() {
+            val width = w - 2 * SIDE
+            val room = sky - 2 * pad
+            val name = fit(content.place, nameStyle, width)
+            val status = fit(content.status, statusStyle, width, 2)
+            val message = fitOrNull(content.headline, messageStyle, width, 2)
+            val short = fit(content.headline, headlineStyle, width)
+            val below =
+                listOf(listOf(message ?: short, status), listOf(short, status), listOf(short))
+                    .map { it.filterNotNull() }
+                    .firstOrNull { it.height() <= room + 4 }
+                    .orEmpty()
+            if (name != null && name.height + below.height() <= room) place(name, SIDE, pad - 2)
+            stack(below, SIDE, sky - pad - below.height() + 2)
+        }
+
+        fun drawGround(canvas: Canvas, palette: SkyPalette) {
+            val cell = max(hourStyle.paint.measureText("12PM") + 7, 36f)
+            val count = ((w - SIDE) / cell).toInt().coerceIn(1, 8)
+            val hours = content.hours.take(count)
+            val step = (w - SIDE) / hours.size.coerceAtLeast(1)
+            val temps = hours.mapNotNull { it.tempF }.ifEmpty { listOf(content.tempF) }
+            val colors = temps.map { groundColor(it, palette.night).toArgb() }
+            val paint = Paint(Paint.DITHER_FLAG)
+            if (colors.size == 1) paint.color = colors.single()
+            else
+                paint.shader =
+                    LinearGradient(0f, 0f, w, 0f, colors.toIntArray(), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, sky, w, h, paint)
+            if (!showHours) return
+            hours.forEachIndexed { i, hour ->
+                val x = SIDE + i * step
+                stack(
+                    listOf(
+                        Block(listOf(hour.label), hourStyle.paint, hourStyle.lineHeight),
+                        Block(listOf(hour.temperature), hourTempStyle.paint, hourTempStyle.lineHeight),
+                    ),
+                    x,
+                    sky + 6,
+                )
+            }
+        }
+
+        fun drawSky(canvas: Canvas, palette: SkyPalette) {
+            val conditions = content.sky ?: return
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+            paint.shader =
+                LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    sky,
+                    palette.stops.map { it.toArgb() }.toIntArray(),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            canvas.drawRect(0f, 0f, w, sky, paint)
+            canvas.save()
+            canvas.clipRect(0f, 0f, w, sky)
+            if (palette.starsVisible > 0) drawStars(canvas, palette)
+            drawSunOrMoon(canvas, conditions, palette)
+            drawClouds(canvas, conditions.cloud, palette)
+            if (conditions.precipitation != null) drawPrecipitation(canvas, conditions, palette)
+            canvas.restore()
+        }
+
+        fun covered(x: Float, y: Float, radius: Float) =
+            texts.any {
+                x + radius > it.left && x - radius < it.right && y + radius > it.top && y - radius < it.bottom
+            }
+
+        /** Moves a disc a little up or down, never east or west, to keep off the words. */
+        fun clearOf(x: Float, y: Float, radius: Float): Float {
+            val highest = min(y, radius + 5)
+            val steps = generateSequence(0f) { it + 2 }.takeWhile { it <= sky * .3f }
+            return steps
+                .flatMap { sequenceOf(y + it, y - it) }
+                .firstOrNull { it in highest..(sky - radius) && !covered(x, it, radius + 3) } ?: y
+        }
+
+        fun drawStars(canvas: Canvas, palette: SkyPalette) {
+            val random = kotlin.random.Random(41)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            repeat((w * sky / 1100).toInt().coerceIn(12, 90)) {
+                val x = random.nextFloat() * w
+                val y = random.nextFloat().pow(1.3f) * sky * .92f
+                val bright = random.nextFloat()
+                val radius = .5f + bright.pow(4) * .8f
+                if (covered(x, y, radius + 3)) return@repeat
+                val alpha = palette.starsVisible * (.35f + .65f * bright) * (1 - y / sky * .7f)
+                paint.color = palette.ink.copy(alpha = alpha).toArgb()
+                canvas.drawCircle(x, y, radius, paint)
+            }
+        }
+
+        fun drawSunOrMoon(canvas: Canvas, conditions: SkyConditions, palette: SkyPalette) {
+            val veil = ((conditions.cloud ?: 0.0) / 100).coerceIn(0.0, 1.0).toFloat()
+            if (conditions.precipitation != null || veil > .9f) return
+            fun height(altitude: Double) =
+                (sky * (1 - sin(Math.toRadians(altitude.coerceIn(-6.0, 90.0))) * .93)).toFloat()
+            val margin = 26f
+            fun across(progress: Float) = margin + (w - 2 * margin) * progress.coerceIn(0f, 1f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+            if (conditions.sunAltitude > DAY_SKY_ALTITUDE) {
+                val x = across(conditions.sunProgress)
+                val radius = (sky * .13f).coerceIn(9f, 20f)
+                val y = clearOf(x, height(conditions.sunAltitude), radius)
+                val reach = max(w * .5f, sky * .8f)
+                val strength = 1 - veil * .9f
+                fun glow(alpha: Float) = palette.glow.copy(alpha = alpha * strength).toArgb()
+                paint.shader =
+                    RadialGradient(
+                        x,
+                        y,
+                        reach,
+                        intArrayOf(glow(.85f), glow(.42f), glow(0f)),
+                        floatArrayOf(0f, .3f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                canvas.drawCircle(x, y, reach, paint)
+                // With no clear spot the glow alone says where it is.
+                if (covered(x, y, radius)) return
+                paint.shader = null
+                paint.color = palette.sun.copy(alpha = strength).toArgb()
+                canvas.drawCircle(x, y, radius, paint)
+            } else if (conditions.moonAltitude > 0) {
+                val x = across(conditions.moonProgress)
+                val radius = (sky * .085f).coerceIn(7f, 14f)
+                val y = clearOf(x, height(conditions.moonAltitude), radius)
+                if (covered(x, y, radius)) return
+                paint.color = lerp(palette.horizon, Color(0xfff4ecd6), 1 - veil * .7f).toArgb()
+                moon(x, y, radius, conditions.moonPhase)?.let { canvas.drawPath(it, paint) }
+            }
+        }
+
+        fun moon(x: Float, y: Float, radius: Float, phase: Double): Path? {
+            val illumination = (1 - cos(2 * PI * phase)) / 2
+            if (illumination < .02) return null
+            val waxing = phase < .5
+            val inner = abs(cos(2 * PI * phase)).toFloat() * radius
+            return Path().apply {
+                arcTo(
+                    RectF(x - radius, y - radius, x + radius, y + radius),
+                    -90f,
+                    if (waxing) 180f else -180f,
+                    true,
+                )
+                arcTo(
+                    RectF(x - inner, y - radius, x + inner, y + radius),
+                    90f,
+                    if ((illumination > .5) == waxing) 180f else -180f,
+                    false,
+                )
+                close()
+            }
+        }
+
+        /** Flat stratus whose average width is the reported cover, as in the app. */
+        fun drawClouds(canvas: Canvas, cloud: Double?, palette: SkyPalette) {
+            val cover = ((cloud ?: return) / 100).coerceIn(0.0, 1.0).toFloat()
+            if (cover < .1f) return
+            val random = kotlin.random.Random(19)
+            val rows = 4
+            repeat(rows) { row ->
+                val spread = (random.nextFloat() - .5f) * .7f * min(cover, 1 - cover) * 2
+                val height = sky * (.13f + .1f * random.nextFloat())
+                val share = if (cover > .9f) 1f else (cover + spread).coerceIn(0f, 1f)
+                val width = max(w * share, height * 2.5f)
+                val top = sky * (.04f + row * .2f + random.nextFloat() * .05f)
+                val left = (w - width) * random.nextFloat()
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+                val clear = palette.cloud.copy(alpha = 0f).toArgb()
+                val band =
+                    LinearGradient(
+                        0f,
+                        top,
+                        0f,
+                        top + height,
+                        intArrayOf(clear, palette.cloud.copy(alpha = .85f).toArgb(), clear),
+                        floatArrayOf(0f, .35f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                // Ends feather out, unless the layer runs past both edges.
+                val feather = min(.5f, 26f / width)
+                val ends =
+                    LinearGradient(
+                        left,
+                        0f,
+                        left + width,
+                        0f,
+                        intArrayOf(0, -1, -1, 0),
+                        floatArrayOf(0f, feather, 1 - feather, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                paint.shader =
+                    if (width > w * .97f) band else ComposeShader(band, ends, PorterDuff.Mode.DST_IN)
+                canvas.drawRect(left, top, left + width, top + height, paint)
+            }
+        }
+
+        fun drawPrecipitation(canvas: Canvas, conditions: SkyConditions, palette: SkyPalette) {
+            val snow = conditions.precipitation?.isSnow == true
+            val strength = (conditions.rateInPerHour / .3).coerceIn(.12, 1.0).toFloat()
+            val lean = ((conditions.windMph ?: 0.0) / 40).coerceIn(0.0, .7).toFloat()
+            val count = (w * sky / (if (snow) 650 else 420) * sqrt(strength)).toInt()
+            val random = kotlin.random.Random(7)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.color = (if (snow) palette.flake else palette.streak).toArgb()
+            paint.strokeWidth = 1.1f
+            paint.strokeCap = Paint.Cap.ROUND
+            repeat(count) {
+                val x = random.nextFloat() * w
+                val y = random.nextFloat() * sky
+                val z = random.nextFloat()
+                if (snow) canvas.drawCircle(x, y, .9f + z * 1.5f, paint)
+                else {
+                    val length = 8 + 9 * z
+                    canvas.drawLine(x, y - length, x + length * lean * .8f, y, paint)
+                }
+            }
+        }
+    }
+}
