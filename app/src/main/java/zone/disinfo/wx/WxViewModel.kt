@@ -562,6 +562,26 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Puts a removed place back where it was, with its alert choice. */
+    fun restorePlace(place: Place, index: Int, alertsEnabled: Boolean) {
+        val settings = state.settings
+        if (settings.places.any { it.id == place.id }) return
+        updateSettings(
+            settings.copy(
+                places =
+                    settings.places.toMutableList().apply {
+                        add(index.coerceIn(0, size), place)
+                    },
+                alerts =
+                    if (alertsEnabled)
+                        settings.alerts.copy(
+                            enabledPlaceIds = settings.alerts.enabledPlaceIds + place.id
+                        )
+                    else settings.alerts,
+            )
+        )
+    }
+
     fun updateSettings(settings: AppSettings) {
         val previousSettings = state.settings
         val serverChanged = settings.serverUrl != previousSettings.serverUrl

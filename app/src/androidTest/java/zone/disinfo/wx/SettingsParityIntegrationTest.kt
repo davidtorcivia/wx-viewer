@@ -1,11 +1,15 @@
 package zone.disinfo.wx
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -103,5 +107,42 @@ class SettingsParityIntegrationTest {
         assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
         assertEquals(setOf("brooklyn"), store.load().alerts.enabledPlaceIds)
         assertFalse(store.load().alerts.enabled)
+    }
+
+    @Test
+    fun undoRestoresPlaceOrderAndAlertChoiceUntilSomethingElseChanges() {
+        val before = store.load()
+        compose.onNodeWithTag("remove_nyc").performScrollTo().performClick()
+        compose.onNodeWithText("Removed New York").assertExists()
+        assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
+        compose.onNodeWithTag("undo_remove_place").performScrollTo().performClick()
+        assertEquals(before.places, store.load().places)
+        assertEquals(before.alerts, store.load().alerts)
+        compose.onNodeWithTag("removed_place").assertDoesNotExist()
+
+        compose.onNodeWithTag("remove_brooklyn").performScrollTo().performClick()
+        compose.onNodeWithTag("removed_place").assertExists()
+        compose.onNodeWithTag("units_metric").performScrollTo().performClick()
+        compose.onNodeWithTag("removed_place").assertDoesNotExist()
+    }
+
+    @Test
+    fun thresholdIsNamedAndShowsItsValueWhileDragging() {
+        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
+        compose.onNodeWithTag("tab_alerts").performClick()
+        val slider = compose.onNodeWithContentDescription("Heat: temperature reaches")
+        slider.performScrollTo()
+        fun value() = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals("95°F", value())
+        slider.performTouchInput {
+            down(center)
+            moveTo(centerRight)
+        }
+        compose.waitForIdle()
+        assertEquals("115°F", value())
+        assertEquals(95.0, store.load().alerts.heatThresholdF, 0.0)
+        slider.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(115.0, store.load().alerts.heatThresholdF, 0.0)
     }
 }

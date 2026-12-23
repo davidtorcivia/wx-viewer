@@ -3,14 +3,10 @@ package zone.disinfo.wx.ui
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,100 +24,86 @@ import zone.disinfo.wx.alerts.RadarRainAlerts
 import zone.disinfo.wx.alerts.RainWatchController
 import zone.disinfo.wx.data.AppSettings
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RainWatchControls(settings: AppSettings) {
     val context = LocalContext.current
     val state by RainWatchController.state.collectAsStateWithLifecycle()
-    var error by remember { mutableStateOf<String?>(null) }
+    // A blocker reported by the last attempt may be fixed by the next settings change.
+    var error by remember(settings) { mutableStateOf<String?>(null) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().testTag("rain_watch_controls"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Rain watch",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+    val noLiveTypes = settings.alerts.types.none { it in RadarRainAlerts.types }
+    Column(Modifier.fillMaxWidth().testTag("rain_watch_controls")) {
+        SectionHeading("Rain watch", rule = true)
+        Note(
+            "Checks radar every 2 to 5 minutes for the next hour, then stops.",
+            Modifier.padding(top = 4.dp, bottom = 6.dp),
+        )
+        val status = compactWatchSummary(state.summary)
+        if (status != "Off")
+            WebText(
+                if (state.active)
+                    "$status. Ends at ${settings.displayUnits.timeOf(state.expiresAt)}."
+                else status,
+                weight = 600,
+                modifier = Modifier.padding(vertical = 4.dp).testTag("rain_watch_status"),
             )
+        error
+            ?.takeUnless { it == state.summary }
+            ?.let { Note(it, Modifier.padding(vertical = 4.dp), error = true) }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.active)
+                PillAction("Stop rain watch", Modifier.testTag("stop_rain_watch")) {
+                    RainWatchController.stop(context)
+                    error = null
+                }
+            else
+                Button(
+                    onClick = {
+                        val activity = context.findActivity()
+                        error =
+                            if (activity == null) "Open the app to start rain watch"
+                            else RainWatchController.start(activity)
+                    },
+                    enabled = settings.alerts.enabled && !noLiveTypes,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            disabledContainerColor = Wx.colors.sunk,
+                            disabledContentColor = Wx.colors.inkSoft,
+                        ),
+                    modifier = Modifier.testTag("start_rain_watch"),
+                ) {
+                    WebText("Start rain watch", weight = 650, color = LocalContentColor.current)
+                }
             TextButton(
                 onClick = { showInfo = !showInfo },
                 modifier = Modifier.testTag("rain_watch_info"),
             ) {
-                Text(if (showInfo) "Hide info" else "Info")
+                WebText(if (showInfo) "Hide info" else "Info", weight = 600)
             }
         }
-        Text(
-            "2–5 min checks · Android may delay",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            compactWatchSummary(state.summary),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("rain_watch_status"),
-        )
-        if (showInfo) {
+        if (!state.active && (!settings.alerts.enabled || noLiveTypes))
+            Note(
+                if (!settings.alerts.enabled) "Turn on weather notifications first."
+                else "Choose at least one kind under Live radar first."
+            )
+        if (showInfo)
             Column(
-                Modifier.testTag("rain_watch_details"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.padding(top = 4.dp).testTag("rain_watch_details"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "Checks your enabled live precipitation types about every 2 minutes when precipitation is approaching or data is unknown, and every 5 minutes with a fresh dry outlook. Android sleep, battery and network limits can delay checks; delivery while asleep is not guaranteed.",
-                    style = MaterialTheme.typography.bodySmall,
+                Note(
+                    "Watches for the kinds chosen under Live radar: about every 2 minutes when rain or snow is near or radar is missing, every 5 when the next two hours look dry. Sleep, battery saving and poor signal can delay checks."
                 )
-                Text(
-                    "Uses selected saved places and your existing permitted position, sending their coordinates to your chosen weather server. No extra GPS fixes are requested. Current positions retain their existing limits: 6 hours in foreground-only mode, or 30 minutes with moving-location permissions.",
-                    style = MaterialTheme.typography.bodySmall,
+                Note(
+                    "Uses the places chosen under Where and sends their coordinates to your weather server. It never asks for a new position. Your last one counts for 6 hours, or 30 minutes if alerts follow you."
                 )
-                Text(
-                    "Ends after 1 hour, when you press Stop, or if quiet hours, alert settings or permissions prevent it from continuing. The ongoing notification also has Stop. Restart manually when needed.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        if (state.active) {
-            OutlinedButton(
-                onClick = {
-                    RainWatchController.stop(context)
-                    error = null
-                },
-                modifier = Modifier.testTag("stop_rain_watch"),
-            ) {
-                Text("Stop rain watch")
-            }
-        } else {
-            Button(
-                onClick = {
-                    val activity = context.findActivity()
-                    error =
-                        if (activity == null) "Open the app to start rain watch"
-                        else RainWatchController.start(activity)
-                },
-                enabled =
-                    settings.alerts.enabled &&
-                        settings.alerts.types.any { it in RadarRainAlerts.types },
-                modifier = Modifier.testTag("start_rain_watch"),
-            ) {
-                Text("Start 1-hour rain watch")
-            }
-            if (
-                !settings.alerts.enabled ||
-                    settings.alerts.types.none { it in RadarRainAlerts.types }
-            ) {
-                Text(
-                    "Enable notifications and a live precipitation type first",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        error
-            ?.takeUnless { it == state.summary }
-            ?.let {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
+                Note(
+                    "Ends early if you press Stop here or in its notification, change alert settings, or quiet hours begin."
                 )
             }
     }
@@ -133,14 +115,14 @@ private fun compactWatchSummary(summary: String): String {
         "Rain watch is off" -> return "Off"
         "Rain watch stopped" -> return "Stopped"
         "Starting rain watch…" -> return "Starting…"
-        "Rain watch finished after one hour" -> return "Finished · 1-hour limit"
+        "Rain watch finished after one hour" -> return "Finished after one hour"
     }
     val headline = summary.substringBefore(". ")
     val short =
         when {
-            headline.startsWith("Dry two-hour outlook;") -> "Watching · dry outlook"
-            headline.startsWith("Watching live precipitation") -> "Watching for precipitation"
-            headline.startsWith("Live data unavailable;") -> "Data unavailable · retrying"
+            headline.startsWith("Dry two-hour outlook;") -> "Watching. Dry for now"
+            headline.startsWith("Watching live precipitation") -> "Watching for rain and snow"
+            headline.startsWith("Live data unavailable;") -> "Radar is missing. Trying again"
             else -> return summary
         }
     val details =
