@@ -535,7 +535,6 @@ private fun SearchDialog(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = Wx.colors
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         DialogBars(colors.dark)
@@ -577,6 +576,8 @@ private fun SearchDialog(
                         .focusRequester(focus)
                         .testTag("place_search"),
             )
+            // In here, after the field: the dialog composes later than the screen that opens it.
+            LaunchedEffect(Unit) { focus.requestFocus() }
             Row(
                 Modifier.fillMaxWidth()
                     .padding(top = 8.dp)
@@ -585,7 +586,7 @@ private fun SearchDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Icon(Icons.Outlined.MyLocation, null, Modifier.size(22.dp))
+                Icon(Icons.Outlined.MyLocation, null, Modifier.size(22.dp), tint = colors.ink)
                 WebText("Use my location", 17f, 92f, 620)
             }
             HorizontalDivider(color = colors.rule)

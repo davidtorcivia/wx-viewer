@@ -466,7 +466,7 @@ private fun HourGround(
 ) {
     val hours = rows.take(24)
     val cells = hours.filterIndexed { index, _ -> index % 2 == 0 }
-    val cell = maxOf(48.dp, with(LocalDensity.current) { 46.sp.toDp() })
+    val cell = maxOf(48.dp, with(LocalDensity.current) { 12.sp.toDp() * 2.7f + 6.dp })
     val lead = 10.dp
     val known = hours.mapNotNull { it.tempF }
     // Ten degrees at least, so an even night reads as flat land and not as mountains.

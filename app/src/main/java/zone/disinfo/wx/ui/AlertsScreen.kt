@@ -410,9 +410,10 @@ private fun WhatSection(state: WxState, save: SaveAlerts) {
             ) {
                 save { copy(radarLeadMinutes = it.roundToInt()) }
             }
-            Note(
-                "Background checks run about every 15 min, so alerts can come up to 25 min ahead. Rain watch uses the exact window."
-            )
+            if (alerts.radarLeadMinutes < 25)
+                Note(
+                    "Background checks run about every 15 min, so alerts can come up to 25 min ahead. Rain watch uses the exact window."
+                )
         }
 
         GroupTitle("Forecast", "From the hourly forecast model. Timing is approximate.")

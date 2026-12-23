@@ -555,15 +555,16 @@ private fun HourlyDayRibbon(rows: List<WeatherHour>, units: DisplayUnits, zone: 
                 val h = min(100.0, 20 + (r.precipIn ?: 0.0) * 400).toFloat() / 100 * 18 * d
                 fill(if (r.snowy == true) colors.snow else colors.rain, x + w * .2f, top + 50 * d - h, w * .6f, h)
             }
-            if (i % every == 0) {
-                c.drawText(degrees(r.tempF, units), x + w / 2, top / 2 - (tempPaint.ascent() + tempPaint.descent()) / 2, tempPaint)
-                c.drawText(
-                    units.hourOf(r.timeMillis, zone),
-                    x + w / 2,
-                    top + 53 * d - hourPaint.fontMetrics.ascent,
-                    hourPaint,
-                )
-            }
+        }
+        // After every block, so none paints over a wide label. The first may hang into the page
+        // margin, but not off the screen.
+        fun label(text: String, center: Float, y: Float, paint: Paint, overhang: Float) =
+            c.drawText(text, max(center, paint.measureText(text) / 2 - overhang), y, paint)
+        for (i in rows.indices step every) {
+            val r = rows[i]
+            val center = i * step + w / 2
+            label(degrees(r.tempF, units), center, top / 2 - (tempPaint.ascent() + tempPaint.descent()) / 2, tempPaint, 2 * d)
+            label(units.hourOf(r.timeMillis, zone), center, top + 53 * d - hourPaint.fontMetrics.ascent, hourPaint, 12 * d)
         }
     }
 }
