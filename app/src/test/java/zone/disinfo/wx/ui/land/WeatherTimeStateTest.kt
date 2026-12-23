@@ -119,8 +119,9 @@ class WeatherTimeStateTest {
     @Test
     fun anHourTheNewForecastNoLongerReachesBackToIsNowUntilItIsThereAgain() {
         val state = picked(0)
-        for (first in 1..2) {
-            val later = landForecast(forecast.copy(hours = hours(first..80)), null, now)
+        // Readings of the hours before do not stand in for the running one.
+        for (first in 1..2) for (history in listOf(null, station)) {
+            val later = landForecast(forecast.copy(hours = hours(first..80)), history, now)
             assertNull(state.moment(later, now))
             state.forgetIfOver(later, now, readingsPending = false)
         }
