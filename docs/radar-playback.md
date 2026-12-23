@@ -74,8 +74,14 @@ cover resizing, large type, panning, replacement, and disposal.
 
 MapLibre's fully-rendered callback is useful but can remain incomplete because
 of unrelated base-map tiles or glyph requests. Native raster selections get a
-bounded 1.8-second playback wait, while an unobtrusive buffering indicator stays
-visible until native rendering completes. Reaching that limit releases the clock,
+bounded playback wait, while an unobtrusive buffering indicator stays visible
+until native rendering completes. The wait ends after 1.8 seconds if the staged
+weather has failed. While its tiles are still arriving or waiting to be drawn it
+lasts up to 5 seconds, because advancing discards the staged frame: a map that
+needed longer than a fixed 1.8 seconds per frame would discard every one and
+freeze. Slow devices therefore play slowly. With debug logging on, the controller
+reports each frame that playback discards unpainted and each one that paints after
+1.8 seconds, with its map draws and tile counts. Reaching the limit releases the clock,
 not the painted raster; a superseded pending request cannot remove its fallback. This callback is advisory, not proof
 that one specific selected radar frame was painted. Compositor image tests check
 actual imagery separately from the clock.

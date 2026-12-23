@@ -84,6 +84,11 @@ internal class RadarTileReadiness {
         sources[id]?.let { it.parsedCover.isNotEmpty() && it.pending.isEmpty() && it.failed.isEmpty() } == true
     }
     fun failed(ids: Collection<String>): Boolean = ids.any { sources[it]?.failed?.isNotEmpty() == true }
+    /** Diagnostic only: parsed cover, pending and failed tile counts. */
+    fun summary(ids: Collection<String>): String = ids.mapNotNull { sources[it] }.let { states ->
+        "cover=${states.sumOf { it.parsedCover.size }} pending=${states.sumOf { it.pending.size }} " +
+            "failed=${states.sumOf { it.failed.size }}"
+    }
     fun remove(id: String) { sources.remove(id) }
     fun clear() { sources.clear() }
 }
@@ -96,4 +101,27 @@ internal fun radarReadinessRepaint(
 ): Job = scope.launch {
     delay(100)
     if (isCurrent()) repaint()
+}
+
+internal const val RADAR_PLAYBACK_RELEASE_MS = 1_800L
+internal const val RADAR_PLAYBACK_HOLD_MS = 5_000L
+
+/**
+ * Lets playback leave a frame that has not painted. Moving on discards that frame, so a map
+ * needing longer than a fixed wait for every frame would never paint again. While the frame is
+ * still [arriving], hold it, but only up to a limit: a dead connection must not stop the clock.
+ */
+internal fun radarPlaybackRelease(
+    scope: CoroutineScope,
+    isCurrent: () -> Boolean,
+    arriving: () -> Boolean,
+    release: () -> Unit,
+): Job = scope.launch {
+    delay(RADAR_PLAYBACK_RELEASE_MS)
+    var held = RADAR_PLAYBACK_RELEASE_MS
+    while (held < RADAR_PLAYBACK_HOLD_MS && isCurrent() && arriving()) {
+        delay(100)
+        held += 100
+    }
+    if (isCurrent()) release()
 }

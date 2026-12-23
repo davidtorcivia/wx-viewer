@@ -1,14 +1,21 @@
 package zone.disinfo.wx.ui
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.maplibre.android.tile.TileOperation
+import zone.disinfo.wx.data.DisplayCache
+import zone.disinfo.wx.data.Place
 
 @RunWith(AndroidJUnit4::class)
 class RadarTileReadinessTest {
@@ -30,6 +37,76 @@ class RadarTileReadinessTest {
             runCurrent()
             assertEquals("A superseded $path must not schedule stale work", 1, repaints)
         }
+    }
+
+    /**
+     * The production playback clock and release rule over a stand-in map: staging a frame
+     * replaces the unpainted one, and a frame paints only if left alone for [paintMs].
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.playOverMap(paintMs: Long?, failAfterMs: Long? = null, runMs: Long): Pair<List<Long>, List<Long>> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        DisplayCache.initialize(context)
+        val origin = 1_700_000_000L
+        val session = RadarSession(context, "slow-map-${System.nanoTime()}", Place("slow", "Slow", 40.7, -74.0)).apply {
+            overlay = "temperature"
+            range = "hourly"
+            speed = 0
+            frames = RadarFrames((0..36).map { RadarFrame(origin + it * 3_600L, "rrfs", field = "tmp/$it") })
+            time = origin.toDouble()
+            playing = true
+        }
+        var waiting = true
+        var pending = false
+        var failed = false
+        var stagedAt = 0L
+        val staged = mutableListOf<Long>()
+        val painted = mutableListOf<Long>()
+        val map = backgroundScope.launch {
+            var release: Job? = null
+            while (true) {
+                val time = session.time.toLong()
+                if (time != staged.lastOrNull()) {
+                    staged += time
+                    stagedAt = testScheduler.currentTime
+                    pending = true
+                    failed = false
+                    waiting = true
+                    release?.cancel()
+                    release = radarPlaybackRelease(this, { time == staged.last() }, { pending && !failed }, { waiting = false })
+                }
+                val age = testScheduler.currentTime - stagedAt
+                if (failAfterMs != null && age >= failAfterMs) failed = true
+                if (pending && paintMs != null && age >= paintMs) {
+                    painted += time
+                    pending = false
+                    waiting = false
+                    release?.cancel()
+                }
+                delay(10)
+            }
+        }
+        val playback = backgroundScope.launch { runRadarPlayback(session) { waiting } }
+        advanceTimeBy(runMs)
+        runCurrent()
+        playback.cancel()
+        map.cancel()
+        return staged to painted
+    }
+
+    @Test fun playbackOnASlowMapPaintsEveryFrameInsteadOfDiscardingThemAll() = runTest {
+        for (paintMs in listOf(200L, 2_600L, 4_500L)) {
+            val (staged, painted) = playOverMap(paintMs, runMs = 30_000)
+            assertTrue("A map needing $paintMs ms per frame must keep moving: $painted", painted.size >= 6)
+            assertEquals("No frame may be skipped at $paintMs ms", staged.take(painted.size), painted)
+        }
+    }
+
+    @Test fun playbackStillLeavesFramesThatFailOrNeverArrive() = runTest {
+        val dead = playOverMap(paintMs = null, runMs = 30_000).first
+        assertTrue("A frame that never arrives may hold the clock only briefly: $dead", dead.size >= 5)
+        val failed = playOverMap(paintMs = null, failAfterMs = 300, runMs = 30_000).first
+        assertTrue("A failed frame keeps the short release: $failed", failed.size >= 14)
     }
 
     @Test fun downloadCompletionNeverReplacesAPaintedFrameBeforeNativeParse() {

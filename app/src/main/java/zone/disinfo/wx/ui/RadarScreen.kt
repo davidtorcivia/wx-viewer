@@ -1586,6 +1586,7 @@ private class NativeRadarController(
     private var pendingLayers: Map<String, Float>? = null
     private var pendingFrame: RadarFrame? = null
     private var pendingSince = 0L
+    private var pendingSerial = 0L
     private var renderedSerial = 0L
     private var pendingAfterSerial = 0L
     private var readinessJob: Job? = null
@@ -1954,6 +1955,7 @@ private class NativeRadarController(
         val request = ++frameRequest
         acceptRenderedFrame = false
         nowcastBusy = false
+        if (session.playing) logStagedFrame("discarded unpainted")
         pendingLayers = null
         pendingFrame = null
         val forecast = current?.takeIf { it.leadMinutes > 0 }
@@ -2012,13 +2014,7 @@ private class NativeRadarController(
             if (forecast != null) updateNowcast() else {
                 stageFrame(targets, current)
                 error(null)
-                // Keep playback responsive if an unrelated basemap request cannot finish.
-                // This timeout NEVER hides the painted frame or declares tiles ready.
-                rasterWaitJob = scope.launch {
-                    delay(1_800)
-                    if (!disposed && style === s && request == frameRequest && !nowcastBusy)
-                        waiting(false)
-                }
+                releaseWhenPainted(s)
                 view.post {
                     if (!disposed && style === s && request == frameRequest) {
                         acceptRenderedFrame = true
@@ -2036,10 +2032,24 @@ private class NativeRadarController(
         }
     }
 
+    /**
+     * Keeps playback responsive if a weather or basemap request cannot finish. This
+     * timeout NEVER hides the painted frame or declares tiles ready.
+     */
+    private fun releaseWhenPainted(s: Style) {
+        rasterWaitJob?.cancel()
+        val request = frameRequest
+        rasterWaitJob = radarPlaybackRelease(scope,
+            { !disposed && style === s && request == frameRequest && !nowcastBusy },
+            { pendingLayers?.let { !tileReadiness.failed(replacementSources(it)) } == true },
+            { waiting(false) })
+    }
+
     private fun stageFrame(layers: Map<String, Float>, frame: RadarFrame?) {
         pendingLayers = layers
         pendingFrame = frame
         pendingSince = android.os.SystemClock.uptimeMillis()
+        pendingSerial = renderedSerial
         pendingAfterSerial = renderedSerial + 1
         // Image sources and already-cached rasters need not emit another tile event.
         // Guarantee a native draw after the age gate even if unrelated map work keeps
@@ -2051,19 +2061,31 @@ private class NativeRadarController(
             { map?.triggerRepaint() })
     }
 
+    private fun replacementSources(layers: Map<String, Float>) =
+        layers.keys.filter { it !in paintedLayers && !it.startsWith("wx-nowcast-") }.map { "$it-source" }
+
+    /** Says whether tiles or map draws kept a staged frame from painting. Silent when frames paint on time. */
+    private fun logStagedFrame(outcome: String) {
+        val layers = pendingLayers ?: return
+        if (!Log.isLoggable(RADAR_LOG_TAG, Log.DEBUG)) return
+        Log.d(RADAR_LOG_TAG, "Frame ${pendingFrame?.key} $outcome after " +
+            "${android.os.SystemClock.uptimeMillis() - pendingSince} ms: draws=${renderedSerial - pendingSerial} " +
+            "sinceParse=${renderedSerial - pendingAfterSerial + 1} ${tileReadiness.summary(replacementSources(layers))}")
+    }
+
     private fun commitPendingFrame(fully: Boolean): Boolean {
         val s = style ?: return false
         val next = pendingLayers ?: return false
         if (cameraMoving || pendingFrame?.key != current?.key || renderedSerial <= pendingAfterSerial) return false
         // An unchanged painted backdrop is retained in place; only replacement
         // sources need new readiness evidence before the handoff.
-        val sourceIds = next.keys.filter { it !in paintedLayers && !it.startsWith("wx-nowcast-") }
-            .map { "$it-source" }
+        val sourceIds = replacementSources(next)
         val now = android.os.SystemClock.uptimeMillis()
         // Native completion is preferred. Source-local parse completion avoids coupling
         // weather to a broken glyph/basemap request, and is checked after a native draw.
         if (!fully && !(now - pendingSince >= 100 && tileReadiness.ready(sourceIds))) return false
         if (tileReadiness.failed(sourceIds)) return false
+        if (now - pendingSince >= RADAR_PLAYBACK_RELEASE_MS) logStagedFrame("painted late")
         // Show the ready replacement first. Even if native rendering interleaves setters,
         // there is no interval in which both old and new weather are hidden.
         next.forEach { (id, opacity) ->
@@ -2202,7 +2224,7 @@ private class NativeRadarController(
             } finally {
                 if (!disposed && style === s && nowcastRequest == request && current?.leadMinutes?.let { it > 0 } == true) {
                     nowcastBusy = false
-                    if (imageInstalled) waiting(false) else loading(false)
+                    if (imageInstalled) releaseWhenPainted(s) else loading(false)
                 }
             }
         }
