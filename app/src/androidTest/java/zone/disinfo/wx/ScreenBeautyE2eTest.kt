@@ -175,6 +175,7 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithText("Done").performClick()
 
         compose.onNodeWithTag("settings").performClick()
+        compose.onNodeWithTag("units_imperial").performScrollTo()
         minimumTarget("units_imperial")
         screenshot("$prefix-settings")
         compose.onNodeWithTag("theme_dark").performScrollTo()
