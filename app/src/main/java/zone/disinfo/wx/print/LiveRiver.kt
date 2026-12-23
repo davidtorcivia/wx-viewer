@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.view.Choreographer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -71,7 +72,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
     private val app = context.applicationContext
     private val main = Handler(context.mainLooper)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "river-wood").apply { priority = Thread.NORM_PRIORITY - 1 } }
-    private val thread = HandlerThread("river").apply { start() }
+    private val thread = HandlerThread("river", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private val loop = LiveLoop(
         open = { LiveStage.open { LivePress(source.file, source.blocks, worker) { wake() } } },
@@ -163,7 +164,12 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
 
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
-    override fun onTrimMemory(level: Int) = trim(level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        // Going out of sight alone takes nothing: people come back.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) trim(true)
+        else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) trim(false)
+    }
 
     private fun trim(all: Boolean) {
         handler.post { loop.trim(all) }

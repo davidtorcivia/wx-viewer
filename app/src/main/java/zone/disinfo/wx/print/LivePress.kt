@@ -285,18 +285,17 @@ internal class LivePress(
         laid[k] = null
     }
 
-    /** Does one waiting piece of the making. True if a cutting is ready that was not. */
+    /** Lays down one piece that the worker has made ready and asks for the next. True if a cutting is ready that was not. */
     fun work(): Boolean {
         val done = waiting
         if (done != null) {
             waiting = null
             asked = false
-            val before = laid[0] != null || laid[1] != null
             val had = laid.count { it != null }
             pieces.removeFirst().lay(done.getOrElse { throw ChipRefused("The wood cannot be read: $it") })
             check("making")
             ask()
-            return laid.count { it != null } > had || !before && laid.any { it != null }
+            return laid.count { it != null } > had
         }
         ask()
         return false
@@ -615,8 +614,8 @@ internal class LivePress(
     companion object {
         /** The other cutting comes in from this long before the change until this long after it, in hours. */
         const val TURN = .35f
-        private const val NEAR = 3.5f
-        private const val FAR = 5f
+        private const val NEAR = 5f
+        private const val FAR = 6.5f
         /** Numbers of one stroke of rain. */
         private const val STROKE = 8
         private val OUTPUTS = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_COLOR_ATTACHMENT1, GLES30.GL_COLOR_ATTACHMENT2)

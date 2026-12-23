@@ -1,6 +1,7 @@
 package zone.disinfo.wx.print
 
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -9,12 +10,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -30,8 +34,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -39,7 +45,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -112,7 +117,8 @@ private fun River(source: RiverSource, runNow: Boolean, say: (String) -> Unit) {
     val hour = { run ?: ((drag.time - FIRST).toFloat() / HOUR) }
     // The words change with the stops, not with every picture.
     val stop by remember { derivedStateOf { kotlin.math.floor(hour() + .5f) } }
-    val clock = remember { DateTimeFormatter.ofPattern("EEEE") to DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+    val twentyFour = DateFormat.is24HourFormat(LocalContext.current)
+    val clock = remember(twentyFour) { DateTimeFormatter.ofPattern("EEEE") to DateTimeFormatter.ofPattern(if (twentyFour) "HH:mm" else "h a") }
     val moment = Instant.ofEpochMilli(FIRST + (stop * HOUR).toLong()).atZone(ZoneOffset.UTC)
     val scope = rememberCoroutineScope()
 
@@ -144,19 +150,26 @@ private fun River(source: RiverSource, runNow: Boolean, say: (String) -> Unit) {
     LaunchedEffect(Unit) { if (runNow) goThrough() }
     Box(Modifier.fillMaxSize().background(Color(0xff15130f))) {
         LivingRiver(source, hour, Modifier.fillMaxSize(), motion, meter) { state = it }
-        Column(
+        BoxWithConstraints(
             Modifier.fillMaxSize()
-                .landDrag(drag, "River by the hour") { "${clock.first.format(moment)}, ${clock.second.format(moment)}. ${script.name(stop)}" }
-                .safeDrawingPadding()
-                .padding(24.dp),
+                .landDrag(drag, "River by the hour") { "${clock.first.format(moment)}, ${clock.second.format(moment)}. ${script.name(stop)}" },
         ) {
-            val words = Color(script.words(hour()))
+            // The colour script knows how dark the print is in two places of the sheet, and has an ink for each.
+            val sheet = if (maxWidth / maxHeight > .62f) maxHeight / 892 else maxWidth / 412
+            val left = (maxWidth - sheet * 412) / 2
+            val top = maxHeight - sheet * 892
             // The page itself says all this as one value.
-            Column(Modifier.clearAndSetSemantics {}) {
-                BasicText(clock.first.format(moment), style = TextStyle(words, 18.sp, fontFamily = webFont(18f)))
-                BasicText(clock.second.format(moment), style = TextStyle(Color(script.numeral(hour())), 56.sp, fontFamily = webFont(56f)))
-                BasicText(script.name(stop), style = TextStyle(words, 16.sp, fontFamily = webFont(16f)))
+            Column(Modifier.offset(left + sheet * 24, top + sheet * 70).width(sheet * 320).clearAndSetSemantics {}) {
+                val ink = Color(script.words(stop))
+                BasicText(clock.first.format(moment), style = TextStyle(ink, 16.sp, fontFamily = webFont(16f)))
+                BasicText(script.name(stop), style = TextStyle(ink, 24.sp, fontFamily = webFont(24f)))
             }
+            BasicText(
+                clock.second.format(moment),
+                Modifier.offset(left + sheet * 180, top + sheet * 240).width(sheet * 212).clearAndSetSemantics {},
+                TextStyle(Color(script.numeral(stop)), 60.sp, fontFamily = webFont(60f), textAlign = TextAlign.End),
+                softWrap = false,
+            )
         }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(16.dp),

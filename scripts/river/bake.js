@@ -1,8 +1,9 @@
-// node bake.js <river.bin> <golden.bin>: the lights and the wood of the living river as numbers for the app.
+// node scripts/river/bake.js: the lights and the wood of the living river as numbers for the app.
 // lights.js says with which inks every hour is printed, press.js is the press of the web page, scene.json lists the blocks.
 // The golden file holds what press.js itself hands to the graphics chip at a number of hours; LiveRiverTest compares.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const [, , out, golden] = process.argv;
+const app = path.join(__dirname, '../../app/src');
+const out = path.join(app, 'debug/assets/river/river.bin'), golden = path.join(app, 'testDebug/resources/river-golden.bin');
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 
 /* ---- load the two scripts of the page. The ways of the people are private to lights.js, so they are handed out here */
