@@ -30,6 +30,9 @@ private const val FULL = 1f
 private const val SMALLER = .94f
 private const val SMALLEST = .87f
 
+/** Further steps for an enlarged headline, so that it shrinks no more than it must. */
+private val ENLARGED_STEPS = listOf(.78f, .7f, .62f)
+
 /** The font setting that even the largest one may fall back to before words are cut. */
 private const val ENLARGED = 1.1f
 
@@ -58,9 +61,13 @@ internal class WidgetPainter(context: Context) {
             )
         val canvas = Canvas(bitmap)
         canvas.scale(scale, scale)
-        Scene(content, width, height, dark).draw(canvas)
+        draw(canvas, content, width, height, dark)
         return bitmap
     }
+
+    /** One unit of [canvas] is one dp. */
+    fun draw(canvas: Canvas, content: WidgetContent, width: Float, height: Float, dark: Boolean) =
+        Scene(content, width, height, dark).draw(canvas)
 
     private fun sp(size: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics) / metrics.density
@@ -70,6 +77,9 @@ internal class WidgetPainter(context: Context) {
         val lineHeight = size * 1.2f
         val least = (ENLARGED * sizeSp / size).coerceIn(.5f, SMALLEST)
         val paint = textPaint(size, weight, color)
+        val steps = listOf(listOf(FULL, SMALLER), listOf(SMALLEST), listOf(least))
+        val gradualSteps =
+            steps.dropLast(1) + (ENLARGED_STEPS.filter { it > least } + least).map { listOf(it) }
 
         /** Small steps keep the line's height, so neighbouring widgets line up. */
         fun lineHeight(scale: Float) = if (scale < SMALLEST) lineHeight * scale else lineHeight
@@ -94,8 +104,14 @@ internal class WidgetPainter(context: Context) {
      * smaller again before giving up. A step down that saves a line is worth taking. The letters
      * themselves are never squeezed.
      */
-    private fun fitOrNull(wordings: List<String>, style: Style, width: Float, maxLines: Int = 1): Block? {
-        for (scales in listOf(listOf(FULL, SMALLER), listOf(SMALLEST), listOf(style.least))) {
+    private fun fitOrNull(
+        wordings: List<String>,
+        style: Style,
+        width: Float,
+        maxLines: Int = 1,
+        steps: List<List<Float>> = style.steps,
+    ): Block? {
+        for (scales in steps) {
             for (words in wordings)
                 scales
                     .mapNotNull { scale ->
@@ -231,17 +247,40 @@ internal class WidgetPainter(context: Context) {
             }
         }
 
-        /** Headline, then range; the range gives way first, then the headline's length. */
-        fun outlook(width: Float, room: Float, headlineLines: Int): List<Block> {
+        /**
+         * What to say, best first: the coming change even if it must be set smaller, because the
+         * picture already shows the sky now; then the sky now; then the range alone.
+         */
+        val tellings =
+            content.headline.partition { it != content.condition }.toList().filter { it.isNotEmpty() } +
+                listOf(emptyList())
+
+        /** One of [tellings], then the range; the range gives way first, then the headline's length. */
+        fun outlook(wordings: List<String>, width: Float, room: Float, headlineLines: Int): List<Block> {
             val range = fitOrNull(content.range, rangeStyle, width)
-            for (extra in listOf(range, null).distinct())
+            if (wordings.isEmpty()) return listOfNotNull(range).takeIf { it.height() <= room }.orEmpty()
+            for (withRange in listOf(range != null, false).distinct())
                 for (count in headlineLines downTo 1) {
-                    val headline = fitOrNull(content.headline, headlineStyle, width, count) ?: continue
+                    val headline =
+                        fitOrNull(wordings, headlineStyle, width, count, headlineStyle.gradualSteps)
+                            ?: continue
+                    // Never larger than the headline above it.
+                    val steps =
+                        rangeStyle.gradualSteps.map { scales ->
+                            scales.filter { it * rangeStyle.size <= headline.paint.textSize }
+                        }
+                    val extra =
+                        if (withRange) fitOrNull(content.range, rangeStyle, width, steps = steps) else null
                     val lines = listOfNotNull(headline, extra)
                     if (lines.height() <= room) return lines
                 }
-            return listOfNotNull(range).takeIf { it.height() <= room }.orEmpty()
+            return emptyList()
         }
+
+        fun outlook(width: Float, room: Float, headlineLines: Int): List<Block> =
+            tellings
+                .firstNotNullOfOrNull { outlook(it, width, room, headlineLines).ifEmpty { null } }
+                .orEmpty()
 
         fun List<Block>.height() = sumOf { it.height.toDouble() }.toFloat()
 
@@ -287,26 +326,26 @@ internal class WidgetPainter(context: Context) {
             val title =
                 if (sky - 2 * pad - whole.height() - 6 >= least) whole else listOfNotNull(status)
             val room = sky - 2 * pad - title.height() - 6
-            val below = outlook(width, room - 42 - 7, 3)
-            val gap = if (below.isEmpty()) 0f else 7f
-            val tallest = min(room - below.height() - gap, 104f)
-            fun beside(digits: Digits): List<Block> {
-                val x = SIDE + digits.width + 10
-                return outlook(w - 10 - x, digits.height + 6, 2)
-            }
-            val largest = Digits(temperature, width, tallest, ink)
-            // With no room under them, slightly smaller digits can leave some at their side.
-            val digits =
-                listOf(largest, Digits(temperature, width * .56f, tallest, ink))
-                    .firstOrNull { below.isEmpty() && beside(it).isNotEmpty() } ?: largest
-            val floor = sky - pad - below.height() - gap
             stack(title, SIDE, pad - 2)
-            place(digits, SIDE, floor)
-            stack(below, SIDE, sky - pad - below.height())
-            if (below.isEmpty()) {
-                val words = beside(digits)
-                stack(words, SIDE + digits.width + 10, floor - digits.height / 2 - words.height() / 2)
+            // With no room under them, slightly smaller digits can leave some at their side.
+            val besideDigits = listOf(1f, .56f).map { Digits(temperature, width * it, min(room, 104f), ink) }
+            for (wordings in tellings) {
+                val below = outlook(wordings, width, room - 42 - 7, 3)
+                if (below.isNotEmpty()) {
+                    val top = sky - pad - below.height()
+                    val tallest = min(room - below.height() - 7, 104f)
+                    place(Digits(temperature, width, tallest, ink), SIDE, top - 7)
+                    return stack(below, SIDE, top)
+                }
+                for (digits in besideDigits) {
+                    val x = SIDE + digits.width + 10
+                    val beside = outlook(wordings, w - 10 - x, digits.height + 6, 2)
+                    if (beside.isEmpty()) continue
+                    place(digits, SIDE, sky - pad)
+                    return stack(beside, x, sky - pad - digits.height / 2 - beside.height() / 2)
+                }
             }
+            place(besideDigits.first(), SIDE, sky - pad)
         }
 
         fun layMessage() {

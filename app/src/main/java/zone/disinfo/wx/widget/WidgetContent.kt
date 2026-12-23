@@ -22,6 +22,8 @@ internal data class WidgetContent(
     val temperature: String? = null,
     val tempF: Double? = null,
     val headline: List<String>,
+    /** The one [headline] that names only the sky now, said when no wording of the change fits. */
+    val condition: String = "",
     val range: List<String> = emptyList(),
     val status: List<String>,
     val hours: List<WidgetHour> = emptyList(),
@@ -75,7 +77,9 @@ internal fun widgetContent(
         else saved
     val current = observationRow(forecast, now)
     val temperature = degrees(current?.tempF, units)
-    val headline = headlines(forecast, place, units, now)
+    val night = webSunAltitude(now, place.lat, place.lon) < -.8
+    val condition = weatherCondition(current, night)
+    val headline = headlines(forecast, condition, place, units, now)
     val range = remainingRange(forecast, units, now)
     val status = statuses(forecast, hour, cached.ageMillis, units, now, deviceZone)
     val ahead =
@@ -91,6 +95,7 @@ internal fun widgetContent(
         temperature = temperature,
         tempF = current?.tempF,
         headline = headline,
+        condition = condition,
         range = range,
         status = status,
         hours =
@@ -158,12 +163,16 @@ private fun placeNames(place: Place): List<String> {
     return listOf(place.name, "${parts.first()}, ${parts.last()}", parts.first()).distinct()
 }
 
-private fun headlines(forecast: Forecast, place: Place, units: DisplayUnits, now: Long): List<String> {
+private fun headlines(
+    forecast: Forecast,
+    condition: String,
+    place: Place,
+    units: DisplayUnits,
+    now: Long,
+): List<String> {
     // The coming days and the storm's own figures belong to the app; a glance needs the sky now and
     // the next change.
     val hours = forecast.copy(days = emptyList(), odds = null, storm = null)
-    val night = webSunAltitude(now, place.lat, place.lon) < -.8
-    val condition = weatherCondition(observationRow(forecast, now), night)
     // The picture already shows the sky now, so the next change outranks naming it.
     val change =
         heroStory(hours, null, place, units, now).lead.removeSuffix(".").takeUnless { it == condition }
