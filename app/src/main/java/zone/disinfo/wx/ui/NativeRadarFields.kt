@@ -11,6 +11,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import zone.disinfo.wx.data.DisplayUnits
+import zone.disinfo.wx.data.UnitPreferences
 
 internal data class RadarFieldLegend(
     val stops: List<Pair<Double, Int>>,
@@ -147,12 +149,22 @@ internal data class RadarGrid(val meta: RadarGridMeta, val bytes: ByteArray) {
         return result.takeIf { it.isFinite() }
     }
 
-    fun label(lon: Double, lat: Double): String? {
-        val v = scalar(lon, lat) ?: return null
-        if (meta.peak && v < .5 / meta.scale) return null
+    fun label(
+        lon: Double,
+        lat: Double,
+        field: String? = null,
+        units: DisplayUnits = UnitPreferences(),
+    ): String? {
+        val native = scalar(lon, lat) ?: return null
+        if (meta.peak && native < .5 / meta.scale) return null
+        val v = radarFieldValue(field, native, units)
+        val unit =
+            radarFieldUnit(field, meta.suffix, units).let {
+                if (it == meta.suffix || "°" in meta.suffix) meta.suffix else " $it"
+            }
         return (if (meta.scale > 1)
             String.format(java.util.Locale.US, "%.1f", v).replace(Regex("^0\\."), ".")
-        else v.roundToInt().toString()) + meta.suffix
+        else v.roundToInt().toString()) + unit
     }
 }
 

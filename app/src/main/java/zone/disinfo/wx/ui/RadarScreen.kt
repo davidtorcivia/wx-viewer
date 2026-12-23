@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -54,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
 import kotlinx.coroutines.*
@@ -74,9 +74,12 @@ import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.*
 import org.maplibre.android.tile.TileOperation
 import zone.disinfo.wx.data.DisplayCache
+import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.NetworkAvailability
 import zone.disinfo.wx.data.NetworkConnectivity
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.data.UnitPreferences
+import zone.disinfo.wx.data.asPreferences
 import zone.disinfo.wx.data.normalizeServerUrl
 
 private const val RADAR_LOG_TAG = "RadarScreen"
@@ -104,7 +107,7 @@ private val radarFields =
         "precip" to "qpf",
         "snow" to "snowtot",
     )
-private val radarRanges = listOf("now" to "Now", "hourly" to "36h", "extended" to "3½d")
+private val radarRanges = listOf("now" to "Recent", "hourly" to "36h", "extended" to "3½d")
 
 private fun radarUnavailable(overlay: String, range: String): String =
     when {
@@ -186,7 +189,7 @@ internal data class RadarInspection(
 internal data class RadarTimelineIdentity(val overlay: String, val range: String, val revision: Long, val cacheGeneration: Long)
 internal data class RadarMetadataRequest(val sequence: Long, val timeline: RadarTimelineIdentity, val commandRevision: Long)
 
-internal class RadarSession(context: Context, val key: String, place: Place) {
+internal class RadarSession(context: Context, val key: String, private val place: Place) {
     private val prefs = context.getSharedPreferences("radar_view", Context.MODE_PRIVATE)
     private val prefix = key.hashCode().toString()
     var overlay by
@@ -214,22 +217,40 @@ internal class RadarSession(context: Context, val key: String, place: Place) {
     var savedView by mutableStateOf<SavedRadarView?>(null)
     var showingSavedView by mutableStateOf(false)
     var liveReady by mutableStateOf(false)
-    var latitude =
-        java.lang.Double.longBitsToDouble(
-            prefs.getLong("$prefix-lat", java.lang.Double.doubleToLongBits(place.lat))
+    var latitude by
+        mutableDoubleStateOf(
+            java.lang.Double.longBitsToDouble(
+                prefs.getLong("$prefix-lat", java.lang.Double.doubleToLongBits(place.lat))
+            )
         )
-    var longitude =
-        java.lang.Double.longBitsToDouble(
-            prefs.getLong("$prefix-lon", java.lang.Double.doubleToLongBits(place.lon))
+    var longitude by
+        mutableDoubleStateOf(
+            java.lang.Double.longBitsToDouble(
+                prefs.getLong("$prefix-lon", java.lang.Double.doubleToLongBits(place.lon))
+            )
         )
-    var zoom =
-        java.lang.Double.longBitsToDouble(
-            prefs.getLong("$prefix-zoom", java.lang.Double.doubleToLongBits(7.6))
+    var zoom by
+        mutableDoubleStateOf(
+            java.lang.Double.longBitsToDouble(
+                prefs.getLong("$prefix-zoom", java.lang.Double.doubleToLongBits(7.6))
+            )
         )
     var inspection by mutableStateOf<RadarInspection?>(null)
     var scale by mutableStateOf("")
     var scaleWidth by mutableFloatStateOf(72f)
     var timeZone = ZoneId.systemDefault().id
+    var units: DisplayUnits = UnitPreferences()
+        private set
+    val awayFromPlace
+        get() = radarAwayFrom(place, latitude, longitude, zoom)
+
+    fun useUnits(value: DisplayUnits) {
+        if (value.asPreferences() == units.asPreferences()) return
+        units = value
+        // Both hold text already written in the old units.
+        inspection = null
+        scale = ""
+    }
 
     fun noteCommand() { commandRevision++ }
     fun setPlayingIntent(value: Boolean) { noteCommand(); playing = value }
@@ -386,6 +407,7 @@ fun RadarScreen(
     initialTimeSeconds: Long? = null,
     onLocate: () -> Unit = {},
     timeZone: String = ZoneId.systemDefault().id,
+    displayUnits: DisplayUnits = UnitPreferences(),
 ) {
     RadarView(
         serverUrl,
@@ -395,6 +417,7 @@ fun RadarScreen(
         initialTimeSeconds,
         onLocate = onLocate,
         timeZone = timeZone,
+        units = displayUnits,
     )
 }
 
@@ -405,15 +428,17 @@ fun CompactRadarPanel(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     timeZone: String = ZoneId.systemDefault().id,
+    displayUnits: DisplayUnits = UnitPreferences(),
 ) {
     var panelHeight by remember(LocalDensity.current.fontScale) { mutableStateOf(260.dp) }
     RadarView(
         serverUrl,
         place,
         true,
-        modifier = modifier.fillMaxWidth().height(panelHeight).clip(RoundedCornerShape(8.dp)),
+        modifier = modifier.fillMaxWidth().height(panelHeight).clipToBounds(),
         onExpand = onExpand,
         timeZone = timeZone,
+        units = displayUnits,
         onCompactHeight = { panelHeight = it.coerceAtLeast(260.dp) },
     )
 }
@@ -456,6 +481,7 @@ private fun RadarView(
     onExpand: () -> Unit = {},
     onLocate: () -> Unit = {},
     timeZone: String,
+    units: DisplayUnits,
     onCompactHeight: (Dp) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -463,7 +489,11 @@ private fun RadarView(
         remember(serverUrl, place.id, place.lat, place.lon) {
             RadarSessions.get(context, serverUrl, place)
         }
-    SideEffect { session.timeZone = timeZone }
+    SideEffect {
+        session.timeZone = timeZone
+        session.useUnits(units)
+    }
+    fun clock(time: Long, weekday: Boolean = false) = radarClock(time, timeZone, units, weekday)
     var refresh by remember(session) { mutableIntStateOf(0) }
     var loading by remember(session) { mutableStateOf(false) }
     var error by remember(session) { mutableStateOf<String?>(null) }
@@ -660,14 +690,14 @@ private fun RadarView(
     val displayedFrame = paintedFrame ?: frame
     val latestScan = frames.filter { it.field == null && !it.satellite && it.leadMinutes == 0 }.maxOfOrNull { it.time }
     val delayedRadar = latestScan?.takeIf { wallTime - it > 600 }
-        ?.let { "Radar delayed · last scan ${radarClock(it, timeZone, wallTime - it > 86_400)}" }
+        ?.let { "Radar delayed · last scan ${clock(it, wallTime - it > 86_400)}" }
     // Losing connectivity need not produce a bitmap or another metadata response. Label
     // retained native tiles immediately, without claiming that a saved image exists.
     val offlineStatus = if (network == NetworkAvailability.OFFLINE) {
         when {
             frames.isEmpty() -> "Offline · ${radarUnavailable(session.overlay, session.effectiveRange)}"
             session.frames.savedAt != null ->
-                "Offline · Saved ${radarClock(session.frames.savedAt!! / 1000, timeZone, true)} · Cached map areas only"
+                "Offline · Saved ${clock(session.frames.savedAt!! / 1000, true)} · Cached map areas only"
             else -> "Offline · Cached map areas only"
         }
     } else null
@@ -733,6 +763,7 @@ private fun RadarView(
             { frameWaiting = it },
             { mapError = it },
             { paintedFrame = it },
+            units,
             {
                 controller = it
                 it.setControlInset(with(density) { transportHeight.roundToPx() } + (20 * density.density).roundToInt())
@@ -744,7 +775,7 @@ private fun RadarView(
                 Image(
                     saved.bitmap.asImageBitmap(),
                     contentDescription =
-                        "Saved ${radarOverlays[session.overlay]} view from ${radarClock(saved.frameTime, timeZone, true)}. Last viewed area only. Alerts are not saved.",
+                        "Saved ${radarOverlays[session.overlay]} view from ${clock(saved.frameTime, true)}. Last viewed area only. Alerts are not saved.",
                     modifier =
                         Modifier.fillMaxSize()
                             .background(paper)
@@ -754,8 +785,8 @@ private fun RadarView(
                 )
                 if (compact)
                     Text(
-                        "Saved ${radarClock(saved.savedAt / 1000, timeZone, true)} · Last viewed area",
-                        fontSize = if (compact) 10.sp else 12.sp,
+                        "Saved ${clock(saved.savedAt / 1000, true)} · Last viewed area",
+                        fontSize = 11.sp,
                         lineHeight = 14.sp, color = ink,
                         modifier =
                             Modifier.align(Alignment.TopCenter)
@@ -768,11 +799,11 @@ private fun RadarView(
             }
         if (compact && !session.showingSavedView)
             (offlineStatus ?: session.frames.savedAt?.let { savedAt ->
-                "Saved ${radarClock(savedAt / 1000, timeZone, true)} · Cached map areas only"
+                "Saved ${clock(savedAt / 1000, true)} · Cached map areas only"
             })?.let { status ->
                 Text(
                     status,
-                    fontSize = if (compact) 10.sp else 12.sp,
+                    fontSize = 11.sp,
                     lineHeight = 14.sp, color = ink,
                     modifier =
                         Modifier.align(Alignment.TopCenter)
@@ -803,6 +834,7 @@ private fun RadarView(
                             { changeOverlay(it) },
                             (if (session.legendOpen) Modifier.width(if (density.fontScale > 1.25f) 224.dp else 204.dp) else Modifier.wrapContentWidth())
                                 .radarNumberOcclusion(controller, "legend").testTag("radar_legend"),
+                            units = units,
                         )
                     }
                     RadarIcon(
@@ -817,17 +849,17 @@ private fun RadarView(
                 val status =
                     when {
                         saved != null ->
-                            "Saved ${radarClock(saved.savedAt / 1000, timeZone, true)} · Last viewed area"
+                            "Saved ${clock(saved.savedAt / 1000, true)} · Last viewed area"
                         offlineStatus != null -> offlineStatus
                         savedAt != null ->
-                            "Saved ${radarClock(savedAt / 1000, timeZone, true)} · Cached map areas only"
+                            "Saved ${clock(savedAt / 1000, true)} · Cached map areas only"
                         delayedRadar != null -> delayedRadar
                         viewportWidth > 480.dp ->
                             displayedFrame?.let {
                                 if (it.field != null)
                                     if (it.source == "rtma") "Observed, RTMA"
                                     else "RRFS ${it.cycle}Z run"
-                                else "Updated ${radarClock(it.scanTime, timeZone)}"
+                                else "Updated ${clock(it.scanTime)}"
                             }
                         else -> null
                     }
@@ -854,30 +886,34 @@ private fun RadarView(
                 RadarLegend(session, true, { changeOverlay(it) },
                     Modifier.fillMaxWidth().radarNumberOcclusion(controller, "legend")
                         .testTag("radar_compact_legend"),
-                    showScale = visibleProblem == null)
+                    showScale = visibleProblem == null, units = units)
             }
         }
         val stamp = session.savedView?.takeIf { session.showingSavedView }
-            ?.let { radarClock(it.frameTime, timeZone, true) }
-            ?: displayedFrame?.let { radarClock(it.time, timeZone, it.field != null) }
+            ?.let { clock(it.frameTime, true) }
+            ?: displayedFrame?.let { clock(it.time, it.field != null) }
             ?: if (loading) "Loading…" else "Unavailable"
-        val badge = when {
-            session.showingSavedView -> "SAVED"
-            network == NetworkAvailability.OFFLINE -> "OFFLINE"
+        val saved = session.savedView?.takeIf { session.showingSavedView }
+        val offline = network == NetworkAvailability.OFFLINE
+        val kind = when {
+            saved != null ->
+                if (saved.leadMinutes > 0 || session.effectiveRange != "now") "FORECAST" else "OBSERVED"
             displayedFrame == null -> ""
-            displayedFrame.leadMinutes > 0 -> "FORECAST +${displayedFrame.leadMinutes}m"
-            displayedFrame.field != null -> if (displayedFrame.source == "rtma") "OBSERVED" else "+${displayedFrame.forecastHour}h"
-            else -> "OBSERVED"
+            // A lead counted from the present means nothing on a picture that has stopped updating.
+            else -> radarFrameKind(displayedFrame, wallTime.takeUnless { offline })
+        }
+        val timeline = remember(frames, wallTime, timeZone, units) {
+            radarTimeline(frames, wallTime, timeZone, units)
         }
         Box(Modifier.align(Alignment.BottomCenter)
             .padding(if (compact) 8.dp else 12.dp).fillMaxWidth()) {
             RadarTransport(
                 playing = session.playing,
-                enabled = frames.size > 1 && !session.showingSavedView && network != NetworkAvailability.OFFLINE,
+                enabled = frames.size > 1 && !session.showingSavedView && !offline,
                 compact = compact,
                 stamp = stamp,
-                badge = badge,
-                loading = tileLoading && !session.showingSavedView && network != NetworkAvailability.OFFLINE,
+                badge = kind,
+                loading = tileLoading && !session.showingSavedView && !offline,
                 speed = listOf("1×", "½×", "¼×")[session.speed],
                 range = radarRanges.first { it.first == session.effectiveRange }.second,
                 fraction = sliderFraction,
@@ -891,14 +927,28 @@ private fun RadarView(
                         transportHeight = with(density) { size.height.toDp() }
                         if (!compact) controller?.setControlInset(size.height + (20 * density.density).roundToInt())
                     },
+                timeline = timeline,
+                detail = if (saved != null) "SAVED" else if (offline) "OFFLINE" else "",
             )
         }
-        if (!compact && session.scale.isNotBlank()) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = transportHeight + 24.dp)) {
-                RadarDistanceScale(session.scale, session.scaleWidth,
-                    Modifier.radarNumberOcclusion(controller, "scale"))
-            }
+        val away by remember(session) { derivedStateOf { session.awayFromPlace } }
+        val recenter: @Composable () -> Unit = {
+            if (away && saved == null)
+                RadarRecenter(radarRecenterLabel(place), { controller?.recenter(place) },
+                    Modifier.radarNumberOcclusion(controller, "recenter"))
         }
+        if (!compact)
+            // The start inset leaves the map's own attribution button uncovered.
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = 48.dp, end = 16.dp, bottom = transportHeight + 24.dp),
+                verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.weight(1f).padding(end = 12.dp)) { recenter() }
+                if (session.scale.isNotBlank())
+                    RadarDistanceScale(session.scale, session.scaleWidth,
+                        Modifier.radarNumberOcclusion(controller, "scale"))
+            }
+        else if (offlineStatus == null && session.frames.savedAt == null)
+            Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 64.dp)) { recenter() }
 
         val inspection = session.inspection
         if (inspection != null) {
@@ -1007,6 +1057,7 @@ internal fun RadarLegend(
     onOverlay: (String) -> Unit,
     modifier: Modifier,
     showScale: Boolean = true,
+    units: DisplayUnits = UnitPreferences(),
 ) {
     var menu by remember { mutableStateOf(false) }
     val paper = MaterialTheme.colorScheme.surface
@@ -1046,7 +1097,7 @@ internal fun RadarLegend(
                 }
             }
             if (compact && showScale && !stackedScale) Box(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
-                RadarScale(field, session.overlay, false, true)
+                RadarScale(field, session.overlay, false, true, units)
             } else if (!compact) {
                 // One quiet key icon belongs to the same header as the layer chooser.
                 // Its small visual weight does not compromise the separate 48 dp target.
@@ -1064,28 +1115,28 @@ internal fun RadarLegend(
         }
         if (stackedScale && showScale) {
             Box(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-                RadarScale(field, session.overlay, false, true)
+                RadarScale(field, session.overlay, false, true, units)
             }
         }
         if (!compact && session.legendOpen) {
             Column(Modifier.padding(horizontal = 8.dp).padding(top = 1.dp, bottom = 9.dp)
                 .testTag("radar_legend_scale")) {
                 RadarScale(field, session.overlay,
-                    session.frames.snow || session.frames.frames.firstOrNull()?.source != "mrms", false)
+                    session.frames.snow || session.frames.frames.firstOrNull()?.source != "mrms", false, units)
                 val caption = when {
                     session.overlay in radarFields -> if (session.effectiveRange == "now") "Observed · RTMA 2.5 km" else "Forecast · RRFS 3 km"
                     session.overlay == "satellite" -> "Brighter = colder cloud tops"
-                    session.effectiveRange != "now" -> "in/hr · RRFS simulated"
-                    else -> "in/hr · approximate"
+                    session.effectiveRange != "now" -> "${radarRateUnit(units)} · RRFS simulated"
+                    else -> "${radarRateUnit(units)} · approximate"
                 }
-                Text(caption, fontSize = 9.sp, lineHeight = 13.sp, color = muted, modifier = Modifier.padding(top = 3.dp))
+                WebText(caption, 11f, color = muted, lineHeight = 15f, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }
 }
 
 @Composable
-private fun RadarScale(legend: RadarFieldLegend?, overlay: String, snow: Boolean, compact: Boolean) {
+private fun RadarScale(legend: RadarFieldLegend?, overlay: String, snow: Boolean, compact: Boolean, units: DisplayUnits) {
     val field = legend?.takeIf { it.stops.size >= 2 && it.stops.all { stop -> stop.first.isFinite() } }
     // An unloaded weather field has no valid legend yet. Never show a rain/snow key
     // underneath a temperature or wind heading while metadata is loading or unavailable.
@@ -1130,8 +1181,6 @@ private fun RadarScale(legend: RadarFieldLegend?, overlay: String, snow: Boolean
             )
             .map { Color(it) }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        fun display(v: Double) =
-            if (v % 1.0 == 0.0) v.toInt().toString() else v.toString().removePrefix("0")
         @Composable
         fun scaleRow(label: String, colors: List<Color>, ticks: List<Pair<Float, String>>) {
             Row(
@@ -1140,8 +1189,8 @@ private fun RadarScale(legend: RadarFieldLegend?, overlay: String, snow: Boolean
             ) {
                 Text(
                     label,
-                    fontSize = if (compact) 9.sp else 11.sp,
-                    lineHeight = if (compact) 12.sp else 14.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     maxLines = 1, softWrap = false,
                     color = muted,
                     modifier = Modifier.widthIn(min = if (compact) 28.dp else 32.dp),
@@ -1180,21 +1229,21 @@ private fun RadarScale(legend: RadarFieldLegend?, overlay: String, snow: Boolean
         }
         if (field != null && field.stops.isNotEmpty())
             scaleRow(
-                field.unit,
+                radarFieldUnit(radarFields[overlay], field.unit, units),
                 field.stops.map { Color(it.second) },
-                field.ticks.map { field.fraction(it) to display(it) },
+                field.ticks.map { field.fraction(it) to radarLegendTick(radarFields[overlay], it, units) },
             )
         else {
             scaleRow(
                 "Rain",
                 rainColors,
-                listOf(.2f to ".03", .3333f to ".1", .4667f to ".5", .6f to "2"),
+                radarRateTicks(listOf(.2f to .03, .3333f to .1, .4667f to .5, .6f to 2.0), units),
             )
             if (snow && !compact)
                 scaleRow(
                     "Snow",
                     snowColors,
-                    listOf(.0667f to ".03", .2f to ".1", .3333f to ".3", .4667f to "1"),
+                    radarRateTicks(listOf(.0667f to .03, .2f to .1, .3333f to .3, .4667f to 1.0), units),
                 )
         }
     }
@@ -1357,15 +1406,6 @@ internal suspend fun nativeWeatherJson(url: String, readTimeoutMs: Int = 30_000)
         }
     }
 
-private fun radarClock(
-    time: Long,
-    zone: String = ZoneId.systemDefault().id,
-    weekday: Boolean = false,
-): String =
-    DateTimeFormatter.ofPattern(if (weekday) "EEE h:mm a z" else "h:mm a z", Locale.US)
-        .withZone(runCatching { ZoneId.of(zone) }.getOrDefault(ZoneId.systemDefault()))
-        .format(Instant.ofEpochSecond(time))
-
 @Composable
 private fun NativeRadarMap(
     serverUrl: String,
@@ -1379,6 +1419,7 @@ private fun NativeRadarMap(
     onWaiting: (Boolean) -> Unit,
     onError: (String?) -> Unit,
     onPaintedFrame: (RadarFrame?) -> Unit,
+    units: DisplayUnits,
     onController: (NativeRadarController) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1478,6 +1519,7 @@ private fun NativeRadarMap(
     }
     LaunchedEffect(controller, light, retry) { controller.loadStyle(light, retry) }
     LaunchedEffect(controller) { onController(controller) }
+    LaunchedEffect(controller, units) { controller.refreshUnits() }
     LaunchedEffect(controller, serverUrl, frame, backdrop) {
         controller.show(normalizeServerUrl(serverUrl), frame, backdrop)
     }
@@ -1824,6 +1866,18 @@ private class NativeRadarController(
     fun setControlInset(bottom: Int) {
         controlInset = bottom
         if (!compact) map?.uiSettings?.setAttributionMargins(8, 0, 8, bottom)
+    }
+
+    fun refreshUnits() {
+        updateScale()
+        updateNumbers()
+    }
+
+    fun recenter(place: Place) {
+        val ready = map ?: return
+        val update = CameraUpdateFactory.newLatLng(LatLng(place.lat, place.lon))
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) ready.animateCamera(update, 600)
+        else ready.moveCamera(update)
     }
 
     fun clearPin() {
@@ -2324,18 +2378,9 @@ private class NativeRadarController(
         val right = ready.projection.fromScreenLocation(android.graphics.PointF(x + half, y))
         val meters = left.distanceTo(right)
         if (!meters.isFinite() || meters <= 0) return
-        val miles = meters / 1609.344
-        val length = if (miles < 1) {
-            val feet = listOf(50, 100, 200, 500, 1000, 2000, 5000).lastOrNull { it * .3048 <= meters } ?: 50
-            session.scale = "$feet ft"
-            feet * .3048
-        } else {
-            val distance = listOf(1, 2, 5, 10, 20, 50, 100, 200).lastOrNull { it <= miles } ?: 1
-            session.scale = "$distance mi"
-            distance * 1609.344
-        }
+        val (label, length) = radarDistance(meters, session.units)
+        session.scale = label
         session.scaleWidth = (88 * length / meters).toFloat()
-
     }
 
     private fun loadAlerts() {
@@ -2435,7 +2480,7 @@ private class NativeRadarController(
                         point.longitude,
                         listOfNotNull(
                             title,
-                            expiry?.let { "Until ${radarClock(it,session.timeZone,weekday=true)}" },
+                            expiry?.let { "Until ${radarClock(it, session.timeZone, session.units, weekday = true)}" },
                         ),
                         pixel.x,
                         pixel.y,
@@ -2459,67 +2504,7 @@ private class NativeRadarController(
                     nativeWeatherJson(
                         "$base/api/radar/field/${field.field}/point?lat=${String.format(Locale.US,"%.4f",point.latitude)}&lon=${String.format(Locale.US,"%.4f",point.longitude)}"
                     )
-                val lines = buildList {
-                    if (json.length() == 0) add("Outside the model area")
-                    if (json.has("tmp"))
-                        add(
-                            "${json.optDouble("tmp").roundToInt()}°F" +
-                                if (json.has("dpt"))
-                                    "  dew point ${json.optDouble("dpt").roundToInt()}°"
-                                else ""
-                        )
-                    json.optJSONObject("wind")?.let { wind ->
-                        val mph = wind.optDouble("mph")
-                        val from = wind.optDouble("from")
-                        val compass =
-                            listOf(
-                                "N",
-                                "NNE",
-                                "NE",
-                                "ENE",
-                                "E",
-                                "ESE",
-                                "SE",
-                                "SSE",
-                                "S",
-                                "SSW",
-                                "SW",
-                                "WSW",
-                                "W",
-                                "WNW",
-                                "NW",
-                                "NNW",
-                            )[(from / 22.5).roundToInt().mod(16)]
-                        add(
-                            if (mph < 1) "Wind calm"
-                            else
-                                "Wind $compass ${mph.roundToInt()} mph" +
-                                    if (json.has("gust") && json.optDouble("gust") > mph + 3)
-                                        ", gusts ${json.optDouble("gust").roundToInt()}"
-                                    else ""
-                        )
-                    }
-                    if (json.has("cloud")) add("Clouds ${json.optDouble("cloud").roundToInt()}%")
-                    json
-                        .optJSONObject("refc")
-                        ?.takeIf { it.optDouble("dbz") >= 10 }
-                        ?.let {
-                            add(
-                                "Radar ${it.optDouble("dbz").roundToInt()} dBZ ${if(it.optBoolean("snow"))"snow"else"rain"} (simulated)"
-                            )
-                        }
-                    if (json.optDouble("qpf", 0.0) >= .01)
-                        add(
-                            "Precip ${String.format(Locale.US,"%.2f",json.optDouble("qpf"))}\" since run start"
-                        )
-                    if (json.optDouble("snowtot", 0.0) >= .1)
-                        add(
-                            "Snow ${String.format(Locale.US,"%.1f",json.optDouble("snowtot"))}\" since run start"
-                        )
-                    add(
-                        "${radarClock(field.time,session.timeZone,weekday=true)} · ${if(field.source=="rtma")"observed (RTMA)"else"RRFS ${field.cycle}Z +${field.forecastHour}h"}"
-                    )
-                }
+                val lines = radarPointLines(json, field, session.timeZone, session.units)
                 if (
                     session.inspection?.lat == point.latitude &&
                         session.inspection?.lon == point.longitude
@@ -2600,6 +2585,8 @@ private class NativeRadarController(
         val s = style ?: return
         val ready = map ?: return
         val values = grid
+        val field = paintedFrame?.fieldName
+        val units = session.units
         updateWindParticles(values)
         if (values == null) {
             clearNumbers()
@@ -2650,7 +2637,7 @@ private class NativeRadarController(
                 withContext(Dispatchers.Default) {
                     val labels = mutableListOf<RadarNumberLabel>()
                     fun add(lon: Double, lat: Double, rank: Int) {
-                        val label = values.label(lon, lat) ?: return
+                        val label = values.label(lon, lat, field, units) ?: return
                         labels.add(RadarNumberLabel(lon, lat, rank, label))
                     }
                     towns.forEach { (lon, lat, rank) -> add(lon, lat, rank) }
