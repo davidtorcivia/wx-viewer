@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.ui.land.landForecast
+import zone.disinfo.wx.ui.land.rememberWeatherTime
 
 /** What the app bar needs to continue the hero's sky. Null once the page has scrolled past it. */
 @Immutable internal data class HeroSky(val color: Color, val ink: Color, val night: Boolean)
@@ -99,7 +101,16 @@ internal fun WebWeatherScreen(
         remember(rows, state.rainNowcast, now) {
             underRadar(rows, state.rainNowcast?.takeIf { it.isFresh(now) }, forecast?.storm, now)
         }
-    var selectedTime by rememberSaveable(place.id) { mutableStateOf<Long?>(null) }
+    // By the quarter hour: some zones have their midnight there.
+    val land =
+        remember(forecast, state.history, now / (WX_HOUR / 4)) {
+            landForecast(forecast, state.history, now)
+        }
+    val weatherTime = rememberWeatherTime(place.id)
+    val selectedTime = weatherTime.moment(land, now)
+    LaunchedEffect(land, selectedTime) {
+        weatherTime.forgetIfOver(land, now, readingsPending = state.history == null)
+    }
     var openDetail by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
     // The forecast's own ranges are calibrated and for this exact spot. The nearest airport's
     // ensemble stands in only where the server sends none.
@@ -158,11 +169,11 @@ internal fun WebWeatherScreen(
     }
     val clearSelection by
         rememberUpdatedState<() -> Unit>({
-            selectedTime = null
+            weatherTime.followNow()
             openDetail = null
         })
     BackHandler(selectedTime != null || openDetail != null) {
-        selectedTime = null
+        weatherTime.followNow()
         openDetail = null
     }
     val clock = remember(zone, now, units) { PlaceClock(zone, now, units) }
@@ -353,7 +364,7 @@ internal fun WebWeatherScreen(
                         landRows,
                         selectedTime,
                         {
-                            selectedTime = it
+                            weatherTime.pick(it)
                             openDetail = null
                         },
                         onWarnings = {
@@ -402,7 +413,7 @@ internal fun WebWeatherScreen(
                                     rows,
                                     selectedTime,
                                     {
-                                        selectedTime = it
+                                        weatherTime.pick(it)
                                         openDetail = null
                                     },
                                     units,
@@ -460,7 +471,7 @@ internal fun WebWeatherScreen(
                                 place,
                                 selectedTime,
                                 {
-                                    selectedTime = it
+                                    weatherTime.pick(it)
                                     openDetail = null
                                 },
                                 units,
@@ -494,7 +505,7 @@ internal fun WebWeatherScreen(
                                 units,
                                 zone,
                                 { station ->
-                                    selectedTime = null
+                                    weatherTime.followNow()
                                     openDetail = null
                                     onFullPlumes(station)
                                 },
