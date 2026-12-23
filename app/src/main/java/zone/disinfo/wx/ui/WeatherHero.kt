@@ -500,17 +500,21 @@ private fun HourGround(
 ) {
     val hours = rows.take(24)
     val cells = hours.filterIndexed { index, _ -> index % 2 == 0 }
+    val labels =
+        remember(cells, units, zone) {
+            cells.mapIndexed { i, row -> if (i == 0) "Now" else units.hourOf(row.timeMillis, zone) }
+        }
     val metrics = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val cell =
-        remember(cells, units, zone, metrics) {
+        remember(cells, labels, units, metrics) {
             val widest =
-                cells.maxOfOrNull { row ->
-                    maxOf(
-                        measurer.measure(degrees(row.tempF, units), HourTempStyle).size.width,
-                        measurer.measure(units.hourOf(row.timeMillis, zone), HourStyle).size.width,
-                    )
-                } ?: 0
+                maxOf(
+                    cells.maxOfOrNull {
+                        measurer.measure(degrees(it.tempF, units), HourTempStyle).size.width
+                    } ?: 0,
+                    labels.maxOfOrNull { measurer.measure(it, HourStyle).size.width } ?: 0,
+                )
             maxOf(48.dp, with(metrics) { widest.toDp() } + 10.dp)
         }
     val lead = 10.dp
@@ -614,7 +618,7 @@ private fun HourGround(
                 ) {
                     WebText(degrees(row.tempF, units), 18f, 620, color = color, lineHeight = 23f, maxLines = 1)
                     WebText(
-                        if (index == 0) "Now" else units.hourOf(row.timeMillis, zone),
+                        labels[index],
                         12.5f,
                         520,
                         color = color,
