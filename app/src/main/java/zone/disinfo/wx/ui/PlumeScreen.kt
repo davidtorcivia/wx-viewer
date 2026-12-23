@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,58 +14,66 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
 
-/** Native counterpart of /plumes: source controls, stacked charts, run comparison and readouts. */
+/** One place's ensemble charts at its nearest station, with run comparison and readouts. */
 @Composable
 fun PlumeScreen(
     serverUrl: String,
@@ -75,69 +82,54 @@ fun PlumeScreen(
     initialStation: String? = null,
     onOpenMap: (String, Long) -> Unit = { _, _ -> },
     networkAvailability: NetworkAvailability = NetworkAvailability.UNKNOWN,
+    forecastStation: ForecastStation? = null,
+    timeZone: String? = null,
 ) {
     val context = LocalContext.current
     val preferences =
         remember(context) { context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE) }
-    var model by
-        rememberSaveable(initialStation) {
-            mutableStateOf(
-                if (initialStation != null) "refs"
-                else
-                    preferences.getString("model", null)?.takeIf {
-                        it == "refs" || it == "sref" && System.currentTimeMillis() < SREF_RETIRED_AT
-                    } ?: if (System.currentTimeMillis() >= SREF_RETIRED_AT) "refs" else "sref"
-            )
+    val saved by
+        produceState<Forecast?>(null, serverUrl, place, forecastStation) {
+            if (forecastStation == null)
+                value = WeatherRepository(context, serverUrl).cachedForecast(place)?.forecast
         }
-    var station by
-        rememberSaveable(initialStation) {
-            mutableStateOf(initialStation ?: preferences.getString("station", "JFK") ?: "JFK")
-        }
-    var customStation by rememberSaveable {
-        mutableStateOf(preferences.getString("custom", "") ?: "")
-    }
-    var epoch by rememberSaveable(model) { mutableLongStateOf(EnsembleCycle.latest(model).epoch) }
+    val nearest = forecastStation ?: saved?.station
+    val zone = timeZone ?: saved?.timeZone ?: ZoneId.systemDefault().id
+    var chosen by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
+    val station = chosen ?: if (nearest == null) initialStation else nearest.id.takeIf { nearest.near }
+    var epoch by rememberSaveable { mutableLongStateOf(EnsembleCycle.latest("refs").epoch) }
     val cycle = EnsembleCycle(epoch)
-    var following by rememberSaveable(model) { mutableStateOf(true) }
+    var following by rememberSaveable { mutableStateOf(true) }
     var styleMode by rememberSaveable {
         mutableStateOf(preferences.getString("mode", "bands") ?: "bands")
     }
-    var knots by rememberSaveable { mutableStateOf(preferences.getBoolean("knots", true)) }
-    var visiblePrior by rememberSaveable { mutableStateOf(listOf(0, 1, 2)) }
+    var hiddenRuns by rememberSaveable { mutableStateOf(listOf(1, 2)) }
     var refresh by remember { mutableIntStateOf(0) }
-    var data by
-        remember(serverUrl, model, station, epoch, refresh) {
-            mutableStateOf(PlumeParameter.entries.mapNotNull { parameter ->
-                EnsembleRepository.peek(serverUrl, station, model, cycle, parameter.api)
-                    ?.let { parameter to PlumeBundle(it, emptyList()) }
-            }.toMap())
+    val data =
+        remember(serverUrl, station, epoch, refresh) {
+            mutableStateMapOf<PlumeParameter, PlumeBundle>().apply {
+                if (station != null)
+                    for (spec in PlumeParameter.entries)
+                        EnsembleRepository.peek(serverUrl, station, "refs", cycle, spec.api)
+                            ?.let { put(spec, PlumeBundle(it, emptyList())) }
+            }
         }
-    var failures by
-        remember(serverUrl, model, station, epoch, refresh) {
-            mutableStateOf<Map<PlumeParameter, String>>(emptyMap())
-        }
-    var loading by remember(serverUrl, model, station, epoch, refresh) { mutableStateOf(true) }
+    val failures =
+        remember(serverUrl, station, epoch, refresh) { mutableStateMapOf<PlumeParameter, String>() }
+    var loading by remember(serverUrl, station, epoch, refresh) { mutableStateOf(true) }
     var ptypes by
-        remember(serverUrl, model, station, epoch, refresh) {
+        remember(serverUrl, station, epoch, refresh) {
             mutableStateOf<List<PrecipTypeHour>>(emptyList())
         }
     var help by remember { mutableStateOf(false) }
-    var runMenu by remember { mutableStateOf(false) }
     var showTools by rememberSaveable { mutableStateOf(false) }
     var minute by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var updated by remember { mutableLongStateOf(0L) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val life = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, station, styleMode, knots, customStation) {
-        preferences
-            .edit()
-            .putString("model", model)
-            .putString("station", station)
-            .putString("custom", customStation)
-            .putString("mode", styleMode)
-            .putBoolean("knots", knots)
-            .apply()
-    }
-    LaunchedEffect(life, serverUrl, model, station, epoch, refresh, networkAvailability) {
+    LaunchedEffect(styleMode) { preferences.edit().putString("mode", styleMode).apply() }
+    LaunchedEffect(life, serverUrl, station, epoch, refresh, networkAvailability) {
+        if (station == null) return@LaunchedEffect
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
             loading = data.isEmpty()
             coroutineScope {
@@ -145,18 +137,16 @@ fun PlumeScreen(
                     launch {
                         val prior = arrayOfNulls<EnsembleData>(3)
                         fun publish(current: EnsembleData) {
-                            data = data + (spec to PlumeBundle(current,
-                                prior.mapIndexedNotNull { index, item ->
-                                    item?.let { PriorPlume("${it.cycle.run}Z", it.mean, index) }
-                                }))
+                            data[spec] = PlumeBundle(current,
+                                priorPlumes(current, prior.toList(), spec.total))
                             loading = false
-                            failures = failures - spec
+                            failures.remove(spec)
                         }
                         coroutineScope {
                             (1..3).forEach { age ->
                                 launch {
                                     try {
-                                        EnsembleRepository.observe(serverUrl, station, model,
+                                        EnsembleRepository.observe(serverUrl, station, "refs",
                                             cycle.previous(age), spec.api).collect { item ->
                                             prior[age - 1] = item
                                             data[spec]?.current?.let(::publish)
@@ -166,17 +156,17 @@ fun PlumeScreen(
                                 }
                             }
                             try {
-                                EnsembleRepository.observe(serverUrl, station, model, cycle,
+                                EnsembleRepository.observe(serverUrl, station, "refs", cycle,
                                     spec.api, refresh > 0,
                                     allowPreviousCycle = following).collect { current -> publish(current) }
                             } catch (error: CancellationException) { throw error }
                             catch (error: Exception) {
-                                failures = failures + (spec to (error.message ?: "No data"))
+                                failures[spec] = error.message ?: "No data"
                             }
                         }
                     }
                 }
-                if (model == "refs") launch {
+                launch {
                     try {
                         EnsembleRepository.observePrecipitationTypes(serverUrl, station, cycle)
                             .collect { ptypes = it }
@@ -185,22 +175,22 @@ fun PlumeScreen(
                 }
             }
             loading = false
-            updated = System.currentTimeMillis()
         }
     }
-    LaunchedEffect(life, serverUrl, model, station) {
+    LaunchedEffect(life, serverUrl, station) {
+        if (station == null) return@LaunchedEffect
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 delay(60_000)
                 minute = System.currentTimeMillis()
                 if (following) {
-                    val latest = EnsembleCycle.latest(model)
+                    val latest = EnsembleCycle.latest("refs")
                     if (
                         latest.epoch != epoch &&
                             EnsembleRepository.optional(
                                 serverUrl,
                                 station,
-                                model,
+                                "refs",
                                 latest,
                                 "Total-QPF",
                             ) != null
@@ -210,344 +200,131 @@ fun PlumeScreen(
             }
         }
     }
-    val snow = data[PlumeParameter.SNOW]?.current?.hasSnow() == true
     val sections = buildList {
-        if (snow) add(PlumeParameter.SNOW)
+        if (data[PlumeParameter.SNOW]?.current?.hasSnow() == true) add(PlumeParameter.SNOW)
         add(PlumeParameter.TEMPERATURE)
         add(PlumeParameter.PRECIPITATION)
         add(PlumeParameter.WIND)
     }
-    val wash = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)
-    val datePickerTheme = if (MaterialTheme.colorScheme.surface.luminance() < .5f)
-        R.style.Theme_WxViewer_DatePicker_Dark else R.style.Theme_WxViewer_DatePicker_Light
+    val shownCycle = data.values.firstOrNull()?.current?.cycle ?: cycle
+    fun showCycle(next: EnsembleCycle) {
+        epoch = next.epoch
+        following = next == EnsembleCycle.latest("refs")
+    }
+    fun toggleRun(rank: Int) {
+        hiddenRuns = if (rank in hiddenRuns) hiddenRuns - rank else hiddenRuns + rank
+    }
     Column(Modifier.fillMaxSize().testTag("full_plumes")) {
-        Column(
-            Modifier.background(MaterialTheme.colorScheme.surface)
-                .padding(top = 4.dp, bottom = 10.dp)
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WebText(
                     "Plumes",
-                    fontFamily = webFont(58f, 800),
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight(800),
-                    modifier = Modifier.align(Alignment.CenterVertically),
+                    30f,
+                    58f,
+                    800,
+                    Modifier.alignByBaseline().semantics { heading() },
+                    lineHeight = 36f,
                 )
-                if (snow)
-                    Text(
-                        "SNOW",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
-                PlumeSegments {
-                    listOf("sref", "refs").forEach { m ->
-                        PlumePill(
-                            m.uppercase(Locale.US),
-                            model == m,
-                            {
-                                model = m
-                                following = true
-                            },
-                        )
-                    }
-                }
-                IconButton(onClick = { showTools = !showTools }, modifier = Modifier.testTag("plume_tools")
-                    .semantics { selected = showTools }) {
-                    Icon(Icons.Outlined.Tune, "Plume controls", Modifier.size(21.dp))
-                }
-                IconButton(onClick = { help = true }, modifier = Modifier.testTag("plume_help")) {
-                    Icon(Icons.Outlined.Info, "About plumes", Modifier.size(21.dp))
-                }
+                WebText("REFS", 13f, weight = 500, modifier = Modifier.alignByBaseline(), color = Wx.colors.inkSoft)
             }
-            Row(
-                Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            IconButton(
+                onClick = {
+                    showTools = !showTools
+                    if (showTools) scope.launch { list.scrollToItem(0) }
+                },
+                modifier =
+                    Modifier.size(48.dp).testTag("plume_tools").semantics { selected = showTools },
             ) {
-                PlumeSegments {
-                    listOf("JFK", "LGA", "EWR").forEach { id ->
-                        PlumePill(id, station == id, { station = id })
-                    }
-                    Box(
-                        Modifier.width(70.dp)
-                            .heightIn(min = 48.dp)
-                            .background(wash, RoundedCornerShape(50))
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicTextField(
-                            customStation,
-                            {
-                                customStation =
-                                    it.filter(Char::isLetter).uppercase(Locale.US).take(4)
-                            },
-                            singleLine = true,
-                            textStyle =
-                                webTextStyle(16f, weight = 700)
-                                    .copy(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Station code" }.testTag("plume_station"),
-                        )
-                        if (customStation.isEmpty())
-                            WebText(
-                                "ICAO",
-                                size = 13f,
-                                weight = 500,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                    }
-                    PlumePill(
-                        "Go",
-                        onClick = {
-                            if (customStation.matches(Regex("[A-Z]{3,4}"))) station = customStation
-                        },
-                    )
-                }
+                Icon(Icons.Outlined.Tune, "Station, run and chart options", Modifier.size(22.dp))
             }
-            androidx.compose.animation.AnimatedVisibility(showTools) {
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PlumePill(
-                        cycle.date,
-                        onClick = {
-                            val date = LocalDate.parse(cycle.date)
-                            DatePickerDialog(
-                                    context,
-                                    datePickerTheme,
-                                    { _, y, m, d ->
-                                        epoch =
-                                            EnsembleCycle.at(
-                                                    LocalDate.of(y, m + 1, d).toString(),
-                                                    cycle.run,
-                                                )
-                                                .epoch
-                                        following = epoch == EnsembleCycle.latest(model).epoch
-                                    },
-                                    date.year,
-                                    date.monthValue - 1,
-                                    date.dayOfMonth,
-                                )
-                                .apply { datePicker.maxDate = System.currentTimeMillis() }
-                                .show()
-                        },
-                        modifier =
-                            Modifier.heightIn(min = 48.dp)
-                                .background(wash, RoundedCornerShape(50))
-                                .testTag("plume_date"),
-                    )
-                    Box {
-                        PlumePill(
-                            "${cycle.run}Z ▾",
-                            onClick = { runMenu = true },
-                            modifier =
-                                Modifier.heightIn(min = 48.dp)
-                                    .background(wash, RoundedCornerShape(50))
-                                    .testTag("plume_run"),
-                        )
-                        DropdownMenu(runMenu, { runMenu = false }) {
-                            (if (model == "refs") listOf("00", "06", "12", "18")
-                                else listOf("03", "09", "15", "21"))
-                                .forEach { run ->
-                                    DropdownMenuItem(
-                                        text = { Text("${run}Z") },
-                                        onClick = {
-                                            epoch = EnsembleCycle.at(cycle.date, run).epoch
-                                            following = epoch == EnsembleCycle.latest(model).epoch
-                                            runMenu = false
-                                        },
-                                    )
-                                }
-                        }
-                    }
-                    PlumePill(
-                        "Share",
-                        onClick = {
-                            val url =
-                                "${normalizeServerUrl(serverUrl)}/plumes?model=$model&station=$station" +
-                                    if (following) "" else "&run=${cycle.run}&date=${cycle.date}"
-                            context.startActivity(
-                                Intent.createChooser(
-                                    Intent(Intent.ACTION_SEND)
-                                        .setType("text/plain")
-                                        .putExtra(Intent.EXTRA_TEXT, url),
-                                    "Share plumes",
-                                )
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).background(wash, RoundedCornerShape(50)),
-                    )
-                    PlumePill(
-                        "Reload",
-                        onClick = { refresh++ },
-                        modifier =
-                            Modifier.heightIn(min = 48.dp)
-                                .background(wash, RoundedCornerShape(50))
-                                .testTag("reload_plumes"),
-                    )
-                }
+            IconButton(
+                onClick = { help = true },
+                modifier = Modifier.size(48.dp).testTag("plume_help"),
+            ) {
+                Icon(Icons.Outlined.Info, "About plumes", Modifier.size(22.dp))
             }
         }
-        data.values.map { ensembleSavedAge(it.current, minute) }
-            .firstOrNull { it.isNotEmpty() }?.let { savedStatus ->
-                Text(savedStatus, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("full_ensemble_cache_age"))
-            }
-        LazyColumn(Modifier.fillMaxSize().testTag("plumes_scroll")) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(wash)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    FullPlumeSummary(data, loading)
-                    fullPlumeTrend(data, snow)?.let {
-                        Text(
-                            it,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LazyColumn(Modifier.fillMaxSize().testTag("plumes_scroll"), list) {
+            item(key = "summary") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    if (station != null) {
+                        WebText(
+                            plumeSource(station, nearest, place, zone, units),
+                            13f,
+                            color = Wx.colors.inkSoft,
                         )
+                        data.values.map { ensembleSavedAge(it.current, minute) }
+                            .firstOrNull { it.isNotEmpty() }?.let { savedStatus ->
+                                WebText(savedStatus, 12f, color = Wx.colors.inkSoft,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                        .testTag("full_ensemble_cache_age"))
+                            }
                     }
                     androidx.compose.animation.AnimatedVisibility(showTools) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                WebText(
-                                    "Compare",
-                                    size = 13f,
-                                    weight = 500,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.align(Alignment.CenterVertically),
+                        PlumeOptions(
+                            cycle,
+                            shownCycle,
+                            ::showCycle,
+                            station,
+                            nearest,
+                            { chosen = it.takeIf { id -> id != nearest?.id || !nearest.near } },
+                            styleMode,
+                            { styleMode = it },
+                            hiddenRuns,
+                            ::toggleRun,
+                            onShare = {
+                                val url =
+                                    "${normalizeServerUrl(serverUrl)}/plumes?station=$station" +
+                                        if (following) "" else "&run=${cycle.run}&date=${cycle.date}"
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        Intent(Intent.ACTION_SEND)
+                                            .setType("text/plain")
+                                            .putExtra(Intent.EXTRA_TEXT, url),
+                                        "Share plumes",
+                                    )
                                 )
-                                (0..2).forEach { rank ->
-                                    val checked = rank in visiblePrior
-                                    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-                                    Row(
-                                        Modifier.heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(
-                                                if (checked)
-                                                    MaterialTheme.colorScheme.onSurface.copy(
-                                                        alpha = if (dark) .14f else .11f
-                                                    )
-                                                else Color.Transparent
-                                            )
-                                            .toggleable(value = checked, role = Role.Checkbox) { enabled ->
-                                                visiblePrior =
-                                                    if (enabled) visiblePrior + rank
-                                                    else visiblePrior - rank
-                                            }
-                                            .padding(horizontal = 12.dp)
-                                            .testTag("compare_run_$rank"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        Box(
-                                            Modifier.size(16.dp, 4.dp)
-                                                .background(
-                                                    plumeRunColor(rank, dark)
-                                                        .copy(alpha = if (checked) 1f else .3f),
-                                                    RoundedCornerShape(2.dp),
-                                                )
-                                        )
-                                        WebText(
-                                            "${cycle.previous(rank+1).run}Z",
-                                            size = 13f,
-                                            weight = 700,
-                                            color =
-                                                if (checked) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                            FlowRow(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                WebText(
-                                    "Chart",
-                                    size = 13f,
-                                    weight = 500,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.align(Alignment.CenterVertically),
-                                )
-                                PlumeSegments {
-                                    listOf("spaghetti" to "Lines", "bands" to "Bands", "both" to "Both")
-                                        .forEach { (key, label) ->
-                                            PlumePill(
-                                                label,
-                                                styleMode == key,
-                                                { styleMode = key },
-                                                compact = true,
-                                                modifier = Modifier.testTag("chart_style_$key"),
-                                            )
-                                        }
-                                }
-                            }
-                        }
+                            },
+                            onReload = { refresh++ },
+                        )
                     }
-                    if (ptypes.any { it.kind != null }) PrecipitationTypeStrip(ptypes)
+                    if (station != null) FullPlumeSummary(data, failures, units, zone)
+                    else PlumeStationMissing(place, nearest, units) { chosen = it }
                 }
             }
-            items(sections, key = { it.name }) { section ->
-                FullPlumeSection(
-                    section,
-                    data,
-                    failures,
-                    loading,
-                    model,
-                    station,
-                    cycle,
-                    styleMode,
-                    visiblePrior,
-                    knots,
-                    { knots = it },
-                    onOpenMap,
-                    serverUrl,
-                )
-            }
-            item {
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(16.dp, 28.dp, 16.dp, 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        if (loading) "Loading…"
-                        else if (data.isEmpty())
-                            "No ${model.uppercase()} data for $station ${cycle.run}Z ${cycle.date}. The run may not be published yet."
-                        else "${model.uppercase()} • $station • ${cycle.run}Z ${cycle.date}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (station != null) {
+                items(sections, key = { it.name }) { section ->
+                    FullPlumeSection(
+                        section,
+                        data,
+                        failures,
+                        station,
+                        units,
+                        zone,
+                        styleMode,
+                        hiddenRuns,
+                        ::toggleRun,
+                        ptypes.takeIf { section == PlumeParameter.PRECIPITATION }.orEmpty(),
+                        onOpenMap,
+                        serverUrl,
                     )
-                    val next = EnsembleCycle.latest(model, minute).previous(-1)
-                    Text(
-                        if (model == "sref" && next.epoch >= SREF_RETIRED_AT) "SREF retired"
-                        else
-                            "Next ${next.run}Z ~${plumeTime(((next.epoch+((if(model=="sref")5.33 else 3.6)*ENSEMBLE_HOUR).toLong())/300_000.0).roundToInt().toLong()*300_000,"America/New_York","h:mm a")}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+                item(key = "source") {
+                    val next = EnsembleCycle.latest("refs", minute).previous(-1)
+                    // Ready 3.6 hours after it starts, the lag EnsembleCycle.latest assumes.
+                    val ready = next.epoch + 216 * 60_000L
+                    WebText(
+                        (if (loading) "Loading the ${cycle.run}Z run. "
+                        else if (data.isEmpty())
+                            "No data at $station from the ${cycle.run}Z run on ${plumeDate(cycle)}. It may not be published yet. "
+                        else "From the ${shownCycle.run}Z run on ${plumeDate(shownCycle)}. ") +
+                            "The ${next.run}Z run is due around ${units.timeOf(ready, zone)}.",
+                        12f,
+                        color = Wx.colors.inkSoft,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp),
                     )
                 }
             }
@@ -556,19 +333,272 @@ fun PlumeScreen(
     if (help) PlumeHelp { help = false }
 }
 
+private fun plumeSource(
+    station: String,
+    nearest: ForecastStation?,
+    place: Place,
+    zone: String,
+    units: DisplayUnits,
+): String {
+    val where =
+        when {
+            station != nearest?.id -> "At $station, the station you chose."
+            nearest.km == null -> "At $station, the nearest station to ${place.name}."
+            else -> "At $station, ${plumeDistance(nearest.km, units)} from ${place.name}."
+        }
+    val now = Instant.now()
+    val here = ZoneId.systemDefault().rules.getOffset(now)
+    return if (chartZone(zone).rules.getOffset(now) == here) where
+    else "$where Times are local."
+}
+
+/** No station is close enough to speak for the place, or the forecast has not named one yet. */
+@Composable
+private fun PlumeStationMissing(
+    place: Place,
+    nearest: ForecastStation?,
+    units: DisplayUnits,
+    onStation: (String) -> Unit,
+) {
+    Column(
+        Modifier.padding(vertical = 20.dp).testTag("plume_station_missing"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        WebText(
+            if (nearest == null) "No station for ${place.name} yet"
+            else "No station near ${place.name}",
+            22f,
+            70f,
+            750,
+            lineHeight = 26f,
+        )
+        WebText(
+            if (nearest == null)
+                "The nearest one comes with the forecast. You can also enter an airport code."
+            else
+                "The nearest is ${nearest.id}" +
+                    nearest.km?.let { ", ${plumeDistance(it, units)} away" }.orEmpty() +
+                    ". Its weather may be quite different.",
+            14f,
+        )
+        if (nearest != null) PlumeAction("Show ${nearest.id} anyway", { onStation(nearest.id) })
+        PlumeStationField(onStation)
+    }
+}
+
+@Composable
+private fun PlumeStationField(onStation: (String) -> Unit, modifier: Modifier = Modifier) {
+    var code by rememberSaveable { mutableStateOf("") }
+    val valid = code.length >= 3
+    val submit = { if (valid) onStation(code) }
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BasicTextField(
+            code,
+            { code = it.filter { c -> c.isLetter() && c.code < 128 }.uppercase(Locale.US).take(4) },
+            singleLine = true,
+            textStyle = webTextStyle(15f, weight = 650).copy(color = Wx.colors.ink),
+            cursorBrush = SolidColor(Wx.colors.ink),
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Go,
+                ),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
+            modifier =
+                Modifier.weight(1f, fill = false)
+                    .semantics { contentDescription = "Airport code" }
+                    .testTag("plume_station"),
+            decorationBox = { field ->
+                Box(
+                    Modifier.widthIn(min = 150.dp)
+                        .heightIn(min = 48.dp)
+                        .border(1.dp, Wx.colors.edge, RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (code.isEmpty()) WebText("Airport code", 13f, color = Wx.colors.inkSoft)
+                    field()
+                }
+            },
+        )
+        PlumeAction("Go", submit, enabled = valid)
+    }
+}
+
+@Composable
+private fun PlumeOption(label: String, content: @Composable FlowRowScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        WebText(label, 12f, weight = 500, color = Wx.colors.inkSoft)
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun PlumeOptions(
+    cycle: EnsembleCycle,
+    shownCycle: EnsembleCycle,
+    onCycle: (EnsembleCycle) -> Unit,
+    station: String?,
+    nearest: ForecastStation?,
+    onStation: (String) -> Unit,
+    mode: String,
+    onMode: (String) -> Unit,
+    hiddenRuns: List<Int>,
+    onRun: (Int) -> Unit,
+    onShare: () -> Unit,
+    onReload: () -> Unit,
+) {
+    val context = LocalContext.current
+    val datePickerTheme =
+        if (Wx.colors.dark) R.style.Theme_WxViewer_DatePicker_Dark
+        else R.style.Theme_WxViewer_DatePicker_Light
+    var runMenu by remember { mutableStateOf(false) }
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalDivider(color = Wx.colors.rule)
+        PlumeOption("Model run, by its start in UTC") {
+            PlumeAction(
+                plumeDate(cycle),
+                {
+                    val date = LocalDate.parse(cycle.date)
+                    DatePickerDialog(
+                            context,
+                            datePickerTheme,
+                            { _, y, m, d ->
+                                onCycle(
+                                    EnsembleCycle.at(LocalDate.of(y, m + 1, d).toString(), cycle.run)
+                                )
+                            },
+                            date.year,
+                            date.monthValue - 1,
+                            date.dayOfMonth,
+                        )
+                        .apply { datePicker.maxDate = System.currentTimeMillis() }
+                        .show()
+                },
+                Modifier.testTag("plume_date"),
+                Icons.Outlined.CalendarToday,
+            )
+            Box {
+                PlumeAction(
+                    "${cycle.run}Z run",
+                    { runMenu = true },
+                    Modifier.testTag("plume_run"),
+                    Icons.Outlined.Schedule,
+                )
+                DropdownMenu(runMenu, { runMenu = false }) {
+                    listOf("00", "06", "12", "18").forEach { run ->
+                        DropdownMenuItem(
+                            text = { Text("${run}Z") },
+                            onClick = {
+                                onCycle(EnsembleCycle.at(cycle.date, run))
+                                runMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        PlumeOption("Station") {
+            if (nearest != null)
+                PlumeSegments(Modifier.align(Alignment.CenterVertically)) {
+                    PlumePill(
+                        "Nearest: ${nearest.id}",
+                        station == nearest.id,
+                        { onStation(nearest.id) },
+                        Modifier.testTag("plume_nearest"),
+                    )
+                }
+            PlumeStationField(onStation, Modifier.align(Alignment.CenterVertically))
+        }
+        PlumeOption("Draw the ensemble as") {
+            PlumeSegments {
+                listOf("spaghetti" to "Lines", "bands" to "Bands", "both" to "Both").forEach {
+                    (key, label) ->
+                    PlumePill(
+                        label,
+                        mode == key,
+                        { onMode(key) },
+                        Modifier.testTag("chart_style_$key"),
+                    )
+                }
+            }
+        }
+        PlumeOption("Compare with earlier runs") {
+            (0..2).forEach { rank ->
+                PlumePill(
+                    "${shownCycle.previous(rank + 1).run}Z",
+                    rank !in hiddenRuns,
+                    { onRun(rank) },
+                    Modifier.border(1.dp, Wx.colors.edge, RoundedCornerShape(50))
+                        .testTag("compare_run_$rank"),
+                    Role.Checkbox,
+                )
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PlumeAction("Share link", onShare, icon = Icons.Outlined.Share)
+            PlumeAction(
+                "Reload",
+                onReload,
+                Modifier.testTag("reload_plumes"),
+                Icons.Outlined.Refresh,
+            )
+        }
+        HorizontalDivider(color = Wx.colors.rule)
+    }
+}
+
+@Composable
+private fun FullPlumeSummary(
+    data: Map<PlumeParameter, PlumeBundle>,
+    failures: Map<PlumeParameter, String>,
+    units: DisplayUnits,
+    zone: String,
+) {
+    val snow = data[PlumeParameter.SNOW]?.current
+    val rain = data[PlumeParameter.PRECIPITATION]?.current
+    val headline = remember(snow, rain, units, zone) { plumeHeadline(snow, rain, units, zone) }
+    val text = buildAnnotatedString {
+        if (headline == null) append(if (PlumeParameter.PRECIPITATION !in failures) "Loading the forecast…" else "No forecast data")
+        else {
+            withStyle(SpanStyle(fontFamily = webFont(62f, 800), fontWeight = FontWeight(800))) {
+                append(headline.first)
+            }
+            append(headline.second)
+        }
+    }
+    Text(
+        text,
+        style = webTextStyle(22f, 80f, 500, 27f),
+        color = Wx.colors.ink,
+        modifier = Modifier.padding(top = 14.dp),
+    )
+}
+
 @Composable
 private fun FullPlumeSection(
     section: PlumeParameter,
     data: Map<PlumeParameter, PlumeBundle>,
     failures: Map<PlumeParameter, String>,
-    loading: Boolean,
-    model: String,
     station: String,
-    cycle: EnsembleCycle,
+    units: DisplayUnits,
+    zone: String,
     mode: String,
-    visiblePrior: List<Int>,
-    knots: Boolean,
-    onKnots: (Boolean) -> Unit,
+    hiddenRuns: List<Int>,
+    onRun: (Int) -> Unit,
+    ptypes: List<PrecipTypeHour>,
     onOpenMap: (String, Long) -> Unit,
     server: String,
 ) {
@@ -580,126 +610,54 @@ private fun FullPlumeSection(
             section == PlumeParameter.PRECIPITATION -> PlumeParameter.PRECIPITATION_3H
             else -> section
         }
-    var cores by
-        rememberSaveable(model, station, cycle.epoch, parameter) {
-            mutableStateOf(listOf("Mean", "ARW", "NMB", "MEM"))
-        }
+    var hiddenLines by rememberSaveable(section) { mutableStateOf(emptyList<String>()) }
     val bundle = data[parameter]
-    val style = PlumePlotStyle(mode, cores.toSet(), knots)
     Column(
         Modifier.fillMaxWidth()
             .padding(start = 20.dp, end = 20.dp, top = 28.dp)
             .testTag("section_${section.name}")
     ) {
-        FlowRow(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(bottom = 8.dp),
-        ) {
-            Text(
-                if (!total) parameter.title else if (section == PlumeParameter.SNOW) "Snowfall" else section.label,
-                fontFamily = webFont(58f, 800),
-                fontSize = 30.sp,
-                lineHeight = 34.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.align(Alignment.CenterVertically),
-            )
-            if (section != PlumeParameter.WIND)
-                WebText(parameter.unit(Units.IMPERIAL), size = 14f,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterVertically))
-            if (section.total)
+        SectionHeading(
+            if (total) section.label else parameter.title,
+            if (parameter.total && bundle != null)
+                "total since ${plumeHour(bundle.current.cycle.epoch, 0, units, zone)}"
+            else parameter.unit(units),
+            rule = true,
+        )
+        if (section.total)
+            Box(Modifier.padding(top = 8.dp)) {
                 PlumeSegments {
-                    PlumePill(
-                        "Total",
-                        total,
-                        { total = true },
-                        compact = true,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
+                    PlumePill("Total", total, { total = true })
                     PlumePill(
                         "3-Hour",
                         !total,
                         { total = false },
-                        compact = true,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("three_hour_${section.name}"),
+                        Modifier.testTag("three_hour_${section.name}"),
                     )
                 }
-        }
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (section == PlumeParameter.WIND)
-                    PlumeSegments {
-                        PlumePill(
-                            "kts",
-                            knots,
-                            { onKnots(true) },
-                            compact = true,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                        PlumePill(
-                            "mph",
-                            !knots,
-                            { onKnots(false) },
-                            compact = true,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                (if (model == "sref") listOf("ARW" to "ARW", "NMB" to "NMB", "Mean" to "Mean")
-                    else listOf("MEM" to "RRFS", "Mean" to "Mean"))
-                    .forEach { (key, label) ->
-                        val active = key in cores
-                        PlumeCoreChip(
-                            label,
-                            key,
-                            active,
-                            parameter,
-                            onClick = { cores = if (active) cores - key else cores + key },
-                            modifier = Modifier.testTag("core_${parameter.api}_$key"),
-                        )
-                    }
+        if (bundle == null)
+            Column(Modifier.fillMaxWidth().heightIn(min = 250.dp).padding(top = 12.dp)) {
+                val failure = failures[parameter]
+                WebText(
+                    if (failure == null) "Loading…" else "This chart could not be loaded.",
+                    14f,
+                )
+                if (failure != null) WebText(failure, 12f, color = Wx.colors.inkSoft)
             }
-        }
-        if (bundle == null) {
-            Box(
-                Modifier.fillMaxWidth()
-                    .height(if (section == PlumeParameter.SNOW) 290.dp else 250.dp)
-                    .padding(top = 16.dp)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .04f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        if (loading && parameter !in failures) "Loading…" else "No data",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    failures[parameter]?.let {
-                        Text(
-                            it,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                }
-            }
-        } else
+        else
             FullPlumeChart(
                 bundle,
                 parameter,
-                style,
-                visiblePrior,
+                units,
+                zone,
+                PlumePlotStyle(mode, (hiddenLines + hiddenRuns.map { "run$it" }).toSet()),
+                { key ->
+                    if (key.startsWith("run")) onRun(key.removePrefix("run").toInt())
+                    else hiddenLines = if (key in hiddenLines) hiddenLines - key else hiddenLines + key
+                },
                 section == PlumeParameter.SNOW && total,
+                ptypes,
                 station,
                 onOpenMap,
                 server,
@@ -711,19 +669,18 @@ private fun FullPlumeSection(
 private fun FullPlumeChart(
     bundle: PlumeBundle,
     parameter: PlumeParameter,
+    units: DisplayUnits,
+    zone: String,
     style: PlumePlotStyle,
-    visiblePrior: List<Int>,
+    onToggle: (String) -> Unit,
     featured: Boolean,
+    ptypes: List<PrecipTypeHour>,
     station: String,
     onOpenMap: (String, Long) -> Unit,
     server: String,
 ) {
     val data = bundle.current
-    val previous =
-        remember(bundle.previous, visiblePrior) {
-            bundle.previous.filter { it.rank in visiblePrior }
-        }
-    var selected by remember(data, parameter, style) { mutableStateOf<Long?>(null) }
+    var selected by remember(data, parameter, style.mode) { mutableStateOf<Long?>(null) }
     var release by remember { mutableIntStateOf(0) }
     LaunchedEffect(release) {
         if (release > 0) {
@@ -731,93 +688,79 @@ private fun FullPlumeChart(
             selected = null
         }
     }
-    val range =
-        remember(data, style, previous) {
-            plumeTimeRange(data, false, style, previous)
+    val range = remember(data, style.mode) { plumeTimeRange(data, false, style.mode) }
+    val now = System.currentTimeMillis()
+    val time = selected ?: snapPlumeTime(now).coerceIn(range.first, range.second)
+    val verdict = remember(data, parameter, units, zone) { plumeVerdict(data, parameter, units, zone) }
+    val notes =
+        remember(bundle, parameter, units, zone) {
+            listOfNotNull(
+                    plumePeaks(data, parameter, units, zone),
+                    plumeTrend(bundle, parameter, units).takeIf { it.isNotEmpty() }?.let { "$it." },
+                )
+                .joinToString(" ")
         }
-    // The cursor only interpolates these prepared series. Filtering members and computing
-    // percentile bands/statistics are forecast work, independent of the selected time.
-    val readoutMembers =
-        remember(data, style) {
-            if (style.mode != "bands")
-                data.series
-                    .filterKeys { name ->
-                        name != "Mean" &&
-                            name != "RRFS" &&
-                            if (name.startsWith("AR")) "ARW" in style.visibleCores
-                            else "NMB" in style.visibleCores
-                    }
-                    .values
-                    .toList()
-            else emptyList()
+    if (verdict != null)
+        WebText(
+            verdict,
+            17f,
+            84f,
+            650,
+            Modifier.padding(top = 8.dp).testTag("plume_verdict_${parameter.api}"),
+            lineHeight = 22f,
+        )
+    if (notes.isNotEmpty())
+        WebText(notes, 13f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            WebText(
+                "${plumeTime(time, zone, "EEE")} ${units.timeOf(time, zone)}",
+                16f,
+                80f,
+                700,
+                Modifier.alignByBaseline(),
+            )
+            val hours = (abs(time - now).toDouble() / ENSEMBLE_HOUR).roundToInt()
+            WebText(
+                when {
+                    selected == null -> "now"
+                    hours == 0 -> "about now"
+                    time > now -> "in $hours h"
+                    else -> "$hours h ago"
+                },
+                13f,
+                modifier = Modifier.alignByBaseline(),
+                color = Wx.colors.inkSoft,
+            )
         }
-    val readoutBands =
-        remember(data, style) {
-            if (style.mode == "spaghetti") emptyList()
-            else if (data.model == "refs") listOf(data.mean).filter { "Mean" in style.visibleCores }
-            else
-                buildList {
-                    if ("ARW" in style.visibleCores)
-                        add(
-                            memberBand(
-                                data.series.filterKeys { it.startsWith("AR") }.values.toList()
-                            )
-                        )
-                    if ("NMB" in style.visibleCores)
-                        add(
-                            memberBand(
-                                data.series.filterKeys { it.startsWith("MB") }.values.toList()
-                            )
-                        )
-                }
-        }
-    val statistics = remember(data, parameter.total) { data.statistics(!parameter.total) }
-    val time =
-        selected ?: snapPlumeTime(System.currentTimeMillis()).coerceIn(range.first, range.second)
-    val context = LocalContext.current
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-    val paper = MaterialTheme.colorScheme.surface
-    val ink = MaterialTheme.colorScheme.onSurface
-    val font =
-        remember(context) {
-            ResourcesCompat.getFont(context, R.font.anybody_variable) ?: Typeface.DEFAULT
-        }
-    var pendingImage by remember { mutableStateOf<Bitmap?>(null) }
-    var exportError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val save =
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri
-            ->
-            val bitmap = pendingImage
-            if (uri != null && bitmap != null)
-                scope.launch {
-                    exportError =
-                        try {
-                            withContext(Dispatchers.IO) {
-                                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                                        error("Could not save image")
-                                } ?: error("Could not open image")
-                            }
-                            null
-                        } catch (_: Exception) {
-                            "Could not save image"
-                        }
-                    bitmap.recycle()
-                    pendingImage = null
-                }
-            else {
-                bitmap?.recycle()
-                pendingImage = null
-            }
-        }
-    val wash = ink.copy(alpha = .06f)
+        PlumeAction(
+            "Map",
+            { onOpenMap(parameter.mapLayer, time / 1000) },
+            Modifier.testTag("plume_map_${parameter.api}"),
+            Icons.Outlined.Map,
+        )
+    }
+    PlumeReadout(
+        plumeLines(data, parameter, bundle.previous, style.mode, Wx.colors),
+        data,
+        parameter,
+        units,
+        time,
+        band = style.mode != "spaghetti",
+        modifier = Modifier.padding(top = 4.dp),
+        hidden = style.hidden,
+        onToggle = onToggle,
+    )
     EnsemblePlot(
         data,
         parameter,
-        Units.IMPERIAL,
-        "America/New_York",
-        previous,
+        units,
+        zone,
+        bundle.previous,
         selected,
         {
             selected = it
@@ -825,435 +768,183 @@ private fun FullPlumeChart(
         },
         style = style,
         onRelease = { release++ },
+        modifier = Modifier.padding(top = 4.dp),
         featured = featured,
     )
-    Text(
-        "Forecast Time (Eastern)",
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-    )
-    Column(
-        Modifier.fillMaxWidth()
-            .padding(top = 12.dp, bottom = 10.dp)
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected != null) ink else wash)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val color = if (selected != null) paper else ink
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Column(Modifier.align(Alignment.CenterVertically)) {
-                val hours = (time - System.currentTimeMillis()).toDouble() / ENSEMBLE_HOUR
-                WebText(
-                    if (selected == null) "Now"
-                    else "${if(hours>=0)"+"else"−"}${(abs(hours)*2).roundToInt()/2.0}h",
-                    size = 12f,
-                    weight = 500,
-                    lineHeight = 13.8f,
-                    color = color.copy(alpha = .72f),
-                )
-                WebText(
-                    plumeTime(time, "America/New_York", "EEE h:mm a"),
-                    size = 16f,
-                    width = 80f,
-                    weight = 700,
-                    lineHeight = 18.4f,
-                    color = color,
-                )
-            }
-            Box(
-                Modifier.heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (selected != null) paper else wash)
-                    .clickable { onOpenMap(parameter.mapLayer, time / 1000) }
-                    .padding(start = 14.dp, end = 8.dp)
-                    .testTag("plume_map_${parameter.api}"),
-                contentAlignment = Alignment.Center,
-            ) {
-                WebText("Map ›", size = 13f, weight = 700, color = ink)
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            fun fmt(v: Double) = parameter.number(parameter.convert(v, Units.IMPERIAL, style.knots))
-            if ("Mean" in style.visibleCores)
-                ensembleInterpolate(data.mean, time)?.let {
-                    PlumeReadoutItem("Mean", fmt(it), color)
-                }
-            val members = readoutMembers.mapNotNull { ensembleInterpolate(it, time) }
-            val ranges =
-                if (members.isNotEmpty()) members
-                else
-                    readoutBands.flatMap { pts ->
-                        listOfNotNull(
-                            ensembleInterpolate(pts, time) { it.p10 },
-                            ensembleInterpolate(pts, time) { it.p90 },
-                        )
-                    }
-            if (ranges.isNotEmpty())
-                PlumeReadoutItem(
-                    if (members.isNotEmpty()) "Range" else "P10–P90",
-                    "${fmt(ranges.min())}–${fmt(ranges.max())}",
-                    color,
-                )
-            if (style.mode != "bands" && "MEM" in style.visibleCores)
-                ensembleInterpolate(data.rrfs, time)?.let {
-                    PlumeReadoutItem("RRFS", fmt(it), color)
-                }
-            previous.forEach { prev ->
-                ensembleInterpolate(prev.points, time)?.let {
-                    PlumeReadoutItem(prev.label, fmt(it), color, plumeRunColor(prev.rank, dark))
-                }
-            }
-        }
-    }
-    statistics?.let { stats ->
-        val values =
-            listOf(
-                "Mean ${if(parameter.total)"Total"else"Peak"}" to stats.mean,
-                (if (data.model == "refs") "P90" else "Max") to stats.high,
-                (if (data.model == "refs") "P10" else "Min") to stats.low,
-                "Spread" to stats.spread,
-            )
-        Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            values.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { (label, value) ->
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                label,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                value?.let {
-                                    parameter.number(
-                                        parameter.convert(it, Units.IMPERIAL, style.knots)
-                                    )
-                                } ?: "--",
-                                fontFamily =
-                                    webFont(56f, if (label.startsWith("Mean")) 820 else 600),
-                                fontSize = 32.sp,
-                                lineHeight = 32.sp,
-                                fontWeight = FontWeight(if (label.startsWith("Mean")) 820 else 600),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                "⌄ Save",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier =
-                    Modifier.clickable {
-                            val scale = 2f
-                            val width = 800
-                            val chartHeight = (if (featured) 290 else 250) * 2
-                            val bmp =
-                                Bitmap.createBitmap(
-                                    width,
-                                    chartHeight + 180,
-                                    Bitmap.Config.ARGB_8888,
-                                )
-                            val canvas = AndroidCanvas(bmp)
-                            canvas.drawColor(paper.toArgb())
-                            val paint =
-                                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                    typeface = font
-                                    fontFeatureSettings = "tnum"
-                                    textAlign = Paint.Align.CENTER
-                                    color = ink.toArgb()
-                                    textSize = 40f
-                                    fontVariationSettings = "'wdth' 96, 'wght' 700"
-                                }
-                            canvas.drawText(parameter.title, width / 2f, 56f, paint)
-                            paint.textSize = 28f
-                            paint.fontVariationSettings = "'wdth' 96, 'wght' 400"
-                            canvas.drawText(
-                                "${data.model.uppercase()} • $station • ${data.cycle.run}Z ${data.cycle.date} • ${parameter.unit(Units.IMPERIAL,style.knots)}",
-                                width / 2f,
-                                96f,
-                                paint,
-                            )
-                            canvas.save()
-                            canvas.translate(0f, 120f)
-                            drawPlumeCanvas(
-                                canvas,
-                                width.toFloat(),
-                                chartHeight.toFloat(),
-                                scale,
-                                data,
-                                parameter,
-                                Units.IMPERIAL,
-                                "America/New_York",
-                                previous,
-                                selected,
-                                false,
-                                style,
-                                dark,
-                                font,
-                                ink.toArgb(),
-                                if (dark) 0xffa8a397.toInt() else 0xff5b5750.toInt(),
-                            )
-                            canvas.restore()
-                            paint.textAlign = Paint.Align.RIGHT
-                            paint.textSize = 22f
-                            canvas.drawText(
-                                server
-                                    .removePrefix("https://")
-                                    .removePrefix("http://")
-                                    .trimEnd('/'),
-                                width - 20f,
-                                bmp.height - 20f,
-                                paint,
-                            )
-                            pendingImage?.recycle()
-                            pendingImage = bmp
-                            save.launch(
-                                "${data.model.uppercase()}_${station}_${data.cycle.date}_${data.cycle.run}Z_${parameter.api}.png"
-                            )
-                        }
-                        .padding(vertical = 8.dp)
-                        .testTag("save_${parameter.api}"),
-            )
-            exportError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
-        }
-    }
+    if (ptypes.any { it.kind != null }) PrecipitationTypeStrip(ptypes, range, units, zone)
+    PlumeSaveImage(bundle, parameter, units, zone, style, selected, featured, station, server)
 }
 
 @Composable
-private fun PlumeReadoutItem(label: String, value: String, color: Color, swatch: Color? = null) {
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (swatch != null) Box(Modifier.size(12.dp, 3.dp).background(swatch))
-            WebText(
-                label,
-                size = 12f,
-                weight = 500,
-                lineHeight = 13.2f,
-                color = color.copy(alpha = .72f),
-                maxLines = 1,
-            )
-        }
-        WebText(
-            value,
-            size = 21f,
-            width = 60f,
-            weight = if (label == "Mean") 800 else 600,
-            lineHeight = 23.1f,
-            color = color,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun PlumeCoreChip(
-    label: String,
-    key: String,
-    active: Boolean,
+private fun PlumeSaveImage(
+    bundle: PlumeBundle,
     parameter: PlumeParameter,
-    onClick: () -> Unit,
-    modifier: Modifier,
+    units: DisplayUnits,
+    zone: String,
+    style: PlumePlotStyle,
+    cursor: Long?,
+    featured: Boolean,
+    station: String,
+    server: String,
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-    val brush =
-        if (parameter == PlumeParameter.TEMPERATURE)
-            Brush.horizontalGradient(
-                listOf(
-                    plumeOklch(if (dark) .68 else .55, .1, 262.0),
-                    plumeOklch(
-                        if (dark) .72 else .62,
-                        if (dark) .16 else .18,
-                        if (dark) 40.0 else 34.0,
-                    ),
-                )
-            )
-        else SolidColor(plumeVariableColor(parameter, dark))
-    Row(
-        modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (active) ink.copy(alpha = if (dark) .08f else .06f) else Color.Transparent
-            )
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { selected = active }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Canvas(Modifier.size(12.dp, 4.dp)) {
-            val dashed = key == "NMB" || key == "MEM"
-            drawLine(
-                brush,
-                Offset(0f, size.height / 2),
-                Offset(size.width, size.height / 2),
-                strokeWidth =
-                    (if (key == "Mean") 4.dp
-                        else if (key == "MEM") 2.5.dp else if (dashed) 2.dp else 3.dp)
-                        .toPx(),
-                alpha = if (!active) .2f else if (key == "Mean" || key == "MEM") 1f else .5f,
-                pathEffect =
-                    if (dashed) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
-                    else null,
-            )
-        }
-        WebText(
-            label,
-            size = 13f,
-            weight = 700,
-            color = if (active) ink else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private data class PlumeSummary(val text: String, val confidence: String? = null)
-
-@Composable
-private fun FullPlumeSummary(data: Map<PlumeParameter, PlumeBundle>, loading: Boolean) {
-    val summary =
-        if (data.isEmpty()) PlumeSummary(if (loading) "Loading forecast…" else "No forecast data")
-        else plumeSummary(data)
-    val ink = MaterialTheme.colorScheme.onSurface
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        val summaryText = buildAnnotatedString {
-            val colon = summary.text.indexOf(':')
-            if (colon >= 0) {
-                withStyle(SpanStyle(fontFamily = webFont(70f, 800), fontWeight = FontWeight(800))) {
-                    append(summary.text.take(colon + 1))
-                }
-                append(summary.text.drop(colon + 1))
-            } else append(summary.text)
-        }
-        Text(summaryText, style = webTextStyle(19f, 92f, 500, 22.8f), color = ink)
-        summary.confidence?.let { verdict ->
-            val strong = verdict == "high confidence"
-            val moderate = verdict == "moderate spread"
-            Box(
-                Modifier.heightIn(min = 26.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (strong || moderate) ink.copy(alpha = .08f) else Color.Transparent
-                    )
-                    .padding(horizontal = if (strong || moderate) 11.dp else 4.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                WebText(
-                    verdict,
-                    size = 13f,
-                    weight = 700,
-                    color =
-                        if (strong || moderate) ink else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val context = LocalContext.current
+    val colors = Wx.colors
+    var pending by remember { mutableStateOf<Bitmap?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val save =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri
+            ->
+            val bitmap = pending ?: return@rememberLauncherForActivityResult
+            scope.launch {
+                if (uri != null)
+                    failed =
+                        try {
+                            withContext(Dispatchers.IO) {
+                                context.contentResolver.openOutputStream(uri)?.use {
+                                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                                } != true
+                            }
+                        } catch (_: Exception) {
+                            true
+                        }
+                bitmap.recycle()
+                pending = null
             }
         }
-    }
-}
-
-private fun plumeSummary(data: Map<PlumeParameter, PlumeBundle>): PlumeSummary {
-    val snow = data[PlumeParameter.SNOW]?.current?.statistics(false)
-    val rain = data[PlumeParameter.PRECIPITATION]?.current?.statistics(false)
-    val snowy = snow != null && snow.high > .5
-    val stats =
-        if (snowy) snow
-        else rain?.takeIf { it.high > .1 } ?: return PlumeSummary("Dry conditions expected")
-    stats ?: return PlumeSummary("Dry conditions expected")
-    val thresholds = if (snowy) 1.0 to 3.0 else .25 to .75
-    val confidence =
-        when {
-            stats.spread < thresholds.first -> "high confidence"
-            stats.spread < thresholds.second -> "moderate spread"
-            else -> "low agreement"
-        }
-    val format = if (snowy) "%.1f" else "%.2f"
-    return PlumeSummary(
-        "${if(snowy)"Snow"else"Rain"} likely: ${String.format(Locale.US,format,stats.low)}–${String.format(Locale.US,format,stats.high)} in expected",
-        confidence,
+    val cycle = bundle.current.cycle
+    PlumeAction(
+        "Save image",
+        {
+            pending?.recycle()
+            pending =
+                plumeImage(context, bundle, parameter, units, zone, style, cursor, featured, station, server, colors)
+            save.launch("REFS_${station}_${cycle.date}_${cycle.run}Z_${parameter.api}.png")
+        },
+        Modifier.padding(top = 12.dp).testTag("save_${parameter.api}"),
+        Icons.Outlined.FileDownload,
     )
+    if (failed)
+        WebText("Could not save the image", 12f, color = MaterialTheme.colorScheme.error)
 }
 
-private fun fullPlumeTrend(data: Map<PlumeParameter, PlumeBundle>, snow: Boolean): String? {
-    val bundle =
-        data[if (snow) PlumeParameter.SNOW else PlumeParameter.PRECIPITATION] ?: return null
-    val prev = bundle.previous.firstOrNull { it.rank == 0 } ?: return null
-    val current = bundle.current.mean.lastOrNull()?.value ?: return null
-    val before = prev.points.lastOrNull()?.value ?: return null
-    val delta = current - before
-    if (abs(delta) < if (snow) .1 else .05) return null
-    return "${if(delta>0)"▴"else"▾"} Trending ${if(delta>0)"higher"else"lower"} vs ${prev.label} (${if(delta>0)"+"else""}${String.format(Locale.US,if(snow)"%.1f"else"%.2f",delta)} in)"
-}
-
-@Composable
-private fun PrecipitationTypeStrip(hours: List<PrecipTypeHour>) {
-    data class Segment(val kind: String?, val start: Long, var count: Int)
-    val segments =
-        remember(hours) {
-            buildList<Segment> {
-                hours.forEach { h ->
-                    val last = lastOrNull()
-                    if (last != null && last.kind == h.kind) last.count++
-                    else add(Segment(h.kind, h.timeMillis, 1))
-                }
-            }
+/** The chart with its title, legend and source, drawn at twice the size of a 400dp screen. */
+internal fun plumeImage(
+    context: Context,
+    bundle: PlumeBundle,
+    parameter: PlumeParameter,
+    units: DisplayUnits,
+    zone: String,
+    style: PlumePlotStyle,
+    cursor: Long?,
+    featured: Boolean,
+    station: String,
+    server: String,
+    colors: WxColors,
+): Bitmap {
+    val font = ResourcesCompat.getFont(context, R.font.anybody_variable) ?: Typeface.DEFAULT
+    val chartHeight = if (featured) 290f else 250f
+    val bitmap = Bitmap.createBitmap(800, (chartHeight * 2).toInt() + 224, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    canvas.drawColor(colors.paper.toArgb())
+    canvas.scale(2f, 2f)
+    val cycle = bundle.current.cycle
+    canvas.drawText(
+        "${parameter.title} (${parameter.unit(units)})",
+        16f,
+        32f,
+        chartTextPaint(font, colors.ink.toArgb(), 22f, 760, 56),
+    )
+    val soft = chartTextPaint(font, colors.inkSoft.toArgb(), 12f, 450)
+    canvas.drawText("REFS ensemble at $station, ${cycle.run}Z run of ${plumeDate(cycle)}", 16f, 51f, soft)
+    canvas.save()
+    canvas.translate(0f, 60f)
+    drawPlumeCanvas(
+        canvas,
+        400f,
+        chartHeight,
+        1f,
+        bundle.current,
+        parameter,
+        units,
+        zone,
+        bundle.previous,
+        false,
+        style,
+        colors,
+        font,
+    )(canvas, cursor)
+    canvas.restore()
+    var x = 16f
+    val y = 60f + chartHeight + 20f
+    plumeLines(bundle.current, parameter, bundle.previous, style.mode, colors)
+        .filter { it.key !in style.hidden }
+        .forEach { line ->
+            val pen = stroke(line.color.toArgb(), line.width, line.dash)
+            canvas.drawLine(x, y - 4, x + 18, y - 4, pen)
+            canvas.drawText(line.label, x + 24, y, soft)
+            x += 24 + soft.measureText(line.label) + 16
         }
-    fun label(kind: String) =
+    canvas.drawText(server.substringAfter("://").trimEnd('/'), 16f, y + 20, soft)
+    return bitmap
+}
+
+/** What falls when, on the time axis of the chart above it. */
+@Composable
+private fun PrecipitationTypeStrip(
+    hours: List<PrecipTypeHour>,
+    range: Pair<Long, Long>,
+    units: DisplayUnits,
+    zone: String,
+) {
+    val colors = Wx.colors
+    fun color(kind: String) =
         when (kind) {
-            "snow" -> "Snow"
-            "rain" -> "Rain"
-            "zr" -> "Frz rain"
-            else -> "Sleet"
+            "snow" -> colors.snow
+            "rain" -> colors.rain
+            else -> colors.ice
         }
-    val events =
-        segments
-            .filter { it.kind != null && it.count >= 2 }
-            .fold(emptyList<Segment>()) { out, seg ->
-                if (out.lastOrNull()?.kind == seg.kind) out else out + seg
-            }
-            .take(3)
-    Text(
-        "Precip type: " +
-            if (events.isEmpty()) "brief/mixed"
-            else
-                events
-                    .mapIndexed { i, seg ->
-                        "${label(seg.kind!!).let{if(i==0)it else it.lowercase()}} ${plumeTime(seg.start,"America/New_York","EEE h a")}"
-                    }
-                    .joinToString(" › "),
-        fontSize = 12.sp,
-    )
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-    Row(Modifier.fillMaxWidth().height(8.dp)) {
-        segments.forEach { seg ->
-            val color =
-                when (seg.kind) {
-                    "snow" -> plumeVariableColor(PlumeParameter.SNOW, dark)
-                    "rain" -> plumeVariableColor(PlumeParameter.PRECIPITATION, dark)
-                    "zr" -> Color(0xffbd5a9c)
-                    "ip" -> Color(0xff48a0a2)
-                    else -> Color.Transparent
+    val spells =
+        remember(hours, range) {
+            buildList<Triple<String, Long, Long>> {
+                hours.forEachIndexed { index, hour ->
+                    val kind = hour.kind ?: return@forEachIndexed
+                    val end = hours.getOrNull(index + 1)?.timeMillis ?: range.second
+                    val last = lastOrNull()
+                    if (last != null && last.first == kind && last.third == hour.timeMillis)
+                        set(lastIndex, last.copy(third = end))
+                    else add(Triple(kind, hour.timeMillis, end))
                 }
-            Box(Modifier.weight(seg.count.toFloat()).fillMaxHeight().background(color))
+            }
+        }
+    val axis = plumeAxisWidth(plumeTextScale(LocalDensity.current.fontScale))
+    Canvas(Modifier.fillMaxWidth().padding(start = axis.dp, end = 12.dp, top = 4.dp).height(8.dp)) {
+        fun x(time: Long) =
+            ((time - range.first).toFloat() / (range.second - range.first) * size.width)
+                .coerceIn(0f, size.width)
+        spells.forEach { (kind, start, end) ->
+            drawRect(color(kind), Offset(x(start), 0f), Size(x(end) - x(start), size.height))
         }
     }
+    val text = remember(hours, units, zone) { precipitationTypeText(hours, units, zone) }
+    WebText("$text.", 13f, modifier = Modifier.padding(top = 6.dp))
+    val kinds = spells.map { it.first }.distinct()
+    if (kinds.size > 1)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            kinds.forEach { kind ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(12.dp, 8.dp).background(color(kind)))
+                    WebText(
+                        precipitationTypeName(kind).replaceFirstChar(Char::uppercase),
+                        12f,
+                        color = colors.inkSoft,
+                    )
+                }
+            }
+        }
 }
 
 @Composable
@@ -1261,33 +952,32 @@ private fun PlumeHelp(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = {
-            Text(
-                "Understanding Ensemble Plumes",
-                fontFamily = webFont(58f, 800),
-                fontSize = 34.sp,
-                lineHeight = 34.sp,
-            )
+            WebText("Understanding Ensemble Plumes", 26f, 58f, 800, lineHeight = 30f)
         },
         text = {
             Column(
                 Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    "An ensemble runs a forecast model many times with slightly different starting conditions or physics. Where the runs agree the forecast is confident; where they fan out, several outcomes are possible."
-                )
-                Text("SREF and REFS", fontWeight = FontWeight.Bold)
-                Text(
-                    "SREF (26 members, to 87 hours, runs at 03/09/15/21Z, ready ~5h20m later) retires on October 6, 2026. Its successor is REFS, the RRFS ensemble at 3km (runs at 00/06/12/18Z, ready ~3.5h later). NOAA doesn't publish individual REFS members, so the REFS view shows the deterministic RRFS run as an hourly line and the REFS ensemble mean with a band of mean ± spread (3-hourly to 60 hours), plus a precipitation-type timeline."
-                )
-                Text("Reading the charts", fontWeight = FontWeight.Bold)
-                Text(
-                    "Thin lines are individual members. SREF has two cores: ARW (solid) and NMB (dashed); when both agree, confidence is higher. Bands show the middle 50% (darker) and 80% (lighter) of outcomes. The heavy line is the ensemble mean. In REFS the dashed line is the deterministic RRFS run. Compare overlays the means of the three previous runs."
-                )
-                Text("Summary statistics", fontWeight = FontWeight.Bold)
-                Text(
-                    "Each chart lists the mean and the range across the ensemble (SREF: member max/min; REFS: the 10th–90th percentile of the band). A smaller spread means more agreement."
-                )
+                listOf(
+                        "" to
+                            "An ensemble runs a forecast model several times from slightly different starting points. Where the runs stay close, the forecast is more certain. Where they fan out, several outcomes are possible.",
+                        "On the charts" to
+                            "The heavy line is the estimate, the middle of the ensemble. The shading is the likely range, meant to hold the real weather about 8 times in 10. The darker part is meant to hold it about half the time. The dashed line is RRFS, a single run of the same model.",
+                        "Earlier runs" to
+                            "Grey lines show what earlier runs said, so you can see how the forecast has moved. Rain and snow totals are counted from the same moment in every run.",
+                        "Bands and lines" to
+                            "Bands show the likely range. Lines show each run in the ensemble.",
+                        "Reading along" to
+                            "Slide along a chart to read any hour. Tap a name above it to hide or show that line.",
+                        "The model" to
+                            "REFS is NOAA's 3 km ensemble for the lower 48 states and Hawaii. It runs at 00, 06, 12 and 18Z (UTC), is ready about 4 hours later and looks 60 hours ahead. It replaced SREF, which ended on October 6, 2026.",
+                    )
+                    .forEach { (title, body) ->
+                        if (title.isNotEmpty())
+                            WebText(title, 14f, weight = 700, modifier = Modifier.padding(top = 8.dp))
+                        WebText(body, 14f, lineHeight = 20f)
+                    }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Got it") } },
