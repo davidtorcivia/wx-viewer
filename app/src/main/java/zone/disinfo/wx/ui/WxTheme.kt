@@ -16,9 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import zone.disinfo.wx.data.ThemeMode
 
-val Anybody = webFontFamily(96f)
-val Hero = webFont(52f, 820)
-val Numbers = webFont(64f, 820)
 
 /**
  * Colors with a meaning Material has no role for. Marks clear 3:1 and text clears 4.5:1 on [paper].
@@ -149,22 +146,24 @@ private fun scheme(c: WxColors): ColorScheme {
 
 private val WxTypography =
     Typography().let { base ->
-        fun androidx.compose.ui.text.TextStyle.face(weight: FontWeight? = null) =
-            copy(fontFamily = Anybody, fontWeight = weight ?: fontWeight)
+        val title = FontWeight(TITLE_WEIGHT)
+        val strong = FontWeight(STRONG_WEIGHT)
+        fun androidx.compose.ui.text.TextStyle.face(weight: FontWeight = FontWeight(BODY_WEIGHT)) =
+            copy(fontFamily = Texturina, fontWeight = weight)
         Typography(
-            displayLarge = base.displayLarge.copy(fontFamily = Hero),
-            displayMedium = base.displayMedium.copy(fontFamily = Hero),
-            displaySmall = base.displaySmall.copy(fontFamily = Hero),
-            headlineLarge = base.headlineLarge.face(FontWeight.Bold),
-            headlineMedium = base.headlineMedium.face(FontWeight.Bold),
-            headlineSmall = base.headlineSmall.face(FontWeight.Bold),
-            titleLarge = base.titleLarge.face(FontWeight.Bold),
-            titleMedium = base.titleMedium.face(FontWeight.Bold),
-            titleSmall = base.titleSmall.face(FontWeight.SemiBold),
+            displayLarge = base.displayLarge.face(title),
+            displayMedium = base.displayMedium.face(title),
+            displaySmall = base.displaySmall.face(title),
+            headlineLarge = base.headlineLarge.face(title),
+            headlineMedium = base.headlineMedium.face(title),
+            headlineSmall = base.headlineSmall.face(title),
+            titleLarge = base.titleLarge.face(strong),
+            titleMedium = base.titleMedium.face(strong),
+            titleSmall = base.titleSmall.face(strong),
             bodyLarge = base.bodyLarge.face(),
             bodyMedium = base.bodyMedium.face(),
             bodySmall = base.bodySmall.face(),
-            labelLarge = base.labelLarge.face(),
+            labelLarge = base.labelLarge.face(strong),
             labelMedium = base.labelMedium.face(),
             labelSmall = base.labelSmall.face(),
         )

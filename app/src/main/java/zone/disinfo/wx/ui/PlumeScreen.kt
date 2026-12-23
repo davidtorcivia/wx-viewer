@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -52,7 +51,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -225,13 +223,12 @@ fun PlumeScreen(
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WebText(
                     "Plumes",
-                    30f,
-                    58f,
-                    800,
+                    26.5f,
+                    580,
                     Modifier.alignByBaseline().semantics { heading() },
                     lineHeight = 36f,
                 )
-                WebText("REFS", 13f, weight = 500, modifier = Modifier.alignByBaseline(), color = Wx.colors.inkSoft)
+                WebText("REFS", 13.5f, weight = 460, modifier = Modifier.alignByBaseline(), color = Wx.colors.inkSoft)
             }
             IconButton(
                 onClick = {
@@ -256,12 +253,12 @@ fun PlumeScreen(
                     if (station != null) {
                         WebText(
                             plumeSource(station, nearest, place, zone, units),
-                            13f,
+                            13.5f,
                             color = Wx.colors.inkSoft,
                         )
                         data.values.map { ensembleSavedAge(it.current, minute) }
                             .firstOrNull { it.isNotEmpty() }?.let { savedStatus ->
-                                WebText(savedStatus, 12f, color = Wx.colors.inkSoft,
+                                WebText(savedStatus, 13f, color = Wx.colors.inkSoft,
                                     modifier = Modifier.padding(top = 2.dp)
                                         .testTag("full_ensemble_cache_age"))
                             }
@@ -327,7 +324,7 @@ fun PlumeScreen(
                             "No data at $station from the ${cycle.run}Z run on ${plumeDate(cycle)}. It may not be published yet. "
                         else "From the ${shownCycle.run}Z run on ${plumeDate(shownCycle)}. ") +
                             "The ${next.run}Z run is due around ${units.timeOf(ready, zone)}.",
-                        12f,
+                        13f,
                         color = Wx.colors.inkSoft,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp),
                     )
@@ -372,9 +369,8 @@ private fun PlumeStationMissing(
         WebText(
             if (nearest == null) "No station for ${place.name} yet"
             else "No station near ${place.name}",
-            22f,
-            70f,
-            750,
+            20.5f,
+            620,
             lineHeight = 26f,
         )
         WebText(
@@ -384,7 +380,7 @@ private fun PlumeStationMissing(
                 "The nearest is ${nearest.id}" +
                     nearest.km?.let { ", ${plumeDistance(it, units)} away" }.orEmpty() +
                     ". Its weather may be quite different.",
-            14f,
+            14.5f,
         )
         if (nearest != null) PlumeAction("Show ${nearest.id} anyway", { onStation(nearest.id) })
         PlumeStationField(onStation)
@@ -405,7 +401,7 @@ private fun PlumeStationField(onStation: (String) -> Unit, modifier: Modifier = 
             code,
             { code = it.filter { c -> c.isLetter() && c.code < 128 }.uppercase(Locale.US).take(4) },
             singleLine = true,
-            textStyle = webTextStyle(15f, weight = 650).copy(color = Wx.colors.ink),
+            textStyle = webTextStyle(15.5f, weight = 600).copy(color = Wx.colors.ink),
             cursorBrush = SolidColor(Wx.colors.ink),
             keyboardOptions =
                 KeyboardOptions(
@@ -425,7 +421,7 @@ private fun PlumeStationField(onStation: (String) -> Unit, modifier: Modifier = 
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (code.isEmpty()) WebText("Airport code", 13f, color = Wx.colors.inkSoft)
+                    if (code.isEmpty()) WebText("Airport code", 13.5f, color = Wx.colors.inkSoft)
                     field()
                 }
             },
@@ -437,7 +433,7 @@ private fun PlumeStationField(onStation: (String) -> Unit, modifier: Modifier = 
 @Composable
 private fun PlumeOption(label: String, content: @Composable FlowRowScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        WebText(label, 12f, weight = 500, color = Wx.colors.inkSoft)
+        WebText(label, 13f, weight = 460, color = Wx.colors.inkSoft)
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -586,7 +582,7 @@ private fun FullPlumeSummary(
                 }
             )
         else {
-            withStyle(SpanStyle(fontFamily = webFont(62f, 800), fontWeight = FontWeight(800))) {
+            withStyle(SpanStyle(fontFamily = webFont(21f, STRONG_WEIGHT), fontWeight = FontWeight(STRONG_WEIGHT))) {
                 append(headline.first)
             }
             append(headline.second)
@@ -594,7 +590,7 @@ private fun FullPlumeSummary(
     }
     Text(
         text,
-        style = webTextStyle(22f, 80f, 500, 27f),
+        style = webTextStyle(21f, 460, 27f),
         color = Wx.colors.ink,
         modifier = Modifier.padding(top = 14.dp),
     )
@@ -657,9 +653,9 @@ private fun FullPlumeSection(
                     if (failure != null) "This chart could not be loaded."
                     else if (building) "Preparing this run…"
                     else "Loading…",
-                    14f,
+                    14.5f,
                 )
-                if (failure != null) WebText(failure, 12f, color = Wx.colors.inkSoft)
+                if (failure != null) WebText(failure, 13f, color = Wx.colors.inkSoft)
             }
         else
             FullPlumeChart(
@@ -720,8 +716,7 @@ private fun FullPlumeChart(
         WebText(
             verdict,
             17f,
-            84f,
-            650,
+            600,
             Modifier.padding(top = 8.dp).testTag("plume_verdict_${parameter.api}"),
             lineHeight = 22f,
         )
@@ -737,9 +732,9 @@ private fun FullPlumeChart(
             WebText(
                 "${plumeTime(time, zone, "EEE")} ${units.timeOf(time, zone)}",
                 16f,
-                80f,
-                700,
+                620,
                 Modifier.alignByBaseline(),
+                tabular = true,
             )
             val hours = (abs(time - now).toDouble() / ENSEMBLE_HOUR).roundToInt()
             WebText(
@@ -749,7 +744,7 @@ private fun FullPlumeChart(
                     time > now -> "in $hours h"
                     else -> "$hours h ago"
                 },
-                13f,
+                13.5f,
                 modifier = Modifier.alignByBaseline(),
                 color = Wx.colors.inkSoft,
             )
@@ -803,7 +798,7 @@ private fun FullPlumeChart(
 @Composable
 private fun PlumeNotes(notes: String) {
     if (notes.isNotEmpty())
-        WebText(notes, 13f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
+        WebText(notes, 13.5f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
@@ -856,7 +851,7 @@ private fun PlumeSaveImage(
         Icons.Outlined.FileDownload,
     )
     if (failed)
-        WebText("Could not save the image", 12f, color = MaterialTheme.colorScheme.error)
+        WebText("Could not save the image", 13f, color = MaterialTheme.colorScheme.error)
 }
 
 /** The chart with its title, legend and source, drawn at twice the size of a 400dp screen. */
@@ -873,7 +868,7 @@ internal fun plumeImage(
     server: String,
     colors: WxColors,
 ): Bitmap {
-    val font = ResourcesCompat.getFont(context, R.font.anybody_variable) ?: Typeface.DEFAULT
+    val font = baseTypeface(context)
     val chartHeight = if (featured) 290f else 250f
     val bitmap = Bitmap.createBitmap(800, (chartHeight * 2).toInt() + 224, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bitmap)
@@ -884,9 +879,9 @@ internal fun plumeImage(
         "${parameter.title} (${parameter.unit(units)})",
         16f,
         32f,
-        chartTextPaint(font, colors.ink.toArgb(), 22f, 760, 56),
+        chartTextPaint(font, colors.ink.toArgb(), 20f, STRONG_WEIGHT, opticalSize = 20f),
     )
-    val soft = chartTextPaint(font, colors.inkSoft.toArgb(), 12f, 450)
+    val soft = chartTextPaint(font, colors.inkSoft.toArgb(), 12f)
     canvas.drawText("REFS ensemble at $station, ${cycle.run}Z run of ${plumeDate(cycle)}", 16f, 51f, soft)
     canvas.save()
     canvas.translate(0f, 60f)
@@ -958,7 +953,7 @@ private fun PrecipitationTypeStrip(
         }
     }
     val text = remember(hours, units, zone) { precipitationTypeText(hours, units, zone) }
-    WebText("$text.", 13f, modifier = Modifier.padding(top = 6.dp))
+    WebText("$text.", 13.5f, modifier = Modifier.padding(top = 6.dp))
     val kinds = spells.map { it.first }.distinct()
     if (kinds.size > 1)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -970,7 +965,7 @@ private fun PrecipitationTypeStrip(
                     Box(Modifier.size(12.dp, 8.dp).background(color(kind)))
                     WebText(
                         precipitationTypeName(kind).replaceFirstChar(Char::uppercase),
-                        12f,
+                        13f,
                         color = colors.inkSoft,
                     )
                 }
@@ -983,7 +978,7 @@ private fun PlumeHelp(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = {
-            WebText("Understanding Ensemble Plumes", 26f, 58f, 800, lineHeight = 30f)
+            WebText("Understanding Ensemble Plumes", 23f, 620, lineHeight = 30f)
         },
         text = {
             Column(
@@ -1006,8 +1001,8 @@ private fun PlumeHelp(onClose: () -> Unit) {
                     )
                     .forEach { (title, body) ->
                         if (title.isNotEmpty())
-                            WebText(title, 14f, weight = 700, modifier = Modifier.padding(top = 8.dp))
-                        WebText(body, 14f, lineHeight = 20f)
+                            WebText(title, 14.5f, weight = 620, modifier = Modifier.padding(top = 8.dp))
+                        WebText(body, 14.5f, lineHeight = 20f)
                     }
             }
         },

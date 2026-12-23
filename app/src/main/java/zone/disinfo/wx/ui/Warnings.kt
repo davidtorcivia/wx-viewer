@@ -80,13 +80,13 @@ internal fun WarningRibbon(
     ) {
         Icon(Icons.Outlined.WarningAmber, null, Modifier.size(22.dp), tint = look.text)
         Column(Modifier.weight(1f)) {
-            WebText(worst.headline(), 18f, 72f, 760, color = look.text, lineHeight = 22f)
+            WebText(worst.headline(), 17f, 620, color = look.text, lineHeight = 22f)
             worst.expiresAt?.let {
                 val phrase = until(it, zone, units, now).replaceFirstChar { c -> c.uppercase() }
-                WebText(phrase, 13f, 96f, 500, color = look.text, lineHeight = 17f)
+                WebText(phrase, 13.5f, 460, color = look.text, lineHeight = 17f)
             }
         }
-        if (more > 0) WebText("+$more more", 14f, 80f, 700, color = look.text)
+        if (more > 0) WebText("+$more more", 14f, 620, color = look.text)
     }
 }
 
@@ -134,12 +134,12 @@ internal fun WarningCard(warning: OfficialAlert, zone: String, units: DisplayUni
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                WebText(warning.headline(), 22f, 70f, 800, Modifier.alignByBaseline(), look.text)
+                WebText(warning.headline(), 20.5f, 620, Modifier.alignByBaseline(), look.text)
                 warning.expiresAt?.let {
                     WebText(
                         until(it, zone, units, now),
-                        14f,
-                        weight = 500,
+                        14.5f,
+                        weight = 460,
                         modifier = Modifier.alignByBaseline(),
                         color = look.text,
                     )
@@ -153,7 +153,7 @@ internal fun WarningCard(warning: OfficialAlert, zone: String, units: DisplayUni
                 )
         }
         lead?.let {
-            WebText(it.second, 15f, modifier = Modifier.padding(top = 8.dp), color = look.text, lineHeight = 21f)
+            WebText(it.second, 15.5f, modifier = Modifier.padding(top = 8.dp), color = look.text, lineHeight = 21f)
         }
         val easing = CubicBezierEasing(.2f, .8f, .2f, 1f)
         AnimatedVisibility(
@@ -166,15 +166,14 @@ internal fun WarningCard(warning: OfficialAlert, zone: String, units: DisplayUni
                     if (label.isNotBlank())
                         WebText(
                             label.lowercase().replaceFirstChar { it.uppercase() },
-                            13f,
-                            96f,
-                            720,
+                            13.5f,
+                            620,
                             Modifier.padding(top = 12.dp),
                             look.text,
                         )
                     WebText(
                         text,
-                        14f,
+                        14.5f,
                         modifier = Modifier.padding(top = if (label.isBlank()) 10.dp else 1.dp),
                         color = look.text,
                         lineHeight = 20.3f,

@@ -328,13 +328,13 @@ internal fun WebWeatherScreen(
                                 } else state.error ?: "Weather unavailable"
                             WebText(
                                 status,
-                                13f,
-                                weight = 500,
+                                13.5f,
+                                weight = 460,
                                 modifier = Modifier.weight(1f),
                                 color = palette.ink,
                             )
                             TextButton(onClick = onRefresh, enabled = !state.refreshing) {
-                                WebText("Retry", 14f, weight = 700, color = palette.ink)
+                                WebText("Retry", 14.5f, weight = 620, color = palette.ink)
                             }
                         }
                     }
@@ -517,9 +517,9 @@ internal fun WebWeatherScreen(
                             Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            WebText(sources, 12f, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            WebText(sources, 13f, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(onClick = onOpenRadar, contentPadding = PaddingValues(horizontal = 14.dp)) {
-                                WebText("Radar map", 13f, weight = 600)
+                                WebText("Radar map", 13.5f, weight = 600)
                             }
                         }
                     }

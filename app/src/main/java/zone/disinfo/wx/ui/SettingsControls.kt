@@ -42,15 +42,14 @@ internal fun PageTitle(title: String, action: String, modifier: Modifier, onActi
     ) {
         WebText(
             title,
-            size = 34f,
-            width = 56f,
-            weight = 800,
+            size = 30f,
+            weight = 580,
             modifier = Modifier.weight(1f),
             lineHeight = 40f,
         )
         // The offset lines the label, not its touch padding, up with the margin.
         TextButton(onClick = onAction, modifier = Modifier.offset(x = 12.dp).then(modifier)) {
-            WebText(action, 15f, weight = 650)
+            WebText(action, 15.5f, weight = 600)
         }
     }
 }
@@ -59,7 +58,7 @@ internal fun PageTitle(title: String, action: String, modifier: Modifier, onActi
 internal fun Note(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
     WebText(
         text,
-        13f,
+        13.5f,
         modifier = modifier,
         color = if (error) MaterialTheme.colorScheme.error else Wx.colors.inkSoft,
         lineHeight = 18.5f,
@@ -115,7 +114,7 @@ fun SwitchRow(
         Column(Modifier.weight(1f)) {
             WebText(
                 title,
-                size = 15.5f,
+                size = 16f,
                 weight = 600,
                 color = if (enabled) Wx.colors.ink else Wx.colors.inkSoft,
             )
@@ -154,7 +153,7 @@ internal fun SettingsChoiceRow(
     ) {
         if (label.isNotBlank())
             Column(Modifier.padding(end = 12.dp)) {
-                WebText(label, 15.5f, weight = 600)
+                WebText(label, 16f, weight = 600)
                 if (detail.isNotBlank()) Note(detail)
             }
         FlowRow(
@@ -243,7 +242,7 @@ internal fun ValueSlider(
                 modifier = Modifier.padding(end = 12.dp),
                 color = Wx.colors.inkSoft,
             )
-            WebText(shown, 18f, 66f, 720)
+            WebText(shown, 16f, 620)
         }
         Slider(
             value = position.toFloat(),

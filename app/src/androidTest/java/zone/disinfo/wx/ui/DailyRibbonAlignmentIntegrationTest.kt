@@ -80,7 +80,7 @@ class DailyRibbonAlignmentIntegrationTest {
         }
         val step = (image.width + density) / hours.size
         val cellWidth = step - density
-        val face = ResourcesCompat.getFont(context, R.font.anybody_variable)
+        val face = ResourcesCompat.getFont(context, R.font.texturina)
         for (index in listOf(0, 3, 6)) {
             val center = index * step + cellWidth / 2
             for (temperature in listOf(true, false)) {
@@ -88,9 +88,8 @@ class DailyRibbonAlignmentIntegrationTest {
                     else units.hourOf(hours[index].timeMillis, "UTC")
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     typeface = face
-                    fontFeatureSettings = "tnum"
-                    fontVariationSettings = if (temperature) "'wght' 800, 'wdth' 64.0" else "'wght' 600, 'wdth' 96.0"
-                    textSize = (if (temperature) 12 else 11) * density
+                    fontVariationSettings = if (temperature) "'wght' 620, 'opsz' 12.0" else "'wght' 460, 'opsz' 12.0"
+                    textSize = (if (temperature) 12f else 11.5f) * density
                 }
                 val bounds = Rect()
                 paint.getTextBounds(text, 0, text.length, bounds)

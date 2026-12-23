@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -205,9 +207,9 @@ fun WxApp(
                                             )
                                             .clickable(role = Role.Tab) { model.selectPlace(place.id) }
                                             .semantics { this.selected = selected }
-                                            .padding(start = 6.dp, end = 15.dp, top = 6.dp, bottom = 6.dp),
+                                            .padding(start = 6.dp, end = 13.dp, top = 6.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
                                         Box(
                                             Modifier.size(28.dp)
@@ -222,8 +224,7 @@ fun WxApp(
                                                     hereLabel(place.updatedAt, System.currentTimeMillis())
                                                 else place.name.substringBefore(','),
                                                 14f,
-                                                88f,
-                                                500,
+                                                460,
                                                 color = color,
                                                 lineHeight = if (status == null) 14f * 1.35f else 17f,
                                                 maxLines = 1,
@@ -232,11 +233,10 @@ fun WxApp(
                                             status?.let {
                                                 WebText(
                                                     it,
-                                                    12f,
-                                                    88f,
-                                                    450,
+                                                    12.5f,
+                                                    460,
                                                     color = color,
-                                                    lineHeight = 14f,
+                                                    lineHeight = 15f,
                                                     maxLines = 1,
                                                 )
                                             }
@@ -244,9 +244,8 @@ fun WxApp(
                                         temp?.let {
                                             WebText(
                                                 degrees(it, state.settings.displayUnits),
-                                                18f,
-                                                70f,
-                                                700,
+                                                17f,
+                                                620,
                                                 color = color,
                                                 maxLines = 1,
                                             )
@@ -259,7 +258,7 @@ fun WxApp(
                                 Box(
                                     Modifier.matchParentSize()
                                         .wrapContentWidth(Alignment.End)
-                                        .width(28.dp)
+                                        .width(20.dp)
                                         .background(
                                             Brush.horizontalGradient(
                                                 listOf(paper.copy(alpha = 0f), paper)
@@ -470,9 +469,8 @@ private fun LocationStatus(
     ) {
         WebText(
             if (state.locating) "Finding your position…" else problem.orEmpty(),
-            14f,
-            94f,
-            560,
+            14.5f,
+            520,
             Modifier.padding(bottom = if (state.locating) 10.dp else 0.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             ink,
@@ -483,7 +481,7 @@ private fun LocationStatus(
                 @Composable
                 fun action(label: String, onClick: () -> Unit) =
                     TextButton(onClick, contentPadding = PaddingValues(0.dp)) {
-                        WebText(label, 14f, 90f, 700, color = ink)
+                        WebText(label, 14f, 620, color = ink)
                     }
                 if (state.locationNeedsSettings)
                     action("Open Android settings") { LocationAccess.openAppSettings(context) }
@@ -492,6 +490,8 @@ private fun LocationStatus(
             }
     }
 }
+
+private const val TAB_SIZE = 12f
 
 private val destinations =
     listOf(
@@ -507,7 +507,19 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
     val colors = Wx.colors
     val index = destinations.indexOfFirst { it.first == page }.coerceAtLeast(0)
     val position by animateFloatAsState(index + .5f, tween(260), label = "tab sun")
-    Box {
+    val metrics = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        // Four fixed cells: on a narrow screen the largest text settings stop where a label fills its own.
+        val room = (maxWidth - 8.dp * (destinations.size - 1)) / destinations.size - 5.dp
+        val labelSize =
+            remember(room, metrics) {
+                val style = webTextStyle(TAB_SIZE, STRONG_WEIGHT)
+                val widest = with(metrics) {
+                    destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
+                }
+                with(metrics) { (TAB_SIZE.sp.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
+            }
         NavigationBar(containerColor = colors.paper, tonalElevation = 0.dp) {
             destinations.forEach { (title, icon) ->
                 val selected = page == title
@@ -516,13 +528,14 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
                     onClick = { onSelect(title) },
                     icon = { Icon(icon, null, Modifier.size(23.dp)) },
                     label = {
-                        WebText(
+                        Text(
                             title,
-                            12f,
-                            76f,
-                            if (selected) 750 else 500,
                             color = if (selected) colors.ink else colors.inkSoft,
+                            style =
+                                webTextStyle(TAB_SIZE, if (selected) STRONG_WEIGHT else BODY_WEIGHT)
+                                    .copy(fontSize = labelSize, lineHeight = 1.35.em),
                             maxLines = 1,
+                            softWrap = false,
                         )
                     },
                     modifier = Modifier.testTag("tab_${title.lowercase()}"),
@@ -571,13 +584,12 @@ private fun SearchDialog(
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 WebText(
                     "Find a place",
-                    30f,
-                    56f,
-                    780,
+                    26.5f,
+                    580,
                     Modifier.weight(1f).semantics { heading() },
                     lineHeight = 34f,
                 )
-                TextButton(onClick = onDismiss) { WebText("Done", 16f, 90f, 700) }
+                TextButton(onClick = onDismiss) { WebText("Done", 16f, 620) }
             }
             OutlinedTextField(
                 query,
@@ -611,7 +623,7 @@ private fun SearchDialog(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Icon(Icons.Outlined.MyLocation, null, Modifier.size(22.dp), tint = colors.ink)
-                WebText("Use my location", 17f, 92f, 620)
+                WebText("Use my location", 17f, 600)
             }
             HorizontalDivider(color = colors.rule)
             // Reserves its height, so results do not jump when the bar goes away.
@@ -628,7 +640,7 @@ private fun SearchDialog(
             message?.let {
                 WebText(
                     it,
-                    15f,
+                    15.5f,
                     modifier =
                         Modifier.padding(vertical = 18.dp).semantics {
                             liveRegion = LiveRegionMode.Polite
@@ -651,9 +663,9 @@ private fun SearchDialog(
                             .padding(vertical = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        WebText(place.name.substringBefore(','), 18f, 84f, 620)
+                        WebText(place.name.substringBefore(','), 18f, 600)
                         val region = place.name.substringAfter(',', "").trim()
-                        if (region.isNotBlank()) WebText(region, 14f, color = colors.inkSoft)
+                        if (region.isNotBlank()) WebText(region, 14.5f, color = colors.inkSoft)
                     }
                     HorizontalDivider(color = colors.rule)
                 }

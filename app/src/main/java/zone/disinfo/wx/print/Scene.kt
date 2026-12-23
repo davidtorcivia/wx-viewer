@@ -3,9 +3,9 @@ package zone.disinfo.wx.print
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Path
-import androidx.core.content.res.ResourcesCompat
 import kotlin.math.floor
-import zone.disinfo.wx.R
+import zone.disinfo.wx.ui.baseTypeface
+import zone.disinfo.wx.ui.textFace
 
 const val PAGE_WIDTH = 412
 const val PAGE_HEIGHT = 892
@@ -68,11 +68,10 @@ fun interface PrintScene {
     fun cut(press: Press, forecast: PrintForecast, type: PrintType): PrintNotes
 }
 
-/** The heavy, narrow figures of the printed temperature. */
+/** The large, strong figures of the printed temperature. */
 class PrintType(context: Context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = ResourcesCompat.getFont(context, R.font.anybody_variable)
-        fontVariationSettings = "'wght' 840, 'wdth' 50"
+        typeface = textFace(baseTypeface(context), 700, 72f)
         textSize = 100f
     }
 

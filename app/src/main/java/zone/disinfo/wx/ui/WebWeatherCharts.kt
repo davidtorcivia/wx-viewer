@@ -9,7 +9,6 @@ import android.graphics.Picture
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -41,6 +40,8 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
@@ -50,13 +51,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.res.ResourcesCompat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
-import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
 
 private const val CHART_HOUR = 3_600_000L
@@ -72,9 +71,7 @@ private const val SPIRAL_EDGE = 272f
 @Composable
 internal fun chartTypeface(): Typeface {
     val context = LocalContext.current
-    return remember(context) {
-        ResourcesCompat.getFont(context, R.font.anybody_variable) ?: Typeface.DEFAULT
-    }
+    return remember(context) { baseTypeface(context) }
 }
 
 /**
@@ -142,39 +139,22 @@ private fun CacheDrawScope.retainedChartLayer(picture: Picture): GraphicsLayer {
     return layer
 }
 
-private data class ChartFaceKey(val base: Typeface, val weight: Int, val width: Int)
-
-private val chartFaces = LruCache<ChartFaceKey, Typeface>(48)
-
-private fun chartFace(base: Typeface, weight: Int, width: Int): Typeface {
-    val key = ChartFaceKey(base, weight, width)
-    return synchronized(chartFaces) {
-        chartFaces.get(key)
-            ?: Paint()
-                .apply {
-                    typeface = base
-                    fontVariationSettings = "'wght' $weight, 'wdth' $width"
-                }
-                .typeface
-                .also { chartFaces.put(key, it) }
-    }
-}
-
+/** Labels stand in columns or change in place, so their figures are all one width. */
 internal fun chartTextPaint(
     face: Typeface,
     color: Int,
     size: Float,
-    weight: Int = 500,
-    width: Int = 96,
+    weight: Int = BODY_WEIGHT,
     align: Paint.Align = Paint.Align.LEFT,
+    opticalSize: Float = 12f,
 ): Paint =
     Paint(Paint.ANTI_ALIAS_FLAG).apply {
         // Typeface instances are immutable; each chart still owns its mutable Paint.
-        typeface = chartFace(face, weight, width)
+        typeface = textFace(face, weight, opticalSize)
         this.color = color
         textSize = size
         textAlign = align
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = TABULAR
     }
 
 internal fun fill(color: Int) =
@@ -590,8 +570,7 @@ private fun HourReadout(
             if (selected) "${chartWeekday(row.timeMillis, zone, nowMillis)} $clock"
             else "This hour, $clock",
             16f,
-            84f,
-            700,
+            620,
             maxLines = 1,
         )
         BoxWithConstraints {
@@ -611,26 +590,45 @@ private fun HourReadout(
 
 @Composable
 private fun HourCell(reading: HourReading, modifier: Modifier, oneLine: Boolean) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(14.dp, 10.dp)) { reading.key(this) }
-            WebText(
-                reading.label,
-                12f,
-                modifier = Modifier.padding(start = 6.dp),
-                color = Wx.colors.inkSoft,
-                maxLines = 1,
-            )
-            if (oneLine) {
-                Spacer(Modifier.weight(1f))
-                WebText(reading.value, 20f, 60f, 760, maxLines = 1)
+    val measurer = rememberTextMeasurer()
+    val metrics = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        // Beside its label a long range, such as "-117 to -113°", is set smaller rather than cut.
+        val valueSize =
+            remember(reading.label, reading.value, maxWidth, metrics, oneLine) {
+                fun wide(text: String, style: TextStyle) =
+                    with(metrics) { measurer.measure(text, style, maxLines = 1).size.width.toDp() }
+                val room = maxWidth - 28.dp - wide(reading.label, webTextStyle(13f))
+                // Tried one by one: neither the font setting nor the letters scale evenly.
+                if (!oneLine) VALUE_SIZE
+                else
+                    generateSequence(VALUE_SIZE) { it - 1 }
+                        .takeWhile { it > 8 }
+                        .firstOrNull { wide(reading.value, webTextStyle(it, 620, tabular = true)) <= room }
+                        ?: 8f
             }
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(14.dp, 10.dp)) { reading.key(this) }
+                WebText(
+                    reading.label,
+                    13f,
+                    modifier = Modifier.padding(start = 6.dp),
+                    color = Wx.colors.inkSoft,
+                    maxLines = 1,
+                )
+                if (oneLine) {
+                    Spacer(Modifier.weight(1f))
+                    WebText(reading.value, valueSize, 620, maxLines = 1, tabular = true)
+                }
+            }
+            if (!oneLine) WebText(reading.value, VALUE_SIZE, 620, maxLines = 1, tabular = true)
+            reading.note?.let { WebText(it, 13f, maxLines = 1) }
         }
-        if (!oneLine) WebText(reading.value, 20f, 60f, 760, maxLines = 1)
-        reading.note?.let { WebText(it, 12f, maxLines = 1) }
     }
 }
 
+private const val VALUE_SIZE = 17.5f
 private const val FAN_OUTER = .18f
 private const val FAN_INNER = .24f
 private const val CLOUD_FILL = .16f
@@ -764,7 +762,7 @@ fun WebHourlyChart(
                     color: Color = ink,
                     align: Paint.Align = Paint.Align.LEFT,
                 ) = chartTextPaint(face, color.toArgb(), size * textScale, weight, align = align)
-                val titlePaint = text(12f, 600, colors.inkSoft)
+                val titlePaint = text(12f, 520, colors.inkSoft)
                 fun title(laneTop: Float, x: Float, vararg options: String): Float {
                     val value =
                         options.firstOrNull { x + titlePaint.measureText(it) <= width } ?: return x
@@ -810,7 +808,7 @@ fun WebHourlyChart(
                     )
                 val degree = if (units.temperatureUnit == TemperatureUnit.C) "°C" else "°F"
                 title(plotTop, left, "Temperature and dew point, $degree", "Temperature, $degree")
-                val axis = text(12f, 600)
+                val axis = text(12f, 520)
                 val step = if (hi - lo > 24) 10 else if (hi - lo > 12) 5 else 2
                 var grid = ceil(lo / step) * step
                 while (grid < hi) {
@@ -923,7 +921,7 @@ fun WebHourlyChart(
                         if (lane.known) "None expected" else "No forecast",
                         (if (nowMillis in first..last) x(nowMillis) else left) + 8,
                         rainBottom - 14,
-                        text(12f, 500),
+                        text(12f, BODY_WEIGHT),
                     )
 
                 title(cloudTop, left, "Cloud cover, %")
@@ -974,7 +972,7 @@ fun WebHourlyChart(
                 val speedBase = windBottom + 14 * grow
                 val hourBase = speedBase + 20 * grow
                 val dayBase = hourBase + 18 * grow
-                val hourPaint = text(12f, 600, align = Paint.Align.CENTER)
+                val hourPaint = text(12f, 520, align = Paint.Align.CENTER)
                 val nowInRange = nowMillis in first..last
                 val nowX = x(nowMillis)
                 var clear = -Float.MAX_VALUE
@@ -988,14 +986,14 @@ fun WebHourlyChart(
                         speedBase,
                         text(
                             12f,
-                            if ((row.windMph ?: 0.0) >= 15) 800 else 500,
+                            if ((row.windMph ?: 0.0) >= 15) STRONG_WEIGHT else BODY_WEIGHT,
                             align = Paint.Align.CENTER,
                         ),
                     )
                     clear = at + half + 2
                 }
                 if (nowInRange)
-                    column(rows.first(), nowX, "Now", text(12f, 850, align = Paint.Align.CENTER))
+                    column(rows.first(), nowX, "Now", text(12f, STRONG_WEIGHT, align = Paint.Align.CENTER))
                 val widest =
                     hourPaint.measureText(if (units.clockFormat == ClockFormat.H24) "00" else "12AM")
                 val tick = listOf(3, 6, 12, 24).first { bw * it >= widest + 2 || it == 24 }
@@ -1009,7 +1007,7 @@ fun WebHourlyChart(
                         )
                 }
 
-                val dayPaint = text(13f, 700)
+                val dayPaint = text(13f, STRONG_WEIGHT)
                 val midnights =
                     generateSequence(local.first().toLocalDate().plusDays(1)) { it.plusDays(1) }
                         .map { it.atStartOfDay(chartZone(zone)).toInstant().toEpochMilli() }
@@ -1081,7 +1079,7 @@ fun WebHourlyChart(
                     "Arrows point the way the wind is blowing.",
                 )
                 .joinToString(" "),
-            12f,
+            13f,
             color = colors.inkSoft,
         )
     }
@@ -1570,7 +1568,7 @@ fun WebTemperatureSpiral(
                             face,
                             ink.toArgb(),
                             12f * textScale / scale,
-                            800,
+                            STRONG_WEIGHT,
                             align = Paint.Align.CENTER,
                         )
                     val nowBase = nowPoint.y - 14 - nowPaint.descent()
@@ -1694,7 +1692,7 @@ private fun DialTable(readings: List<DialReading>) {
         Row {
             Box(Modifier.width(side * scale).alignByBaseline(), Alignment.Center) { left() }
             Box(Modifier.width(38.dp * scale).alignByBaseline(), Alignment.Center) {
-                WebText(middle, 12f, 84f, color = Wx.colors.inkSoft, lineHeight = 15f, maxLines = 1)
+                WebText(middle, 12.5f, color = Wx.colors.inkSoft, lineHeight = 15f, maxLines = 1)
             }
             Box(Modifier.width(side * scale).alignByBaseline(), Alignment.Center) { right() }
         }
@@ -1705,15 +1703,15 @@ private fun DialTable(readings: List<DialReading>) {
         }
     ) {
         line(
-            { WebText("Past", 12f, 84f, 700, lineHeight = 15f) },
+            { WebText("Past", 12.5f, 620, lineHeight = 15f) },
             "24 h",
-            { WebText("Next", 12f, 84f, 700, lineHeight = 15f) },
+            { WebText("Next", 12.5f, 620, lineHeight = 15f) },
         )
         readings.forEach {
             line(
-                { WebText(it.past, 18f, 56f, 800, lineHeight = 21f, maxLines = 1) },
+                { WebText(it.past, 16f, 620, lineHeight = 21f, maxLines = 1) },
                 it.label,
-                { WebText(it.next, 18f, 56f, 800, lineHeight = 21f, maxLines = 1) },
+                { WebText(it.next, 16f, 620, lineHeight = 21f, maxLines = 1) },
             )
         }
     }
@@ -1732,7 +1730,7 @@ private fun DialKey(past: List<WeatherHour>, ahead: List<WeatherHour>, units: Di
     fun item(label: String, width: Int = 14, mark: DrawScope.() -> Unit) =
         Row(verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(width.dp, 12.dp)) { mark() }
-            WebText(label, 12f, modifier = Modifier.padding(start = 6.dp), color = colors.inkSoft)
+            WebText(label, 13f, modifier = Modifier.padding(start = 6.dp), color = colors.inkSoft)
         }
     fun DrawScope.path(path: NativePath, paint: Paint) =
         scale(density, Offset.Zero) { drawContext.canvas.nativeCanvas.drawPath(path, paint) }
@@ -1744,7 +1742,7 @@ private fun DialKey(past: List<WeatherHour>, ahead: List<WeatherHour>, units: Di
             "Read clockwise from the top. The inner turn is the past 24 hours, the outer turn is the next 24." +
                 (if (snow || untyped) " Precip counts snow as melted water." else "") +
                 if (past.isEmpty()) " Station readings for the past day are not available." else "",
-            13f,
+            13.5f,
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),

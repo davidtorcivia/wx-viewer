@@ -187,7 +187,7 @@ private fun CurrentWarnings(state: WxState, onOpen: (() -> Unit)?) {
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                WebText(title, 19f, 72f, 760, color = ink, lineHeight = 23f)
+                WebText(title, 18f, 620, color = ink, lineHeight = 23f)
                 val until =
                     warning.expiresAt?.let { end ->
                         val day =
@@ -195,7 +195,7 @@ private fun CurrentWarnings(state: WxState, onOpen: (() -> Unit)?) {
                             else clock(end, zone, "EEE") + " "
                         ", until $day${units.timeOf(end, zone)}"
                     }
-                WebText("For $where${until.orEmpty()}", 13.5f, weight = 500, color = ink)
+                WebText("For $where${until.orEmpty()}", 14f, weight = 460, color = ink)
             }
         }
     }
@@ -513,7 +513,7 @@ private fun typeTag(type: AlertType) = "alert_type_${type.name.lowercase()}"
 @Composable
 private fun GroupTitle(title: String, detail: String) {
     Column(Modifier.padding(top = 20.dp)) {
-        WebText(title, 18f, 72f, 720, Modifier.semantics { heading() })
+        WebText(title, 17f, 620, Modifier.semantics { heading() })
         Note(detail)
     }
 }

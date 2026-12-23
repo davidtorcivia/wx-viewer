@@ -97,8 +97,8 @@ fun WebDetailSeriesChart(
         ) {
             WebText(
                 "${chartWeekday(active.timeMillis,zone,nowMillis)} ${chartHour(active.timeMillis,zone,units=units)}",
-                13f,
-                weight = 700,
+                13.5f,
+                weight = 620,
             )
             lines
                 .filter { !it.hidden(active) }
@@ -119,12 +119,12 @@ fun WebDetailSeriesChart(
                             }
                         WebText(
                             "${line.label} ${line.value(active)?.let(format) ?: "--"}",
-                            13f,
+                            13.5f,
                             color = color,
                         )
                     }
                 }
-            bars?.let { WebText(it.text(active), 13f, weight = 600) }
+            bars?.let { WebText(it.text(active), 13.5f, weight = 600) }
         }
         CachedNativeChart(
             Modifier.fillMaxWidth()
@@ -196,8 +196,8 @@ fun WebDetailSeriesChart(
                     chartTextPaint(
                         face,
                         ink.toArgb(),
-                        11f * textScale,
-                        600,
+                        11.5f * textScale,
+                        520,
                         align = Paint.Align.RIGHT,
                     )
                 canvas.drawText(format(v), left - 6, yy - (p.ascent() + p.descent()) / 2, p)
@@ -221,7 +221,7 @@ fun WebDetailSeriesChart(
                     midnight.format(DateTimeFormatter.ofPattern("EEE", Locale.US)),
                     x(t) + 4,
                     height - bottom * .3f,
-                    chartTextPaint(face, ink.toArgb(), 11f * textScale, 600),
+                    chartTextPaint(face, ink.toArgb(), 11.5f * textScale, 520),
                 )
                 midnight = midnight.plusDays(1)
             }
@@ -280,11 +280,11 @@ private fun DetailRows(rows: List<Pair<String, String?>>) {
                 ) {
                     WebText(
                         label,
-                        15f,
+                        15.5f,
                         modifier = Modifier.padding(end = 8.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    WebText(value, 15f, weight = 600)
+                    WebText(value, 15.5f, weight = 600)
                 }
         }
     }
@@ -424,14 +424,14 @@ fun WebConditionDetail(
                     if (lane.hasRain && lane.hasSnow)
                         WebText(
                             "Blue bars are rain. Purple bars are snow, counted as melted water.",
-                            13f,
+                            13.5f,
                             color = Wx.colors.inkSoft,
                         )
                 } else
                     WebText(
                         if (lane.known) "Dry for the next 48 hours."
                         else "No hourly precipitation forecast.",
-                        13f,
+                        13.5f,
                         modifier = Modifier.heightIn(min = 22.dp),
                     )
                 val today = weatherDate(nowMillis, zone).toString()

@@ -1019,10 +1019,10 @@ internal fun RadarInspectionPopup(
             Text(
                 inspection.lines.firstOrNull().orEmpty(),
                 color = ink,
-                fontFamily = Numbers,
-                fontSize =
-                    if (inspection.lines.firstOrNull()?.contains("°") == true) 26.sp else 15.sp,
-                fontWeight = FontWeight.Bold,
+                style =
+                    if (inspection.lines.firstOrNull()?.contains("°") == true)
+                        webTextStyle(24f, TITLE_WEIGHT)
+                    else webTextStyle(15f, STRONG_WEIGHT),
                 modifier = Modifier.weight(1f),
             )
             Box(
@@ -1130,7 +1130,7 @@ internal fun RadarLegend(
                     session.effectiveRange != "now" -> "${radarRateUnit(units)} · RRFS simulated"
                     else -> "${radarRateUnit(units)} · approximate"
                 }
-                WebText(caption, 11f, color = muted, lineHeight = 15f, modifier = Modifier.padding(top = 3.dp))
+                WebText(caption, 12f, color = muted, lineHeight = 15f, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }

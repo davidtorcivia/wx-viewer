@@ -240,7 +240,7 @@ fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLo
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                WebText("Downloaded data", 15.5f, weight = 600)
+                WebText("Downloaded data", 16f, weight = 600)
                 Note(
                     state.cacheClearStatus ?: "Up to 96 MB on this phone",
                     Modifier.testTag("downloaded_data_status"),
@@ -269,7 +269,7 @@ fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLo
                             "Forecasts send coordinates to your weather server. Maps load from their own providers. Background location and notifications stay off until you turn them on in Alerts."
                         )
                         Note(
-                            "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Anybody typeface: SIL OFL. MapLibre: BSD."
+                            "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes. MapLibre: BSD."
                         )
                     }
                 Spacer(Modifier.height(8.dp))
@@ -367,7 +367,7 @@ private fun RemovedRow(removed: RemovedPlace, model: WxViewModel) {
     ) {
         WebText(
             "Removed ${shortName(removed.place)}",
-            15.5f,
+            16f,
             modifier =
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             color = Wx.colors.inkSoft,
@@ -390,7 +390,7 @@ private fun PlaceRow(
     val name: @Composable (Modifier) -> Unit = {
         WebText(
             place.name,
-            15.5f,
+            16f,
             weight = 600,
             modifier = it.testTag("place_name_${place.id}"),
         )

@@ -17,11 +17,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -182,7 +184,7 @@ internal fun WeatherHero(
                                 "${clock(it.timeMillis, zone, "z")}" +
                                 "${observationAge(it.timeMillis, now)} · ${place.name}"
                         } ?: if (temp != null) "Now · forecast · ${place.name}" else "Now · ${place.name}"
-                WebText(label, 14f, weight = 500, modifier = Modifier.quiet("label"), color = palette.ink)
+                WebText(label, 14.5f, weight = 460, modifier = Modifier.quiet("label"), color = palette.ink)
                 HeroNumeral(degrees(temp, units), palette.ink, minHeight, Modifier.quiet("numeral"))
                 val story =
                     if (selected != null)
@@ -216,8 +218,7 @@ internal fun WeatherHero(
                     WebText(
                         story.rest,
                         17f,
-                        94f,
-                        480,
+                        460,
                         Modifier.padding(top = 8.dp).quiet("rest"),
                         palette.ink,
                         lineHeight = 24f,
@@ -260,8 +261,7 @@ internal fun WeatherHero(
                             insights.forEach { insight ->
                                 WebText(
                                     insight.text,
-                                    15f,
-                                    96f,
+                                    15.5f,
                                     520,
                                     Modifier.semantics {
                                         insight.detail?.let { contentDescription = "${insight.text}. $it" }
@@ -275,8 +275,7 @@ internal fun WeatherHero(
                 if (warningsUnavailable)
                     WebText(
                         "Official warnings unavailable · Retry",
-                        14f,
-                        96f,
+                        14.5f,
                         600,
                         Modifier.clickable(role = Role.Button, onClick = onRetryWarnings)
                             .heightIn(min = 48.dp)
@@ -321,17 +320,28 @@ private fun HeroNumeral(text: String, color: Color, screen: Dp, modifier: Modifi
                     (limit.toPx() * (maxWidth.toPx() / width.coerceAtLeast(1)).coerceAtMost(1f)).toSp()
                 }
             }
-        // Anybody's figures are .66 em tall and sit a little above the middle of their line.
-        val line = with(density) { (size.toPx() * .69f).toDp() }
-        val drop = with(density) { (size.toPx() * .031f).toDp() }
+        // Figures are .70 em tall, plus a little where round ones overshoot. The font's own line
+        // metrics put them in the middle of their line.
+        val line = with(density) { (size.toPx() * .73f).toDp() }
+        val context = LocalContext.current
+        // The paper beside a figure grows with it and would set the numeral in from the words below.
+        val inset =
+            remember(text, size, density) {
+                val ink = android.graphics.Rect()
+                val paint = android.graphics.Paint()
+                paint.typeface = textFace(baseTypeface(context), NUMERAL_WEIGHT, NUMERAL_CUT)
+                paint.textSize = 1000f
+                paint.getTextBounds(text, 0, text.length, ink)
+                with(density) { (size.toPx() * ink.left.coerceAtLeast(0) / 1000).toDp() }
+            }
         Text(
             text,
             modifier
                 .padding(top = 8.dp)
+                .offset(x = -inset)
                 // Trims the empty ascent and descent around figures, which have neither.
                 .height(line)
                 .wrapContentHeight(Alignment.CenterVertically, unbounded = true)
-                .offset(y = drop)
                 .testTag("hero_temperature"),
             color = color,
             style = numeralStyle(size),
@@ -341,8 +351,13 @@ private fun HeroNumeral(text: String, color: Color, screen: Dp, modifier: Modifi
     }
 }
 
+private const val NUMERAL_WEIGHT = 600
+
+/** The design size drawn for the largest display. */
+private const val NUMERAL_CUT = 72f
+
 private fun numeralStyle(size: androidx.compose.ui.unit.TextUnit) =
-    webTextStyle(1f, 52f, 820).copy(fontSize = size, lineHeight = .92.em, letterSpacing = (-.025).em)
+    webTextStyle(NUMERAL_CUT, NUMERAL_WEIGHT).copy(fontSize = size, lineHeight = .92.em, letterSpacing = (-.02).em)
 
 /**
  * Already several times body size, so it follows the font setting only part of the way: at 2x it
@@ -351,13 +366,19 @@ private fun numeralStyle(size: androidx.compose.ui.unit.TextUnit) =
 @Composable
 private fun HeroLead(text: String, color: Color, modifier: Modifier) {
     val density = LocalDensity.current
-    val base = if (text.length > 44) 28.dp else 34.dp
+    val base = if (text.length > 44) 26.dp else 31.dp
     val size = with(density) { (base * density.fontScale.coerceIn(.85f, 1.35f)).toSp() }
     Text(
         text,
         modifier.padding(top = 12.dp),
         color = color,
-        style = webTextStyle(1f, 62f, 800).copy(fontSize = size, lineHeight = 1.02.em, letterSpacing = (-.01).em),
+        style = webTextStyle(31f, TITLE_WEIGHT).copy(
+            fontSize = size,
+            lineHeight = 1.13.em,
+            letterSpacing = (-.012).em,
+            // Even lines, so a sentence never leaves "min." alone on the second one.
+            lineBreak = LineBreak.Heading,
+        ),
     )
 }
 
@@ -381,9 +402,9 @@ private fun StormFigures(facts: List<StormFact>, palette: SkyPalette, modifier: 
                     .padding(top = 6.dp)
                     .semantics(mergeDescendants = true) {}
             ) {
-                WebText(fact.label, 13f, 92f, 540, color = palette.inkSoft, lineHeight = 17f)
-                WebText(fact.value, 22f, 66f, 780, color = palette.ink, lineHeight = 26f)
-                fact.detail?.let { WebText(it, 13f, 92f, 500, color = palette.inkSoft, lineHeight = 17f) }
+                WebText(fact.label, 13.5f, 520, color = palette.inkSoft, lineHeight = 17f)
+                WebText(fact.value, 20f, 620, color = palette.ink, lineHeight = 26f)
+                fact.detail?.let { WebText(it, 13.5f, 460, color = palette.inkSoft, lineHeight = 17f) }
             }
         }
         // Keeps a last odd figure at half width.
@@ -423,13 +444,12 @@ private fun LightningNotice(line: LightningLine, palette: SkyPalette, modifier: 
             }
         )
         Column {
-            WebText(line.title, 17f, 74f, 760, color = on, lineHeight = 21f)
+            WebText(line.title, 16f, 620, color = on, lineHeight = 21f)
             if (line.detail.isNotBlank())
                 WebText(
                     line.detail.replaceFirstChar { it.uppercase() },
-                    13f,
-                    94f,
-                    500,
+                    13.5f,
+                    460,
                     color = on,
                     lineHeight = 17f,
                 )
@@ -446,9 +466,12 @@ private fun HeroFacts(facts: List<String>, palette: SkyPalette, modifier: Modifi
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        facts.forEach { WebText(it, 17f, 78f, 640, color = palette.ink, lineHeight = 23f, maxLines = 2) }
+        facts.forEach { WebText(it, 17f, 600, color = palette.ink, lineHeight = 23f, maxLines = 2) }
     }
 }
+
+private val HourTempStyle = webTextStyle(18f, 620, 23f)
+private val HourStyle = webTextStyle(12.5f, 520, 16f)
 
 /** The land under the sky: its ridge and its color are the next 24 hours of temperature. */
 @Composable
@@ -466,7 +489,19 @@ private fun HourGround(
 ) {
     val hours = rows.take(24)
     val cells = hours.filterIndexed { index, _ -> index % 2 == 0 }
-    val cell = maxOf(48.dp, with(LocalDensity.current) { 12.sp.toDp() * 2.7f + 6.dp })
+    val metrics = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val cell =
+        remember(cells, units, zone, metrics) {
+            val widest =
+                cells.maxOfOrNull { row ->
+                    maxOf(
+                        measurer.measure(degrees(row.tempF, units), HourTempStyle).size.width,
+                        measurer.measure(units.hourOf(row.timeMillis, zone), HourStyle).size.width,
+                    )
+                } ?: 0
+            maxOf(48.dp, with(metrics) { widest.toDp() } + 10.dp)
+        }
     val lead = 10.dp
     val known = hours.mapNotNull { it.tempF }
     // Ten degrees at least, so an even night reads as flat land and not as mountains.
@@ -566,12 +601,11 @@ private fun HourGround(
                         .padding(start = 6.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.Bottom,
                 ) {
-                    WebText(degrees(row.tempF, units), 20f, 62f, 820, color = color, lineHeight = 23f, maxLines = 1)
+                    WebText(degrees(row.tempF, units), 18f, 620, color = color, lineHeight = 23f, maxLines = 1)
                     WebText(
                         if (index == 0) "Now" else units.hourOf(row.timeMillis, zone),
-                        12f,
-                        88f,
-                        540,
+                        12.5f,
+                        520,
                         color = color,
                         lineHeight = 16f,
                         maxLines = 1,

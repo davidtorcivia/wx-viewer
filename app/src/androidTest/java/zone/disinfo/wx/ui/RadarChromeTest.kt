@@ -128,7 +128,7 @@ class RadarChromeTest {
                 assertEquals("The multiplier must use a legible full-size glyph", FontFamily.SansSerif,
                     multiplier.item.fontFamily)
                 assertEquals(18.sp, multiplier.item.fontSize)
-                assertTrue("The multiplier must be larger than Anybody's small default sign",
+                assertTrue("The multiplier must be larger than the label's own small sign",
                     multiplier.item.fontSize.value > layout.layoutInput.style.fontSize.value)
                 assertEquals("Only the multiplier gets the alternate face", label.length, multiplier.end)
                 for (text in listOf("3½d", "Wed 12:30 PM")) {

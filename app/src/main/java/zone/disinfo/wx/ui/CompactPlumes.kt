@@ -171,28 +171,28 @@ fun CompactPlumes(
         if (b == null)
             WebText(
                 if (pending) { if (building) "Preparing this run…" else "Loading ensemble…" } else "Ensemble not available right now",
-                13f,
+                13.5f,
                 modifier = Modifier.heightIn(min = 36.dp),
             )
         else {
             val savedAge = ensembleSavedAge(b.current)
             if (savedAge.isNotEmpty())
-                WebText(savedAge, 12f, color = Wx.colors.inkSoft,
+                WebText(savedAge, 13f, color = Wx.colors.inkSoft,
                     modifier = Modifier.padding(bottom = 6.dp).testTag("compact_ensemble_cache_age"))
             val verdict = remember(b, parameter, units, timeZone) {
                 plumeVerdict(b.current, parameter, units, timeZone)
             }
-            if (verdict != null) WebText(verdict, 20f, 72f, 700, lineHeight = 24f)
+            if (verdict != null) WebText(verdict, 19f, 620, lineHeight = 24f)
             val trend = remember(b, parameter, units) { plumeTrend(b, parameter, units) }
             if (trend.isNotBlank())
-                WebText(trend, 13f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
+                WebText(trend, 13.5f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
             val mean =
                 remember(b) {
                     b.current.mean.filter {
                         it.timeMillis >= System.currentTimeMillis() - 3 * ENSEMBLE_HOUR
                     }
                 }
-            if (mean.size < 2) WebText("Ensemble not available right now", 13f)
+            if (mean.size < 2) WebText("Ensemble not available right now", 13.5f)
             else {
                 val first = mean.first().timeMillis
                 val last = mean.last().timeMillis
@@ -221,9 +221,9 @@ fun CompactPlumes(
                 WebText(
                     plumeTime(cursor, timeZone, "EEE") + " " + units.timeOf(cursor, timeZone),
                     15f,
-                    80f,
-                    700,
+                    620,
                     Modifier.padding(top = 10.dp),
+                    tabular = true,
                 )
                 PlumeReadout(
                     plumeLines(data, parameter, b.previous, "bands", Wx.colors),
@@ -254,7 +254,7 @@ fun CompactPlumes(
             WebText(
                 "REFS ensemble at ${station.id}" +
                     station.km?.let { ", ${plumeDistance(it, units)} away" }.orEmpty(),
-                12f,
+                13f,
                 color = Wx.colors.inkSoft,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )

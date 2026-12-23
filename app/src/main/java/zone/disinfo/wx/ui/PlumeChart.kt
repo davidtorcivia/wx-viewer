@@ -45,12 +45,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.core.content.res.ResourcesCompat
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
-import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
 
 @Composable
@@ -83,7 +81,7 @@ internal fun PlumePill(
     ) {
         WebText(
             label,
-            size = 13f,
+            size = 13.5f,
             weight = 600,
             color = if (selected) Wx.colors.paper else Wx.colors.inkSoft,
             maxLines = 1,
@@ -109,7 +107,7 @@ internal fun PlumeAction(
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(18.dp))
-        WebText(label, size = 13f, weight = 600, color = LocalContentColor.current)
+        WebText(label, size = 13.5f, weight = 600, color = LocalContentColor.current)
     }
 }
 
@@ -202,16 +200,16 @@ private fun PlumeReadoutItem(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Canvas(Modifier.size(16.dp, 8.dp), swatch)
-            WebText(label, 12f, 84f, 500, color = Wx.colors.inkSoft, lineHeight = 15f, maxLines = 1)
+            WebText(label, 12.5f, 460, color = Wx.colors.inkSoft, lineHeight = 15f, maxLines = 1)
         }
         WebText(
             value,
-            20f,
-            60f,
-            if (main) 800 else 600,
+            17.5f,
+            if (main) 620 else 600,
             color = if (shown) Wx.colors.ink else Wx.colors.inkSoft,
             lineHeight = 23f,
             maxLines = 1,
+            tabular = true,
         )
     }
 }
@@ -251,10 +249,7 @@ internal fun EnsemblePlot(
     val density = LocalDensity.current.density
     val textScale = plumeTextScale(LocalDensity.current.fontScale)
     val colors = Wx.colors
-    val font =
-        remember(context) {
-            ResourcesCompat.getFont(context, R.font.anybody_variable) ?: Typeface.DEFAULT
-        }
+    val font = remember(context) { baseTypeface(context) }
     val (first, last) = remember(data, compact, style.mode) { plumeTimeRange(data, compact, style.mode) }
     val selection = rememberUpdatedState(cursor)
     val selectCursor by rememberUpdatedState(onCursor)
@@ -418,7 +413,7 @@ internal fun drawPlumeCanvas(
     fun y(value: Double) = yAt(convert(value))
 
     val rule = Paint().apply { color = colors.rule.toArgb() }
-    val label = chartTextPaint(font, colors.inkSoft.toArgb(), 12f * textScale, 500, 76)
+    val label = chartTextPaint(font, colors.inkSoft.toArgb(), 12f * textScale)
     label.textAlign = Paint.Align.RIGHT
     ticks.zip(tickLabels(ticks, parameter, units)).forEach { (tick, text) ->
         rule.strokeWidth = 1f

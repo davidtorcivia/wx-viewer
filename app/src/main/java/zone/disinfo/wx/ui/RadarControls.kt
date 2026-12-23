@@ -77,7 +77,7 @@ internal fun RadarRecenter(label: String, onClick: () -> Unit, modifier: Modifie
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(Icons.Rounded.Place, null, Modifier.size(18.dp), tint = ink)
-        WebText(label, 13f, 84f, 600, Modifier.weight(1f, fill = false), ink, lineHeight = 16f, maxLines = 2,
+        WebText(label, 13f, 600, Modifier.weight(1f, fill = false), ink, lineHeight = 16f, maxLines = 2,
             overflow = TextOverflow.Ellipsis)
     }
 }
@@ -114,8 +114,8 @@ internal fun RadarTransport(
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = railInset), horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(2.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
-            WebText(stamp, stampSize, 76f, 700, stampModifier.padding(end = 10.dp), ink,
-                lineHeight = stampSize * 1.3f, maxLines = 2)
+            WebText(stamp, stampSize, 620, stampModifier.padding(end = 10.dp), ink,
+                lineHeight = stampSize * 1.3f, maxLines = 2, tabular = true)
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loading && !compact) CircularProgressIndicator(Modifier.size(10.dp)
@@ -158,7 +158,7 @@ internal fun RadarTransport(
 }
 
 /**
- * Anybody draws × and + unusually small. The text itself is unchanged, for accessibility and
+ * Texturina's × and + are small beside its figures. The text itself is unchanged, for accessibility and
  * UI automation, but that single glyph gets a full-size face.
  */
 private fun legibleSign(text: String, sign: Char, size: TextUnit): AnnotatedString = buildAnnotatedString {
@@ -177,7 +177,7 @@ private fun RadarBadge(text: String) {
         if (forecast || text == "OBSERVED") Canvas(Modifier.size(16.dp, 3.dp)) {
             radarRail(0f, size.width, color, forecast)
         }
-        Text(legibleSign(text, '+', 11.sp), color = color, style = webTextStyle(11f, 80f, 600, 14f, .3f))
+        Text(legibleSign(text, '+', 11.sp), color = color, style = webTextStyle(11.5f, 600, 14f, .3f))
     }
 }
 
@@ -244,7 +244,7 @@ private fun RadarPill(label: String, description: String, onClick: () -> Unit,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
         Text(text, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false,
-            style = webTextStyle(14f, 76f, 650, 22f))
+            style = webTextStyle(14f, 600, 22f))
         Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(14.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -258,8 +258,8 @@ internal fun RadarScrubber(value: () -> Float, enabled: Boolean, onValue: (Float
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val paper = MaterialTheme.colorScheme.surface
     val measurer = rememberTextMeasurer()
-    val timeStyle = webTextStyle(11f, 76f, 500, 14f)
-    val nowStyle = webTextStyle(11f, 76f, 750, 14f)
+    val timeStyle = webTextStyle(11.5f, 460, 14f)
+    val nowStyle = webTextStyle(11.5f, 620, 14f)
     val density = LocalDensity.current
     var trackWidth by remember { mutableIntStateOf(0) }
     val currentTimeline by rememberUpdatedState(timeline)
@@ -335,7 +335,7 @@ internal fun RadarDistanceScale(label: String, width: Float, modifier: Modifier 
     Column(modifier.padding(horizontal = 2.dp, vertical = 3.dp)
         .testTag("radar_distance_scale"), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, color = ink,
-            style = webTextStyle(12f, 76f, 600, 15f).copy(shadow = Shadow(halo, Offset.Zero, haloBlur)))
+            style = webTextStyle(12f, 600, 15f).copy(shadow = Shadow(halo, Offset.Zero, haloBlur)))
         Canvas(Modifier.width(width.coerceIn(28f, 96f).dp).height(6.dp)) {
             val inset = 1.5.dp.toPx()
             val left = 0f
@@ -355,7 +355,7 @@ internal fun RadarDistanceScale(label: String, width: Float, modifier: Modifier 
 @Composable
 internal fun RadarLegendTicks(ticks: List<Pair<Float, String>>, compact: Boolean) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val style = webTextStyle(11f, 76f, 500, 13f)
+    val style = webTextStyle(11.5f, 460, 14f)
     Layout(content = {
         ticks.forEachIndexed { index, (_, label) ->
             Text(label, style = style, color = muted, maxLines = 1,

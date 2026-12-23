@@ -358,11 +358,11 @@ class DailyForecastLayoutE2eTest {
 
     private fun temperaturePaint(high: Boolean) =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = ResourcesCompat.getFont(context, R.font.anybody_variable)
+            typeface = ResourcesCompat.getFont(context, R.font.texturina)
             fontFeatureSettings = "tnum"
             fontVariationSettings =
-                if (high) "'wght' 800, 'wdth' 58.0" else "'wght' 500, 'wdth' 64.0"
-            textSize = (if (high) 20 else 14) * density
+                if (high) "'wght' 620, 'opsz' 17.0" else "'wght' 460, 'opsz' 14.0"
+            textSize = (if (high) 17 else 14) * density
             color = PixelColor.rgb(20, 19, 18)
         }
 
@@ -389,7 +389,7 @@ class DailyForecastLayoutE2eTest {
 private fun BaselineDailyRows(forecast: Forecast, units: DisplayUnits, now: Long) {
     val ink = MaterialTheme.colorScheme.onSurface
     val context = LocalContext.current
-    val face = remember(context) { ResourcesCompat.getFont(context, R.font.anybody_variable) }
+    val face = remember(context) { ResourcesCompat.getFont(context, R.font.texturina) }
     val low = forecast.days.minOf { it.lowF!! } - 2
     val high = forecast.days.maxOf { it.highF!! } + 2
     val today = weatherDate(now, forecast.timeZone).toString()
@@ -402,9 +402,8 @@ private fun BaselineDailyRows(forecast: Forecast, units: DisplayUnits, now: Long
                 WebText(
                     if (day.date == today) "Today"
                     else clock(weatherDayTime(day, forecast.timeZone), forecast.timeZone, "EEE"),
-                    24f,
-                    58f,
-                    800,
+                    21f,
+                    620,
                     Modifier.width(60.dp).padding(start = 8.dp),
                     maxLines = 1,
                 )
@@ -440,9 +439,9 @@ private fun BaselineDailyRows(forecast: Forecast, units: DisplayUnits, now: Long
                                 typeface = face
                                 fontFeatureSettings = "tnum"
                                 fontVariationSettings =
-                                    if (highLabel) "'wght' 800, 'wdth' 58.0"
-                                    else "'wght' 500, 'wdth' 64.0"
-                                textSize = (if (highLabel) 20 else 14) * d
+                                    if (highLabel) "'wght' 620, 'opsz' 17.0"
+                                    else "'wght' 460, 'opsz' 14.0"
+                                textSize = (if (highLabel) 17 else 14) * d
                                 color = ink.toArgb()
                                 textAlign = if (highLabel) Paint.Align.LEFT else Paint.Align.RIGHT
                             }

@@ -77,7 +77,7 @@ fun RainWatchControls(settings: AppSettings) {
                         ),
                     modifier = Modifier.testTag("start_rain_watch"),
                 ) {
-                    WebText("Start rain watch", weight = 650, color = LocalContentColor.current)
+                    WebText("Start rain watch", weight = 600, color = LocalContentColor.current)
                 }
             TextButton(
                 onClick = { showInfo = !showInfo },

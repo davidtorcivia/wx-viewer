@@ -433,9 +433,9 @@ internal fun conditionReadings(
     )
 }
 
-private val TitleStyle = webTextStyle(14f, 96f, 600, 18f)
-private val SentenceStyle = webTextStyle(13f, 96f, 400, 18f)
-private val GaugeStyle = webTextStyle(11f, 84f, 500, 14f)
+private val TitleStyle = webTextStyle(14.5f, 600, 18f)
+private val SentenceStyle = webTextStyle(13.5f, 460, 18f)
+private val GaugeStyle = webTextStyle(11.5f, 460, 14f)
 private val ColumnGap = 20.dp
 
 @Composable
@@ -572,7 +572,7 @@ private fun ConditionCell(
             .padding(top = 12.dp, bottom = 16.dp)
     ) {
         Row(Modifier.heightIn(min = titleHeight), verticalAlignment = Alignment.Top) {
-            WebText(cell.title, 14f, 96f, 600, Modifier.weight(1f), lineHeight = 18f)
+            WebText(cell.title, 14.5f, 600, Modifier.weight(1f), lineHeight = 18f)
             if (cell.detail != null)
                 CardExpansionHint(
                     expanded,
@@ -584,20 +584,19 @@ private fun ConditionCell(
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WebText(
                 cell.value,
-                38f,
-                56f,
-                820,
+                33.5f,
+                580,
                 Modifier.alignByBaseline(),
                 lineHeight = 40f,
                 maxLines = 1,
             )
             if (cell.unit.isNotBlank())
-                WebText(cell.unit, 16f, 72f, 600, Modifier.alignByBaseline(), maxLines = 1)
+                WebText(cell.unit, 15f, 600, Modifier.alignByBaseline(), maxLines = 1)
             cell.windFrom?.let { WindArrow(it, colors.wind, Modifier.align(Alignment.CenterVertically)) }
         }
         WebText(
             cell.sub,
-            13f,
+            13.5f,
             modifier = Modifier.padding(top = 4.dp).heightIn(min = sentenceHeight),
             color = colors.inkSoft,
             lineHeight = 18f,

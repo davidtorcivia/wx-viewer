@@ -2,6 +2,7 @@ package zone.disinfo.wx.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -13,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import zone.disinfo.wx.data.*
 
@@ -27,14 +29,19 @@ internal fun OddsSection(odds: PrecipitationOdds, blocks: List<OddsBlock>, clock
         )
         blocks.forEachIndexed { index, block ->
             Column(Modifier.padding(top = if (index == 0) 12.dp else 26.dp)) {
-                if (blocks.size > 1) WebText(block.name, 15f, 84f, 640)
+                if (blocks.size > 1) WebText(block.name, 15f, 600)
                 Row(
                     Modifier.semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WebText(block.best, 40f, 58f, 800, lineHeight = 44f)
-                    WebText(block.range, 14f, 94f, 460, color = Wx.colors.inkSoft, lineHeight = 19f)
+                    WebText(block.best, 35f, 580, lineHeight = 44f)
+                    Text(
+                        block.range,
+                        color = Wx.colors.inkSoft,
+                        // Even lines, so the last figure is not left alone on the second one.
+                        style = webTextStyle(14.5f, 460, 19f).copy(lineBreak = LineBreak.Heading),
+                    )
                 }
                 Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     block.rows.forEach { OddsLine(it, block.snow) }
@@ -58,7 +65,7 @@ private fun OddsLine(row: OddsRow, snow: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WebText(row.amount, 15f, 88f, 540, Modifier.weight(if (large) 1.3f else 1f), lineHeight = 19f)
+        WebText(row.amount, 15f, 520, Modifier.weight(if (large) 1.3f else 1f), lineHeight = 19f)
         // The curve only illustrates the words beside it, so it is what large text pushes out.
         if (!large)
             Canvas(Modifier.weight(1.5f).height(36.dp)) {
@@ -83,9 +90,9 @@ private fun OddsLine(row: OddsRow, snow: Boolean) {
                 drawPath(line, mark, style = Stroke(2.dp.toPx()))
             }
         Column(Modifier.widthIn(min = 84.dp), horizontalAlignment = Alignment.End) {
-            WebText(row.chance, 20f, 66f, 780, lineHeight = 23f)
+            WebText(row.chance, 18f, 620, lineHeight = 23f, tabular = true)
             if (row.by.isNotBlank())
-                WebText(row.by, 12f, 92f, 460, color = colors.inkSoft, lineHeight = 15f)
+                WebText(row.by, 13f, 460, color = colors.inkSoft, lineHeight = 15.5f)
         }
     }
 }
@@ -98,7 +105,7 @@ internal fun HazardSection(groups: List<HazardGroup>, modifier: Modifier = Modif
         Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             groups.forEach { group ->
                 Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-                    WebText(group.name, 15f, 92f, 520, color = Wx.colors.inkSoft)
+                    WebText(group.name, 15.5f, 520, color = Wx.colors.inkSoft)
                     group.lines.forEach { line ->
                         Row(
                             Modifier.padding(top = 1.dp),
@@ -106,17 +113,15 @@ internal fun HazardSection(groups: List<HazardGroup>, modifier: Modifier = Modif
                         ) {
                             WebText(
                                 line.value,
-                                22f,
-                                66f,
-                                780,
+                                20f,
+                                620,
                                 Modifier.alignByBaseline(),
                                 if (line.elevated) Wx.colors.advisory else Wx.colors.ink,
                                 lineHeight = 26f,
                             )
                             WebText(
                                 line.time,
-                                15f,
-                                94f,
+                                15.5f,
                                 460,
                                 Modifier.weight(1f).alignByBaseline(),
                                 lineHeight = 20f,
@@ -185,8 +190,8 @@ private fun AirCell(
 ) {
     val colors = Wx.colors
     Column(modifier.semantics(mergeDescendants = true) {}) {
-        WebText(name, 14f, 92f, 520, color = colors.inkSoft)
-        WebText(value, 28f, 62f, 800, lineHeight = 33f)
+        WebText(name, 14.5f, 520, color = colors.inkSoft)
+        WebText(value, 25f, 620, lineHeight = 33f)
         Canvas(Modifier.padding(vertical = 6.dp).fillMaxWidth().height(8.dp)) {
             drawRect(colors.sunk)
             drawRect(colors.ink, size = size.copy(width = size.width * fraction))
@@ -199,6 +204,6 @@ private fun AirCell(
             }
         }
         if (detail.isNotBlank())
-            WebText(detail, 14f, 94f, 440, color = colors.inkSoft, lineHeight = 19f)
+            WebText(detail, 14.5f, 460, color = colors.inkSoft, lineHeight = 19f)
     }
 }

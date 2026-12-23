@@ -30,15 +30,13 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.res.ResourcesCompat
 import java.time.LocalDate
 import kotlin.math.*
-import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
 
-private val DayStyle = webTextStyle(24f, 58f, 800, 26f)
-private val DayNoteStyle = webTextStyle(11f, 70f, 500, 14f)
-private val ChanceStyle = webTextStyle(12f, 62f, 700, 14f)
+private val DayStyle = webTextStyle(21f, 620, 26f)
+private val DayNoteStyle = webTextStyle(11.5f, 460, 14f)
+private val ChanceStyle = webTextStyle(12f, 620, 16f, tabular = true)
 
 /** Weekday names repeat after a week, so those rows also carry their date. */
 internal fun dayNote(date: LocalDate, today: LocalDate, period: DailyTemperaturePeriod): String =
@@ -123,21 +121,20 @@ fun WebDailyForecast(
     val colors = Wx.colors
     val ink = colors.ink
     val context = LocalContext.current
-    val face = remember(context) { ResourcesCompat.getFont(context, R.font.anybody_variable) }
+    val face = remember(context) { baseTypeface(context) }
     val metrics = LocalDensity.current
     val density = metrics.density
     val measure = rememberTextMeasurer()
-    fun label(sizeSp: Float, weight: Int, width: Float, align: Paint.Align) =
+    fun label(sizeSp: Float, weight: Int, align: Paint.Align) =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = face
-            fontFeatureSettings = "tnum"
-            fontVariationSettings = "'wght' $weight, 'wdth' $width"
+            typeface = textFace(face, weight, sizeSp)
+            fontFeatureSettings = TABULAR
             textSize = with(metrics) { sizeSp.sp.toPx() }
             color = ink.toArgb()
             textAlign = align
         }
-    val lowPaint = remember(face, metrics, ink) { label(14f, 500, 64f, Paint.Align.RIGHT) }
-    val highPaint = remember(face, metrics, ink) { label(20f, 800, 58f, Paint.Align.LEFT) }
+    val lowPaint = remember(face, metrics, ink) { label(14f, BODY_WEIGHT, Paint.Align.RIGHT) }
+    val highPaint = remember(face, metrics, ink) { label(17f, STRONG_WEIGHT, Paint.Align.LEFT) }
     // Share measured gutters across days so the scale stays aligned, including -100°/100°.
     // Keep the existing normal-weather gutters: all recovered rain width goes to the bars.
     val leftGutter =
@@ -178,6 +175,9 @@ fun WebDailyForecast(
             (with(metrics) { widest.toDp() } + 8.dp).coerceAtLeast(60.dp)
         }
     val moonSize = with(metrics) { 9.sp.toDp() }
+    // Measured: at large settings line heights grow less than the letters in them.
+    val chanceHeight =
+        remember(metrics) { with(metrics) { measure.measure("0%", ChanceStyle).size.height.toDp() } }
     val chanceWidth =
         remember(outlook, periods, metrics) {
             val widest =
@@ -260,10 +260,10 @@ fun WebDailyForecast(
                     }
                 val name = @Composable {
                     Column(Modifier.width(nameWidth)) {
-                        WebText(title(item), 24f, 58f, 800, lineHeight = 26f, maxLines = 1)
+                        WebText(title(item), 21f, 620, lineHeight = 26f, maxLines = 1)
                         if (note.isNotBlank())
                             WebText(
-                                note, 11f, 70f, 500,
+                                note, 11.5f, 460,
                                 color = colors.inkSoft,
                                 lineHeight = 14f,
                                 maxLines = 1,
@@ -364,7 +364,7 @@ fun WebDailyForecast(
                         }
                         // The line keeps its place when empty, so the marks stay level down the list.
                         Row(
-                            Modifier.height(with(metrics) { 14.sp.toDp() }).clearAndSetSemantics {},
+                            Modifier.height(chanceHeight).clearAndSetSemantics {},
                             Arrangement.spacedBy(2.dp),
                             Alignment.CenterVertically,
                         ) {
@@ -372,15 +372,16 @@ fun WebDailyForecast(
                                 if (wettest.night)
                                     SourceWeatherGlyph("clear-night", Modifier.size(moonSize), colors.dark)
                                 WebText(
-                                    "${chance.roundToInt()}%", 12f, 62f, 700,
+                                    "${chance.roundToInt()}%", 12f, 620,
                                     color =
                                         when (kind) {
                                             PrecipKind.SNOW -> colors.snowText
                                             PrecipKind.FREEZING_RAIN -> colors.iceText
                                             else -> colors.rainText
                                         },
-                                    lineHeight = 14f,
+                                    lineHeight = 16f,
                                     maxLines = 1,
+                                    tabular = true,
                                 )
                             }
                         }
@@ -464,11 +465,11 @@ private fun DayDetail(
                 DailyTemperaturePeriod.PARTIAL_REST_OF_DAY -> "Partial hourly outlook; some remaining temperatures are unavailable"
                 DailyTemperaturePeriod.FULL_DAY -> "Full-day forecast; remaining hourly temperatures are unavailable"
             }
-            WebText(explanation, 12f, color = soft)
+            WebText(explanation, 13f, color = soft)
         }
         if (item.completeHours) {
             HourlyDayRibbon(item.hours, units, zone)
-            WebText("Top to bottom: temperature, cloud cover, rain or snow.", 12f, color = soft)
+            WebText("Top to bottom: temperature, cloud cover, rain or snow.", 13f, color = soft)
         }
         val whole = !isToday && item.period == DailyTemperaturePeriod.FULL_DAY
         listOf(
@@ -477,7 +478,7 @@ private fun DayDetail(
                 dayHazards(day, whole),
             )
             .filter { it.isNotBlank() }
-            .forEach { WebText(it, 14f) }
+            .forEach { WebText(it, 14.5f) }
         if (!item.completeHours)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -501,8 +502,8 @@ private fun DayDetail(
 @Composable
 private fun DayStat(label: String, value: String) {
     Column {
-        WebText(label, 12f, color = Wx.colors.inkSoft)
-        WebText(value, 24f, 60f, 820)
+        WebText(label, 13f, color = Wx.colors.inkSoft)
+        WebText(value, 21f, 620)
     }
 }
 
@@ -511,7 +512,7 @@ private fun HourlyDayRibbon(rows: List<WeatherHour>, units: DisplayUnits, zone: 
     val colors = Wx.colors
     val ink = colors.ink
     val context = LocalContext.current
-    val face = remember(context) { ResourcesCompat.getFont(context, R.font.anybody_variable) }
+    val face = remember(context) { baseTypeface(context) }
     val metrics = LocalDensity.current
     val scale = metrics.fontScale.coerceAtLeast(1f)
     Canvas(
@@ -527,17 +528,15 @@ private fun HourlyDayRibbon(rows: List<WeatherHour>, units: DisplayUnits, zone: 
         val c = drawContext.canvas.nativeCanvas
         val step = (size.width + d) / rows.size
         val w = step - d
-        fun paint(sizeSp: Float, weight: Int, width: Float) =
+        fun paint(sizeSp: Float, weight: Int) =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = face
-                fontFeatureSettings = "tnum"
-                fontVariationSettings = "'wght' $weight, 'wdth' $width"
+                typeface = textFace(face, weight, sizeSp)
                 textSize = with(metrics) { sizeSp.sp.toPx() }
                 color = ink.toArgb()
                 textAlign = Paint.Align.CENTER
             }
-        val tempPaint = paint(12f, 800, 64f)
-        val hourPaint = paint(11f, 600, 96f)
+        val tempPaint = paint(12f, STRONG_WEIGHT)
+        val hourPaint = paint(11.5f, BODY_WEIGHT)
         val widest = rows.maxOf { hourPaint.measureText(units.hourOf(it.timeMillis, zone)) }
         val every = listOf(3, 6).firstOrNull { it * step >= widest + 4 * d } ?: 12
         // The top band and the hour line grow with the text; cloud and rain keep their height.
