@@ -129,5 +129,9 @@ metadata/style and restores the previous intent.
 
 CI uses Mesa `lavapipe` graphics with KVM CPU acceleration. The old x86_64
 SwiftShader backend can drop MapLibre symbols (upstream MapLibre issue/PR 4625).
+The device jobs pin the runner image and emulator build: on ubuntu-26.04 with
+emulator 37.3.10 the same `-gpu lavapipe` flag ran GLES on SwiftShader. Before
+moving either pin, check that the emulator log's `Graphics Adapter` line still
+names `llvmpipe`.
 CI screenshots must be visually inspected; choosing another GPU mode alone is
 not evidence that fonts, labels or weather imagery rendered correctly.
