@@ -13,43 +13,49 @@ import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.*
-import kotlinx.coroutines.launch
 import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
 
@@ -271,7 +277,7 @@ fun webLineColor(tempF: Double, dark: Boolean): Color {
                 DoubleArray(3) { a[it + 1] + (b[it + 1] - a[it + 1]) * t }
             }
         }
-    return webOklch(if (dark) max(v[0], .68) else min(v[0], .64), v[1] * 1.2, v[2])
+    return webOklch(if (dark) max(v[0], .68) else min(v[0], .62), v[1] * 1.2, v[2])
 }
 
 internal fun webOklch(l: Double, c: Double, h: Double): Color {
@@ -494,53 +500,169 @@ private fun bandPath(top: List<XY>, bottom: List<XY>): NativePath {
     return path
 }
 
-private fun drawWind(
-    c: NativeCanvas,
-    x: Float,
-    y: Float,
-    from: Double,
-    len: Float,
-    head: Float,
-    color: Int,
-    origin: Boolean = false,
-) {
-    val a = Math.toRadians(from + 180)
-    val ux = sin(a).toFloat()
-    val uy = -cos(a).toFloat()
-    val x2 = x + ux * len
-    val y2 = y + uy * len
-    val bx = x2 - ux * head
-    val by = y2 - uy * head
-    val px = -uy * head * .55f
-    val py = ux * head * .55f
-    c.drawLine(x, y, x2, y2, stroke(color, 2f).apply { strokeCap = Paint.Cap.ROUND })
-    c.drawPath(
-        NativePath().apply {
-            moveTo(x2 + ux * 1.5f, y2 + uy * 1.5f)
-            lineTo(bx + px, by + py)
-            lineTo(bx - px, by - py)
-            close()
-        },
-        fill(color),
-    )
-    if (origin) c.drawCircle(x, y, 1.8f, fill(color))
-}
-
-private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
-    val result = mutableListOf<String>()
-    var line = ""
-    for (word in text.split(' ')) {
-        val next = if (line.isEmpty()) word else "$line $word"
-        if (line.isNotEmpty() && paint.measureText(next) > maxWidth) {
-            result += line
-            line = word
-        } else line = next
+private fun DrawScope.windKey(color: Color) =
+    scale(density, Offset.Zero) {
+        cachedWindArrow(1f, size.height / density / 2, 270.0, 12f, 5f)
+            .draw(drawContext.canvas.nativeCanvas, stroke(color.toArgb(), 2f), fill(color.toArgb()))
     }
-    if (line.isNotEmpty()) result += line
-    return result
+
+private data class HourReading(
+    val label: String,
+    val value: String,
+    val note: String? = null,
+    val key: DrawScope.() -> Unit,
+)
+
+/** The values under the cursor, which double as the chart's legend. Its height never changes. */
+@Composable
+private fun HourReadout(
+    row: WeatherHour,
+    selected: Boolean,
+    range: Pair<Double, Double>?,
+    hasEnsemble: Boolean,
+    place: Place?,
+    units: DisplayUnits,
+    zone: String,
+    nowMillis: Long,
+) {
+    val colors = Wx.colors
+    val wet = (row.precipIn ?: 0.0) >= .01
+    val line = row.tempF?.let { webLineColor(it, colors.dark) } ?: colors.inkSoft
+    fun DrawScope.strokeKey(color: Color, width: Float, dash: PathEffect? = null) =
+        drawLine(
+            color,
+            Offset(0f, size.height / 2),
+            Offset(size.width, size.height / 2),
+            width * density,
+            pathEffect = dash,
+        )
+    val readings = buildList {
+        add(HourReading("Temperature", degrees(row.tempF, units)) { strokeKey(line, 3f) })
+        add(
+            HourReading("Dew point", degrees(row.dewpointF, units)) {
+                strokeKey(colors.inkSoft, 1.5f, dewDash(density))
+            }
+        )
+        if (hasEnsemble)
+            add(
+                HourReading(
+                    "8 in 10 runs",
+                    range?.let { chartTemperatureSpan(it.first, it.second, units) } ?: "--",
+                ) {
+                    drawRect(line, alpha = FAN_OUTER)
+                    drawRect(
+                        line,
+                        Offset(0f, size.height * .25f),
+                        Size(size.width, size.height / 2),
+                        alpha = FAN_INNER,
+                    )
+                }
+            )
+        add(
+            HourReading(
+                hourPrecipKind(row) ?: "Precipitation",
+                hourPrecipAmount(row, units),
+                if (wet) chartCondition(row, place, row.timeMillis) else "",
+            ) {
+                val color =
+                    if (row.snowy == true && wet) colors.snow else colors.rain
+                drawRect(color, Offset(size.width * .3f, 0f), Size(size.width * .4f, size.height))
+            }
+        )
+        add(
+            HourReading(
+                "Cloud cover",
+                row.cloud?.let { "${it.roundToInt()}%" } ?: "--",
+                row.cloud
+                    ?.let {
+                        weatherSky(
+                            it,
+                            place?.let { p ->
+                                webSunAltitude(row.timeMillis, p.lat, p.lon) < -.8
+                            } ?: false,
+                        )
+                    }
+                    .orEmpty(),
+            ) {
+                drawRect(colors.ink, alpha = CLOUD_FILL)
+                drawLine(colors.inkSoft, Offset.Zero, Offset(size.width, 0f), 1.5f * density)
+            }
+        )
+        val calm = row.windMph?.let { units.toWind(it).roundToInt() == 0 } == true
+        add(
+            HourReading(
+                "Wind",
+                if (calm) "Calm"
+                else
+                    row.windMph?.let {
+                        "${row.windFrom?.let { from -> direction(from) + " " }.orEmpty()}${wind(it, units)}"
+                    } ?: "--",
+                row.gustMph
+                    ?.takeIf { it - (row.windMph ?: 0.0) >= 5 }
+                    ?.let { "gusts ${units.toWind(it).roundToInt()}" }
+                    .orEmpty(),
+            ) {
+                windKey(colors.wind)
+            }
+        )
+    }
+    val clock = chartHour(row.timeMillis, zone, units = units)
+    Column(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        WebText(
+            if (selected) "${chartWeekday(row.timeMillis, zone, nowMillis)} $clock"
+            else "This hour, $clock",
+            16f,
+            84f,
+            700,
+            maxLines = 1,
+        )
+        BoxWithConstraints {
+            val room = maxWidth.value / LocalDensity.current.fontScale
+            val columns = if (room >= 290) 3 else if (room >= 170) 2 else 1
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                readings.chunked(columns).forEach { cells ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cells.forEach { HourCell(it, Modifier.weight(1f), oneLine = columns == 1) }
+                        repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
 }
 
-/** Source-faithful overview.js48-hour chart. The host supplies one shared pinned cursor. */
+@Composable
+private fun HourCell(reading: HourReading, modifier: Modifier, oneLine: Boolean) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size(14.dp, 10.dp)) { reading.key(this) }
+            WebText(
+                reading.label,
+                12f,
+                modifier = Modifier.padding(start = 6.dp),
+                color = Wx.colors.inkSoft,
+                maxLines = 1,
+            )
+            if (oneLine) {
+                Spacer(Modifier.weight(1f))
+                WebText(reading.value, 20f, 60f, 760, maxLines = 1)
+            }
+        }
+        if (!oneLine) WebText(reading.value, 20f, 60f, 760, maxLines = 1)
+        reading.note?.let { WebText(it, 12f, maxLines = 1) }
+    }
+}
+
+private const val FAN_OUTER = .18f
+private const val FAN_INNER = .24f
+private const val CLOUD_FILL = .16f
+
+private fun dewDash(scale: Float) = PathEffect.dashPathEffect(floatArrayOf(4 * scale, 3 * scale))
+
+/** The next 48 hours in lanes that share one time axis and one pinned cursor. */
 @Composable
 fun WebHourlyChart(
     hours: List<WeatherHour>,
@@ -560,361 +682,433 @@ fun WebHourlyChart(
     val selection = rememberUpdatedState(selectedTime)
     if (rows.size < 2) return
     val face = chartTypeface()
-    val ink = MaterialTheme.colorScheme.onSurface
-    val paper = MaterialTheme.colorScheme.surface
-    val dark = paper.luminance() < .3f
+    val colors = Wx.colors
     val density = LocalDensity.current.density
+    val textScale = LocalDensity.current.fontScale
     val select by rememberUpdatedState(onSelectTime)
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val w = max(300f, maxWidth.value)
-        val narrow = w < 700f
-        val ht = if (narrow) 220f else 340f
-        val cloudH = if (narrow) 36f else 44f
-        val windH = if (narrow) 72f else 96f
-        val c0 = ht + 22 + 12
-        val w0 = c0 + cloudH + 16
-        val total = w0 + windH + 26
-        val left = 40f
-        val right = if (narrow) 30f else 64f
-        val first = rows.first().timeMillis
-        val last = rows.last().timeMillis
-        CachedNativeChart(
-            Modifier.fillMaxWidth()
-                .height(total.dp)
-                .testTag("web_hourly_chart")
-                .semantics {
-                    contentDescription =
-                        "Temperature, cloud cover, precipitation and wind in ${units.windLabel} for the next 48 hours"
-                    stateDescription =
-                        selectedTime?.let {
-                            val row = rows.firstOrNull { hour ->
-                                it >= hour.timeMillis && it < hour.timeMillis + CHART_HOUR
-                            }
-                            listOfNotNull(
-                                "Selected ${chartWeekday(it, zone, nowMillis)} ${chartHour(it, zone, units = units)}",
-                                row?.let { hour -> degrees(hour.tempF, units) },
-                                row?.cloud?.let { cloud -> "${cloud.roundToInt()} percent cloud cover" },
-                                row?.let { hour -> "Wind ${chartWind(hour, units)}" },
-                            ).joinToString(", ")
-                        } ?: "Current forecast"
-                }
-                .webScrub(rows, { select(it) }) { point, width, _ ->
-                    val cssX = point.x / density
-                    val raw =
-                        first.toDouble() +
-                            (cssX - left).toDouble() / (width / density - left - right) *
-                                (last - first)
-                    (round(raw / CHART_HOUR) * CHART_HOUR).toLong().coerceIn(first, last)
-                }
-                .chartKeys(rows, selectedTime, nowMillis, { select(it) }),
-            rows,
-            ensemble,
+    val selectedRow =
+        selectedTime?.let { at ->
+            rows.firstOrNull { at >= it.timeMillis && at < it.timeMillis + CHART_HOUR }
+        }
+    val reading = selectedRow ?: rows.first()
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        HourReadout(
+            reading,
+            selectedRow != null,
+            ensembleRangeAt(ensemble, reading.timeMillis),
+            ensemble.size > 1,
+            place,
             units,
             zone,
             nowMillis,
-            place,
-            ink,
-            paper,
-            face,
-            density,
-            narrow,
-        ) { canvas, size ->
-            canvas.save()
-            canvas.scale(density, density)
-            val width = size.width / density
-            val plotW = width - left - right
-            fun x(time: Long) = left + (time - first).toDouble().div(last - first).toFloat() * plotW
-            val ens = ensemble.filter {
-                it.timeMillis >= first - 3 * CHART_HOUR && it.timeMillis <= last + 3 * CHART_HOUR
-            }
-            val vals = rows.mapNotNull { it.tempF } + ens.flatMap { listOfNotNull(it.p10, it.p90) }
-            var lo = vals.minOrNull()?.let { chartTemp(it, units) } ?: 0.0
-            var hi = vals.maxOrNull()?.let { chartTemp(it, units) } ?: 1.0
-            val pad = max(1.5, (hi - lo) * .12)
-            lo -= pad
-            hi += pad
-            fun y(f: Double) =
-                26f + (1 - (chartTemp(f, units) - lo) / (hi - lo)).toFloat() * (ht - 34)
-            val gradient =
-                LinearGradient(
-                    0f,
-                    26f,
-                    0f,
-                    ht - 8,
-                    IntArray(9) { i ->
-                        webLineColor(chartF(hi + (lo - hi) * i / 8, units), dark).toArgb()
-                    },
-                    FloatArray(9) { it / 8f },
-                    Shader.TileMode.CLAMP,
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 700.dp
+            // Lane titles sit in these gaps, so the gaps grow with the text.
+            val grow = max(1f, textScale)
+            val plotTop = 22 * grow
+            val plotBottom = plotTop + if (wide) 240f else 146f
+            val rainTop = plotBottom + 22 * grow
+            val rainBottom = rainTop + 42
+            val cloudTop = rainBottom + 22 * grow
+            val cloudBottom = cloudTop + 36
+            val windTop = cloudBottom + 16 * grow
+            val windBottom = windTop + 56
+            val total = windBottom + 58 * grow
+            // Vertical marks stop at each lane so they never strike through its title.
+            val lanes =
+                listOf(
+                    plotTop to plotBottom,
+                    rainTop to rainBottom,
+                    cloudTop to cloudBottom,
+                    windTop to windBottom,
                 )
-            val step = if (hi - lo > 24) 10 else if (hi - lo > 12) 5 else 2
-            var grid = ceil(lo / step) * step
-            while (grid < hi) {
-                val yy = 26 + (1 - (grid - lo) / (hi - lo)).toFloat() * (ht - 34)
-                canvas.drawLine(left, yy, width - right, yy, stroke(alpha(ink, .25f), .5f))
-                canvas.drawText(
-                    "${grid.roundToInt()}°",
-                    0f,
-                    yy + 4,
-                    chartTextPaint(face, ink.toArgb(), 13f, 600),
-                )
-                grid += step
-            }
-            var midnight =
-                Instant.ofEpochMilli(first)
-                    .atZone(chartZone(zone))
-                    .toLocalDate()
-                    .plusDays(1)
-                    .atStartOfDay(chartZone(zone))
-            while (midnight.toInstant().toEpochMilli() <= last) {
-                val t = midnight.toInstant().toEpochMilli()
-                canvas.drawLine(x(t), 0f, x(t), total - 26, stroke(alpha(ink, .25f), 1f))
-                canvas.drawText(
-                    midnight.format(DateTimeFormatter.ofPattern("EEEE", Locale.US)),
-                    x(t) + 8,
-                    16f,
-                    chartTextPaint(face, ink.toArgb(), 14f, 700),
-                )
-                midnight = midnight.plusDays(1)
-            }
-            val bw = plotW / (rows.size - 1)
-            rows.forEach { r ->
-                canvas.drawRect(
-                    x(r.timeMillis) - bw / 2,
-                    ht,
-                    x(r.timeMillis) + bw / 2 + .5f,
-                    ht + 22,
-                    fill(temperatureColor(r.tempF).toArgb()),
-                )
-            }
-            if (ens.size > 1) {
-                canvas.save()
-                canvas.clipRect(left, 0f, width - right, ht)
-                fun band(
-                    low: (ChartEnsemblePoint) -> Double?,
-                    high: (ChartEnsemblePoint) -> Double?,
-                    opacity: Float,
-                ) {
-                    val contiguous = mutableListOf<ChartEnsemblePoint>()
-                    fun paintRun() {
-                        if (contiguous.size > 1)
-                            canvas.drawPath(
-                                bandPath(
-                                    contiguous.map { XY(x(it.timeMillis), y(high(it)!!)) },
-                                    contiguous.map { XY(x(it.timeMillis), y(low(it)!!)) },
-                                ),
-                                fill(ink.toArgb()).apply {
-                                    shader = gradient
-                                    alpha = (opacity * 255).roundToInt()
-                                },
-                            )
-                        contiguous.clear()
+            val left = 8 + 32 * grow
+            val right = 14f
+            val first = rows.first().timeMillis
+            val last = rows.last().timeMillis
+            CachedNativeChart(
+                Modifier.fillMaxWidth()
+                    .height(total.dp)
+                    .testTag("web_hourly_chart")
+                    .semantics {
+                        contentDescription =
+                            "Temperature, cloud cover, precipitation and wind in ${units.windLabel} for the next 48 hours"
+                        stateDescription =
+                            selectedTime?.let {
+                                listOfNotNull(
+                                    "Selected ${chartWeekday(it, zone, nowMillis)} ${chartHour(it, zone, units = units)}",
+                                    selectedRow?.let { hour -> degrees(hour.tempF, units) },
+                                    selectedRow?.dewpointF?.let { dew ->
+                                        "Dew point ${degrees(dew, units)}"
+                                    },
+                                    selectedRow?.precipIn?.let { _ ->
+                                        hourPrecip(selectedRow, units)
+                                    },
+                                    selectedRow?.cloud?.let { cloud ->
+                                        "${cloud.roundToInt()} percent cloud cover"
+                                    },
+                                    selectedRow?.let { hour -> "Wind ${chartWind(hour, units)}" },
+                                )
+                                    .joinToString(", ")
+                            } ?: "Current forecast"
                     }
-                    ens.forEach {
-                        if (low(it) == null || high(it) == null) paintRun() else contiguous += it
+                    .webScrub(rows to left, { select(it) }) { point, width, _ ->
+                        val cssX = point.x / density
+                        val raw =
+                            first.toDouble() +
+                                (cssX - left).toDouble() / (width / density - left - right) *
+                                    (last - first)
+                        (round(raw / CHART_HOUR) * CHART_HOUR).toLong().coerceIn(first, last)
+                    }
+                    .chartKeys(rows, selectedTime, nowMillis, { select(it) }),
+                rows,
+                ensemble,
+                units,
+                zone,
+                nowMillis,
+                place,
+                colors,
+                face,
+                density,
+                textScale,
+                wide,
+            ) { canvas, size ->
+                canvas.save()
+                canvas.scale(density, density)
+                val width = size.width / density
+                val plotW = width - left - right
+                val plotEnd = width - right
+                val ink = colors.ink
+                val local = rows.map { Instant.ofEpochMilli(it.timeMillis).atZone(chartZone(zone)) }
+                fun x(time: Long) =
+                    left + (time - first).toDouble().div(last - first).toFloat() * plotW
+                fun text(
+                    size: Float,
+                    weight: Int,
+                    color: Color = ink,
+                    align: Paint.Align = Paint.Align.LEFT,
+                ) = chartTextPaint(face, color.toArgb(), size * textScale, weight, align = align)
+                val titlePaint = text(12f, 600, colors.inkSoft)
+                fun title(laneTop: Float, x: Float, vararg options: String): Float {
+                    val value =
+                        options.firstOrNull { x + titlePaint.measureText(it) <= width } ?: return x
+                    canvas.drawText(value, x, laneTop - 4 * grow, titlePaint)
+                    return x + titlePaint.measureText(value)
+                }
+                val rule = stroke(colors.rule.toArgb(), 1f)
+
+                place?.let {
+                    val night = fill(alpha(NIGHT_TINT, if (colors.dark) .2f else .13f))
+                    nightSpans(first, last, it).forEach { span ->
+                        for ((top, bottom) in lanes)
+                            canvas.drawRect(x(span.first), top, x(span.last), bottom, night)
+                    }
+                }
+
+                val ens = ensemble.filter {
+                    it.timeMillis >= first - 3 * CHART_HOUR && it.timeMillis <= last + 3 * CHART_HOUR
+                }
+                val vals =
+                    rows.flatMap { listOfNotNull(it.tempF, it.dewpointF) } +
+                        ens.flatMap { listOfNotNull(it.p10, it.p90) }
+                var lo = vals.minOrNull()?.let { chartTemp(it, units) } ?: 0.0
+                var hi = vals.maxOrNull()?.let { chartTemp(it, units) } ?: 1.0
+                val pad = max(1.0, (hi - lo) * .06)
+                lo -= pad
+                hi += pad
+                fun shownY(value: Double) =
+                    plotTop + (1 - (value - lo) / (hi - lo)).toFloat() * (plotBottom - plotTop)
+                fun y(f: Double) = shownY(chartTemp(f, units))
+                val gradient =
+                    LinearGradient(
+                        0f,
+                        plotTop,
+                        0f,
+                        plotBottom,
+                        IntArray(9) { i ->
+                            webLineColor(chartF(hi + (lo - hi) * i / 8, units), colors.dark)
+                                .toArgb()
+                        },
+                        FloatArray(9) { it / 8f },
+                        Shader.TileMode.CLAMP,
+                    )
+                val degree = if (units.temperatureUnit == TemperatureUnit.C) "°C" else "°F"
+                title(plotTop, left, "Temperature and dew point, $degree", "Temperature, $degree")
+                val axis = text(12f, 600)
+                val step = if (hi - lo > 24) 10 else if (hi - lo > 12) 5 else 2
+                var grid = ceil(lo / step) * step
+                while (grid < hi) {
+                    val yy = shownY(grid)
+                    canvas.drawLine(left, yy, plotEnd, yy, rule)
+                    canvas.drawText("${grid.roundToInt()}°", 0f, yy + 4 * grow, axis)
+                    grid += step
+                }
+
+                if (ens.size > 1) {
+                    canvas.save()
+                    canvas.clipRect(left, plotTop, plotEnd, plotBottom)
+                    fun band(
+                        low: (ChartEnsemblePoint) -> Double?,
+                        high: (ChartEnsemblePoint) -> Double?,
+                        opacity: Float,
+                    ) {
+                        val contiguous = mutableListOf<ChartEnsemblePoint>()
+                        fun paintRun() {
+                            if (contiguous.size > 1)
+                                canvas.drawPath(
+                                    bandPath(
+                                        contiguous.map { XY(x(it.timeMillis), y(high(it)!!)) },
+                                        contiguous.map { XY(x(it.timeMillis), y(low(it)!!)) },
+                                    ),
+                                    fill(ink.toArgb()).apply {
+                                        shader = gradient
+                                        alpha = (opacity * 255).roundToInt()
+                                    },
+                                )
+                            contiguous.clear()
+                        }
+                        ens.forEach {
+                            if (low(it) == null || high(it) == null) paintRun()
+                            else contiguous += it
+                        }
+                        paintRun()
+                    }
+                    band({ it.p10 }, { it.p90 }, FAN_OUTER)
+                    band({ it.p25 }, { it.p75 }, FAN_INNER)
+                    canvas.restore()
+                }
+                fun line(paint: Paint, value: (WeatherHour) -> Double?) {
+                    val run = mutableListOf<XY>()
+                    fun paintRun() {
+                        if (run.size > 1) canvas.drawPath(monotone(run), paint)
+                        run.clear()
+                    }
+                    rows.forEach { r ->
+                        value(r)?.let { run += XY(x(r.timeMillis), y(it)) } ?: paintRun()
                     }
                     paintRun()
                 }
-                band({ it.p10 }, { it.p90 }, .16f)
-                band({ it.p25 }, { it.p75 }, .2f)
-                canvas.restore()
-            }
-            rows.forEach { r ->
-                val qpf = r.precipIn ?: 0.0
-                if (qpf >= .01) {
-                    val h = min(40.0, 6 + qpf * 160).toFloat()
-                    val half = max(2f, bw * .3f)
-                    canvas.drawRect(
-                        x(r.timeMillis) - half,
-                        ht - h,
-                        x(r.timeMillis) + half,
-                        ht,
-                        fill(
-                            precipitationColor(
-                                    if (r.snowy == true) PrecipKind.SNOW else PrecipKind.RAIN,
-                                    dark,
-                                )
-                                .toArgb()
-                        ),
-                    )
-                }
-            }
-            val run = mutableListOf<XY>()
-            fun paintRun() {
-                if (run.size > 1)
-                    canvas.drawPath(
-                        monotone(run),
-                        stroke(ink.toArgb(), 3.5f).apply { shader = gradient },
-                    )
-                run.clear()
-            }
-            rows.forEach { r ->
-                if (r.tempF == null) paintRun() else run += XY(x(r.timeMillis), y(r.tempF))
-            }
-            paintRun()
-            if (!narrow) {
-                rows.last().tempF?.let {
-                    canvas.drawText(
-                        "forecast",
-                        x(last) + 8,
-                        y(it) + 4,
-                        chartTextPaint(face, ink.toArgb(), 13f, 800),
-                    )
-                }
-                ens.lastOrNull()?.let { m ->
-                    m.p10?.let {
-                        canvas.drawText(
-                            "8 in 10",
-                            min(x(m.timeMillis), width - right) + 8,
-                            y(it) + 16,
-                            chartTextPaint(face, ink.toArgb(), 13f, 500),
-                        )
+                line(stroke(colors.inkSoft.toArgb(), 1.5f, floatArrayOf(4f, 3f))) { it.dewpointF }
+                line(stroke(ink.toArgb(), 3f).apply { shader = gradient }) { it.tempF }
+
+                val bw = plotW / (rows.size - 1)
+                val lane = precipLane(rows, units)
+                if (lane.hasRain && lane.hasSnow) {
+                    val side = 8 * grow
+                    val rate = "${lane.unit} per hour"
+                    val names = listOf("Rain", "Snow, as water")
+                    val room =
+                        left + 2 * (side + 17) + (names + rate).sumOf {
+                            titlePaint.measureText(it).toDouble()
+                        } <= width
+                    var at = left
+                    for ((color, name) in
+                        listOf(colors.rain, colors.snow) zip
+                            if (room) names else listOf("Rain", "Snow")) {
+                        val base = rainTop - 4 * grow
+                        canvas.drawRect(at, base - side, at + side, base, fill(color.toArgb()))
+                        at = title(rainTop, at + side + 5, name) + 12
                     }
+                    title(rainTop, at, rate, lane.unit, lane.unit.replace("inches", "in"))
+                } else {
+                    val name =
+                        when {
+                            lane.hasRain -> "Rain"
+                            lane.hasSnow && lane.depth -> "Snow"
+                            lane.hasSnow -> "Snow, as water"
+                            else -> "Precipitation"
+                        }
+                    title(rainTop, left, "$name, ${lane.unit} per hour", "$name, ${lane.unit}")
                 }
-            }
-            canvas.drawRect(left, c0, width - right, c0 + cloudH, fill(alpha(ink, .06f)))
-            rows.forEach { r ->
-                r.cloud?.let { v ->
-                    val h = cloudH * (v.coerceIn(0.0, 100.0) / 100).toFloat()
-                    canvas.drawRect(
-                        x(r.timeMillis) - bw / 2,
-                        c0 + cloudH - h,
-                        x(r.timeMillis) + bw / 2 + .5f,
-                        c0 + cloudH,
-                        fill(alpha(ink, .32f)),
-                    )
-                }
-            }
-            val windColor = webOklch(if (dark) .74 else .56, .09, 175.0).toArgb()
-            val every = if (narrow) 3 else if (bw < 12) 2 else 1
-            val wy = w0 + windH / 2 - 8
-            rows.forEachIndexed { i, r ->
-                if (i % every == 0 && r.windMph != null && r.windFrom != null)
-                    drawWind(
-                        canvas,
-                        x(r.timeMillis),
-                        wy,
-                        r.windFrom,
-                        4 + min(r.windMph, 30.0).toFloat() * (if (narrow) 1.1f else 1.6f),
-                        if (narrow) 4f else 6f,
-                        windColor,
-                        true,
-                    )
-            }
-            rows.forEachIndexed { i, r ->
-                if (i % (if (narrow) 6 else 3) == 0) {
-                    val speed = r.windMph?.let { units.toWind(it).roundToInt().toString() } ?: "--"
+                canvas.drawLine(left, rainBottom, plotEnd, rainBottom, rule)
+                if (lane.hasRain || lane.hasSnow) {
+                    canvas.drawLine(left, rainTop, plotEnd, rainTop, rule)
                     canvas.drawText(
-                        speed,
-                        x(r.timeMillis),
-                        w0 + windH - 2,
-                        chartTextPaint(
-                            face,
-                            ink.toArgb(),
+                        lane.top.toBigDecimal().stripTrailingZeros().toPlainString(),
+                        0f,
+                        rainTop + 4 * grow,
+                        axis,
+                    )
+                    val half = max(1.5f, bw * .3f)
+                    rows.forEach { r ->
+                        lane.amount(r)?.let { amount ->
+                            val h = max(2f, (amount / lane.top).toFloat() * (rainBottom - rainTop))
+                            canvas.drawRect(
+                                max(left, x(r.timeMillis) - half),
+                                rainBottom - h,
+                                min(plotEnd, x(r.timeMillis) + half),
+                                rainBottom,
+                                fill((if (r.snowy == true) colors.snow else colors.rain).toArgb()),
+                            )
+                        }
+                    }
+                } else
+                    canvas.drawText(
+                        if (lane.known) "None expected" else "No forecast",
+                        (if (nowMillis in first..last) x(nowMillis) else left) + 8,
+                        rainBottom - 14,
+                        text(12f, 500),
+                    )
+
+                title(cloudTop, left, "Cloud cover, %")
+                canvas.drawLine(left, cloudTop, plotEnd, cloudTop, rule)
+                canvas.drawLine(left, cloudBottom, plotEnd, cloudBottom, rule)
+                val cloudFill = fill(alpha(ink, CLOUD_FILL))
+                val cloudEdge = stroke(colors.inkSoft.toArgb(), 1.5f)
+                val covered = mutableListOf<WeatherHour>()
+                fun paintCloud() {
+                    if (covered.isEmpty()) return
+                    val top = NativePath()
+                    covered.forEachIndexed { i, r ->
+                        val yy = cloudBottom - (r.cloud!!.coerceIn(0.0, 100.0) * .36).toFloat()
+                        val a = max(left, x(r.timeMillis) - bw / 2)
+                        if (i == 0) top.moveTo(a, yy) else top.lineTo(a, yy)
+                        top.lineTo(min(plotEnd, x(r.timeMillis) + bw / 2), yy)
+                    }
+                    val area = NativePath(top)
+                    area.lineTo(min(plotEnd, x(covered.last().timeMillis) + bw / 2), cloudBottom)
+                    area.lineTo(max(left, x(covered.first().timeMillis) - bw / 2), cloudBottom)
+                    area.close()
+                    canvas.drawPath(area, cloudFill)
+                    canvas.drawPath(top, cloudEdge)
+                    covered.clear()
+                }
+                rows.forEach { if (it.cloud == null) paintCloud() else covered += it }
+                paintCloud()
+
+                title(windTop, left, "Wind, ${units.windLabel}")
+                val shaft = stroke(colors.wind.toArgb(), 2f).apply { strokeCap = Paint.Cap.ROUND }
+                val head = fill(colors.wind.toArgb())
+                val every = listOf(1, 2, 3, 6).first { bw * it >= 16 || it == 6 }
+                rows.forEachIndexed { i, r ->
+                    if (local[i].hour % every != 0 || r.windMph == null || r.windFrom == null)
+                        return@forEachIndexed
+                    val length = 7 + min(r.windMph, 30.0).toFloat() * .55f
+                    val a = Math.toRadians(r.windFrom + 180)
+                    cachedWindArrow(
+                            x(r.timeMillis) - sin(a).toFloat() * length / 2,
+                            (windTop + windBottom) / 2 + cos(a).toFloat() * length / 2,
+                            r.windFrom,
+                            length,
+                            5f,
+                        )
+                        .draw(canvas, shaft, head)
+                }
+
+                val speedBase = windBottom + 14 * grow
+                val hourBase = speedBase + 20 * grow
+                val dayBase = hourBase + 18 * grow
+                val hourPaint = text(12f, 600, align = Paint.Align.CENTER)
+                val nowInRange = nowMillis in first..last
+                val nowX = x(nowMillis)
+                var clear = -Float.MAX_VALUE
+                fun column(row: WeatherHour, at: Float, label: String, paint: Paint) {
+                    val half = paint.measureText(label) / 2
+                    if (at - half < clear || at + half > width) return
+                    canvas.drawText(label, at, hourBase, paint)
+                    canvas.drawText(
+                        row.windMph?.let { units.toWind(it).roundToInt().toString() } ?: "--",
+                        at,
+                        speedBase,
+                        text(
                             12f,
-                            if ((r.windMph ?: 0.0) >= 15) 800 else 500,
+                            if ((row.windMph ?: 0.0) >= 15) 800 else 500,
                             align = Paint.Align.CENTER,
                         ),
                     )
-                    canvas.drawText(
-                        chartHour(r.timeMillis, zone, true, units),
-                        x(r.timeMillis),
-                        total - 6,
-                        chartTextPaint(face, ink.toArgb(), 12f, 600, align = Paint.Align.CENTER),
-                    )
+                    clear = at + half + 2
                 }
-            }
-            if (nowMillis in first..last) {
-                // Some API27 hardware Canvas paths lose DashPathEffect on drawLine.
-                // Explicit source-sized segments keep the 3px dash / 4px gap exact.
-                val nowX = x(nowMillis)
-                val nowPaint = stroke(ink.toArgb(), 1.5f)
-                var dashStart = 22f
-                while (dashStart < total - 26) {
-                    canvas.drawLine(
-                        nowX,
-                        dashStart,
-                        nowX,
-                        min(dashStart + 3f, total - 26),
-                        nowPaint,
-                    )
-                    dashStart += 7f
+                if (nowInRange)
+                    column(rows.first(), nowX, "Now", text(12f, 850, align = Paint.Align.CENTER))
+                val widest =
+                    hourPaint.measureText(if (units.clockFormat == ClockFormat.H24) "00" else "12AM")
+                val tick = listOf(3, 6, 12, 24).first { bw * it >= widest + 2 || it == 24 }
+                rows.forEachIndexed { i, r ->
+                    if (local[i].hour % tick == 0)
+                        column(
+                            r,
+                            x(r.timeMillis),
+                            chartHour(r.timeMillis, zone, true, units),
+                            hourPaint,
+                        )
                 }
-            }
-            canvas.restore()
-            val drawOverlay: (NativeCanvas) -> Unit = { target ->
-                target.save()
-                target.scale(density, density)
-                selection.value?.let { at ->
+
+                val dayPaint = text(13f, 700)
+                val midnights =
+                    generateSequence(local.first().toLocalDate().plusDays(1)) { it.plusDays(1) }
+                        .map { it.atStartOfDay(chartZone(zone)).toInstant().toEpochMilli() }
+                        .takeWhile { it <= last }
+                        .toList()
+                (listOf(first) + midnights).forEachIndexed { i, start ->
+                    val from = if (i == 0) 0f else x(start) - widest / 2
+                    val until = midnights.getOrNull(i)?.let { x(it) - widest / 2 - 6 } ?: width
+                    if (i > 0)
+                        for ((top, bottom) in lanes)
+                            canvas.drawLine(x(start), top, x(start), bottom, rule)
+                    val names =
+                        if (chartDay(start, zone) == chartDay(nowMillis, zone)) listOf("Today")
+                        else
+                            listOf("EEEE", "EEE").map {
+                                DateTimeFormatter.ofPattern(it, Locale.US)
+                                    .withZone(chartZone(zone))
+                                    .format(Instant.ofEpochMilli(start))
+                            }
+                    names
+                        .firstOrNull { from + dayPaint.measureText(it) <= until }
+                        ?.let { canvas.drawText(it, from, dayBase, dayPaint) }
+                }
+
+                if (nowInRange) {
+                    // Some API27 hardware Canvas paths lose DashPathEffect on drawLine.
+                    // Explicit source-sized segments keep the 3px dash / 4px gap exact.
+                    val nowPaint = stroke(ink.toArgb(), 1.5f)
+                    for ((top, bottom) in lanes) {
+                        var dashStart = top
+                        while (dashStart < bottom) {
+                            val dashEnd = min(dashStart + 3f, bottom)
+                            canvas.drawLine(nowX, dashStart, nowX, dashEnd, nowPaint)
+                            dashStart += 7f
+                        }
+                    }
+                }
+                canvas.restore()
+                val cursor = stroke(ink.toArgb(), 2f)
+                val halo = fill(colors.paper.toArgb())
+                val dot = fill(ink.toArgb())
+                val dewDot = fill(colors.inkSoft.toArgb())
+                val drawOverlay: (NativeCanvas) -> Unit = draw@{ target ->
+                    val at = selection.value ?: return@draw
                     val r =
                         rows.firstOrNull { at >= it.timeMillis && at < it.timeMillis + CHART_HOUR }
-                            ?: rows.first()
+                            ?: return@draw
                     val xx = x(r.timeMillis)
-                    target.drawLine(xx, 22f, xx, total - 26, stroke(ink.toArgb(), 2f))
-                    r.tempF?.let { target.drawCircle(xx, y(it), 7f, fill(ink.toArgb())) }
-                    val range = ensembleRangeAt(ensemble, r.timeMillis)
-                    val sub =
-                        listOfNotNull(
-                                range?.let {
-                                    "${chartTemperatureSpan(it.first,it.second,units)}, 8 in 10 runs."
-                                },
-                                "${chartCondition(r,place,r.timeMillis)}, ${chartWind(r,units).let{if(it.startsWith("Calm"))it.lowercase()else "wind $it"}}.",
-                            )
-                            .joinToString(" ")
-                    val cw = min(260f, width * .45f)
-                    val cardX = if (xx + 18 + cw > width) xx - 18 - cw else xx + 18
-                    val textW = cw - 28
-                    val subPaint = chartTextPaint(face, paper.toArgb(), 13f, 400)
-                    val lines = wrapText(sub, subPaint, textW)
-                    val headPaint = chartTextPaint(face, paper.toArgb(), 13f, 500)
-                    val heads =
-                        wrapText(
-                            "${chartWeekday(r.timeMillis,zone,nowMillis)} ${chartHour(r.timeMillis,zone,units=units)}",
-                            headPaint,
-                            textW,
-                        )
-                    val cardH = 24 + heads.size * 17.55f + 54.6f + lines.size * 18.2f
-                    target.drawRoundRect(
-                        RectF(cardX, 34f, cardX + cw, 34 + cardH),
-                        4f,
-                        4f,
-                        fill(ink.toArgb()),
-                    )
-                    var yy = 46f
-                    heads.forEach {
-                        target.drawText(
-                            it,
-                            cardX + 14,
-                            yy + (17.55f - headPaint.descent() + headPaint.ascent()) / 2 -
-                                headPaint.ascent(),
-                            headPaint,
-                        )
-                        yy += 17.55f
+                    target.save()
+                    target.scale(density, density)
+                    for ((top, bottom) in lanes) target.drawLine(xx, top, xx, bottom, cursor)
+                    r.dewpointF?.let {
+                        target.drawCircle(xx, y(it), 5f, halo)
+                        target.drawCircle(xx, y(it), 3.5f, dewDot)
                     }
-                    val valuePaint = chartTextPaint(face, paper.toArgb(), 52f, 400, 58)
-                    target.drawText(
-                        degrees(r.tempF, units),
-                        cardX + 14,
-                        yy + (54.6f - valuePaint.descent() + valuePaint.ascent()) / 2 -
-                            valuePaint.ascent(),
-                        valuePaint,
-                    )
-                    yy += 54.6f
-                    lines.forEach {
-                        target.drawText(
-                            it,
-                            cardX + 14,
-                            yy + (18.2f - subPaint.descent() + subPaint.ascent()) / 2 -
-                                subPaint.ascent(),
-                            subPaint,
-                        )
-                        yy += 18.2f
+                    r.tempF?.let {
+                        target.drawCircle(xx, y(it), 7.5f, halo)
+                        target.drawCircle(xx, y(it), 5.5f, dot)
                     }
+                    target.restore()
                 }
-                target.restore()
+                drawOverlay
             }
-            drawOverlay
         }
+        WebText(
+            listOfNotNull(
+                    "Drag across to read any hour.",
+                    "Shaded hours are night.".takeIf { place != null },
+                    "Arrows point the way the wind is blowing.",
+                )
+                .joinToString(" "),
+            12f,
+            color = colors.inkSoft,
+        )
     }
 }
 
@@ -934,6 +1128,9 @@ fun ensembleRangeAt(points: List<ChartEnsemblePoint>, time: Long): Pair<Double, 
 }
 
 private fun spiralRadius(s: Double) = SPIRAL_INNER + s / 48 * (SPIRAL_OUTER - SPIRAL_INNER)
+
+/** Where free space ends in the dial's centre, [s] hours clockwise from the top. */
+internal fun dialInnerEdge(s: Double) = spiralRadius(s) - SPIRAL_HALF_BAND - 4
 
 private fun spiralPoint(radius: Double, s: Double): XY {
     val a = (s % 24) / 24 * 2 * PI - PI / 2
@@ -992,9 +1189,26 @@ private fun spiralDrop(x: Float, y: Float, r: Float) =
         close()
     }
 
+/** Six arms, the same mark the weather glyph uses for snow. */
+private fun spiralFlake(x: Float, y: Float, r: Float) =
+    NativePath().apply {
+        for (arm in 0..2) {
+            val a = PI / 2 + arm * PI / 3
+            val dx = (r * cos(a)).toFloat()
+            val dy = (r * sin(a)).toFloat()
+            moveTo(x - dx, y - dy)
+            lineTo(x + dx, y + dy)
+        }
+    }
+
 private data class CachedSpiralSegment(val path: NativePath, val fill: Paint, val edge: Paint)
 
-private data class CachedSpiralDrop(val path: NativePath, val fraction: Double)
+private data class CachedSpiralMark(
+    val path: NativePath,
+    val halo: Paint,
+    val paint: Paint,
+    val fraction: Double,
+)
 
 private data class CachedSpiralHighlight(val path: NativePath, val paint: Paint)
 
@@ -1037,7 +1251,37 @@ private fun cachedWindArrow(
     return CachedWindArrow(x, y, x2, y2, path)
 }
 
-/** Web signal.js spiral geometry, observed inside/forecast outside, with the shared hour cursor. */
+/** Places whose dial has already swept in; a lazy list forgets item state on every scroll. */
+private val revealedDials = mutableSetOf<String>()
+
+private const val DIAL_TABLE_X = -10f
+private const val DIAL_TABLE_Y = 6f
+private val NIGHT_TINT = webOklch(.5, .09, 262.0)
+
+internal data class DialPlates(
+    val sky: Color,
+    val night: Color,
+    val cloud: Color,
+    val cloudNight: Color,
+)
+
+internal fun dialPlates(dark: Boolean) =
+    if (dark)
+        DialPlates(
+            webOklch(.38, .04, 240.0),
+            webOklch(.2, .04, 266.0),
+            webOklch(.45, .03, 240.0),
+            webOklch(.26, .035, 264.0),
+        )
+    else
+        DialPlates(
+            webOklch(.89, .055, 232.0),
+            NIGHT_TINT,
+            webOklch(.97, .014, 234.0),
+            webOklch(.57, .07, 262.0),
+        )
+
+/** Two turns of a day: observed inside, forecast outside, with the shared hour cursor. */
 @Composable
 fun WebTemperatureSpiral(
     history: List<WeatherHour>,
@@ -1053,10 +1297,11 @@ fun WebTemperatureSpiral(
     animate: Boolean = true,
 ) {
     val face = chartTypeface()
-    val ink = MaterialTheme.colorScheme.onSurface
-    val paper = MaterialTheme.colorScheme.surface
-    val dark = paper.luminance() < .3f
-    val disk = if (dark) Color(0xff262522) else MaterialTheme.colorScheme.surfaceVariant
+    val colors = Wx.colors
+    val ink = colors.ink
+    val paper = colors.paper
+    val dark = colors.dark
+    val textScale = LocalDensity.current.run { fontScale * density }
     val future =
         remember(hours, nowMillis) {
             hours.filter { it.timeMillis + CHART_HOUR > nowMillis }.take(26)
@@ -1066,418 +1311,506 @@ fun WebTemperatureSpiral(
         remember(history, t0) {
             history.filter { it.timeMillis + CHART_HOUR > t0 }.sortedBy { it.timeMillis }
         }
+    val ahead =
+        remember(future, nowMillis) {
+            future.filter { it.timeMillis < nowMillis + 24 * CHART_HOUR }
+        }
     val selection = rememberUpdatedState(selectedTime)
     val select by rememberUpdatedState(onSelectTime)
     val progress =
         remember(place.id) {
-            Animatable(
-                if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f
-            )
-        }
-    val windProgress =
-        remember(place.id) {
-            Animatable(
-                if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f
-            )
+            val sweep =
+                animate &&
+                    android.animation.ValueAnimator.areAnimatorsEnabled() &&
+                    revealedDials.add(place.id)
+            Animatable(if (sweep) 0f else 1f)
         }
     LaunchedEffect(place.id) {
-        if (progress.value < 1f) {
-            launch {
-                kotlinx.coroutines.delay(1800)
-                windProgress.animateTo(1f, tween(600, easing = CubicBezierEasing(0f, 0f, .58f, 1f)))
-            }
-            kotlinx.coroutines.delay(150)
-            progress.animateTo(1f, tween(2200, easing = CubicBezierEasing(.4f, 0f, .2f, 1f)))
-        }
+        progress.animateTo(1f, tween(600, easing = CubicBezierEasing(.4f, 0f, .2f, 1f)))
     }
     val last = future.getOrNull(min(future.lastIndex.coerceAtLeast(0), 24))?.timeMillis ?: nowMillis
     val rowsForKeys = remember(future) { future.take(25) }
-    CachedLayerChart(
-        modifier
-            .fillMaxWidth()
-            .aspectRatio(600f / 612f)
-            .testTag("web_temperature_spiral")
-            .semantics {
-                contentDescription =
-                    "The last 24 hours observed and the next 24 forecast, as a spiral colored by temperature"
-                stateDescription =
-                    selectedTime?.let {
-                        "Selected ${chartWeekday(it, zone, nowMillis)} ${chartHour(it, zone, units = units)}"
-                    } ?: "Current forecast"
-            }
-            .webScrub(place.id, { select(it) }) { point, width, height ->
-                val x = -40 + point.x / width * 600
-                val y = -40 + point.y / height * 612
-                val dx = x - SPIRAL_C
-                val dy = y - SPIRAL_C
-                val r = hypot(dx, dy)
-                if (r < SPIRAL_INNER - 20 || future.isEmpty()) null
-                else {
-                    var a = atan2(dy, dx) + PI / 2
-                    if (a < 0) a += 2 * PI
-                    val fraction = a / (2 * PI)
-                    val inner = spiralRadius(24 * fraction)
-                    val outer = spiralRadius(24 + 24 * fraction)
-                    val s =
-                        if (abs(r - inner) < abs(r - outer)) 24 * fraction else 24 + 24 * fraction
-                    val time = t0 + (s * CHART_HOUR).toLong()
-                    if (time < nowMillis) null
-                    else
-                        ((time / CHART_HOUR) * CHART_HOUR).coerceIn(future.first().timeMillis, last)
-                }
-            }
-            .chartKeys(rowsForKeys, selectedTime, nowMillis, { select(it) }),
-        history,
-        hours,
-        observation,
-        place,
-        units,
-        zone,
-        nowMillis,
-        ink,
-        paper,
-        disk,
-        face,
-    ) { canvas, size ->
-        canvas.save()
-        val scale = size.width / 600f
-        canvas.scale(scale, scale)
-        canvas.translate(40f, 40f)
-        canvas.drawCircle(SPIRAL_C, SPIRAL_C, SPIRAL_EDGE, fill(disk.toArgb()))
-        val rIn: (Double) -> Double = { spiralRadius(it) + SPIRAL_HALF_BAND + 2 }
-        val rOut: (Double) -> Double = {
-            if (it < 24) spiralRadius(it + 24) - SPIRAL_HALF_BAND - 2 else SPIRAL_EDGE.toDouble()
-        }
-        val skyColor = if (dark) webOklch(.38, .04, 240.0) else webOklch(.93, .035, 232.0)
-        val nightColor = if (dark) webOklch(.2, .04, 266.0) else webOklch(.5, .09, 262.0)
-        val cloudColor = if (dark) webOklch(.45, .03, 240.0) else webOklch(.965, .016, 234.0)
-        val cloudNight = if (dark) webOklch(.26, .035, 264.0) else webOklch(.57, .07, 262.0)
-        canvas.drawPath(spiralShape(0.0, 24.0, rIn, rOut, 96), fill(skyColor.toArgb()))
-        canvas.drawPath(spiralShape(24.0, 48.0, rIn, rOut, 96), fill(skyColor.toArgb()))
-        // Night plates are clock-hour based, independent of missing station reports.
-        for ((lo, hi) in listOf(0.0 to 24.0, 24.0 to 48.0)) {
-            var start: Double? = null
-            var end = lo
-            fun flush() {
-                start?.let {
-                    canvas.drawPath(
-                        spiralShape(it, end, rIn, rOut, max(2, ((end - it) * 4).roundToInt())),
-                        fill(nightColor.toArgb()),
-                    )
-                }
-                start = null
-            }
-            var time = (t0 / CHART_HOUR) * CHART_HOUR
-            while (time < nowMillis + 24 * CHART_HOUR) {
-                val s = (time - t0).toDouble() / CHART_HOUR
-                val sa = max(lo, s)
-                val sb = min(hi, s + 1)
-                if (sb > sa) {
-                    val night = webSunAltitude(time + CHART_HOUR / 2, place.lat, place.lon) < -.8
-                    if (night) {
-                        if (start == null) start = sa
-                        end = sb
-                    } else flush()
-                }
-                time += CHART_HOUR
-            }
-            flush()
-        }
-        val wedges = buildList {
-            fun addHour(row: WeatherHour, observed: Boolean) {
-                val s = (row.timeMillis - t0).toDouble() / CHART_HOUR
-                val sa = max(if (observed) 0.0 else 24.0, s)
-                val sb = min(if (observed) 24.0 else 48.0, s + 1)
-                if (sb - sa >= .1)
-                    add(
-                        SpiralHour(
-                            row,
-                            observed,
-                            sa,
-                            sb,
-                            webSunAltitude(row.timeMillis + CHART_HOUR / 2, place.lat, place.lon) <
-                                -.8,
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Layout(
+            content = {
+                CachedLayerChart(
+                    Modifier.fillMaxWidth()
+                        .aspectRatio(600f / 612f)
+                        .testTag("web_temperature_spiral")
+                        .semantics {
+                            contentDescription =
+                                "The last 24 hours observed and the next 24 forecast, as a spiral colored by temperature"
+                            stateDescription =
+                                selectedTime?.let {
+                                    listOfNotNull(
+                                            "Selected ${chartWeekday(it, zone, nowMillis)} ${chartHour(it, zone, units = units)}",
+                                            weatherRowAt(future, it)?.let { row -> degrees(row.tempF, units) },
+                                        )
+                                        .joinToString(", ")
+                                } ?: "Current forecast"
+                        }
+                        .webScrub(place.id, { select(it) }) { point, width, height ->
+                            val x = -40 + point.x / width * 600
+                            val y = -40 + point.y / height * 612
+                            val dx = x - SPIRAL_C
+                            val dy = y - SPIRAL_C
+                            val r = hypot(dx, dy)
+                            if (r < SPIRAL_INNER - 20 || future.isEmpty()) null
+                            else {
+                                var a = atan2(dy, dx) + PI / 2
+                                if (a < 0) a += 2 * PI
+                                val fraction = a / (2 * PI)
+                                val inner = spiralRadius(24 * fraction)
+                                val outer = spiralRadius(24 + 24 * fraction)
+                                val s =
+                                    if (abs(r - inner) < abs(r - outer)) 24 * fraction else 24 + 24 * fraction
+                                val time = t0 + (s * CHART_HOUR).toLong()
+                                if (time < nowMillis) null
+                                else
+                                    ((time / CHART_HOUR) * CHART_HOUR).coerceIn(future.first().timeMillis, last)
+                            }
+                        }
+                        .chartKeys(rowsForKeys, selectedTime, nowMillis, { select(it) }),
+                    history,
+                    hours,
+                    observation,
+                    place,
+                    units,
+                    zone,
+                    nowMillis,
+                    colors,
+                    textScale,
+                    face,
+                ) { canvas, size ->
+                    canvas.save()
+                    val scale = size.width / 600f
+                    canvas.scale(scale, scale)
+                    canvas.translate(40f, 40f)
+                    canvas.drawCircle(SPIRAL_C, SPIRAL_C, SPIRAL_EDGE, fill(colors.sunk.toArgb()))
+                    val rIn: (Double) -> Double = { spiralRadius(it) + SPIRAL_HALF_BAND + 2 }
+                    val rOut: (Double) -> Double = {
+                        if (it < 24) spiralRadius(it + 24) - SPIRAL_HALF_BAND - 2 else SPIRAL_EDGE.toDouble()
+                    }
+                    val plates = dialPlates(dark)
+                    canvas.drawPath(spiralShape(0.0, 24.0, rIn, rOut, 96), fill(plates.sky.toArgb()))
+                    canvas.drawPath(spiralShape(24.0, 48.0, rIn, rOut, 96), fill(plates.sky.toArgb()))
+                    // Night plates are clock-hour based, independent of missing station reports.
+                    for ((lo, hi) in listOf(0.0 to 24.0, 24.0 to 48.0)) {
+                        var start: Double? = null
+                        var end = lo
+                        fun flush() {
+                            start?.let {
+                                canvas.drawPath(
+                                    spiralShape(it, end, rIn, rOut, max(2, ((end - it) * 4).roundToInt())),
+                                    fill(plates.night.toArgb()),
+                                )
+                            }
+                            start = null
+                        }
+                        var time = (t0 / CHART_HOUR) * CHART_HOUR
+                        while (time < nowMillis + 24 * CHART_HOUR) {
+                            val s = (time - t0).toDouble() / CHART_HOUR
+                            val sa = max(lo, s)
+                            val sb = min(hi, s + 1)
+                            if (sb > sa) {
+                                val night = webSunAltitude(time + CHART_HOUR / 2, place.lat, place.lon) < -.8
+                                if (night) {
+                                    if (start == null) start = sa
+                                    end = sb
+                                } else flush()
+                            }
+                            time += CHART_HOUR
+                        }
+                        flush()
+                    }
+                    val wedges = buildList {
+                        fun addHour(row: WeatherHour, observed: Boolean) {
+                            val s = (row.timeMillis - t0).toDouble() / CHART_HOUR
+                            val sa = max(if (observed) 0.0 else 24.0, s)
+                            val sb = min(if (observed) 24.0 else 48.0, s + 1)
+                            if (sb - sa >= .1)
+                                add(
+                                    SpiralHour(
+                                        row,
+                                        observed,
+                                        sa,
+                                        sb,
+                                        webSunAltitude(row.timeMillis + CHART_HOUR / 2, place.lat, place.lon) <
+                                            -.8,
+                                    )
+                                )
+                        }
+                        past.forEach { addHour(it, true) }
+                        future.forEach { addHour(it, false) }
+                    }
+                    wedges.forEach { hour ->
+                        hour.row.cloud
+                            ?.coerceIn(0.0, 100.0)
+                            ?.takeIf { it > 0 }
+                            ?.let { cloud ->
+                                canvas.drawPath(
+                                    spiralShape(
+                                        hour.sa + .03,
+                                        hour.sb - .03,
+                                        { s -> rOut(s) - (rOut(s) - rIn(s)) * cloud / 100 },
+                                        rOut,
+                                    ),
+                                    fill((if (hour.night) plates.cloudNight else plates.cloud).toArgb()),
+                                )
+                            }
+                    }
+                    val pastPoints =
+                        past.filter { it.tempF != null }.map { it.timeMillis + CHART_HOUR / 2 to it.tempF }
+                    val futurePoints = future.map { it.timeMillis to it.tempF }
+                    val observed = observation?.tempF ?: future.firstOrNull()?.tempF
+                    fun temperature(s: Double): Double? {
+                        val t = t0 + (s * CHART_HOUR).toLong()
+                        if (s >= 23.999)
+                            return if (s <= 24.25) observed ?: valueAt(futurePoints, t)
+                            else valueAt(futurePoints, t)
+                        val lastObs = pastPoints.lastOrNull()
+                        if (
+                            lastObs != null &&
+                                t > lastObs.first &&
+                                observed != null &&
+                                nowMillis - lastObs.first <= 3 * CHART_HOUR
                         )
+                            return lastObs.second!! +
+                                (observed - lastObs.second!!) * (t - lastObs.first).toDouble() /
+                                    (nowMillis - lastObs.first)
+                        val firstObs = pastPoints.firstOrNull()
+                        if (firstObs != null && t < firstObs.first && firstObs.first - t <= 2 * CHART_HOUR)
+                            return firstObs.second
+                        return valueAt(pastPoints, t)
+                    }
+                    val track = NativePath()
+                    for (q in 0..192) {
+                        val p = spiralPoint(spiralRadius(q / 4.0), q / 4.0)
+                        if (q == 0) track.moveTo(p.x, p.y) else track.lineTo(p.x, p.y)
+                    }
+                    val outline = NativePath()
+                    stroke(ink.toArgb(), 44f).apply { strokeCap = Paint.Cap.ROUND }.getFillPath(track, outline)
+                    val depth = 5.0
+                    val back = (SPIRAL_HALF_BAND * SPIRAL_HALF_BAND - depth * depth) / (2 * depth)
+                    val startPoint = spiralPoint(SPIRAL_INNER.toDouble(), 0.0)
+                    val startCutout =
+                        NativePath().apply {
+                            addCircle(
+                                (startPoint.x - back).toFloat(),
+                                startPoint.y,
+                                (back + depth).toFloat(),
+                                NativePath.Direction.CW,
+                            )
+                        }
+                    val missing = if (dark) Color(0xff3a3834) else Color(0xffdcd7cb)
+                    val segments =
+                        List(192) { q ->
+                            val a = q / 4.0
+                            val b = min(48.0, (q + 1) / 4.0 + .04)
+                            val color =
+                                (temperature(a + .125)?.let { temperatureColor(it) } ?: missing).toArgb()
+                            val segment =
+                                spiralShape(
+                                    a,
+                                    b,
+                                    { spiralRadius(it) - SPIRAL_HALF_BAND },
+                                    { spiralRadius(it) + SPIRAL_HALF_BAND },
+                                    1,
+                                )
+                            CachedSpiralSegment(segment, fill(color), stroke(color, .6f))
+                        }
+                    val endPoint = spiralPoint(SPIRAL_OUTER.toDouble(), 48.0)
+                    val endPaint = fill((temperature(47.9)?.let { temperatureColor(it) } ?: missing).toArgb())
+                    val rainPaint = fill(colors.rain.toArgb())
+                    val untypedPaint = fill(colors.inkSoft.toArgb())
+                    val rainHalo = stroke(paper.toArgb(), 4f)
+                    val snowPaint = stroke(colors.snow.toArgb(), 3f).apply { strokeCap = Paint.Cap.ROUND }
+                    val snowHalo = stroke(paper.toArgb(), 7f).apply { strokeCap = Paint.Cap.ROUND }
+                    val marks = buildList {
+                        fun mark(row: WeatherHour) {
+                            val inches = row.precipIn ?: return
+                            val s = (row.timeMillis - t0).toDouble() / CHART_HOUR
+                            if (inches < .01 || s < 0 || s >= 48) return
+                            val p = spiralPoint(spiralRadius(s + .5), s + .5)
+                            val r = (3 + min(1.0, sqrt(inches / .25)) * 5.5).toFloat()
+                            if (row.snowy == true)
+                                add(
+                                    CachedSpiralMark(
+                                        spiralFlake(p.x, p.y, r + 2),
+                                        snowHalo,
+                                        snowPaint,
+                                        s / 48,
+                                    )
+                                )
+                            else
+                                add(
+                                    CachedSpiralMark(
+                                        spiralDrop(p.x, p.y, r),
+                                        rainHalo,
+                                        if (untypedPrecip(row)) untypedPaint else rainPaint,
+                                        s / 48,
+                                    )
+                                )
+                        }
+                        past.forEach { if (it.timeMillis < nowMillis) mark(it) }
+                        future.forEach { if (it.timeMillis >= nowMillis) mark(it) }
+                    }
+                    fun windPaints(color: Color) =
+                        stroke(color.toArgb(), 2f).apply { strokeCap = Paint.Cap.ROUND } to fill(color.toArgb())
+                    val dayWind = windPaints(colors.wind)
+                    val nightWind = windPaints(if (dark) colors.wind else paper)
+                    val winds = wedges.mapNotNull { hour ->
+                        val h = hour.row
+                        val mph = h.windMph
+                        val dir = h.windFrom
+                        if (mph == null || dir == null || mph < .5) null
+                        else {
+                            val sm = (hour.sa + hour.sb) / 2
+                            val dep = min(13.0, (rOut(sm) - rIn(sm)) * .45)
+                            val p = spiralPoint(rOut(sm) - dep / 2, sm)
+                            val len =
+                                if (hour.observed) min(6 + min(mph, 30.0) * .5, dep + 4)
+                                else 6 + min(mph, 30.0) * 1.2
+                            val a = Math.toRadians(dir + 180)
+                            cachedWindArrow(
+                                (p.x - sin(a) * len / 2).toFloat(),
+                                (p.y + cos(a) * len / 2).toFloat(),
+                                dir,
+                                len.toFloat(),
+                                if (hour.observed) 4.5f else 6f,
+                            ) to (if (hour.night) nightWind else dayWind)
+                        }
+                    }
+                    canvas.restore()
+                    val foreground = Picture()
+                    val foregroundCanvas =
+                        foreground.beginRecording(ceil(size.width).toInt(), ceil(size.height).toInt())
+                    foregroundCanvas.scale(scale, scale)
+                    foregroundCanvas.translate(40f, 40f)
+                    val nowPoint = spiralPoint(spiralRadius(24.0), 24.0)
+                    foregroundCanvas.drawCircle(nowPoint.x, nowPoint.y, 7f, fill(paper.toArgb()))
+                    foregroundCanvas.drawCircle(nowPoint.x, nowPoint.y, 7f, stroke(ink.toArgb(), 3f))
+                    val nowPaint =
+                        chartTextPaint(
+                            face,
+                            ink.toArgb(),
+                            12f * textScale / scale,
+                            800,
+                            align = Paint.Align.CENTER,
+                        )
+                    val nowBase = nowPoint.y - 14 - nowPaint.descent()
+                    val nowHalf = nowPaint.measureText("Now") / 2 + 5
+                    foregroundCanvas.drawRect(
+                        nowPoint.x - nowHalf,
+                        nowBase + nowPaint.ascent(),
+                        nowPoint.x + nowHalf,
+                        nowBase + nowPaint.descent(),
+                        fill(paper.toArgb()),
                     )
-            }
-            past.forEach { addHour(it, true) }
-            future.forEach { addHour(it, false) }
-        }
-        wedges.forEach { hour ->
-            hour.row.cloud
-                ?.coerceIn(0.0, 100.0)
-                ?.takeIf { it > 0 }
-                ?.let { cloud ->
-                    canvas.drawPath(
-                        spiralShape(
-                            hour.sa + .03,
-                            hour.sb - .03,
-                            { s -> rOut(s) - (rOut(s) - rIn(s)) * cloud / 100 },
-                            rOut,
-                        ),
-                        fill((if (hour.night) cloudNight else cloudColor).toArgb()),
-                    )
+                    foregroundCanvas.drawText("Now", nowPoint.x, nowBase, nowPaint)
+                    foreground.endRecording()
+                    val highlights =
+                        wedges.filter { !it.observed && it.row.tempF != null }.associate { hour ->
+                            hour.row.timeMillis to
+                                CachedSpiralHighlight(
+                                    spiralShape(hour.sa, hour.sb, rIn, rOut),
+                                    fill(temperatureColor(hour.row.tempF).copy(alpha = .4f).toArgb()),
+                                )
+                        }
+                    val drawForecast: (NativeCanvas, Float) -> Unit = { target, reveal ->
+                        target.save()
+                        target.scale(scale, scale)
+                        target.translate(40f, 40f)
+                        target.save()
+                        target.clipPath(outline)
+                        target.clipOutPath(startCutout)
+                        for (q in segments.indices) {
+                            if (q / 192f > reveal) break
+                            val segment = segments[q]
+                            target.drawPath(segment.path, segment.fill)
+                            target.drawPath(segment.path, segment.edge)
+                        }
+                        if (reveal >= .999f)
+                            target.drawCircle(endPoint.x, endPoint.y, SPIRAL_HALF_BAND, endPaint)
+                        for (mark in marks) if (mark.fraction <= reveal) target.drawPath(mark.path, mark.halo)
+                        for (mark in marks) if (mark.fraction <= reveal) target.drawPath(mark.path, mark.paint)
+                        target.restore()
+                        for ((arrow, paints) in winds) arrow.draw(target, paints.first, paints.second)
+                        target.restore()
+                        target.drawPicture(foreground)
+                    }
+                    val finishedForecast = Picture()
+                    val finishedCanvas =
+                        finishedForecast.beginRecording(ceil(size.width).toInt(), ceil(size.height).toInt())
+                    drawForecast(finishedCanvas, 1f)
+                    finishedForecast.endRecording()
+                    val forecastLayer = retainedChartLayer(finishedForecast)
+                    val selectionPaint = stroke(ink.toArgb(), 2.5f)
+                    val drawOverlay: (DrawScope) -> Unit = { scope ->
+                        // Read animation/cursor state only in draw. The finished forecast keeps a separate
+                        // texture so the selection wedge can still sit below the band, arrows and labels.
+                        val reveal = progress.value
+                        val target = scope.drawContext.canvas.nativeCanvas
+                        val selected = selection.value
+                        target.save()
+                        target.scale(scale, scale)
+                        target.translate(40f, 40f)
+                        selected?.let { at ->
+                            highlights[(at / CHART_HOUR) * CHART_HOUR]?.let { highlight ->
+                                target.drawPath(highlight.path, highlight.paint)
+                            }
+                        }
+                        target.restore()
+                        if (reveal >= 1f) scope.drawLayer(forecastLayer)
+                        else drawForecast(target, reveal)
+                        target.save()
+                        target.scale(scale, scale)
+                        target.translate(40f, 40f)
+                        selected?.let { at ->
+                            val s0 = 24 + (at - nowMillis).toDouble() / CHART_HOUR
+                            if (s0 >= 23 && s0 <= 48) {
+                                val sv = min(47.9, (max(24.0, s0) + min(48.0, s0 + 1)) / 2)
+                                val p = spiralPoint(spiralRadius(sv), sv)
+                                target.drawCircle(p.x, p.y, 8f, selectionPaint)
+                            }
+                        }
+                        target.restore()
+                    }
+                    drawOverlay
                 }
-        }
-        val pastPoints =
-            past.filter { it.tempF != null }.map { it.timeMillis + CHART_HOUR / 2 to it.tempF }
-        val futurePoints = future.map { it.timeMillis to it.tempF }
-        val observed = observation?.tempF ?: future.firstOrNull()?.tempF
-        fun temperature(s: Double): Double? {
-            val t = t0 + (s * CHART_HOUR).toLong()
-            if (s >= 23.999)
-                return if (s <= 24.25) observed ?: valueAt(futurePoints, t)
-                else valueAt(futurePoints, t)
-            val lastObs = pastPoints.lastOrNull()
-            if (
-                lastObs != null &&
-                    t > lastObs.first &&
-                    observed != null &&
-                    nowMillis - lastObs.first <= 3 * CHART_HOUR
-            )
-                return lastObs.second!! +
-                    (observed - lastObs.second!!) * (t - lastObs.first).toDouble() /
-                        (nowMillis - lastObs.first)
-            val firstObs = pastPoints.firstOrNull()
-            if (firstObs != null && t < firstObs.first && firstObs.first - t <= 2 * CHART_HOUR)
-                return firstObs.second
-            return valueAt(pastPoints, t)
-        }
-        val track = NativePath()
-        for (q in 0..192) {
-            val p = spiralPoint(spiralRadius(q / 4.0), q / 4.0)
-            if (q == 0) track.moveTo(p.x, p.y) else track.lineTo(p.x, p.y)
-        }
-        val outline = NativePath()
-        stroke(ink.toArgb(), 44f).apply { strokeCap = Paint.Cap.ROUND }.getFillPath(track, outline)
-        val depth = 5.0
-        val back = (SPIRAL_HALF_BAND * SPIRAL_HALF_BAND - depth * depth) / (2 * depth)
-        val startPoint = spiralPoint(SPIRAL_INNER.toDouble(), 0.0)
-        val startCutout =
-            NativePath().apply {
-                addCircle(
-                    (startPoint.x - back).toFloat(),
-                    startPoint.y,
-                    (back + depth).toFloat(),
-                    NativePath.Direction.CW,
-                )
+                DialTable(remember(past, ahead, units) { dialReadings(past, ahead, units) })
             }
-        val missing = if (dark) Color(0xff3a3834) else Color(0xffdcd7cb)
-        val segments =
-            List(192) { q ->
-                val a = q / 4.0
-                val b = min(48.0, (q + 1) / 4.0 + .04)
-                val color =
-                    (temperature(a + .125)?.let { temperatureColor(it) } ?: missing).toArgb()
-                val segment =
-                    spiralShape(
-                        a,
-                        b,
-                        { spiralRadius(it) - SPIRAL_HALF_BAND },
-                        { spiralRadius(it) + SPIRAL_HALF_BAND },
-                        1,
+        ) { (dial, table), constraints ->
+            val circle = dial.measure(constraints)
+            val center = table.measure(Constraints(maxWidth = constraints.maxWidth))
+            val unit = circle.width / 600f
+            // The columns are wider than the figures at the four corners.
+            val slack = 14.sp.toPx()
+            val inside =
+                fitsDial(
+                    ((center.width - slack) / unit).toDouble(),
+                    (center.height / unit).toDouble(),
+                    DIAL_TABLE_X.toDouble(),
+                    DIAL_TABLE_Y.toDouble(),
+                )
+            layout(circle.width, circle.height + if (inside) 0 else center.height + 8.dp.roundToPx()) {
+                circle.place(0, 0)
+                if (inside)
+                    center.place(
+                        ((300 + DIAL_TABLE_X) * unit - center.width / 2f).roundToInt(),
+                        ((300 + DIAL_TABLE_Y) * unit - center.height / 2f).roundToInt(),
                     )
-                CachedSpiralSegment(segment, fill(color), stroke(color, .6f))
-            }
-        val endPoint = spiralPoint(SPIRAL_OUTER.toDouble(), 48.0)
-        val endPaint = fill((temperature(47.9)?.let { temperatureColor(it) } ?: missing).toArgb())
-        val rainPaint = fill(precipitationColor(PrecipKind.RAIN, dark).toArgb())
-        val drops = buildList {
-            fun drop(row: WeatherHour, amount: Double?) {
-                val inches = amount ?: return
-                val s = (row.timeMillis - t0).toDouble() / CHART_HOUR
-                if (
-                    inches < .01 ||
-                        s < 0 ||
-                        s >= 48 ||
-                        (s < 24 && row !in past) ||
-                        (s >= 24 && row !in future)
-                )
-                    return
-                val p = spiralPoint(spiralRadius(s + .5), s + .5)
-                val r = (3 + min(1.0, sqrt(inches / .25)) * 5.5).toFloat()
-                add(CachedSpiralDrop(spiralDrop(p.x, p.y, r), s / 48))
-            }
-            past.forEach { if (it.timeMillis < nowMillis) drop(it, it.precipIn) }
-            future.forEach { if (it.timeMillis >= nowMillis) drop(it, it.precipIn) }
-        }
-        val windBaseColor = webOklch(if (dark) .74 else .56, .09, 175.0)
-        val windShaftPaint =
-            stroke(windBaseColor.toArgb(), 2f).apply { strokeCap = Paint.Cap.ROUND }
-        val windHeadPaint = fill(windBaseColor.toArgb())
-        val winds = wedges.mapNotNull { hour ->
-            val h = hour.row
-            val mph = h.windMph
-            val dir = h.windFrom
-            if (mph == null || dir == null || mph < .5) null
-            else {
-                val sm = (hour.sa + hour.sb) / 2
-                val dep = min(13.0, (rOut(sm) - rIn(sm)) * .45)
-                val p = spiralPoint(rOut(sm) - dep / 2, sm)
-                val len =
-                    if (hour.observed) min(6 + min(mph, 30.0) * .5, dep + 4)
-                    else 6 + min(mph, 30.0) * 1.2
-                val a = Math.toRadians(dir + 180)
-                cachedWindArrow(
-                    (p.x - sin(a) * len / 2).toFloat(),
-                    (p.y + cos(a) * len / 2).toFloat(),
-                    dir,
-                    len.toFloat(),
-                    if (hour.observed) 4.5f else 6f,
-                )
+                else center.place((circle.width - center.width) / 2, circle.height)
             }
         }
-        canvas.restore()
-        val foreground = Picture()
-        val foregroundCanvas =
-            foreground.beginRecording(ceil(size.width).toInt(), ceil(size.height).toInt())
-        foregroundCanvas.scale(scale, scale)
-        foregroundCanvas.translate(40f, 40f)
-        val nowPoint = spiralPoint(spiralRadius(24.0), 24.0)
-        foregroundCanvas.drawCircle(nowPoint.x, nowPoint.y, 7f, fill(paper.toArgb()))
-        foregroundCanvas.drawCircle(nowPoint.x, nowPoint.y, 7f, stroke(ink.toArgb(), 3f))
-        val nowPaint = chartTextPaint(face, ink.toArgb(), 12f, 800, align = Paint.Align.CENTER)
-        drawTrackedText(foregroundCanvas, "NOW", nowPoint.x, nowPoint.y - 17, nowPaint, 1.5f)
-        val header = chartTextPaint(face, ink.toArgb(), 12f, 700, align = Paint.Align.CENTER)
-        foregroundCanvas.drawText("Last 24 h", SPIRAL_C - 46, SPIRAL_C - 56, header)
-        foregroundCanvas.drawText("Next 24 h", SPIRAL_C + 46, SPIRAL_C - 56, header)
-        val ahead = future.filter {
-            it.timeMillis + CHART_HOUR > nowMillis && it.timeMillis < nowMillis + 24 * CHART_HOUR
-        }
-        val previousRain = if (past.isEmpty()) null else past.sumOf { it.precipIn ?: 0.0 }
-        val nextRain = ahead.sumOf { it.precipIn ?: 0.0 }
-        val previousTemps = past.mapNotNull { it.tempF }
-        val upcomingTemps = ahead.mapNotNull { it.tempF }
-        val precipitationLabel =
-            if (future.any { it.snowy == true && (it.precipIn ?: 0.0) >= .01 }) "snow" else "rain"
-        val values =
-            listOf(
-                Triple(
-                    precipitationLabel,
-                    previousRain?.let { if (it < .005) "Dry" else chartRain(it, units) } ?: "—",
-                    if (nextRain < .005) "Dry" else chartRain(nextRain, units),
-                ),
-                Triple(
-                    "low",
-                    previousTemps.minOrNull()?.let { degrees(it, units) } ?: "—",
-                    upcomingTemps.minOrNull()?.let { degrees(it, units) } ?: "—",
-                ),
-                Triple(
-                    "high",
-                    previousTemps.maxOrNull()?.let { degrees(it, units) } ?: "—",
-                    upcomingTemps.maxOrNull()?.let { degrees(it, units) } ?: "—",
-                ),
-            )
-        values.forEachIndexed { i, (label, a, b) ->
-            val yy = SPIRAL_C - 18 + i * 44
-            foregroundCanvas.drawText(
-                a,
-                SPIRAL_C - 46,
-                yy,
-                chartTextPaint(face, ink.toArgb(), 28f, 820, 56, Paint.Align.CENTER),
-            )
-            foregroundCanvas.drawText(
-                b,
-                SPIRAL_C + 46,
-                yy,
-                chartTextPaint(face, ink.toArgb(), 28f, 820, 56, Paint.Align.CENTER),
-            )
-            foregroundCanvas.drawText(
-                label,
-                SPIRAL_C,
-                yy + 15,
-                chartTextPaint(face, ink.toArgb(), 12f, 600, align = Paint.Align.CENTER),
-            )
-        }
-        foreground.endRecording()
-        val highlights =
-            wedges.filter { !it.observed && it.row.tempF != null }.associate { hour ->
-                hour.row.timeMillis to
-                    CachedSpiralHighlight(
-                        spiralShape(hour.sa, hour.sb, rIn, rOut),
-                        fill(temperatureColor(hour.row.tempF).copy(alpha = .4f).toArgb()),
-                    )
-            }
-        val drawForecast: (NativeCanvas, Float, Float) -> Unit = { target, reveal, windReveal ->
-            target.save()
-            target.scale(scale, scale)
-            target.translate(40f, 40f)
-            target.save()
-            target.clipPath(outline)
-            target.clipOutPath(startCutout)
-            for (q in segments.indices) {
-                if (q / 192f > reveal) break
-                val segment = segments[q]
-                target.drawPath(segment.path, segment.fill)
-                target.drawPath(segment.path, segment.edge)
-            }
-            if (reveal >= .999f)
-                target.drawCircle(endPoint.x, endPoint.y, SPIRAL_HALF_BAND, endPaint)
-            for (drop in drops) if (drop.fraction <= reveal) target.drawPath(drop.path, rainPaint)
-            target.restore()
-            val windColor = windBaseColor.copy(alpha = windReveal).toArgb()
-            windShaftPaint.color = windColor
-            windHeadPaint.color = windColor
-            for (arrow in winds) arrow.draw(target, windShaftPaint, windHeadPaint)
-            target.restore()
-            target.drawPicture(foreground)
-        }
-        val finishedForecast = Picture()
-        val finishedCanvas =
-            finishedForecast.beginRecording(ceil(size.width).toInt(), ceil(size.height).toInt())
-        drawForecast(finishedCanvas, 1f, 1f)
-        finishedForecast.endRecording()
-        val forecastLayer = retainedChartLayer(finishedForecast)
-        val selectionPaint = stroke(ink.toArgb(), 2.5f)
-        val drawOverlay: (DrawScope) -> Unit = { scope ->
-            // Read animation/cursor state only in draw. The finished forecast keeps a separate
-            // texture so the selection wedge can still sit below the band, arrows and labels.
-            val reveal = progress.value
-            val windReveal = windProgress.value
-            val target = scope.drawContext.canvas.nativeCanvas
-            val selected = selection.value
-            target.save()
-            target.scale(scale, scale)
-            target.translate(40f, 40f)
-            selected?.let { at ->
-                highlights[(at / CHART_HOUR) * CHART_HOUR]?.let { highlight ->
-                    target.drawPath(highlight.path, highlight.paint)
-                }
-            }
-            target.restore()
-            if (reveal >= 1f && windReveal >= 1f) scope.drawLayer(forecastLayer)
-            else drawForecast(target, reveal, windReveal)
-            target.save()
-            target.scale(scale, scale)
-            target.translate(40f, 40f)
-            selected?.let { at ->
-                val s0 = 24 + (at - nowMillis).toDouble() / CHART_HOUR
-                if (s0 >= 23 && s0 <= 48) {
-                    val sv = min(47.9, (max(24.0, s0) + min(48.0, s0 + 1)) / 2)
-                    val p = spiralPoint(spiralRadius(sv), sv)
-                    target.drawCircle(p.x, p.y, 8f, selectionPaint)
-                }
-            }
-            target.restore()
-        }
-        drawOverlay
+        DialKey(past, ahead, units)
     }
 }
 
-private fun drawTrackedText(
-    canvas: NativeCanvas,
-    text: String,
-    x: Float,
-    y: Float,
-    paint: Paint,
-    spacing: Float,
-) {
-    val widths = text.map { paint.measureText(it.toString()) }
-    var at = x - (widths.sum() + spacing * (text.length - 1)) / 2
-    val aligned = Paint(paint).apply { textAlign = Paint.Align.LEFT }
-    text.forEachIndexed { i, c ->
-        canvas.drawText(c.toString(), at, y, aligned)
-        at += widths[i] + spacing
+@Composable
+private fun DialTable(readings: List<DialReading>) {
+    val spoken = { side: (DialReading) -> String ->
+        readings.joinToString { "${it.label} ${side(it).replace("—", "not known")}" }
+    }
+    val scale = LocalDensity.current.fontScale
+    val side = if (readings.any { max(it.past.length, it.next.length) > 5 }) 54.dp else 44.dp
+    @Composable
+    fun line(left: @Composable () -> Unit, middle: String, right: @Composable () -> Unit) =
+        Row {
+            Box(Modifier.width(side * scale).alignByBaseline(), Alignment.Center) { left() }
+            Box(Modifier.width(38.dp * scale).alignByBaseline(), Alignment.Center) {
+                WebText(middle, 12f, 84f, color = Wx.colors.inkSoft, lineHeight = 15f, maxLines = 1)
+            }
+            Box(Modifier.width(side * scale).alignByBaseline(), Alignment.Center) { right() }
+        }
+    Column(
+        Modifier.clearAndSetSemantics {
+            contentDescription =
+                "Past 24 hours: ${spoken { it.past }}. Next 24 hours: ${spoken { it.next }}."
+        }
+    ) {
+        line(
+            { WebText("Past", 12f, 84f, 700, lineHeight = 15f) },
+            "24 h",
+            { WebText("Next", 12f, 84f, 700, lineHeight = 15f) },
+        )
+        readings.forEach {
+            line(
+                { WebText(it.past, 18f, 56f, 800, lineHeight = 21f, maxLines = 1) },
+                it.label,
+                { WebText(it.next, 18f, 56f, 800, lineHeight = 21f, maxLines = 1) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DialKey(past: List<WeatherHour>, ahead: List<WeatherHour>, units: DisplayUnits) {
+    val colors = Wx.colors
+    val plates = dialPlates(colors.dark)
+    val temps = (past + ahead).mapNotNull { it.tempF }
+    val wet = (past + ahead).filter { (it.precipIn ?: 0.0) >= .01 }
+    val untyped = wet.any(::untypedPrecip)
+    val snow = wet.any { it.snowy == true }
+    @Composable
+    fun item(label: String, width: Int = 14, mark: DrawScope.() -> Unit) =
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size(width.dp, 12.dp)) { mark() }
+            WebText(label, 12f, modifier = Modifier.padding(start = 6.dp), color = colors.inkSoft)
+        }
+    fun DrawScope.path(path: NativePath, paint: Paint) =
+        scale(density, Offset.Zero) { drawContext.canvas.nativeCanvas.drawPath(path, paint) }
+    Column(
+        Modifier.semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WebText(
+            "Read clockwise from the top. The inner turn is the past 24 hours, the outer turn is the next 24." +
+                (if (snow || untyped) " Precip counts snow as melted water." else "") +
+                if (past.isEmpty()) " Station readings for the past day are not available." else "",
+            13f,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (temps.isNotEmpty()) {
+                val low = temps.min()
+                val high = temps.max()
+                item("Temperature, ${degrees(low, units)} to ${degrees(high, units)}", 32) {
+                    drawRect(
+                        Brush.horizontalGradient(
+                            List(9) { temperatureColor(low + (high - low) * it / 8) }
+                        )
+                    )
+                }
+            }
+            if (wet.any { it.snowy != true && !untypedPrecip(it) })
+                item("Rain") { path(spiralDrop(7f, 7.5f, 4f), fill(colors.rain.toArgb())) }
+            if (untyped)
+                item("Rain or snow") {
+                    path(spiralDrop(7f, 7.5f, 4f), fill(colors.inkSoft.toArgb()))
+                }
+            if (snow)
+                item("Snow") {
+                    path(
+                        spiralFlake(7f, 6f, 5f),
+                        stroke(colors.snow.toArgb(), 2f).apply { strokeCap = Paint.Cap.ROUND },
+                    )
+                }
+            fun DrawScope.outline() = drawRect(colors.edge, style = Stroke(density))
+            item("Night") {
+                drawRect(plates.night)
+                outline()
+            }
+            item("Cloud cover") {
+                drawRect(plates.sky)
+                drawRect(plates.cloud, size = Size(size.width, size.height * .6f))
+                outline()
+            }
+            item("Wind") { windKey(colors.wind) }
+        }
     }
 }
 
