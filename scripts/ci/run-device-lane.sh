@@ -37,6 +37,9 @@ case "$lane" in
     run_phase 'Actual-device 200-percent text and dialogs' bash scripts/run-screen-beauty-device.sh "$debug" "$tests" app/build/outputs/e2e/device-beauty
     cp app/build/outputs/e2e/full/tests.json ci-proof/debug-tests.json 2>/dev/null || status=1
     ;;
+  press)
+    run_phase 'The same picture from both presses, and the benchmark' bash scripts/run-press-device.sh "$debug" "$tests" app/build/outputs/press
+    ;;
   playback)
     run_phase 'Cold forecast and sustained minified playback, interruptions and recovery' bash scripts/run-radar-layers-preview.sh playback
     ;;

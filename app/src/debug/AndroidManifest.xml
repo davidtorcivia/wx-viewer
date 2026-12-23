@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only in the debug app. Open it from the menu that a long press on the app's icon shows. -->
+        <activity
+            android:name="zone.disinfo.wx.print.PressBenchActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden"
+            android:exported="false"
+            android:label="@string/press_bench" />
+        <activity android:name="zone.disinfo.wx.MainActivity">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/debug_shortcuts" />
+        </activity>
+    </application>
+</manifest>

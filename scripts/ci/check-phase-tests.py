@@ -28,6 +28,8 @@ def required_logs(lane, native_video=False):
             'radar-offline-phases/verify.log': [P + 'ui.RadarOfflineIntegrationTest#coldProcessRadarRestoresActualImageWithoutFrameMetadata'],
             'e2e/device-beauty/results.txt': [P + 'ScreenBeautyE2eTest#actualDeviceLargeTextLightDialogs', P + 'ScreenBeautyE2eTest#actualDeviceLargeTextDarkDialogs'],
         }
+    if lane == 'press':
+        return {'press/instrumentation.log': sorted(instrumentation.PRESS_LANE)}
     if lane == 'playback':
         methods = ['coldRadarFreshnessAndAvailableForecastPlayback', 'sustainedPlaybackPixelsAndInterruptedFlowsOnMinifiedPreview']
         return {f'radar-layers-preview/playback-{method}/instrumentation.log': [M + 'RadarPlaybackPreviewTest#' + method] for method in methods}

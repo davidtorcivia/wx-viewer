@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="press_bench"
+        android:shortcutShortLabel="@string/press_bench">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="zone.disinfo.wx.print.PressBenchActivity"
+            android:targetPackage="zone.disinfo.wx" />
+    </shortcut>
+</shortcuts>
