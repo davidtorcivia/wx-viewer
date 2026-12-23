@@ -7,10 +7,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.maplibre.android.tile.TileOperation
@@ -107,6 +109,30 @@ class RadarTileReadinessTest {
         assertTrue("A frame that never arrives may hold the clock only briefly: $dead", dead.size >= 5)
         val failed = playOverMap(paintMs = null, failAfterMs = 300, runMs = 30_000).first
         assertTrue("A failed frame keeps the short release: $failed", failed.size >= 14)
+    }
+
+    /** Uses real time because radar playback is paced by the system clock. */
+    @Test fun radarLoopWaitsForItsLastFrameToPaintBeforeStartingOver(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val origin = 1_700_000_000L
+        val end = origin + 36 * 60.0
+        val session = RadarSession(context, "loop-end-${System.nanoTime()}", Place("loop", "Loop", 40.7, -74.0)).apply {
+            frames = RadarFrames((0..36).map { RadarFrame(origin + it * 60, "mrms") })
+            time = end - 1
+            playing = true
+        }
+        var waiting = false
+        val playback = launch { runRadarPlayback(session) { waiting } }
+        try {
+            withTimeout(5_000) { while (session.time <= end) delay(5) }
+            waiting = true
+            delay(1_900)
+            assertTrue("An unpainted last frame must not be discarded", session.time >= end)
+            waiting = false
+            withTimeout(2_000) { while (session.time >= end) delay(5) }
+        } finally {
+            playback.cancel()
+        }
     }
 
     @Test fun downloadCompletionNeverReplacesAPaintedFrameBeforeNativeParse() {

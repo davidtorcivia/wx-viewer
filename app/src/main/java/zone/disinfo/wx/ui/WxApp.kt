@@ -41,10 +41,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -158,6 +160,9 @@ fun WxApp(
             topBar = {
                 val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
                 val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
+                // Room for a name and its status at any text size, so the page stays put as statuses come and go.
+                val chipHeight =
+                    with(LocalDensity.current) { 17.sp.toDp() + 14.sp.toDp() + 12.dp }.coerceAtLeast(48.dp)
                 Column(Modifier.background(paper).statusBarsPadding()) {
                     LaunchedEffect(state.place?.id, state.places) {
                         val index = state.places.indexOfFirst { it.id == state.place?.id }
@@ -193,7 +198,7 @@ fun WxApp(
                                         else state.placeTemperatureLabels[place.id]
                                     val color = if (selected) paper else ink
                                     Row(
-                                        Modifier.heightIn(min = 48.dp)
+                                        Modifier.heightIn(min = chipHeight)
                                             .clip(CircleShape)
                                             .background(
                                                 if (selected) ink else ink.copy(alpha = .06f)
@@ -288,11 +293,14 @@ fun WxApp(
                         LocationStatus(state, ink, hideLocationProblem, onLocate) {
                             hideLocationProblem = true
                         }
-                    if (state.loading) LinearProgressIndicator(
-                            Modifier.fillMaxWidth().height(2.dp),
-                            color = ink,
-                            trackColor = ink.copy(alpha = .15f),
-                        )
+                    Box(Modifier.fillMaxWidth().height(2.dp)) {
+                        if (state.loading)
+                            LinearProgressIndicator(
+                                Modifier.fillMaxSize(),
+                                color = ink,
+                                trackColor = ink.copy(alpha = .15f),
+                            )
+                    }
                 }
             },
             bottomBar = {

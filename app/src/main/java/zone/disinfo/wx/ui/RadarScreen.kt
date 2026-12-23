@@ -341,7 +341,8 @@ internal suspend fun runRadarPlayback(session: RadarSession, frameWaiting: () ->
             val dt = ((now - last) / 1_000_000.0).coerceAtMost(100.0)
             last = now
             if (holdUntil > 0) {
-                if (now >= holdUntil) {
+                // The end frame is discarded unpainted if the loop restarts before a slow map draws it.
+                if (now >= holdUntil && !frameWaiting()) {
                     holdUntil = 0
                     if (wrap) session.time = frames.first().time.toDouble()
                     else session.time += .001

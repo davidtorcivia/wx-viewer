@@ -147,8 +147,7 @@ class OfflineCacheE2eTest {
             awaitHero(hero)
             compose.waitForIdle()
             for (place in places) name(place.name).assertIsDisplayed()
-            // The bar is briefly taller while its progress line shows, and only then.
-            compose.waitUntil(5_000) { kotlin.math.abs(top() - pageTop) < .5f }
+            assertEquals(pageTop, top(), .5f)
         }
     }
 
