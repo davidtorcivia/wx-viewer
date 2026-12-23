@@ -7,7 +7,6 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES30
-import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -26,7 +25,7 @@ import kotlin.math.tan
 
 /**
  * The press on the graphics chip, in an off-screen context of its own. The programs are in [PressShaders]; the look is
- * that of [PressCpu], which prints instead whenever [open] or [print] gives up.
+ * that of [PressCpu], which prints instead whenever [open] or [print] throws [ChipRefused]: see [Printer].
  *
  * One object belongs to one thread: open, print and close it there.
  */
@@ -36,11 +35,11 @@ internal class PressGl private constructor(
     private val surface: EGLSurface,
     private val cutters: () -> Cutter,
     private val pool: ExecutorService?,
-) : AutoCloseable {
+) : Chip {
     /** Milliseconds by stage of the last [print]. Only true to life when [measure] made the chip finish each stage. */
-    val times = LinkedHashMap<String, Double>()
-    var measure = false
-    val renderer: String get() = GLES30.glGetString(GLES30.GL_RENDERER) + ", " + GLES30.glGetString(GLES30.GL_VERSION)
+    override val times = LinkedHashMap<String, Double>()
+    override var measure = false
+    override val renderer: String get() = GLES30.glGetString(GLES30.GL_RENDERER) + ", " + GLES30.glGetString(GLES30.GL_VERSION)
 
     private val programs = HashMap<String, Program>()
     private val tiles = HashMap<String, Int>()
@@ -60,14 +59,8 @@ internal class PressGl private constructor(
 
     private class Box(var x0: Int, var y0: Int, var x1: Int, var y1: Int)
 
-    private class Failure(message: String) : RuntimeException(message)
-
-    /**
-     * Blocking. Returns the pixels, as red, green, blue, opaque bytes from the top row down, of the part of the page
-     * that begins at pixel ([left], [top]); null if the chip could not do it, and then this object must be closed.
-     * At most [area] pixels are worked on at once; each takes about 100 bytes of graphics memory.
-     */
-    fun print(plates: Plates, scale: Float, left: Int, top: Int, width: Int, height: Int, area: Int = 700_000): ByteBuffer? = try {
+    /** At most [area] pixels are worked on at once; each takes about 100 bytes of graphics memory. */
+    override fun print(plates: Plates, scale: Float, left: Int, top: Int, width: Int, height: Int, area: Int): ByteBuffer {
         times.clear()
         val job = Job(plates, scale)
         val out = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
@@ -76,6 +69,7 @@ internal class PressGl private constructor(
         val pad = PressCpu.margin(plates.sheet, scale)
         val x0 = max(0, left - pad)
         val w = min(pageW, left + width + pad) - x0
+        if (w > limit) throw ChipRefused("The page is too wide")
         val rows = max(64, min(area / w, limit) - 2 * pad)
         for (y in 0 until height step rows) {
             val y0 = max(0, top + y - pad)
@@ -85,17 +79,14 @@ internal class PressGl private constructor(
         }
         job.free()
         out.rewind()
-        out
-    } catch (e: Failure) {
-        Log.w(TAG, "The graphics chip could not print", e)
-        null
+        return out
     }
 
     private val limit by lazy { IntArray(1).also { GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, it, 0) }[0] }
 
     private fun check(what: String) {
         val e = GLES30.glGetError()
-        if (e != GLES30.GL_NO_ERROR) throw Failure("$what: GL error 0x${Integer.toHexString(e)}")
+        if (e != GLES30.GL_NO_ERROR) throw ChipRefused("$what: GL error 0x${Integer.toHexString(e)}")
     }
 
     private inline fun <T> stage(name: String, work: () -> T): T {
@@ -131,7 +122,7 @@ internal class PressGl private constructor(
     }
 
     /** Uploads [t] once; they stay for as long as this press is open. */
-    fun load(t: Tiles) {
+    override fun load(t: Tiles) {
         if (tiles.isNotEmpty()) return
         tiles["u_streak"] = grid(t.streak, 512, 4096, 1, smooth = true, repeat = true)
         tiles["u_fleck"] = grid(t.fleck, 512, 512, 1, smooth = false)
@@ -151,12 +142,12 @@ internal class PressGl private constructor(
             GLES30.glShaderSource(shader, text)
             GLES30.glCompileShader(shader)
             val ok = IntArray(1).also { GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, it, 0) }[0]
-            if (ok == 0) throw Failure("$name does not compile: ${GLES30.glGetShaderInfoLog(shader)}")
+            if (ok == 0) throw ChipRefused("$name does not compile: ${GLES30.glGetShaderInfoLog(shader)}")
             GLES30.glAttachShader(id, shader)
             GLES30.glDeleteShader(shader)
         }
         GLES30.glLinkProgram(id)
-        if (IntArray(1).also { GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, it, 0) }[0] == 0) throw Failure("$name does not link: ${GLES30.glGetProgramInfoLog(id)}")
+        if (IntArray(1).also { GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, it, 0) }[0] == 0) throw ChipRefused("$name does not link: ${GLES30.glGetProgramInfoLog(id)}")
         programs[name] = Program(id)
     }
 
@@ -192,7 +183,7 @@ internal class PressGl private constructor(
         val tone: Int
 
         init {
-            if (groups > MAX_GROUPS || plates.keys.size > MAX_KEYS) throw Failure("Too many blocks")
+            if (groups > MAX_GROUPS || plates.keys.size > MAX_KEYS) throw ChipRefused("Too many blocks")
             val began = System.nanoTime()
             for ((wash, p) in plates.washes) washes[wash] = intArrayOf(
                 own(grid(p.grid, wash.columns, wash.rows, 2)),
@@ -243,7 +234,7 @@ internal class PressGl private constructor(
             textures.forEachIndexed { i, t -> GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, t, 0) }
             GLES30.glDrawBuffers(textures.size, IntArray(textures.size) { GLES30.GL_COLOR_ATTACHMENT0 + it }, 0)
             val state = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
-            if (state != GLES30.GL_FRAMEBUFFER_COMPLETE) throw Failure("Target refused: 0x${Integer.toHexString(state)}")
+            if (state != GLES30.GL_FRAMEBUFFER_COMPLETE) throw ChipRefused("Target refused: 0x${Integer.toHexString(state)}")
             return id
         }
 
@@ -499,38 +490,36 @@ internal class PressGl private constructor(
     }
 
     companion object {
-        private const val TAG = "PressGl"
         private const val SPARE_UNIT = 15
         const val MAX_GROUPS = 10
         const val MAX_KEYS = 8
 
-        /** Null, with a line in the log, when this phone lacks anything the press needs. [pool] only helps to cut. */
-        fun open(cutters: () -> Cutter, pool: ExecutorService? = null): PressGl? {
+        /** Throws [ChipRefused] when this phone lacks anything the press needs. [pool] only helps to cut. */
+        fun open(cutters: () -> Cutter, pool: ExecutorService? = null): PressGl {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             var context: EGLContext = EGL14.EGL_NO_CONTEXT
             var surface: EGLSurface = EGL14.EGL_NO_SURFACE
             try {
                 val version = IntArray(2)
-                if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) throw Failure("No display")
+                if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) throw ChipRefused("No display")
                 val configs = arrayOfNulls<EGLConfig>(1)
                 val found = IntArray(1)
                 val wanted = intArrayOf(
                     EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE,
                 )
-                if (!EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, found, 0) || found[0] < 1) throw Failure("No OpenGL ES 3")
+                if (!EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, found, 0) || found[0] < 1) throw ChipRefused("No OpenGL ES 3")
                 context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
-                if (context == EGL14.EGL_NO_CONTEXT) throw Failure("No context")
+                if (context == EGL14.EGL_NO_CONTEXT) throw ChipRefused("No context")
                 surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
-                if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) throw Failure("No surface")
+                if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) throw ChipRefused("No surface")
                 return PressGl(display, context, surface, cutters, pool).apply { prepare() }
-            } catch (e: Failure) {
-                Log.w(TAG, "Printing on the processor instead", e)
+            } catch (e: ChipRefused) {
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                 if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
                 if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
                 EGL14.eglReleaseThread()
-                return null
+                throw e
             }
         }
 
@@ -546,7 +535,7 @@ internal class PressGl private constructor(
     private fun prepare() {
         fun limit(what: Int) = IntArray(1).also { GLES30.glGetIntegerv(what, it, 0) }[0]
         val extensions = (0 until limit(GLES30.GL_NUM_EXTENSIONS)).joinToString(" ") { GLES30.glGetStringi(GLES30.GL_EXTENSIONS, it).orEmpty() }
-        lacking(extensions, limit(GLES30.GL_MAX_TEXTURE_SIZE), limit(GLES30.GL_MAX_TEXTURE_IMAGE_UNITS))?.let { throw Failure("No $it") }
+        lacking(extensions, limit(GLES30.GL_MAX_TEXTURE_SIZE), limit(GLES30.GL_MAX_TEXTURE_IMAGE_UNITS))?.let { throw ChipRefused("No $it") }
         build("COLOUR", PressShaders.COLOUR)
         build("KEY", PressShaders.KEY)
         build("RESERVE", PressShaders.RESERVE)

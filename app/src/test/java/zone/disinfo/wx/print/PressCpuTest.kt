@@ -1,0 +1,60 @@
+package zone.disinfo.wx.print
+
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PressCpuTest {
+    private val plates = Plates(smallSheet())
+    private val press = PressCpu(tiles, { BoxCutter() })
+    private val w = 180
+    private val h = 210
+    private val page by lazy { press.print(plates, 3f, 0, 0, w, h) }
+
+    @Test
+    fun threadsDoNotChangeThePicture() {
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            assertArrayEquals(page, PressCpu(tiles, { BoxCutter() }, pool).print(plates, 3f, 0, 0, w, h))
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    @Test
+    fun aWindowIsExactlyThatPartOfThePage() {
+        val part = press.print(plates, 3f, 50, 90, 70, 61)
+        for (y in 0 until 61) for (x in 0 until 70) {
+            assertTrue("pixel $x, $y", part[y * 70 + x] == page[(y + 90) * w + x + 50])
+        }
+    }
+
+    @Test
+    fun overlappingInksMultiplyAndAReserveIsPaperAgain() {
+        val bare = smallSheet().let { Sheet(it.width, it.height, it.seed, it.thirst, it.blocks, emptyList()) }
+        val sheet = press.print(Plates(bare), 3f, 0, 0, w, h)
+        val paper = sheet.mean(w, 90..102, 132..144)
+        val one = page.mean(w, 24..66, 114..170)
+        val other = page.mean(w, 126..156, 114..170)
+        val both = page.mean(w, 84..112, 156..172)
+        val hole = page.mean(w, 90..102, 132..144)
+        assertTrue("$one and $other are printed on $paper", one < paper - 30 && other < paper - 30)
+        assertTrue("$both is darker than $one and $other", both < minOf(one, other) - 15)
+        assertTrue("$hole is as bare as $paper", abs(hole - paper) < 1)
+    }
+
+    @Test
+    fun aWashFadesDownThePageAndALineIsDark() {
+        val top = page.mean(w, 20..160, 4..14)
+        val low = page.mean(w, 20..160, 74..84)
+        assertTrue("$top is darker than $low", top < low - 20)
+        val line = page.mean(w, 30..150, 194..195)
+        assertTrue("$line", line < 110)
+    }
+
+    private companion object {
+        val tiles = Tiles.make(BoxCutter())
+    }
+}
