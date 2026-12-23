@@ -10,4 +10,14 @@
             android:targetClass="zone.disinfo.wx.print.PressBenchActivity"
             android:targetPackage="zone.disinfo.wx" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="living_river"
+        android:shortcutShortLabel="@string/living_river">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="zone.disinfo.wx.print.RiverActivity"
+            android:targetPackage="zone.disinfo.wx" />
+    </shortcut>
 </shortcuts>

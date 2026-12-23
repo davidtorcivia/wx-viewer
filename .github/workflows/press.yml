@@ -7,6 +7,7 @@ on:
     paths:
       - 'app/src/**/print/**'
       - 'app/src/debug/assets/press/**'
+      - 'app/src/debug/assets/river/**'
       - 'scripts/run-press-device.sh'
       - '.github/workflows/press.yml'
   workflow_dispatch:
