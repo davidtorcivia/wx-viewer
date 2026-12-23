@@ -17,6 +17,13 @@ run_phase() {
   printf '%s\t%s\t%s\n' "$name" "$result" "$(( $(date +%s) - start ))" >> "ci-proof/$lane-phases.tsv"
   if [[ $result -ne 0 ]]; then status=1; fi
 }
+# SwiftShader draws the native map several times slower and drops its symbols, so its failures say nothing.
+renderer=$(adb shell dumpsys SurfaceFlinger | grep -m1 'GLES:' || true)
+echo "Emulator renderer: ${renderer:-not reported}"
+if [[ "$renderer" == *SwiftShader* ]]; then
+  echo '::error::The emulator is rendering with SwiftShader instead of Mesa. Check the pinned runner image and emulator build.'
+  exit 1
+fi
 debug=app/build/outputs/apk/debug/app-debug.apk
 tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 preview=app/build/outputs/apk/preview/app-preview.apk
