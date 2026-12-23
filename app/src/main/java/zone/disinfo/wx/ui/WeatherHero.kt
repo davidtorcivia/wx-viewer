@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -367,21 +368,30 @@ private fun numeralStyle(size: androidx.compose.ui.unit.TextUnit) =
 @Composable
 private fun HeroLead(text: String, color: Color, modifier: Modifier) {
     val density = LocalDensity.current
-    val base = if (text.length > 44) 26.dp else 31.dp
-    val size = with(density) { (base * density.fontScale.coerceIn(.85f, 1.35f)).toSp() }
-    Text(
-        text,
-        modifier.padding(top = 12.dp),
-        color = color,
-        style = webTextStyle(31f, TITLE_WEIGHT).copy(
-            fontSize = size,
-            lineHeight = 1.13.em,
-            letterSpacing = (-.012).em,
-            // Even lines, so a sentence never leaves "min." alone on the second one.
-            lineBreak = LineBreak.Heading,
-        ),
-    )
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val style =
+            remember(text, maxWidth, density) {
+                val base = if (text.length > 44) 26.dp else 31.dp
+                val full = density.fontScale.coerceIn(.85f, 1.35f)
+                fun at(growth: Float) = leadStyle(with(density) { (base * growth).toSp() })
+                // A little less growth is worth it where it saves a third line.
+                listOf(full, minOf(full, 1.25f), minOf(full, 1.15f)).map(::at).firstOrNull {
+                    measurer.measure(text, it, constraints = Constraints(maxWidth = constraints.maxWidth)).lineCount <= 2
+                } ?: at(full)
+            }
+        Text(text, modifier.padding(top = 12.dp), color = color, style = style)
+    }
 }
+
+private fun leadStyle(size: androidx.compose.ui.unit.TextUnit) =
+    webTextStyle(31f, TITLE_WEIGHT).copy(
+        fontSize = size,
+        lineHeight = 1.13.em,
+        letterSpacing = (-.012).em,
+        // Even lines, so a sentence never leaves "min." alone on the second one.
+        lineBreak = LineBreak.Heading,
+    )
 
 /** The storm's own numbers, two to a row on a phone. */
 @OptIn(ExperimentalLayoutApi::class)

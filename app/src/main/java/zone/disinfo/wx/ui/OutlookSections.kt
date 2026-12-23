@@ -65,10 +65,10 @@ private fun OddsLine(row: OddsRow, snow: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WebText(row.amount, 15f, 520, Modifier.weight(if (large) 1.3f else 1f), lineHeight = 19f)
+        WebText(row.amount, 15f, 520, Modifier.weight(if (large) 1.3f else 1.2f), lineHeight = 19f)
         // The curve only illustrates the words beside it, so it is what large text pushes out.
         if (!large)
-            Canvas(Modifier.weight(1.5f).height(36.dp)) {
+            Canvas(Modifier.weight(1.3f).height(36.dp)) {
                 val base = size.height - 1.dp.toPx()
                 fun y(chance: Double) = base - (base - 2.dp.toPx()) * chance.coerceIn(0.0, 1.0).toFloat()
                 val line = Path().apply { moveTo(0f, base) }
