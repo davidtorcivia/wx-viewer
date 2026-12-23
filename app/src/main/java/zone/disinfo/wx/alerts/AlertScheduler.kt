@@ -16,6 +16,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -36,7 +37,7 @@ object AlertScheduler {
     const val WATCH_CHANNEL = "rain_watch_v1"
     const val PLACE_ID = "place_id"
     const val LIMITATIONS =
-        "Background checks aim for 15 minutes, backing off to 30 only with a fresh, complete two-hour dry radar outlook and no other alert types enabled. Unknown or approaching precipitation keeps 15-minute checks; Android may delay them further. Official warnings and hourly model alerts never slow down for dry radar. Optional Rain watch runs for up to one hour after you start it: about 2 minutes near precipitation or when data is unknown, 5 minutes when dry. Its ongoing notification has a Stop button. Network, battery restrictions and Doze can delay every mode; minute-by-minute delivery while asleep is not guaranteed. Live precipitation alerts use fresh radar extrapolation. Foreground-only location uses the last device position for up to 6 hours; moving-location mode requires background permission and a fix up to 30 minutes old. Rain watch does not request new location fixes. Saved places work independently. Quiet hours use this device’s time zone. This is not an emergency warning service."
+        "Background checks run about every 15 minutes, or every 30 when the next two hours look dry on live radar and no other alert types are on. Android can delay them. Because of that gap, a rain alert can come up to 25 minutes ahead even if you chose a shorter heads-up.\n\nForecast alerts come once per cold, hot, windy or wet spell, and again only if it turns out much worse. If your current location is at a saved alert place, you get one alert, not two.\n\nRain watch checks every 2 minutes, or every 5 when it is dry, for one hour after you start it. It keeps checking with the screen off, which uses some battery. It carries on if you swipe the app away. Android can still stop it, and it does not restart itself.\n\nQuiet hours follow this device's clock. Severe and extreme warnings still come through; everything else waits. Your phone's own Do Not Disturb still applies.\n\nWithout background location, your current location is the last position the app saw, for up to 6 hours. With it, a position up to 30 minutes old. Saved places need no location.\n\nThis is not an emergency warning service."
     private const val PERIODIC_NAME = "wx-periodic-alerts"
     private const val INITIAL_NAME = "wx-initial-alerts"
     private val schedulingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -140,7 +141,6 @@ object AlertScheduler {
                 PeriodicWorkRequestBuilder<WeatherAlertWorker>(minutes, TimeUnit.MINUTES)
                     .setInitialDelay(minutes, TimeUnit.MINUTES)
                     .setConstraints(constraints)
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .addTag("wx-alerts")
                     .build(),
             )
@@ -174,6 +174,7 @@ object AlertScheduler {
                 INITIAL_NAME,
                 ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<WeatherAlertWorker>()
+                    .setInputData(workDataOf(WeatherAlertWorker.RETRY to true))
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .addTag("wx-alerts")
@@ -213,7 +214,7 @@ object AlertScheduler {
                     )
                     .apply {
                         description =
-                            "User-started one-hour precipitation monitoring with a Stop action"
+                            "Shows while the one-hour rain watch you started is running"
                     },
                 NotificationChannel(
                         RADAR_CHANNEL,
@@ -222,7 +223,7 @@ object AlertScheduler {
                     )
                     .apply {
                         description =
-                            "Opt-in minute radar extrapolation; Android background checks can be delayed"
+                            "Rain or snow about to start, from live radar"
                     },
                 NotificationChannel(
                         FORECAST_CHANNEL,
@@ -230,7 +231,7 @@ object AlertScheduler {
                         NotificationManager.IMPORTANCE_DEFAULT,
                     )
                     .apply {
-                        description = "Opt-in hourly rain, snow, wind and temperature forecasts"
+                        description = "Rain, snow, wind, heat and cold in the hourly forecast"
                     },
                 NotificationChannel(
                         OFFICIAL_CHANNEL,
@@ -239,7 +240,7 @@ object AlertScheduler {
                     )
                     .apply {
                         description =
-                            "Opt-in official warnings whose mapped area contains your selected place"
+                            "Warnings that cover your places. Severe and extreme ones also arrive during quiet hours."
                     },
             )
         )

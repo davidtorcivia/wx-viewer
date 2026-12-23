@@ -11,6 +11,12 @@ class WeatherAlertWorker(appContext: Context, parameters: WorkerParameters) :
         val report = WeatherAlertEngine(applicationContext) { isStopped }.check()
         AlertStatusStore(applicationContext).save(report.summary, System.currentTimeMillis())
         if (!isStopped) AlertScheduler.updateCadence(applicationContext, report)
-        return if (report.failures > 0 && runAttemptCount < 3) Result.retry() else Result.success()
+        // Backoff would make periodic checks rarer because one failed; the next is soon enough.
+        val retry = inputData.getBoolean(RETRY, false) && report.failures > 0 && runAttemptCount < 3
+        return if (retry) Result.retry() else Result.success()
+    }
+
+    companion object {
+        internal const val RETRY = "retry"
     }
 }
