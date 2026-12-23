@@ -1,0 +1,204 @@
+package zone.disinfo.wx.print
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** When the river is printed, and what becomes of it when the chip or the window goes away. */
+class LiveLoopTest {
+    private class FakeChip : LiveChip {
+        var answer = Drawn.Shown
+        var piece = false
+        var refuse: String? = null
+        var closed = false
+        var thrifty = 0
+        val windows = mutableListOf<Any?>()
+        val drawn = mutableListOf<Pair<Float, Int>>()
+
+        override fun window(window: Any?, width: Int, height: Int) {
+            windows += window
+        }
+
+        override fun work(): Boolean = piece.also { piece = false }
+
+        override fun draw(hour: Float, step: Int): Drawn {
+            refuse?.let { throw ChipRefused(it) }
+            drawn += hour to step
+            return answer
+        }
+
+        override fun spare() {
+            thrifty++
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private val chips = mutableListOf<FakeChip>()
+    private var next: () -> FakeChip = { FakeChip() }
+    private val told = mutableListOf<LiveLoop.State>()
+    private val meter = LiveMeter()
+    private val loop = LiveLoop({ next().also(chips::add) }, told::add, meter)
+    private val window = Any()
+
+    private fun begin() {
+        loop.resume()
+        loop.window(window, 1080, 2400)
+    }
+
+    @Test
+    fun nothingHappensWithoutAWindowOrWhilePaused() {
+        assertEquals(LiveLoop.NEVER, loop.tick(0, 3f, true))
+        loop.window(window, 1080, 2400)
+        assertEquals("not resumed", LiveLoop.NEVER, loop.tick(0, 3f, true))
+        assertTrue(chips.isEmpty())
+        loop.resume()
+        loop.tick(0, 3f, false)
+        assertEquals(listOf<Any?>(window), chips.single().windows)
+        loop.pause()
+        assertEquals(LiveLoop.NEVER, loop.tick(0, 4f, true))
+        assertEquals(1, chips.single().drawn.size)
+        loop.resume()
+        loop.tick(0, 4f, false)
+        assertEquals("the wood stayed", 1, chips.size)
+        assertEquals(2, chips.single().drawn.size)
+    }
+
+    @Test
+    fun aStillRiverIsPrintedOnce() {
+        begin()
+        assertEquals(LiveLoop.NEVER, loop.tick(0, 3f, false))
+        assertEquals(LiveLoop.NEVER, loop.tick(16_000_000, 3f, false))
+        loop.tick(32_000_000, 3.01f, false)
+        assertEquals(listOf(3f to -1, 3.01f to -1), chips.single().drawn)
+        assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Live), told)
+    }
+
+    @Test
+    fun aMovingRiverTakesSevenStepsASecond() {
+        begin()
+        for (ms in 0L until 1000L) loop.tick(ms * 1_000_000, 3f, true)
+        assertEquals(7, chips.single().drawn.size)
+        val rest = loop.tick(1_000_000_000L, 3f, true)
+        assertTrue("$rest", rest in 1..143)
+    }
+
+    @Test
+    fun aNewPieceOfWoodIsShownAtOnce() {
+        next = { FakeChip().apply { answer = Drawn.NotReady } }
+        begin()
+        loop.tick(0, 3f, false)
+        loop.tick(1, 3f, false)
+        val chip = chips.single()
+        assertEquals("asked again until it is there", 2, chip.drawn.size)
+        assertTrue(told.isEmpty())
+        chip.answer = Drawn.Shown
+        chip.piece = true
+        loop.tick(2, 3f, false)
+        assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Live), told)
+        chip.answer = Drawn.NotReady
+        loop.tick(3, 30f, false)
+        assertEquals("a finished picture stands in", LiveLoop.State.Blank, told.last())
+    }
+
+    @Test
+    fun aLostChipIsOpenedAgain() {
+        begin()
+        loop.tick(0, 3f, false)
+        chips[0].answer = Drawn.Lost
+        val again = loop.tick(1, 4f, false)
+        assertTrue(chips[0].closed)
+        assertTrue("$again", again > 0)
+        loop.tick(2, 4f, false)
+        assertEquals(listOf<Any?>(window), chips[1].windows)
+        assertEquals(listOf(LiveLoop.State.Live, LiveLoop.State.Blank, LiveLoop.State.Live), told)
+    }
+
+    @Test
+    fun aChipThatRefusesTwiceIsLeftAlone() {
+        next = { FakeChip().apply { refuse = "No 16 texture units" } }
+        begin()
+        assertTrue(loop.tick(0, 3f, true) > 0)
+        assertEquals(LiveLoop.NEVER, loop.tick(1, 3f, true))
+        assertEquals(LiveLoop.State.Refused("No 16 texture units"), told.last())
+        assertTrue(chips.all { it.closed })
+        loop.tick(2, 3f, true)
+        loop.window(null, 0, 0)
+        loop.window(window, 1080, 2400)
+        loop.tick(3, 3f, true)
+        assertEquals(2, chips.size)
+        assertEquals(LiveLoop.State.Refused("No 16 texture units"), told.last())
+    }
+
+    @Test
+    fun lossesFarApartAreForgiven() {
+        begin()
+        repeat(5) { loss ->
+            for (i in 0 until 130) loop.tick(0, loss + i / 1000f, false)
+            chips.last().answer = Drawn.Lost
+            loop.tick(0, loss + .5f, false)
+        }
+        assertTrue(told.none { it is LiveLoop.State.Refused })
+        assertEquals(5, chips.size)
+    }
+
+    @Test
+    fun aWindowThatGoesTakesNothingElseWithIt() {
+        begin()
+        loop.tick(0, 3f, false)
+        chips.single().answer = Drawn.NoWindow
+        loop.tick(1, 4f, false)
+        assertEquals(LiveLoop.State.Blank, told.last())
+        assertNull(chips.single().windows.last())
+        chips.single().answer = Drawn.Shown
+        val other = Any()
+        loop.window(other, 1080, 2400)
+        loop.tick(2, 4f, false)
+        assertEquals(other, chips.single().windows.last())
+        assertEquals(LiveLoop.State.Live, told.last())
+    }
+
+    @Test
+    fun littleMemoryTakesFirstWhatIsNotSeenAndOutOfSightAll() {
+        begin()
+        loop.tick(0, 3f, false)
+        loop.trim(all = false)
+        assertEquals(1, chips.single().thrifty)
+        assertEquals(false, chips.single().closed)
+        loop.trim(all = true)
+        assertTrue(chips.single().closed)
+        loop.tick(1, 3f, false)
+        assertEquals("comes back by itself", 2, chips.size)
+    }
+
+    @Test
+    fun theMeterCountsPicturesOnlyWhileTheyFollowEachOther() {
+        assertNull(meter.read())
+        var t = 0L
+        repeat(100) { meter.shown(t.also { t += 16_666_667 }) }
+        meter.rest()
+        t += 5_000_000_000
+        repeat(100) { meter.shown(t.also { t += 16_666_667 }) }
+        val r = checkNotNull(meter.read())
+        assertEquals(198, r.pictures)
+        assertEquals(60.0, r.perSecond, .01)
+        assertEquals(16.7, r.slowest, .1)
+        repeat(LiveMeter.ALL + 3) { meter.shown(t.also { t += 8_333_333 }) }
+        assertEquals("only the last ones", 120.0, checkNotNull(meter.read()).perSecond, .01)
+        assertEquals(LiveMeter.ALL, checkNotNull(meter.read(LiveMeter.ALL)).pictures)
+        meter.reset()
+        assertNull(meter.read())
+    }
+
+    @Test
+    fun aRestingHourIsNotASlowPicture() {
+        begin()
+        for (i in 0 until 40) loop.tick(i * 200_000_000L, 3f, true)
+        assertNull("only reeds moved", meter.read())
+        for (i in 0 until 40) loop.tick(i * 200_000_000L, 3 + i / 10f, true)
+        assertTrue(checkNotNull(meter.read()).pictures in 38..40)
+    }
+}

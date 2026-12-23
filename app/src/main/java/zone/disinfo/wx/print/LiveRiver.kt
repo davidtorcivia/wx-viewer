@@ -1,0 +1,243 @@
+package zone.disinfo.wx.print
+
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Choreographer
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+
+/** The files of the living river: its numbers, its wood, and finished pictures of some hours. */
+internal class RiverSource(context: Context, private val folder: String = "river") {
+    private val assets = context.applicationContext.assets
+    val file: RiverFile by lazy { RiverFile.read(assets.open("$folder/river.bin")) }
+    val blocks: LiveBlocks = AssetBlocks(assets, folder)
+
+    /** The finished picture nearest to [hour], by its number. */
+    fun still(hour: Float): Int = file.stills.indices.minBy { abs(file.stills[it] - hour) }
+
+    fun still(number: Int): Bitmap? = try {
+        assets.open("$folder/still_%02d.webp".format(java.util.Locale.ROOT, number)).use { BitmapFactory.decodeStream(it) }
+    } catch (e: IOException) {
+        null
+    }
+}
+
+/**
+ * The window of the living river and its thread. The thread prints when the screen asks for the next picture, as long as
+ * there is something new to show, and sleeps otherwise. Everything here is called on the main thread.
+ */
+private class RiverWindow(context: Context, source: RiverSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
+    SurfaceHolder.Callback, ComponentCallbacks2 {
+    private val app = context.applicationContext
+    private val main = Handler(context.mainLooper)
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "river-wood").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private val thread = HandlerThread("river").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val loop = LiveLoop(
+        open = { LiveStage.open { LivePress(source.file, source.blocks, worker) { wake() } } },
+        tell = { state -> main.post { tell(state) } },
+        meter = meter,
+    )
+    private lateinit var frames: Choreographer
+    private var asked = false
+    private val frame = Choreographer.FrameCallback { nanos ->
+        asked = false
+        val rest = loop.tick(nanos, hour, moving)
+        handler.removeCallbacks(next)
+        if (rest >= 0) handler.postDelayed(next, rest)
+    }
+    private val next = Runnable(::ask)
+
+    @Volatile
+    var hour = 0f
+        set(value) {
+            if (field == value) return
+            field = value
+            wake()
+        }
+
+    @Volatile
+    var moving = false
+        set(value) {
+            if (field == value) return
+            field = value
+            wake()
+        }
+
+    val view = SurfaceView(context).apply { holder.addCallback(this@RiverWindow) }
+
+    init {
+        handler.post { frames = Choreographer.getInstance() }
+        app.registerComponentCallbacks(this)
+    }
+
+    private fun wake() {
+        handler.post(next)
+    }
+
+    private fun ask() {
+        if (asked) return
+        asked = true
+        frames.postFrameCallback(frame)
+    }
+
+    fun resume() {
+        handler.post {
+            loop.resume()
+            ask()
+        }
+    }
+
+    fun pause() {
+        handler.post { loop.pause() }
+    }
+
+    /** The view has this size, px. More than [WIDEST] dots show nothing more: the wood is cut at 2 px per dp. */
+    fun size(width: Int, height: Int) {
+        val w = minOf(width, WIDEST)
+        if (width > 0 && height > 0) view.holder.setFixedSize(w, (height.toFloat() * w / width).roundToInt())
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        val surface = holder.surface
+        handler.post {
+            loop.window(surface, width, height)
+            ask()
+        }
+    }
+
+    /** The window is taken away when this returns, so the thread must have let go of it. */
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        val gone = CountDownLatch(1)
+        handler.post {
+            loop.window(null, 0, 0)
+            gone.countDown()
+        }
+        gone.await(1, TimeUnit.SECONDS)
+    }
+
+    @Deprecated("Older systems still call it")
+    override fun onLowMemory() = trim(false)
+
+    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+    override fun onTrimMemory(level: Int) = trim(level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+
+    private fun trim(all: Boolean) {
+        handler.post { loop.trim(all) }
+    }
+
+    fun close() {
+        app.unregisterComponentCallbacks(this)
+        view.holder.removeCallback(this)
+        handler.post {
+            handler.removeCallbacksAndMessages(null)
+            loop.close()
+            worker.shutdown()
+            thread.quitSafely()
+        }
+    }
+
+    companion object {
+        const val WIDEST = 1080
+    }
+}
+
+/**
+ * The river at [hour], 0 to [LightScript.HOURS], printed as often as [hour] changes. With [moving], reeds, water, smoke
+ * and rain move too. A finished picture of a near hour stands in until the first print is ready, on phones whose chip
+ * cannot print, and on phones with little memory. A wide window shows the whole sheet, a tall one is filled.
+ *
+ * It says nothing to screen readers: whoever knows what hour this is and how to change it must do that.
+ */
+@Composable
+internal fun LivingRiver(
+    source: RiverSource,
+    hour: () -> Float,
+    modifier: Modifier = Modifier,
+    moving: Boolean = true,
+    meter: LiveMeter? = null,
+    onState: (LiveLoop.State) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val tight = remember { context.getSystemService(ActivityManager::class.java).isLowRamDevice }
+    var state by remember { mutableStateOf(if (tight) LiveLoop.State.Refused("Little memory") else LiveLoop.State.Blank) }
+    val report by rememberUpdatedState(onState)
+    val now by rememberUpdatedState(hour)
+    LaunchedEffect(state) { report(state) }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val wide = maxWidth / maxHeight > .62f
+        Box(if (wide) Modifier.size(maxHeight * 412 / 892, maxHeight) else Modifier.fillMaxSize()) {
+            if (state !is LiveLoop.State.Refused) {
+                val window = remember { RiverWindow(context, source, meter) { state = it } }
+                val lifecycle = LocalLifecycleOwner.current.lifecycle
+                DisposableEffect(window, lifecycle) {
+                    val watch = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_START) window.resume() else if (event == Lifecycle.Event.ON_STOP) window.pause()
+                    }
+                    lifecycle.addObserver(watch)
+                    onDispose { lifecycle.removeObserver(watch) }
+                }
+                DisposableEffect(window) { onDispose(window::close) }
+                LaunchedEffect(window) { snapshotFlow { now() }.collect { window.hour = it } }
+                LaunchedEffect(window, moving) { window.moving = moving }
+                AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
+            }
+            if (state !is LiveLoop.State.Live) Still(source, hour)
+        }
+    }
+}
+
+/** The finished picture that is nearest. */
+@Composable
+private fun Still(source: RiverSource, hour: () -> Float) {
+    val now by rememberUpdatedState(hour)
+    var picture by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(source) {
+        withContext(Dispatchers.IO) { source.file }
+        snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap() } }
+    }
+    picture?.let { Image(it, null, Modifier.fillMaxSize(), alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop) }
+}

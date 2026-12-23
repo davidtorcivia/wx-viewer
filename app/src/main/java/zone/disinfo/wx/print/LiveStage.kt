@@ -1,0 +1,113 @@
+package zone.disinfo.wx.print
+
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES30
+
+/**
+ * [LivePress] with a context of its own that prints straight into a window. The context outlives the window: while there
+ * is none, a surface of one dot keeps it current, and the wood stays on the press.
+ */
+internal class LiveStage private constructor(
+    private val display: EGLDisplay,
+    private val config: EGLConfig,
+    private val context: EGLContext,
+    private val dot: EGLSurface,
+    private val press: LivePress,
+) : LiveChip {
+    private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var width = 0
+    private var height = 0
+    private var unchecked = true
+
+    override fun window(window: Any?, width: Int, height: Int) {
+        this.width = width
+        this.height = height
+        current(dot)
+        if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+        surface = EGL14.EGL_NO_SURFACE
+        if (window == null) return
+        // A window that has gone meanwhile is no fault of the chip: draw says so.
+        val made = try {
+            EGL14.eglCreateWindowSurface(display, config, window, intArrayOf(EGL14.EGL_NONE), 0)
+        } catch (e: IllegalArgumentException) {
+            EGL14.EGL_NO_SURFACE
+        }
+        if (made == null || made == EGL14.EGL_NO_SURFACE) return
+        if (EGL14.eglMakeCurrent(display, made, made, context)) surface = made else EGL14.eglDestroySurface(display, made)
+    }
+
+    private fun current(surface: EGLSurface) {
+        if (!EGL14.eglMakeCurrent(display, surface, surface, context)) throw ChipRefused("Cannot use the context: ${error()}")
+    }
+
+    private fun error() = "EGL error 0x${Integer.toHexString(EGL14.eglGetError())}"
+
+    override fun work(): Boolean = press.work().also { if (it) unchecked = true }
+
+    override fun draw(hour: Float, step: Int): Drawn {
+        if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
+        if (!press.print(hour, step, width, height)) return Drawn.NotReady
+        if (unchecked) {
+            // Asking makes some chips wait, so it is done once after each cutting.
+            val e = GLES30.glGetError()
+            if (e == LOST) return Drawn.Lost
+            if (e != GLES30.GL_NO_ERROR) throw ChipRefused("Printing: GL error 0x${Integer.toHexString(e)}")
+            unchecked = false
+        }
+        if (EGL14.eglSwapBuffers(display, surface)) return Drawn.Shown
+        return when (val e = EGL14.eglGetError()) {
+            EGL14.EGL_CONTEXT_LOST -> Drawn.Lost
+            EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW -> Drawn.NoWindow
+            else -> throw ChipRefused("Showing: EGL error 0x${Integer.toHexString(e)}")
+        }
+    }
+
+    override fun spare() = press.spare()
+
+    override fun close() = end(display, context, dot, surface)
+
+    companion object {
+        /** GL_CONTEXT_LOST, which OpenGL ES 3.0 knows only by its number. */
+        private const val LOST = 0x507
+
+        private fun end(display: EGLDisplay, context: EGLContext, vararg surfaces: EGLSurface) {
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            for (s in surfaces) if (s != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, s)
+            // The context takes every texture and program with it.
+            if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+            EGL14.eglReleaseThread()
+        }
+
+        /** Throws [ChipRefused] when this phone lacks what the press needs. [press] is made once the context is there. */
+        fun open(press: () -> LivePress): LiveStage {
+            val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            var context: EGLContext = EGL14.EGL_NO_CONTEXT
+            var dot: EGLSurface = EGL14.EGL_NO_SURFACE
+            try {
+                val version = IntArray(2)
+                if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) throw ChipRefused("No display")
+                val configs = arrayOfNulls<EGLConfig>(1)
+                val found = IntArray(1)
+                val wanted = intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_NONE,
+                )
+                if (!EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, found, 0) || found[0] < 1) throw ChipRefused("No OpenGL ES 3")
+                val config = checkNotNull(configs[0])
+                context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+                if (context == EGL14.EGL_NO_CONTEXT) throw ChipRefused("No context")
+                dot = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+                if (dot == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, dot, dot, context)) throw ChipRefused("No surface")
+                return LiveStage(display, config, context, dot, press().apply { open() })
+            } catch (e: ChipRefused) {
+                end(display, context, dot)
+                throw e
+            }
+        }
+    }
+}
