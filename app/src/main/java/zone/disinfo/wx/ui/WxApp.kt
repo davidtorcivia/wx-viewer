@@ -208,22 +208,37 @@ fun WxApp(
                                             Modifier.size(28.dp)
                                                 .background(temperatureColor(temp), CircleShape)
                                         )
-                                        WebText(
-                                            if (place.isCurrent)
-                                                hereLabel(place.updatedAt, System.currentTimeMillis())
-                                            else place.name.substringBefore(','),
-                                            14f,
-                                            88f,
-                                            500,
-                                            color = color,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 160.dp),
-                                        )
+                                        // Under the name rather than after the temperature: offline, every
+                                        // chip carries it, and one long row pushes other names off screen.
+                                        Column(Modifier.widthIn(max = 160.dp)) {
+                                            val status = temperatureLabel?.takeIf { temp != null }
+                                            WebText(
+                                                if (place.isCurrent)
+                                                    hereLabel(place.updatedAt, System.currentTimeMillis())
+                                                else place.name.substringBefore(','),
+                                                14f,
+                                                88f,
+                                                500,
+                                                color = color,
+                                                lineHeight = if (status == null) 14f * 1.35f else 17f,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            status?.let {
+                                                WebText(
+                                                    it,
+                                                    12f,
+                                                    88f,
+                                                    450,
+                                                    color = color,
+                                                    lineHeight = 14f,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                         temp?.let {
                                             WebText(
-                                                degrees(it, state.settings.displayUnits) +
-                                                    (temperatureLabel?.let { label -> " · $label" } ?: ""),
+                                                degrees(it, state.settings.displayUnits),
                                                 18f,
                                                 70f,
                                                 700,
@@ -235,10 +250,11 @@ fun WxApp(
                                 }
                             }
                             if (placeScroll.canScrollForward)
+                                // Matches the strip: a fixed height moved the whole page as this came and went.
                                 Box(
-                                    Modifier.align(Alignment.CenterEnd)
+                                    Modifier.matchParentSize()
+                                        .wrapContentWidth(Alignment.End)
                                         .width(28.dp)
-                                        .height(56.dp)
                                         .background(
                                             Brush.horizontalGradient(
                                                 listOf(paper.copy(alpha = 0f), paper)

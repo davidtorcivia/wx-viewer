@@ -6,9 +6,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
@@ -107,6 +111,45 @@ class OfflineCacheE2eTest {
         assertNull(WeatherRepository(context, "https://other-offline-cache-e2e.invalid")
             .cachedForecast(place))
         assertNull(repository.cachedForecast(place.copy(lat = place.lat + 1)))
+    }
+
+    /** Every chip is "saved" offline; choosing one must not take the way back off the screen. */
+    @Test
+    fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
+        val places = listOf(
+            Place("offline-strip-nyc", "NYC", 40.7128, -74.006),
+            Place("offline-strip-boston", "Boston", 42.3601, -71.0589),
+        )
+        runBlocking {
+            places.forEachIndexed { index, saved ->
+                val forecast = forecastFixture(instrumentation.context)
+                    .put("lat", saved.lat).put("lon", saved.lon)
+                forecast.getJSONObject("now").put("tmp", if (index == 0) 68.0 else 55.0)
+                put("forecast", forecastCacheKey(server, saved), forecast.toString(),
+                    System.currentTimeMillis() - 20 * 60_000)
+            }
+        }
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = places))
+        WeatherRepository.clearMemoryCache()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        fun name(text: String) = compose.onNodeWithText(text, useUnmergedTree = true)
+        fun top() = compose.onNodeWithTag("weather_overview").fetchSemanticsNode().boundsInRoot.top
+        fun awaitHero(text: String) = compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("hero_temperature") and hasText(text))
+                .fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasText("saved", substring = true) and !hasAnyAncestor(hasTestTag("weather_overview")), useUnmergedTree = true)
+                    .fetchSemanticsNodes().size == 2
+        }
+        awaitHero("68°")
+        val pageTop = top()
+        for ((next, hero) in listOf("Boston" to "55°", "NYC" to "68°")) {
+            name(next).performClick()
+            awaitHero(hero)
+            compose.waitForIdle()
+            for (place in places) name(place.name).assertIsDisplayed()
+            // The bar is briefly taller while its progress line shows, and only then.
+            compose.waitUntil(5_000) { kotlin.math.abs(top() - pageTop) < .5f }
+        }
     }
 
     @Test
