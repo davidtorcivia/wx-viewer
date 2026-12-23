@@ -3,6 +3,8 @@ package zone.disinfo.wx.print
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +20,41 @@ class PressCpuTest {
         val pool = Executors.newFixedThreadPool(4)
         try {
             assertArrayEquals(page, PressCpu(tiles, { BoxCutter() }, pool).print(plates, 3f, 0, 0, w, h))
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    @Test
+    fun littleMemoryMeansFewerBandsAtOnceAndTheSamePicture() {
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            for ((memory, hands) in listOf(0L to 1, Long.MAX_VALUE to BANDS)) {
+                val cutters = CountedCutters()
+                assertArrayEquals(tall, PressCpu(tiles, cutters, pool) { memory }.print(plates, 9f, 0, 0, 540, 630))
+                assertEquals("bands at once with $memory bytes", hands, cutters.made.get())
+                assertEquals("every one is closed", hands, cutters.closed.get())
+            }
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    @Test
+    fun noMaskIsAsLargeAsThePage() {
+        val cutters = CountedCutters()
+        PressCpu(tiles, cutters).print(plates, 9f, 0, 0, 540, 630)
+        assertTrue("${cutters.rows.get()} of 630 rows were cut at once", cutters.rows.get() in 1..320)
+    }
+
+    @Test
+    fun aFailureOnAThreadIsThrownAsItWasAndLeavesNothingOpen() {
+        val pool = Executors.newFixedThreadPool(2)
+        val cutters = CountedCutters { throw OutOfMemoryError("cutter") }
+        try {
+            val e = assertThrows(OutOfMemoryError::class.java) { PressCpu(tiles, cutters, pool).print(plates, 9f, 0, 0, 540, 630) }
+            assertEquals("cutter", e.message)
+            assertEquals(cutters.made.get(), cutters.closed.get())
         } finally {
             pool.shutdown()
         }
@@ -54,7 +91,11 @@ class PressCpuTest {
         assertTrue("$line", line < 110)
     }
 
+    private val tall by lazy { press.print(plates, 9f, 0, 0, 540, 630) }
+
     private companion object {
+        /** 630 rows in bands of 128. */
+        const val BANDS = 5
         val tiles = Tiles.make(BoxCutter())
     }
 }

@@ -52,6 +52,13 @@ class CanvasCutter : Cutter {
         for (row in 0 until h) System.arraycopy(all, row * b.rowBytes, out, row * w, w)
     }
 
+    override fun close() {
+        sheet?.recycle()
+        sheet = null
+        buffer = ByteBuffer.allocate(0)
+        paths.clear()
+    }
+
     private fun path(s: Shape) = Path().apply {
         for (l in s.lines) {
             for (i in 0 until l.points.size - 1 step 2) if (i == 0) moveTo(l.points[0], l.points[1]) else lineTo(l.points[i], l.points[i + 1])

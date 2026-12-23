@@ -10,7 +10,6 @@ import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import kotlin.math.PI
 import kotlin.math.abs
@@ -43,7 +42,6 @@ internal class PressGl private constructor(
 
     private val programs = HashMap<String, Program>()
     private val tiles = HashMap<String, Int>()
-    private val spare = ThreadLocal.withInitial(cutters)
     private var program: Program? = null
     private var unit = 0
 
@@ -62,7 +60,13 @@ internal class PressGl private constructor(
     /** At most [area] pixels are worked on at once; each takes about 100 bytes of graphics memory. */
     override fun print(plates: Plates, scale: Float, left: Int, top: Int, width: Int, height: Int, area: Int): ByteBuffer {
         times.clear()
-        val job = Job(plates, scale)
+        // The cutters go with the print: this press may stay open, and its pool longer still.
+        return Cutters(cutters).use { print(Job(plates, scale, it), left, top, width, height, area) }
+    }
+
+    private fun print(job: Job, left: Int, top: Int, width: Int, height: Int, area: Int): ByteBuffer {
+        val plates = job.plates
+        val scale = job.scale
         val out = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
         val pageW = (plates.sheet.width * scale).roundToInt()
         val pageH = (plates.sheet.height * scale).roundToInt()
@@ -167,7 +171,7 @@ internal class PressGl private constructor(
 
     private fun bindTiles(vararg names: String) = names.forEach { bind(it, tiles.getValue(it)) }
 
-    private inner class Job(val plates: Plates, val scale: Float) {
+    private inner class Job(val plates: Plates, val scale: Float, val cutters: Cutters) {
         val sheet = plates.sheet
         /** Which target, and which channel of it, a block prints into. */
         val slot = IntArray(sheet.blocks.size).also { s ->
@@ -274,11 +278,11 @@ internal class PressGl private constructor(
                 val w = b[2] - b[0]
                 val h = b[3] - b[1]
                 val data = ByteArray(w * h)
-                spare.get()!!.cut(cuts, scale, b[0], b[1], w, h, data)
+                cutters.lend { it.cut(cuts, scale, b[0], b[1], w, h, data) }
                 return Upload(b[0], b[1], w, h, data)
             }
             val lists = sheet.steps.map { it.cuts } + listOf(plates.hairs)
-            val done = stage("cut") { pool?.invokeAll(lists.map { Callable { cut(it) } })?.map { it.get() } ?: lists.map { cut(it) } }
+            val done = stage("cut") { pool.all(lists.map { { cut(it) } }) }
             stage("upload") {
                 for (m in done) if (m != null) {
                     m.texture = texture(m.w, m.h, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.wrap(m.data), true)

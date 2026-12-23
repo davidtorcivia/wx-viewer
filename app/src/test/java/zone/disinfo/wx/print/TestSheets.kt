@@ -1,5 +1,6 @@
 package zone.disinfo.wx.print
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 
@@ -16,6 +17,30 @@ internal class BoxCutter : Cutter {
                 val c = part(k.shape.left, k.shape.right, x + i) * part(k.shape.top, k.shape.bottom, y + j) * k.alpha
                 val had = (out[j * w + i].toInt() and 255) / 255f
                 out[j * w + i] = (255 * if (k.erase) had * (1 - c) else had + c * (1 - had)).toInt().toByte()
+            }
+        }
+    }
+}
+
+/** Makes [BoxCutter]s and counts them. [before] runs ahead of every cut. */
+internal class CountedCutters(private val before: () -> Unit = {}) : () -> Cutter {
+    val made = AtomicInteger()
+    val closed = AtomicInteger()
+    /** The most rows ever cut at once. */
+    val rows = AtomicInteger()
+
+    override fun invoke(): Cutter {
+        made.incrementAndGet()
+        val boxes = BoxCutter()
+        return object : Cutter {
+            override fun cut(cuts: List<Cut>, scale: Float, x: Int, y: Int, w: Int, h: Int, out: ByteArray) {
+                before()
+                rows.accumulateAndGet(h, ::max)
+                boxes.cut(cuts, scale, x, y, w, h, out)
+            }
+
+            override fun close() {
+                closed.incrementAndGet()
             }
         }
     }

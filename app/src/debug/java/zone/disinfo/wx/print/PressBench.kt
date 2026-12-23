@@ -18,7 +18,7 @@ internal class PressBench(
 
     fun run(): Pictures {
         val sheet = timed("read the recorded sheet", read)
-        val tiles = timed("make the wood and paper tiles (once per app start)") { Tiles.make(cutters()) }
+        val tiles = timed("make the wood and paper tiles (once per app start)") { cutters().use { Tiles.make(it) } }
         val plates = timed("work out the fields (once per picture)") { Plates(sheet) }
         val w = (sheet.width * scale).roundToInt()
         val h = (sheet.height * scale).roundToInt()

@@ -1,7 +1,7 @@
 package zone.disinfo.wx.print
 
-import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -16,44 +16,74 @@ import kotlin.math.tan
 /**
  * The press on the processor: the reference for [PressGl], and what prints when a phone's graphics cannot.
  *
- * Every mask is cut once, inside its own box. The page is then worked through in bands, in parallel, and a block takes
- * memory and time only where it prints.
+ * The page is worked through in bands, and a block takes memory and time only where it prints. Nothing but the finished
+ * pixels is as large as the page: a mask is cut for one band, when its step comes, and dropped after it.
  */
-internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cutter, private val pool: ExecutorService? = null) {
+internal class PressCpu(
+    private val tiles: Tiles,
+    private val cutters: () -> Cutter,
+    private val pool: ExecutorService? = null,
+    /** Bytes that all bands being printed at the same time may take together. One band is always printed. */
+    private val memory: () -> Long = ::spareMemory,
+) {
     /** Blocking. Opaque ARGB pixels of the part of the page that begins at pixel ([left], [top]). */
     fun print(plates: Plates, scale: Float, left: Int, top: Int, width: Int, height: Int): IntArray {
-        val job = Job(plates, scale, left, top, width, height)
+        val job = Job(plates, scale, left, width)
         val out = IntArray(width * height)
-        run((0 until height step BAND).map { y -> { Band(job, top + y, min(BAND, height - y)).print(out, y * width) } })
+        val bands = (0 until height step BAND).map { y -> Layout(job, top + y, min(BAND, height - y)) }
+        val most = bands.maxOf { it.bytes }
+        val hands = if (pool == null) 1 else (memory() / most).coerceIn(1, bands.size.toLong()).toInt()
+        val next = AtomicInteger()
+        pool.all(List(hands) {
+            {
+                cutters().use { cutter ->
+                    while (true) {
+                        val band = bands.getOrNull(next.getAndIncrement()) ?: break
+                        Band(band, cutter).print(out, (band.top - top) * width)
+                    }
+                }
+            }
+        })
         return out
     }
 
-    private fun run(jobs: List<() -> Unit>) {
-        if (pool == null) jobs.forEach { it() } else pool.invokeAll(jobs.map { Callable { it() } }).forEach { it.get() }
-    }
-
-    private inner class Job(val plates: Plates, val scale: Float, val left: Int, val top: Int, val width: Int, val height: Int) {
+    private class Job(val plates: Plates, val scale: Float, val left: Int, val width: Int) {
         val pageW = (plates.sheet.width * scale).roundToInt()
         val pageH = (plates.sheet.height * scale).roundToInt()
         val pad = margin(plates.sheet, scale)
         val x0 = max(0, left - pad)
         val x1 = min(pageW, left + width + pad)
-        val masks = arrayOfNulls<Mask>(plates.sheet.steps.size)
-        lateinit var hairs: Mask
+        /** Rows beyond a band whose coverage is read inside it: five for the corners, or as far as the knife shakes. */
+        val reach = max(5, plates.sheet.steps.maxOfOrNull { if (it is Step.Print) (it.rough * scale).toInt() + 3 else 0 } ?: 0)
+    }
+
+    /** Where everything lies in one band, worked out from the outlines alone. Boxes are left, top, right, bottom. */
+    private class Layout(val job: Job, val top: Int, val rows: Int) {
+        val y0 = max(0, top - job.pad)
+        val y1 = min(job.pageH, top + rows + job.pad)
+        val w = job.x1 - job.x0
+        val h = y1 - y0
+        val cuts: List<IntArray?>
+        /** The box of every block, with a rim of two pixels for the wobble and the trap. */
+        val blocks = arrayOfNulls<IntArray>(job.plates.sheet.blocks.size)
+        /** What printing this band takes at its fullest, all else being small. */
+        val bytes: Long
 
         init {
-            val y0 = max(0, top - pad)
-            val y1 = min(pageH, top + height + pad)
-            val spare = ThreadLocal.withInitial(cutters)
-            fun cut(cuts: List<Cut>): Mask {
-                val b = boxOf(cuts, scale, x0, y0, x1, y1) ?: return Mask(x0, y0, 0, 0, ByteArray(0))
-                val w = b[2] - b[0]
-                val h = b[3] - b[1]
-                val data = ByteArray(w * h)
-                spare.get()!!.cut(cuts, scale, b[0], b[1], w, h, data)
-                return Mask(b[0], b[1], w, h, data)
+            val steps = job.plates.sheet.steps
+            cuts = steps.map { boxOf(it.cuts, job.scale, job.x0, max(0, y0 - job.reach), job.x1, min(job.pageH, y1 + job.reach)) }
+            steps.forEachIndexed { i, step ->
+                val m = cuts[i]
+                if (step !is Step.Print || m == null) return@forEachIndexed
+                val e = (step.rough * job.scale).toInt() + 3
+                val b = intArrayOf(max(job.x0, m[0] - e), max(y0, m[1] - e), min(job.x1, m[2] + e), min(y1, m[3] + e))
+                if (b[0] >= b[2] || b[1] >= b[3]) return@forEachIndexed
+                val o = blocks[step.block]
+                blocks[step.block] = if (o == null) b else intArrayOf(min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3]))
             }
-            run(plates.sheet.steps.mapIndexed { i, s -> { masks[i] = cut(s.cuts) } } + { hairs = cut(plates.hairs) })
+            fun size(b: IntArray?) = if (b == null) 0L else (b[2] - b[0]).toLong() * (b[3] - b[1])
+            // Seven numbers for every pixel of the band, one for every pixel of a block, and one mask with its cutter.
+            bytes = 4 * (7L * w * h + blocks.sumOf(::size)) + 3 * (cuts.maxOfOrNull(::size) ?: 0)
         }
     }
 
@@ -65,17 +95,21 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
         fun at(px: Int, py: Int): Float = if (px < x || py < y || px >= x1 || py >= y1) 0f else d[(py - y) * w + px - x]
     }
 
-    private inner class Band(val job: Job, val top: Int, val rows: Int) {
+    private inner class Band(val layout: Layout, val cutter: Cutter) {
+        val job = layout.job
+        val top = layout.top
+        val rows = layout.rows
         val s = job.scale
         val q = 3 / s
         val pageW = job.pageW
         val pageH = job.pageH
         val x0 = job.x0
-        val y0 = max(0, top - job.pad)
-        val y1 = min(pageH, top + rows + job.pad)
-        val w = job.x1 - x0
-        val h = y1 - y0
+        val y0 = layout.y0
+        val y1 = layout.y1
+        val w = layout.w
+        val h = layout.h
         val sheet = job.plates.sheet
+        /** Made when a block is first printed, dropped when it lies on the paper. */
         val plates = arrayOfNulls<Plate>(sheet.blocks.size)
         val under = FloatArray(w * h)
         val over = FloatArray(w * h)
@@ -84,16 +118,30 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
         val inks = FloatArray(w * h * 3)
 
         fun print(out: IntArray, from: Int) {
-            plan()
             sheet.steps.forEachIndexed { i, step ->
-                val m = checkNotNull(job.masks[i])
-                if (m.h == 0 || m.y >= y1 || m.y + m.h <= y0) return@forEachIndexed
+                val c = layout.cuts[i] ?: return@forEachIndexed
+                if (c[1] >= y1 || c[3] <= y0) return@forEachIndexed
                 when (step) {
-                    is Step.Reserve -> for (b in plates.indices) if (!(step.spareKey && sheet.blocks[b].isKey)) plates[b]?.let { reserve(it, m) }
-                    is Step.Print -> plates[step.block]?.let { if (sheet.blocks[step.block].isKey) key(it, step, m) else colour(it, step, m) }
+                    is Step.Reserve -> {
+                        val hit = plates.filterIndexed { b, p ->
+                            p != null && !(step.spareKey && sheet.blocks[b].isKey) && p.x < c[2] && c[0] < p.x1 && p.y < c[3] && c[1] < p.y1
+                        }
+                        if (hit.isEmpty()) return@forEachIndexed
+                        val m = cut(step.cuts, c)
+                        for (p in hit) reserve(checkNotNull(p), m)
+                    }
+                    is Step.Print -> {
+                        val b = layout.blocks[step.block] ?: return@forEachIndexed
+                        val p = plates[step.block] ?: Plate(b[0], b[1], b[2] - b[0], b[3] - b[1]).also { plates[step.block] = it }
+                        val m = cut(step.cuts, c)
+                        if (sheet.blocks[step.block].isKey) key(p, step, m) else colour(p, step, m)
+                    }
                 }
             }
-            for (b in job.plates.keys) plates[b]?.let { squeeze(b, it) }
+            for (b in job.plates.keys) plates[b]?.let {
+                squeeze(b, it)
+                plates[b] = null
+            }
             for (b in job.plates.colours) plates[b]?.let { p ->
                 for (y in p.y until p.y1) {
                     var c = (y - y0) * w + p.x - x0
@@ -109,19 +157,12 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
             paper(out, from)
         }
 
-        /** Finds the box of every block, with a rim of two pixels for the wobble and the trap. */
-        fun plan() {
-            val box = arrayOfNulls<IntArray>(sheet.blocks.size)
-            sheet.steps.forEachIndexed { i, step ->
-                val m = checkNotNull(job.masks[i])
-                if (step !is Step.Print || m.h == 0) return@forEachIndexed
-                val e = (step.rough * s).toInt() + 3
-                val b = intArrayOf(max(x0, m.x - e), max(y0, m.y - e), min(job.x1, m.x + m.w + e), min(y1, m.y + m.h + e))
-                if (b[0] >= b[2] || b[1] >= b[3]) return@forEachIndexed
-                val o = box[step.block]
-                box[step.block] = if (o == null) b else intArrayOf(min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3]))
-            }
-            for (i in box.indices) box[i]?.let { plates[i] = Plate(it[0], it[1], it[2] - it[0], it[3] - it[1]) }
+        fun cut(cuts: List<Cut>, box: IntArray): Mask {
+            val w = box[2] - box[0]
+            val h = box[3] - box[1]
+            val data = ByteArray(w * h)
+            cutter.cut(cuts, s, box[0], box[1], w, h, data)
+            return Mask(box[0], box[1], w, h, data)
         }
 
         fun reserve(p: Plate, m: Mask) {
@@ -490,7 +531,7 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
             val tone = job.plates.tone
             val d = tone.data
             val (p0, p1, p2) = job.plates.paper
-            val hairs = job.hairs
+            val hairs = boxOf(job.plates.hairs, s, x0, top, job.x1, top + rows)?.let { cut(job.plates.hairs, it) }
             for (row in 0 until rows) {
                 val y = top + row
                 val v = y * q
@@ -510,9 +551,7 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
                     val warm = (d[k + 1] * (1 - e) + d[k + 3] * e) * (1 - mf) + (d[k + l + 1] * (1 - e) + d[k + l + 3] * e) * mf
                     var m = 1 + to + .0085f * tile(tiles.teeth, u + 31, v + 7) + .0052f * tile(tiles.felt, u * .7f + 31, v * .7f + 7) +
                         .0078f * tile(tiles.fleck, v * .7f + 5, u + 211) * (1 + 14 * warm).coerceIn(0f, 2f)
-                    val hx = x - hairs.x
-                    val hy = y - hairs.y
-                    val hair = if (hx < 0 || hy < 0 || hx >= hairs.w || hy >= hairs.h) 0f else (hairs.data[hy * hairs.w + hx].toInt() and 255) / 255f
+                    val hair = hairs?.at(x, y) ?: 0f
                     m -= hair * .075f
                     var t = whole[i]
                     var many = 1f
@@ -551,6 +590,9 @@ internal class PressCpu(private val tiles: Tiles, private val cutters: () -> Cut
 
     companion object {
         private const val BAND = 128
+
+        /** Half of what this process may still take, because the app goes on working meanwhile. */
+        fun spareMemory(): Long = Runtime.getRuntime().run { maxMemory() - totalMemory() + freeMemory() } / 2
 
         /** Pixels beyond a window that can still reach into it: slip, turn, wobble, rim. */
         fun margin(sheet: Sheet, scale: Float): Int {

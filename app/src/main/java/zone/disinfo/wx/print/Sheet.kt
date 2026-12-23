@@ -98,12 +98,21 @@ class Mask(val x: Int, val y: Int, val w: Int, val h: Int, val data: ByteArray) 
             to[j] = x + b - j * w
         }
     }
+
+    /** Coverage of a page pixel, 0 to 1. */
+    fun at(px: Int, py: Int): Float {
+        val i = px - x
+        val j = py - y
+        return if (i < 0 || j < 0 || i >= w || j >= h) 0f else (data[j * w + i].toInt() and 255) / 255f
+    }
 }
 
-/** Turns cuts into coverage. One object serves one thread. */
-fun interface Cutter {
+/** Turns cuts into coverage. One object serves one thread at a time. [close] gives back what it kept between cuts. */
+fun interface Cutter : AutoCloseable {
     /** Fills [out], [w] by [h], with the part of the page that begins at pixel ([x], [y]) at [scale] px per dp. */
     fun cut(cuts: List<Cut>, scale: Float, x: Int, y: Int, w: Int, h: Int, out: ByteArray)
+
+    override fun close() {}
 }
 
 /** The box a list of cuts can print in, limited to a part of the page. Null if nothing falls inside. */

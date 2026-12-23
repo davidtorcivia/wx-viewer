@@ -3,6 +3,8 @@ package zone.disinfo.wx.print
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertEquals
@@ -34,6 +36,20 @@ class StormSheetTest {
             assertTrue(sheet.blocks[step.block].name, boxOf(step.cuts, 3f, 0, 0, 1236, 2676) != null)
         }
         assertEquals("every block prints", sheet.blocks.indices.toSet(), sheet.steps.filterIsInstance<Step.Print>().map { it.block }.toSet())
+    }
+
+    @Test
+    fun aFullPageOnAWeakPhoneNeedsLittleMemory() {
+        val pool = Executors.newFixedThreadPool(8)
+        val made = AtomicInteger()
+        try {
+            // Nothing is cut: only the number of bands at once matters here.
+            val cutters = { made.incrementAndGet(); Cutter { _, _, _, _, _, _, _ -> } }
+            PressCpu(Tiles.make(BoxCutter()), cutters, pool) { 60L shl 20 }.print(Plates(sheet), 3f, 0, 0, 1236, 2676)
+        } finally {
+            pool.shutdown()
+        }
+        assertTrue("60 MB hold ${made.get()} bands, so each takes ${60 / made.get()} MB", made.get() >= 3)
     }
 
     @Test
