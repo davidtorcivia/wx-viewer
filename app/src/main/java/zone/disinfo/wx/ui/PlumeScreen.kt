@@ -725,8 +725,9 @@ private fun FullPlumeChart(
             Modifier.padding(top = 8.dp).testTag("plume_verdict_${parameter.api}"),
             lineHeight = 22f,
         )
-    if (notes.isNotEmpty())
-        WebText(notes, 13f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
+    // In large text the notes and the readings fill a screen, so the chart goes above them.
+    val chartFirst = LocalDensity.current.fontScale > 1.4f
+    if (!chartFirst) PlumeNotes(notes)
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -760,17 +761,21 @@ private fun FullPlumeChart(
             Icons.Outlined.Map,
         )
     }
-    PlumeReadout(
-        plumeLines(data, parameter, bundle.previous, style.mode, Wx.colors),
-        data,
-        parameter,
-        units,
-        time,
-        band = style.mode != "spaghetti",
-        modifier = Modifier.padding(top = 4.dp),
-        hidden = style.hidden,
-        onToggle = onToggle,
-    )
+    val readings =
+        @Composable {
+            PlumeReadout(
+                plumeLines(data, parameter, bundle.previous, style.mode, Wx.colors),
+                data,
+                parameter,
+                units,
+                time,
+                band = style.mode != "spaghetti",
+                modifier = Modifier.padding(top = 4.dp),
+                hidden = style.hidden,
+                onToggle = onToggle,
+            )
+        }
+    if (!chartFirst) readings()
     EnsemblePlot(
         data,
         parameter,
@@ -788,7 +793,17 @@ private fun FullPlumeChart(
         featured = featured,
     )
     if (ptypes.any { it.kind != null }) PrecipitationTypeStrip(ptypes, range, units, zone)
+    if (chartFirst) {
+        readings()
+        PlumeNotes(notes)
+    }
     PlumeSaveImage(bundle, parameter, units, zone, style, selected, featured, station, server)
+}
+
+@Composable
+private fun PlumeNotes(notes: String) {
+    if (notes.isNotEmpty())
+        WebText(notes, 13f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
