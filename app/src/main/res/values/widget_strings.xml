@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">Weather</string>
+    <string name="widget_description">The sky, temperature and next few hours for your place</string>
+    <string name="widget_loading">Weather is loading</string>
+</resources>
