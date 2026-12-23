@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Print on this device with the chip and with the processor, compare, and time both. Works on an emulator and on a phone.
+set -euo pipefail
+debug_apk=$(realpath "$1")
+tests_apk=$(realpath "$2")
+output=$(realpath -m "$3")
+remote=/sdcard/Android/media/zone.disinfo.wx/press
+mkdir -p "$output"
+adb install -r "$debug_apk"
+adb install -r -t "$tests_apk"
+adb logcat -c || true
+set +e
+timeout 900 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest \
+  -e additionalTestOutputDir "$remote" \
+  zone.disinfo.wx.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$output/instrumentation.log"
+result=${PIPESTATUS[0]}
+set -e
+# The times are worth having whether or not the pictures agree.
+adb logcat -d -s PressBench:I PressParityTest:I AndroidRuntime:E > "$output/times.txt" || true
+cat "$output/times.txt"
+adb pull "$remote/." "$output/" || true
+# Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
+grep -qE '^OK \(2 tests\)' "$output/instrumentation.log" || result=1
+exit "$result"

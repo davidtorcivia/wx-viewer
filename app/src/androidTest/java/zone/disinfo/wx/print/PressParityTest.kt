@@ -11,19 +11,27 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import zone.disinfo.wx.deviceArtifactDirectory
 
-/** The same picture from the graphics chip and from the processor, on a real device. */
+/**
+ * The same picture from the graphics chip and from the processor, on a real device. Run by scripts/run-press-device.sh,
+ * in a lane of its own; scripts/ci/check-instrumentation.py says why.
+ */
 @RunWith(AndroidJUnit4::class)
 class PressParityTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Before
+    fun onlyInThePressLane() = assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
+
     @Test
     fun bothPressesPrintTheSamePicture() {
         val plates = Plates(SheetFile.read(context.assets.open("press/storm.press")))
-        val tiles = Tiles.make(CanvasCutter())
+        val tiles = CanvasCutter().use { Tiles.make(it) }
         val pool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors())
         val w = 824
         val h = 1784

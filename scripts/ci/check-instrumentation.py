@@ -16,6 +16,14 @@ PHASE_ONLY = {
     'zone.disinfo.wx.ui.RadarOfflineIntegrationTest#coldProcessRadarRestoresActualImageWithoutFrameMetadata',
 }
 
+# Printing on the device has a lane of its own (.github/workflows/press.yml), which demands real passes. No page
+# prints yet, so neither the emulator's graphics nor its speed may hold back changes to the rest of the app. Move
+# these into the debug lane before the first page prints.
+PRESS_LANE = {
+    'zone.disinfo.wx.print.PressParityTest#bothPressesPrintTheSamePicture',
+    'zone.disinfo.wx.print.PressParityTest#benchmarkShowsTimesAndPictures',
+}
+
 def source_inventory(root):
     expected = set()
     for path in Path(root).rglob('*.kt'):
@@ -56,10 +64,10 @@ def validate(actual, inventory, allow_phases=False):
     assert inventory, 'Test discovery returned no tests'
     assert set(actual) == set(inventory), f'Test coverage differs: missing={set(inventory)-set(actual)} unexpected={set(actual)-set(inventory)}'
     bad = {key: value for key, value in actual.items()
-           if value['code'] != 0 and not (allow_phases and key in PHASE_ONLY and value['code'] in (-3, -4))}
+           if value['code'] != 0 and not (allow_phases and key in PHASE_ONLY | PRESS_LANE and value['code'] in (-3, -4))}
     assert not bad, f'Failed or unexpectedly skipped tests: {bad}'
     if allow_phases:
-        assert PHASE_ONLY <= set(actual), 'Separate-phase test inventory changed; update the explicit coverage contract'
+        assert PHASE_ONLY | PRESS_LANE <= set(actual), 'Separate-phase test inventory changed; update the explicit coverage contract'
 
 
 def main():
@@ -80,7 +88,7 @@ def main():
         classname, name = key.split('#', 1)
         case = ET.SubElement(suite, 'testcase', classname=classname, name=name)
         if value['code'] in (-3, -4):
-            ET.SubElement(case, 'skipped', message='Executed in a separate required radio/display/process phase')
+            ET.SubElement(case, 'skipped', message='Executed in the press lane' if key in PRESS_LANE else 'Executed in a separate required radio/display/process phase')
         elif value['code'] != 0:
             ET.SubElement(case, 'failure', message=value['stack'])
     ET.ElementTree(suite).write(args.output.with_suffix('.xml'), encoding='utf-8', xml_declaration=True)

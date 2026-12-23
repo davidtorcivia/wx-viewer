@@ -59,11 +59,31 @@ class InstrumentationContractTest(unittest.TestCase):
                 instrumentation.validate({'Example#a': {'code': code}}, {'Example#a': {}})
 
     def test_only_explicit_separate_phases_may_skip(self):
-        tests = {name: {'code': -4} for name in instrumentation.PHASE_ONLY}
+        tests = {name: {'code': -4} for name in instrumentation.PHASE_ONLY | instrumentation.PRESS_LANE}
         instrumentation.validate(tests, tests, allow_phases=True)
         tests['Example#unplannedSkip'] = {'code': -4}
         with self.assertRaises(AssertionError):
             instrumentation.validate(tests, tests, allow_phases=True)
+
+    def test_press_tests_may_skip_only_because_their_own_lane_demands_passes(self):
+        phases = coverage.phases_contract
+        names = instrumentation.PRESS_LANE
+        source = instrumentation.source_inventory(HERE.resolve().parents[1] / 'app/src/androidTest')
+        self.assertEqual({name for name in source if name.startswith('zone.disinfo.wx.print.')}, names)
+        log = 'press/instrumentation.log'
+        phases.validate_results('press', {log: {name: {'code': 0} for name in names}})
+        for code in (-1, -2, -3, -4):
+            with self.subTest(code=code), self.assertRaises(AssertionError):
+                phases.validate_results('press', {log: {name: {'code': code} for name in names}})
+        failed = {name: {'code': -2 if name in names else 0} for name in source}
+        with self.assertRaises(AssertionError):
+            instrumentation.validate(failed, source, allow_phases=True)
+        root = HERE.resolve().parents[1]
+        workflow = (root / '.github/workflows/press.yml').read_text()
+        self.assertIn('run-device-lane.sh press', workflow)
+        self.assertIn('app/src/**/print/**', workflow)
+        self.assertIn('-e press true', (root / 'scripts/run-press-device.sh').read_text())
+        self.assertNotIn('press', coverage.LANES)
 
     def test_duplicate_terminal_result_fails(self):
         raw = 'INSTRUMENTATION_STATUS: class=A\nINSTRUMENTATION_STATUS: test=b\nINSTRUMENTATION_STATUS_CODE: 0\n'

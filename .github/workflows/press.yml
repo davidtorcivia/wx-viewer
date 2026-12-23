@@ -1,0 +1,73 @@
+name: Press on a device
+
+# Prints with the emulator's graphics and with its processor. On its own and not part of android-e2e, because no page of
+# the app prints yet: see PRESS_LANE in scripts/ci/check-instrumentation.py.
+on:
+  push:
+    paths:
+      - 'app/src/**/print/**'
+      - 'app/src/debug/assets/press/**'
+      - 'scripts/run-press-device.sh'
+      - '.github/workflows/press.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: press-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  press:
+    name: press
+    # The runner and emulator pair that android.yml pins, for Mesa graphics.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - name: Build the debug app and its device tests
+        run: bash ./gradlew --no-daemon --max-workers=4 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable temporary runner KVM access
+        shell: bash
+        run: |
+          test -c /dev/kvm || { echo "This runner has no KVM device"; exit 1; }
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            getfacl --absolute-names /dev/kvm > "$RUNNER_TEMP/wx-kvm-original.acl"
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Print both ways and compare
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          emulator-build: '16428233' # 37.2.12, Mesa llvmpipe for GLES
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim -camera-back none -accel on -no-metrics
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: bash scripts/ci/run-device-lane.sh press
+      - name: Restore runner KVM permissions
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/wx-kvm-original.acl" ]]; then
+            sudo setfacl --restore="$RUNNER_TEMP/wx-kvm-original.acl"
+          fi
+      - name: Save the pictures and the times
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: press-on-a-device
+          path: |
+            app/build/outputs/press/
+            ci-proof/
+          if-no-files-found: ignore
