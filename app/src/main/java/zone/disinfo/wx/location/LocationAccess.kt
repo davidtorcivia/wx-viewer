@@ -2,9 +2,12 @@ package zone.disinfo.wx.location
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import zone.disinfo.wx.data.AppSettings
@@ -31,6 +34,15 @@ object LocationAccess {
         )
     }
         .getOrDefault(false)
+
+    /** The only way to grant a permission Android has stopped asking about. */
+    fun openAppSettings(context: Context) =
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}"),
+            )
+        )
 
     fun status(context: Context, settings: AppSettings): String =
         when {

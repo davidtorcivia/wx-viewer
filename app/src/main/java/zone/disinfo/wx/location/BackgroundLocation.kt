@@ -14,7 +14,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.data.AppSettings
-import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.SettingsStore
 
 /** Brief, cancellable, OS-managed access only during an opted-in alert check. No service. */
@@ -68,17 +67,18 @@ object BackgroundLocation {
                     (current.currentPlace?.updatedAt ?: 0) <= fix.time
             ) {
                 accepted = true
-                current.copy(
-                    currentPlace =
-                        Place(
-                            "here",
-                            "Current location",
-                            fix.latitude,
-                            fix.longitude,
-                            true,
-                            fix.time,
-                        )
-                )
+                // The device often returns the same fix again; it is already stored and named.
+                if (current.currentPlace?.updatedAt == fix.time) current
+                else
+                    current.copy(
+                        currentPlace =
+                            currentPlace(
+                                fix.latitude,
+                                fix.longitude,
+                                fix.time,
+                                current.currentPlace,
+                            )
+                    )
             } else current
         }
         return if (accepted) Resolution(latest)

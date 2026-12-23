@@ -7,12 +7,10 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,10 +20,14 @@ import androidx.core.content.ContextCompat
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.ui.WxApp
 
+/** Android's own last fix is good enough within this age, so an older saved one is worth renewing. */
+private const val RECENT_FIX_MILLIS = 15 * 60_000L
+
 class MainActivity : ComponentActivity() {
     private val model: WxViewModel by viewModels()
     private var activeListener: LocationListener? = null
     private var pendingBackgroundRequest = false
+    private var hadLocationPermission = false
     private val handler = Handler(Looper.getMainLooper())
     private val locationPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -33,8 +35,9 @@ class MainActivity : ComponentActivity() {
                 if (pendingBackgroundRequest) continueBackgroundPermission() else locate()
             } else {
                 pendingBackgroundRequest = false
-                model.reportLocationError(
-                    "Location permission is off. Moving-location alerts are paused; saved places still work."
+                reportDenied(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    "Location permission is off. Saved places still work.",
                 )
             }
         }
@@ -44,8 +47,9 @@ class MainActivity : ComponentActivity() {
             zone.disinfo.wx.alerts.AlertScheduler.sync(this)
             if (granted) locate()
             else
-                model.reportLocationError(
-                    "Background location is not allowed. Moving-location alerts are paused; saved places still work."
+                reportDenied(
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                    "Background location is off, so alerts won't follow you. Saved places still work.",
                 )
         }
     private val notificationPermission =
@@ -62,6 +66,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingBackgroundRequest =
             savedInstanceState?.getBoolean("pending_background_request") ?: false
+        hadLocationPermission = LocationAccess.foregroundGranted(this)
         enableEdgeToEdge()
         setContent {
             WxApp(
@@ -80,6 +85,17 @@ class MainActivity : ComponentActivity() {
         // Reconcile permissions and a background worker’s persisted current fix on return.
         model.reloadSettings()
         zone.disinfo.wx.alerts.AlertScheduler.sync(this)
+        val allowed = LocationAccess.foregroundGranted(this)
+        val newlyAllowed = allowed && !hadLocationPermission
+        hadLocationPermission = allowed
+        if (!allowed || activeListener != null || pendingBackgroundRequest) return
+        // Back from Android settings: finish the request that sent the person there.
+        if (newlyAllowed && model.state.locationNeedsSettings) locate()
+        else if (model.state.settings.locationEnabled) {
+            val measuredAt = model.state.settings.currentPlace?.updatedAt ?: 0
+            if (System.currentTimeMillis() - measuredAt !in 0..RECENT_FIX_MILLIS)
+                locate(quiet = true)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,12 +172,7 @@ class MainActivity : ComponentActivity() {
                 )
                 .setNegativeButton("Not now", null)
                 .setPositiveButton("Open Android settings") { _, _ ->
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:$packageName"),
-                        )
-                    )
+                    LocationAccess.openAppSettings(this)
                 }
                 .show()
         }
@@ -186,10 +197,27 @@ class MainActivity : ComponentActivity() {
         } else locate()
     }
 
+    /** Once Android says no rationale is due after a refusal, asking again shows nothing. */
+    private fun reportDenied(permission: String, message: String) {
+        val blocked = !shouldShowRequestPermissionRationale(permission)
+        model.reportLocationError(
+            if (blocked) "$message You can allow it in Android settings." else message,
+            needsSettings = blocked,
+        )
+    }
+
+    /** A [quiet] request renews the saved position without showing progress or problems. */
     @Suppress("DEPRECATION")
-    private fun locate() {
+    private fun locate(quiet: Boolean = false) {
         cancelLocation()
-        model.setLocating(true)
+        if (!quiet) model.setLocating(true)
+        fun failed(message: String) {
+            if (!quiet) model.reportLocationError(message)
+        }
+        fun received(location: Location) =
+            if (quiet)
+                model.locationRefreshed(location.latitude, location.longitude, location.time)
+            else model.locationReceived(location.latitude, location.longitude, location.time)
         val manager = getSystemService(LOCATION_SERVICE) as LocationManager
         try {
             val providers =
@@ -197,23 +225,23 @@ class MainActivity : ComponentActivity() {
                     manager.isProviderEnabled(it)
                 }
             if (providers.isEmpty()) {
-                model.reportLocationError("Turn on device location, then try again")
+                failed("Turn on device location, then try again")
                 return
             }
             val recent =
                 providers
                     .mapNotNull { manager.getLastKnownLocation(it) }
-                    .filter { System.currentTimeMillis() - it.time in 0..15 * 60_000 }
+                    .filter { System.currentTimeMillis() - it.time in 0..RECENT_FIX_MILLIS }
                     .maxByOrNull { it.time }
             if (recent != null) {
-                model.locationReceived(recent.latitude, recent.longitude, recent.time)
+                received(recent)
                 return
             }
             val listener =
                 object : LocationListener {
                     override fun onLocationChanged(location: Location) {
                         cancelLocation()
-                        model.locationReceived(location.latitude, location.longitude, location.time)
+                        received(location)
                     }
 
                     override fun onProviderEnabled(provider: String) = Unit
@@ -230,21 +258,17 @@ class MainActivity : ComponentActivity() {
                 {
                     if (activeListener != null) {
                         cancelLocation()
-                        model.reportLocationError(
-                            "Couldn't get a fresh location. Try outdoors, or save a place by search."
-                        )
+                        failed("Couldn't find your position. Try outdoors, or search for a place.")
                     }
                 },
                 25_000,
             )
         } catch (_: SecurityException) {
             cancelLocation()
-            model.reportLocationError(
-                "Location permission is off. Enable it to refresh your position."
-            )
+            failed("Location permission is off. Enable it to refresh your position.")
         } catch (_: Exception) {
             cancelLocation()
-            model.reportLocationError("Location is unavailable. You can still search for a place.")
+            failed("Location is unavailable. You can still search for a place.")
         }
     }
 

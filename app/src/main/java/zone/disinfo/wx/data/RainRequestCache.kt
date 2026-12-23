@@ -10,12 +10,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 
-/** One process-wide throttle shared by UI, workers and a foreground watch, including failures. */
+/**
+ * One process-wide throttle shared by UI, workers and a foreground watch. Anything the server
+ * answered is kept for the full interval, including failures. A request that never reached it is
+ * not kept, so weather returns as soon as the network does.
+ */
 internal class RainRequestCache(
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private data class Entry(val request: Deferred<Result<Any>>, var completedAt: Long? = null)
+    private class Entry {
+        lateinit var request: Deferred<Result<Any>>
+        @Volatile var retainMillis = MIN_INTERVAL_MILLIS
+        var completedAt: Long? = null
+    }
 
     private val lock = Any()
     private val entries = linkedMapOf<String, Entry>()
@@ -26,7 +34,7 @@ internal class RainRequestCache(
             synchronized(lock) {
                 val now = elapsedRealtime()
                 entries.entries.removeAll { (_, entry) ->
-                    entry.completedAt?.let { now - it >= MIN_INTERVAL_MILLIS } == true
+                    entry.completedAt?.let { now - it >= entry.retainMillis } == true
                 }
                 entries[key]
                     ?: run {
@@ -34,18 +42,19 @@ internal class RainRequestCache(
                         // inside two minutes.
                         if (entries.size >= MAX_KEYS)
                             throw IOException("Radar request budget is busy; retry shortly")
-                        val deferred =
+                        val created = Entry()
+                        created.request =
                             scope.async(start = CoroutineStart.LAZY) {
                                 try {
                                     Result.success(request() as Any)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
+                                    created.retainMillis = retention(error)
                                     Result.failure(error)
                                 }
                             }
-                        val created = Entry(deferred)
-                        deferred.invokeOnCompletion {
+                        created.request.invokeOnCompletion {
                             synchronized(lock) { created.completedAt = elapsedRealtime() }
                         }
                         entries[key] = created
@@ -58,8 +67,16 @@ internal class RainRequestCache(
         return entry.request.await().getOrThrow() as T
     }
 
+    private fun retention(error: Exception): Long =
+        when (error) {
+            is WeatherUnreachableException -> 0
+            is WeatherTimeoutException -> TIMEOUT_INTERVAL_MILLIS
+            else -> MIN_INTERVAL_MILLIS
+        }
+
     companion object {
         const val MIN_INTERVAL_MILLIS = 120_000L
+        const val TIMEOUT_INTERVAL_MILLIS = 20_000L
         const val MAX_KEYS = 128
         val shared = RainRequestCache()
     }
