@@ -21,4 +21,4 @@ Alerts are opt-in. Android may delay background checks, so brief weather events 
 
 Development builds use a debug signing key. Configure stable release signing before distributing updates.
 
-MIT. Third-party licenses are included in `app/src/main/assets/licenses/`.
+MIT. The typeface is Texturina by Omnibus-Type, under the SIL Open Font License. Third-party licenses are included in `app/src/main/assets/licenses/`.

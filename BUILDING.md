@@ -97,8 +97,10 @@ key separate from the delivery key.
 - [MapLibre Android](https://maplibre.org/maplibre-native/android/api/)
 - [Android SDK terms](https://developer.android.com/studio/terms)
 
-Bundled Anybody fonts retain their SIL Open Font License in
-`app/src/main/assets/licenses/Anybody-OFL.txt`.
+The bundled typeface is Texturina by Omnibus-Type, under the SIL Open Font
+License in `app/src/main/assets/licenses/Texturina-OFL.txt`. It reserves no font
+name. `scripts/build-texturina.py` makes `app/src/main/res/font/texturina.ttf`
+from the upstream file and lists what it changes.
 
 Bundled runtime license copies also include MapLibre BSD-2-Clause and Apache-2.0 in the same assets directory.
 
