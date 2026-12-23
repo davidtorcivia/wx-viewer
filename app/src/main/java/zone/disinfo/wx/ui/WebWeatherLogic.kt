@@ -78,6 +78,72 @@ internal fun observationRow(
     } ?: first
 }
 
+/** One window of NBM's chance of precipitation. A night is filed under the evening it starts. */
+internal data class PrecipPeriod(
+    val date: LocalDate,
+    val night: Boolean,
+    val startMillis: Long,
+    val endMillis: Long,
+    val chance: Double?,
+    val kind: PrecipKind,
+)
+
+private fun WeatherDay.precipKind(): PrecipKind? =
+    when {
+        precipType == "ice" -> PrecipKind.FREEZING_RAIN
+        precipType == "snow" || (snowIn ?: 0.0) >= .1 -> PrecipKind.SNOW
+        precipType != null -> PrecipKind.RAIN
+        else -> null
+    }
+
+/**
+ * Every day and night window in time order. The server files a night's chance under the morning it
+ * ends, so tonight's is in tomorrow's row. The windows are 12z-00z and 00z-12z everywhere except
+ * Hawaii, which gets 6 AM-6 PM local.
+ */
+internal fun precipPeriods(forecast: Forecast): List<PrecipPeriod> {
+    val hawaii = forecast.timeZone == "Pacific/Honolulu"
+    val zone = ZoneId.of(if (hawaii) forecast.timeZone else "UTC")
+    val dawnHour = if (hawaii) 6 else 12
+    val rows =
+        forecast.days
+            .mapNotNull { day ->
+                runCatching { LocalDate.parse(day.date) }.getOrNull()?.let { it to day }
+            }
+            .toMap()
+    return rows
+        .flatMap { (date, day) ->
+            val dawn = date.atTime(dawnHour, 0).atZone(zone)
+            fun at(hours: Long) = dawn.plusHours(hours).toInstant().toEpochMilli()
+            val evening = date.minusDays(1)
+            listOf(
+                PrecipPeriod(
+                    evening,
+                    true,
+                    at(-12),
+                    at(0),
+                    day.nightPop,
+                    rows[evening]?.precipKind() ?: day.precipKind() ?: PrecipKind.RAIN,
+                ),
+                PrecipPeriod(
+                    date,
+                    false,
+                    at(0),
+                    at(12),
+                    day.pop,
+                    day.precipKind() ?: PrecipKind.RAIN,
+                ),
+            )
+        }
+        .sortedBy { it.startMillis }
+}
+
+/** The wetter of a date's day and the night that follows it, leaving out a window that is over. */
+internal fun wettestPeriod(periods: List<PrecipPeriod>, date: LocalDate, now: Long): PrecipPeriod? =
+    periods
+        .filter { it.date == date && it.endMillis > now && it.chance != null }
+        .maxByOrNull { it.chance!! }
+
 internal fun observationAge(time: Long, now: Long): String {
     val minutes = ((now - time) / 60_000.0).roundToInt().coerceAtLeast(0)
     return if (minutes < 2) ""
@@ -123,33 +189,30 @@ internal fun sourceHeadline(
                 wet -> "Precipitation detected; type or timing is uncertain"
                 else -> model
             }
-    val days = forecast.days.filter { it.date != weatherDate(now, zone).toString() }
-    fun dayName(day: WeatherDay): String {
-        val time = weatherDayTime(day, zone)
-        return clock(
-            time,
-            zone,
-            if (
-                java.time.temporal.ChronoUnit.DAYS.between(
-                    weatherDate(now, zone),
-                    weatherDate(time, zone),
-                ) <= 6
-            )
-                "EEEE"
-            else "MMM d",
-        )
+    val today = weatherDate(now, zone)
+    fun name(period: PrecipPeriod): String {
+        val days = java.time.temporal.ChronoUnit.DAYS.between(today, period.date)
+        if (days == 0L) return if (period.night) "tonight" else "today"
+        val time =
+            period.date.atTime(12, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        return clock(time, "UTC", if (days <= 6) "EEEE" else "MMM d") +
+            if (period.night) " night" else ""
     }
-    val top = days.maxByOrNull { it.pop ?: 0.0 }
+    // Rain already described hour by hour needs no second sentence about the same evening.
+    val top =
+        precipPeriods(forecast)
+            .filter { it.startMillis > now && (it.date > today || soon.isBlank()) }
+            .maxByOrNull { it.chance ?: 0.0 }
     val outlook =
         if (top == null) ""
         else {
-            val chance = (top.pop ?: 0.0).roundToInt()
-            val kind = if ((top.snowIn ?: 0.0) >= .1) "snow" else "rain"
+            val chance = (top.chance ?: 0.0).roundToInt()
+            val kind = top.kind.label
             when {
                 chance >= 60 ->
-                    "${kind.replaceFirstChar{it.uppercase()}} likely ${dayName(top)} ($chance%)"
-                chance >= 30 -> "Chance of $kind ${dayName(top)}, $chance%"
-                chance >= 20 -> "Slight chance of $kind ${dayName(top)}, $chance%"
+                    "${kind.replaceFirstChar{it.uppercase()}} likely ${name(top)} ($chance%)"
+                chance >= 30 -> "Chance of $kind ${name(top)}, $chance%"
+                chance >= 20 -> "Slight chance of $kind ${name(top)}, $chance%"
                 else -> ""
             }
         }
