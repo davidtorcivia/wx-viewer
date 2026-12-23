@@ -40,6 +40,12 @@ data class WxState(
     val searchResults: List<Place> = emptyList(),
     val searchError: String? = null,
     val locating: Boolean = false,
+    /** Kept apart from [error] so every screen with a location control can explain a failure. */
+    val locationError: String? = null,
+    /** Android will not show the permission dialog again; only its settings page can grant it. */
+    val locationNeedsSettings: Boolean = false,
+    /** The last warnings request failed, so an empty list is not an all-clear. */
+    val warningsUnavailable: Boolean = false,
     val permissionRevision: Int = 0,
     val notificationNavigation: Int = 0,
     val placeTemperatures: Map<String, Double?> = emptyMap(),

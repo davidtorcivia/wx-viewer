@@ -47,6 +47,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true
         checkReleaseBuilds = true
@@ -78,6 +79,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.maplibre.gl:android-sdk:11.8.0")
     add("benchmarkImplementation", "androidx.profileinstaller:profileinstaller:1.4.1")
+
+    // Local rules that need no device: sky contrast, insights, alert decisions, parsing.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 
     // Match MapLibre's runtime client for isolated, test-only tile transport fixtures.
     androidTestImplementation("com.squareup.okhttp3:okhttp:4.12.0")

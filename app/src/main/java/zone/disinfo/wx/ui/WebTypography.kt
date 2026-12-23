@@ -1,10 +1,14 @@
 package zone.disinfo.wx.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -103,14 +107,31 @@ fun WebText(
     )
 }
 
+/** Section title. Set `rule` when it opens a new block of a long page. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SectionHeading(title: String, source: String = "") {
-    androidx.compose.foundation.layout.Row(
-        androidx.compose.ui.Modifier,
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-    ) {
-        WebText(title, 20f, 58f, 700)
-        if (source.isNotBlank())
-            WebText(source, 12f, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun SectionHeading(
+    title: String,
+    source: String = "",
+    modifier: Modifier = Modifier,
+    rule: Boolean = false,
+) {
+    Column(modifier.fillMaxWidth()) {
+        if (rule) HorizontalDivider(Modifier.padding(bottom = 14.dp), color = Wx.colors.rule)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            WebText(
+                title,
+                24f,
+                56f,
+                760,
+                Modifier.alignByBaseline().semantics { heading() },
+                lineHeight = 28f,
+            )
+            if (source.isNotBlank())
+                WebText(source, 12f, 100f, 450, Modifier.alignByBaseline(), Wx.colors.inkSoft)
+        }
     }
 }

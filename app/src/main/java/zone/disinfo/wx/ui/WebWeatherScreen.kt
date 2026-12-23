@@ -270,7 +270,7 @@ fun WebWeatherScreen(
                                         )
                                         .mapNotNull { it.tempF }
                                 if (window.isEmpty()) null
-                                else i.toFloat() / n to heroColor(window.average(), dark)
+                                else i.toFloat() / n to groundColor(window.average(), dark)
                             }
                         }
                     val brush =
@@ -279,8 +279,8 @@ fun WebWeatherScreen(
                             else
                                 Brush.horizontalGradient(
                                     listOf(
-                                        heroColor(current?.tempF, dark),
-                                        heroColor(current?.tempF, dark),
+                                        groundColor(current?.tempF, dark),
+                                        groundColor(current?.tempF, dark),
                                     )
                                 )
                         }

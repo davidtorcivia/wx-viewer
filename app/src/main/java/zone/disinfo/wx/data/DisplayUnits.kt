@@ -33,6 +33,8 @@ enum class ThemeMode {
     SYSTEM,
     LIGHT,
     DARK,
+    /** Light while the sun is up at the selected place, dark after it sets. */
+    SKY,
 }
 
 /** Exact edge conversions from frontend/js/units.js; API/storage values stay F, mph, in. */
