@@ -410,7 +410,7 @@ internal class Plates(val sheet: Sheet) {
         val warm = 1 + (q.next() - .6) * .055
         val green = 1 + (q.next() - .5) * .010
         paper = Ink.Paper.rgb().let { floatArrayOf(it[0].toFloat(), (it[1] * green).toFloat(), (it[2] * warm).toFloat()) }
-        val turn = r.next() * 2 * 3.14
+        val turn = r.next() * 6.28
         val seed = sheet.seed.toDouble()
         tone = coarse().apply {
             for (y in 0 until h) for (x in 0 until w) data[(y * w + x) * 2] = (cos(turn) * .016 * (x / 26.0 - 1) + sin(turn) * .016 * (y / 56.0 - 1)).toFloat()
