@@ -12,7 +12,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -34,7 +36,15 @@ private const val DETAIL_DAY = 86_400_000L
 enum class WebSeriesStyle {
     MAIN,
     ALTERNATE,
-    GUST,
+    GUST;
+
+    internal val dash: FloatArray?
+        get() =
+            when (this) {
+                MAIN -> null
+                ALTERNATE -> floatArrayOf(4f, 3f)
+                GUST -> floatArrayOf(2f, 3f)
+            }
 }
 
 data class WebSeriesLine(
@@ -68,9 +78,15 @@ fun WebDetailSeriesChart(
     if (rows.size < 2) return
     var index by remember(rows) { mutableIntStateOf(0) }
     val face = chartTypeface()
-    val ink = MaterialTheme.colorScheme.onSurface
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = Wx.colors
+    val ink = colors.ink
+    val secondary = colors.inkSoft
     val density = LocalDensity.current.density
+    val textScale = LocalDensity.current.fontScale
+    // Axis labels keep their own gutter at every text size.
+    val left = 8 + 36 * max(1f, textScale)
+    val bottom = 24 * max(1f, textScale)
+    val height = 146 + bottom
     val active = rows[index.coerceIn(rows.indices)]
     val activeTime = rememberUpdatedState(active.timeMillis)
     Column(modifier.fillMaxWidth()) {
@@ -87,30 +103,45 @@ fun WebDetailSeriesChart(
             lines
                 .filter { !it.hidden(active) }
                 .forEach { line ->
-                    WebText(
-                        "${line.label} ${line.value(active)?.let(format) ?: "--"}",
-                        13f,
-                        color = if (line.style == WebSeriesStyle.MAIN) ink else secondary,
-                    )
+                    val color = if (line.style == WebSeriesStyle.MAIN) ink else secondary
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (lines.size > 1)
+                            Canvas(Modifier.padding(end = 6.dp).size(18.dp, 10.dp)) {
+                                scale(density, Offset.Zero) {
+                                    drawContext.canvas.nativeCanvas.drawLine(
+                                        0f,
+                                        5f,
+                                        18f,
+                                        5f,
+                                        stroke(color.toArgb(), 2.2f, line.style.dash),
+                                    )
+                                }
+                            }
+                        WebText(
+                            "${line.label} ${line.value(active)?.let(format) ?: "--"}",
+                            13f,
+                            color = color,
+                        )
+                    }
                 }
             bars?.let { WebText(it.text(active), 13f, weight = 600) }
         }
         CachedNativeChart(
             Modifier.fillMaxWidth()
-                .height(170.dp)
+                .height(height.dp)
                 .testTag("web_detail_series_chart")
                 .semantics {
                     contentDescription =
                         lines.joinToString { it.label }.ifEmpty { "Hourly precipitation" }
                 }
-                .pointerInput(rows) {
+                .pointerInput(rows, left) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        fun select(point: androidx.compose.ui.geometry.Offset) {
+                        fun select(point: Offset) {
                             val width = size.width / density
                             val t =
                                 rows.first().timeMillis.toDouble() +
-                                    (point.x / density - 44) / (width - 54) *
+                                    (point.x / density - left) / (width - left - 10) *
                                         (rows.last().timeMillis - rows.first().timeMillis)
                             index = rows.indices.minByOrNull { abs(rows[it].timeMillis - t) } ?: 0
                         }
@@ -133,19 +164,16 @@ fun WebDetailSeriesChart(
             bars,
             zero,
             maximum,
-            ink,
-            secondary,
+            colors,
             face,
             density,
+            textScale,
         ) { canvas, size ->
             canvas.save()
             canvas.scale(density, density)
             val width = max(260f, size.width / density)
-            val left = 44f
             val right = 10f
             val top = 10f
-            val bottom = 24f
-            val height = 170f
             val values =
                 (lines.flatMap { line -> rows.mapNotNull(line.value) } +
                         rows.mapNotNull { bars?.value?.invoke(it) })
@@ -163,8 +191,15 @@ fun WebDetailSeriesChart(
             for (k in 0..3) {
                 val v = lo + (hi - lo) * k / 3
                 val yy = y(v)
-                canvas.drawLine(left, yy, width - right, yy, stroke(alpha(ink, .22f), .5f))
-                val p = chartTextPaint(face, ink.toArgb(), 11f, 600, align = Paint.Align.RIGHT)
+                canvas.drawLine(left, yy, width - right, yy, stroke(colors.rule.toArgb(), 1f))
+                val p =
+                    chartTextPaint(
+                        face,
+                        ink.toArgb(),
+                        11f * textScale,
+                        600,
+                        align = Paint.Align.RIGHT,
+                    )
                 canvas.drawText(format(v), left - 6, yy - (p.ascent() + p.descent()) / 2, p)
             }
             var midnight =
@@ -185,21 +220,22 @@ fun WebDetailSeriesChart(
                 canvas.drawText(
                     midnight.format(DateTimeFormatter.ofPattern("EEE", Locale.US)),
                     x(t) + 4,
-                    height - 7,
-                    chartTextPaint(face, ink.toArgb(), 11f, 600),
+                    height - bottom * .3f,
+                    chartTextPaint(face, ink.toArgb(), 11f * textScale, 600),
                 )
                 midnight = midnight.plusDays(1)
             }
             bars?.let { b ->
-                val bw = max(2f, (width - left - right) / rows.size - 2)
+                val bw = max(3f, (width - left - right) / rows.size - 2)
                 rows.forEach { r ->
                     val v = b.value(r) ?: 0.0
                     if (v > 0)
-                        canvas.drawRoundRect(
-                            RectF(x(r.timeMillis) - bw / 2, y(v), x(r.timeMillis) + bw / 2, y(lo)),
-                            1.5f,
-                            1.5f,
-                            fill(alpha(ink, if (b.snow(r)) .5f else 1f)),
+                        canvas.drawRect(
+                            max(left, x(r.timeMillis) - bw / 2),
+                            y(v),
+                            min(width - right, x(r.timeMillis) + bw / 2),
+                            y(lo),
+                            fill((if (b.snow(r)) colors.snow else colors.rain).toArgb()),
                         )
                 }
             }
@@ -213,11 +249,7 @@ fun WebDetailSeriesChart(
                         stroke(
                             (if (line.style == WebSeriesStyle.MAIN) ink else secondary).toArgb(),
                             2.2f,
-                            when (line.style) {
-                                WebSeriesStyle.MAIN -> null
-                                WebSeriesStyle.ALTERNATE -> floatArrayOf(4f, 3f)
-                                WebSeriesStyle.GUST -> floatArrayOf(2f, 3f)
-                            },
+                            line.style.dash,
                         ),
                     )
             }
@@ -235,20 +267,21 @@ fun WebDetailSeriesChart(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailRows(rows: List<Pair<String, String?>>) {
     Column(Modifier.fillMaxWidth()) {
         rows.forEach { (label, value) ->
             if (value != null)
-                Row(
+                // A value that no longer fits beside its label at large text moves under it.
+                FlowRow(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     WebText(
                         label,
                         15f,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(end = 8.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     WebText(value, 15f, weight = 600)
@@ -262,12 +295,6 @@ private fun relativeHumidity(t: Double?, dew: Double?): Double? {
     val c = (t - 32) * 5 / 9
     val d = (dew - 32) * 5 / 9
     return min(100.0, 100 * exp(17.625 * d / (243.04 + d)) / exp(17.625 * c / (243.04 + c)))
-}
-
-private fun detailPrecip(hour: WeatherHour, units: DisplayUnits): String {
-    if ((hour.precipIn ?: 0.0) < .01) return "Dry"
-    return if (hour.snowy == true) "${snowAmount(hour.snowIn ?: 0.0,units)} snow"
-    else "${chartRain(hour.precipIn ?: 0.0,units)} rain"
 }
 
 private fun snowAmount(inches: Double, units: DisplayUnits) = units.precip(inches, snow = true)
@@ -376,25 +403,34 @@ fun WebConditionDetail(
                 )
             }
             "precip" -> {
-                if (rows.any { (it.precipIn ?: 0.0) >= .01 })
+                val lane = precipLane(rows, units)
+                if (lane.hasRain || lane.hasSnow) {
                     WebDetailSeriesChart(
                         rows,
                         emptyList(),
-                        { chartRain(it, units) },
+                        { lane.label(it) },
                         zone,
                         units,
                         bars =
                             WebSeriesBars(
-                                { it.precipIn },
+                                lane::amount,
                                 { it.snowy == true },
-                                { detailPrecip(it, units) },
+                                { hourPrecip(it, units) },
                             ),
                         zero = true,
+                        maximum = lane.top,
                         nowMillis = nowMillis,
                     )
-                else
+                    if (lane.hasRain && lane.hasSnow)
+                        WebText(
+                            "Blue bars are rain. Purple bars are snow, counted as melted water.",
+                            13f,
+                            color = Wx.colors.inkSoft,
+                        )
+                } else
                     WebText(
-                        "Dry for the next 48 hours.",
+                        if (lane.known) "Dry for the next 48 hours."
+                        else "No hourly precipitation forecast.",
                         13f,
                         modifier = Modifier.heightIn(min = 22.dp),
                     )
