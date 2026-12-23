@@ -6,10 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -26,6 +22,7 @@ import zone.disinfo.wx.data.RainNotification
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.RainNowcastRepository
 import zone.disinfo.wx.data.SettingsStore
+import zone.disinfo.wx.data.WeatherHttpException
 import zone.disinfo.wx.data.WeatherRepository
 import zone.disinfo.wx.data.normalizeServerUrl
 import zone.disinfo.wx.location.BackgroundLocation
@@ -67,8 +64,9 @@ internal class WeatherAlertEngine(
             status.save("Notifications are blocked in Android settings", now)
             return AlertCheckResult(summary = status.summary())
         }
-        if (AlertRules.quietNow(initial.alerts, now)) {
-            status.save("Paused during quiet hours (device time zone)", now)
+        val quiet = AlertRules.quietNow(initial.alerts, now)
+        if (quiet && (precipitationOnly || AlertType.OFFICIAL !in initial.alerts.types)) {
+            status.save("Paused during quiet hours", now)
             return AlertCheckResult(summary = status.summary())
         }
         // Rain watch is a data-sync service, not a new location-tracking service.
@@ -79,7 +77,11 @@ internal class WeatherAlertEngine(
             else BackgroundLocation.resolve(applicationContext, store, initial)
         initial = resolution.settings
         val locationAllowed = AlertScheduler.locationPermissionGranted(applicationContext)
-        val targets = eligibleTargets(applicationContext, initial, System.currentTimeMillis())
+        val eligible = eligibleTargets(applicationContext, initial, System.currentTimeMillis())
+        val here = eligible.firstOrNull { it.isCurrent }
+        // Standing at a saved place, one alert says it all.
+        val twin = AlertRules.savedTwin(eligible)
+        val targets = if (twin == null) eligible else eligible.filterNot { it.isCurrent }
         if (targets.isEmpty()) {
             status.save(
                 resolution.skipReason
@@ -107,6 +109,8 @@ internal class WeatherAlertEngine(
         var stale = 0
         var evaluated = 0
         val dryScans = mutableListOf<Long>()
+        val radarCovered = mutableListOf<Place>()
+        val radarMissing = mutableListOf<Place>()
         // Four places at a time keeps large saved-place lists within the background
         // execution window and bounds both radio activity and request pressure.
         for (batch in targets.chunked(4)) {
@@ -122,6 +126,7 @@ internal class WeatherAlertEngine(
                                 initial,
                                 server,
                                 precipitationOnly,
+                                here = here.takeIf { place == twin },
                             )
                         }
                     }
@@ -133,20 +138,29 @@ internal class WeatherAlertEngine(
                 stale += check.stale
                 evaluated += check.evaluated
                 check.dryScan?.let(dryScans::add)
-                check.radarDecision?.let { decision ->
-                    val reconciled =
-                        RadarRainAlerts.reconcileSpell(
-                            server,
-                            place,
-                            decision,
-                            records,
-                            System.currentTimeMillis(),
-                        )
-                    if (reconciled != records) {
-                        if (ledger.write(reconciled, System.currentTimeMillis()))
-                            records = reconciled
-                        else failures++
+                if (check.radarDecision != null) radarCovered += place
+                if (check.outsideRadar) radarMissing += place
+                // An alert sent for a saved place also counts for the current location standing in
+                // it, so walking out of range does not send it again.
+                val covered = if (place == twin) listOfNotNull(place, here) else listOf(place)
+                var followed = records
+                for (target in covered) {
+                    check.radarDecision?.let {
+                        followed =
+                            RadarRainAlerts.reconcileSpell(
+                                server,
+                                target,
+                                it,
+                                followed,
+                                System.currentTimeMillis(),
+                            )
                     }
+                    for (candidate in check.candidates) followed =
+                        AlertDedupe.followSpell(server, candidate.copy(place = target), followed)
+                }
+                if (followed != records) {
+                    if (ledger.write(followed, System.currentTimeMillis())) records = followed
+                    else failures++
                 }
                 for (candidate in check.candidates) {
                     val sendAt = System.currentTimeMillis()
@@ -154,6 +168,7 @@ internal class WeatherAlertEngine(
                     if (
                         isStopped ||
                             !stillAllowed(latest, initial, place, server) ||
+                            AlertRules.silenced(candidate, latest.alerts, sendAt) ||
                             !AlertDedupe.shouldSend(server, candidate, records, sendAt)
                     )
                         continue
@@ -164,8 +179,11 @@ internal class WeatherAlertEngine(
                             else -> AlertScheduler.FORECAST_CHANNEL
                         }
                     if (!AlertScheduler.channelEnabled(applicationContext, channel)) continue
-                    val record = AlertDedupe.record(server, candidate, sendAt)
-                    val updated = AlertDedupe.prune(listOf(record) + records, sendAt)
+                    val sentFor =
+                        covered.map {
+                            AlertDedupe.record(server, candidate.copy(place = it), sendAt)
+                        }
+                    val updated = AlertDedupe.prune(sentFor + records, sendAt)
                     if (!ledger.write(updated, sendAt)) {
                         failures++
                         continue
@@ -201,8 +219,14 @@ internal class WeatherAlertEngine(
                 }
             }
         }
-        val currentSkipped = initial.alerts.currentLocationEnabled && targets.none { it.isCurrent }
+        val currentSkipped = initial.alerts.currentLocationEnabled && here == null
+        AlertStatusStore(applicationContext)
+            .saveRadarCoverage(
+                covered = radarCovered.map(AlertRules::targetKey).toSet(),
+                uncovered = radarMissing.map(AlertRules::targetKey).toSet(),
+            )
         val message = buildList {
+            if (quiet) add("Quiet hours: only severe and extreme warnings")
             add(
                 "Checked ${targets.size} place${if (targets.size == 1) "" else "s"}; $sent alert${if (sent == 1) "" else "s"} sent"
             )
@@ -210,6 +234,8 @@ internal class WeatherAlertEngine(
                 add(
                     "$stale forecast${if (stale == 1) "" else "s"} unavailable, building or too old"
                 )
+            if (radarMissing.isNotEmpty())
+                add("No live radar for ${radarMissing.joinToString { it.name }}")
             if (failures > 0)
                 add(
                     "$failures data or notification check${if (failures == 1) "" else "s"} failed; will try again"
@@ -219,7 +245,8 @@ internal class WeatherAlertEngine(
                     resolution.skipReason
                         ?: "Current location skipped; open the app to refresh location and permission"
                 )
-            if (evaluated == 0 && failures == 0 && stale == 0) add("Settings changed during check")
+            if (evaluated == 0 && failures == 0 && stale == 0 && radarMissing.isEmpty())
+                add("Settings changed during check")
         }
             .joinToString(". ")
         status.save(message, System.currentTimeMillis())
@@ -238,6 +265,7 @@ internal class WeatherAlertEngine(
             allTargetsDry = allDry,
             dryScanMillis = if (allDry) dryScans.minOrNull() ?: 0 else 0,
             settingsSignature = AdaptiveRainCadence.signature(initial),
+            outsideRadar = radarMissing.size == targets.size,
             summary = message,
         )
     }
@@ -250,6 +278,7 @@ internal class WeatherAlertEngine(
         var evaluated: Int = 0,
         var radarDecision: RainNotification? = null,
         var dryScan: Long? = null,
+        var outsideRadar: Boolean = false,
     )
 
     private suspend fun fetchCandidates(
@@ -260,26 +289,38 @@ internal class WeatherAlertEngine(
         initial: AppSettings,
         server: String,
         precipitationOnly: Boolean,
+        here: Place?,
     ): PlaceCheck {
         val check = PlaceCheck(place)
         if (isStopped || !stillAllowed(store.load(), initial, place, server)) return check
+        // Only official warnings can speak during quiet hours, so nothing else is worth fetching.
+        val quiet = AlertRules.quietNow(initial.alerts, System.currentTimeMillis())
+        // Rain watch looks often enough to keep the exact window, for the periodic check too.
+        val radarSettings =
+            if (precipitationOnly || RainWatchController.state.value.active) initial.alerts
+            else RadarRainAlerts.scheduledWindow(initial.alerts)
         val completed =
             withTimeoutOrNull(45_000L) {
                 // Priority: official warnings, live minute radar, then hourly models.
                 // Each stage has a budget so a slow feed cannot starve later sources.
                 if (!precipitationOnly && AlertType.OFFICIAL in initial.alerts.types) {
                     try {
-                        val warnings =
-                            withTimeoutOrNull(12_000L) { repository.officialAlerts(place) }
-                        if (warnings == null) check.failures++
+                        val warned =
+                            withTimeoutOrNull(12_000L) {
+                                // A tornado polygon can end between the saved place and the person
+                                // near it, so warnings are always checked at both points.
+                                listOfNotNull(place, here).flatMap {
+                                    AlertRules.warningCandidates(
+                                        it,
+                                        repository.officialAlerts(it),
+                                        initial.alerts,
+                                        System.currentTimeMillis(),
+                                    )
+                                }
+                            }
+                        if (warned == null) check.failures++
                         else {
-                            check.candidates +=
-                                AlertRules.warningCandidates(
-                                    place,
-                                    warnings,
-                                    initial.alerts,
-                                    System.currentTimeMillis(),
-                                )
+                            check.candidates += warned.distinctBy { it.eventId }
                             check.evaluated++
                         }
                     } catch (cancelled: CancellationException) {
@@ -289,7 +330,8 @@ internal class WeatherAlertEngine(
                     }
                 }
                 if (
-                    initial.alerts.types.any { it in RadarRainAlerts.types } &&
+                    !quiet &&
+                        initial.alerts.types.any { it in RadarRainAlerts.types } &&
                         !isStopped &&
                         stillAllowed(store.load(), initial, place, server)
                 ) {
@@ -308,7 +350,7 @@ internal class WeatherAlertEngine(
                                     return@radar false
                                 // notify=false only gates onset alerts. It is not evidence of a
                                 // dry next two hours: inspect complete fresh radar samples as well.
-                                val nowcast = radarRepository.fetch(place)
+                                val nowcast = radarRepository.fetch(place, decision.scanMillis)
                                 if (
                                     AdaptiveRainCadence.isKnownDry(
                                         nowcast,
@@ -324,7 +366,7 @@ internal class WeatherAlertEngine(
                                             place,
                                             nowcast,
                                             decision,
-                                            initial.alerts,
+                                            radarSettings,
                                             System.currentTimeMillis(),
                                         )
                                 }
@@ -334,12 +376,18 @@ internal class WeatherAlertEngine(
                         if (radarCompleted != true) check.failures++
                     } catch (cancelled: CancellationException) {
                         throw cancelled
+                    } catch (error: WeatherHttpException) {
+                        // The server's answer for a point outside its radar, not an outage.
+                        if (error.statusCode == 400 || error.statusCode == 404)
+                            check.outsideRadar = true
+                        else check.failures++
                     } catch (_: Exception) {
                         check.failures++
                     }
                 }
                 if (
-                    !precipitationOnly &&
+                    !quiet &&
+                        !precipitationOnly &&
                         initial.alerts.types.any {
                             it != AlertType.OFFICIAL && it !in RadarRainAlerts.types
                         } &&
@@ -384,8 +432,7 @@ internal class WeatherAlertEngine(
         if (
             latest.alerts != initial.alerts ||
                 !AlertScheduler.isOptedIn(latest) ||
-                !AlertScheduler.notificationPermissionGranted(applicationContext) ||
-                AlertRules.quietNow(latest.alerts, now)
+                !AlertScheduler.notificationPermissionGranted(applicationContext)
         )
             return false
         if (runCatching { normalizeServerUrl(latest.serverUrl) }.getOrNull() != server) return false
@@ -439,36 +486,21 @@ internal class WeatherAlertEngine(
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val label =
-            when (candidate.type) {
-                AlertType.RADAR_RAIN -> "Live radar rain"
-                AlertType.RADAR_SNOW -> "Live radar snow"
-                AlertType.RADAR_WET_SNOW -> "Live radar wet snow"
-                AlertType.RADAR_SLEET -> "Live radar sleet"
-                AlertType.RADAR_FREEZING_RAIN -> "Live radar freezing rain"
-                AlertType.RAIN -> "Model rain forecast"
-                AlertType.SNOW -> "Model snow forecast"
-                AlertType.WIND -> "Wind forecast"
-                AlertType.HEAT -> "High temperature forecast"
-                AlertType.COLD -> "Low temperature forecast"
-                AlertType.OFFICIAL ->
-                    candidate.warningTitle?.take(120) ?: "Official weather warning"
-            }
         val body =
-            if (candidate.type == AlertType.OFFICIAL) {
-                "${place.name}: ${candidate.warningDescription?.take(600).orEmpty()}"
-            } else if (candidate.type in RadarRainAlerts.types) {
-                RadarRainAlerts.notificationText(candidate, units = settings.displayUnits)
-            } else forecastText(candidate, settings)
+            AlertText.body(
+                candidate,
+                settings.alerts,
+                settings.displayUnits,
+                System.currentTimeMillis(),
+            )
         val notification =
             NotificationCompat.Builder(applicationContext, channel)
                 .setSmallIcon(zone.disinfo.wx.R.drawable.ic_stat_weather)
-                .setContentTitle("$label · ${place.name}")
+                .setContentTitle(AlertText.title(candidate, settings.displayUnits))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(pending)
                 .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
                 .setCategory(
                     if (candidate.type == AlertType.OFFICIAL) NotificationCompat.CATEGORY_ALARM
                     else NotificationCompat.CATEGORY_RECOMMENDATION
@@ -490,46 +522,6 @@ internal class WeatherAlertEngine(
                 )
         NotificationManagerCompat.from(applicationContext).notify(tag, 1, notification)
     }
-
-    private fun forecastText(candidate: AlertCandidate, settings: AppSettings): String {
-        val units = settings.displayUnits
-        val value = candidate.value ?: return "Hourly model forecast; open the app for details"
-        val amount =
-            when (candidate.type) {
-                AlertType.RAIN,
-                AlertType.SNOW -> units.precip(value, snow = candidate.type == AlertType.SNOW)
-                AlertType.WIND -> "${format(units.toWind(value), 0)} ${units.windLabel}"
-                AlertType.HEAT,
-                AlertType.COLD -> "${format(units.toTemp(value), 0)}°${units.temperatureUnit.code}"
-                AlertType.OFFICIAL,
-                AlertType.RADAR_RAIN,
-                AlertType.RADAR_SNOW,
-                AlertType.RADAR_WET_SNOW,
-                AlertType.RADAR_SLEET,
-                AlertType.RADAR_FREEZING_RAIN -> ""
-            }
-        val zone = runCatching {
-            ZoneId.of(candidate.timeZone)
-        }.getOrDefault(ZoneId.systemDefault())
-        val day =
-            DateTimeFormatter.ofPattern("EEE", Locale.US)
-                .withZone(zone)
-                .format(Instant.ofEpochMilli(candidate.startsAt))
-        val zoneName =
-            DateTimeFormatter.ofPattern("z", Locale.US)
-                .withZone(zone)
-                .format(Instant.ofEpochMilli(candidate.startsAt))
-        val time = "$day ${units.timeOf(candidate.startsAt, zone.id)} $zoneName"
-        return when (candidate.type) {
-            AlertType.RAIN,
-            AlertType.SNOW ->
-                "Hourly model shows $amount during the hour beginning $time. Timing is approximate; this is not live radar."
-            else -> "Model shows $amount around $time. Open for the latest forecast."
-        }
-    }
-
-    private fun format(value: Double, decimals: Int): String =
-        String.format(Locale.getDefault(), "%.${decimals}f", value)
 
     companion object {
         private val executionMutex = Mutex()
@@ -556,5 +548,7 @@ internal data class AlertCheckResult(
     val allTargetsDry: Boolean = false,
     val dryScanMillis: Long = 0,
     val settingsSignature: String? = null,
+    /** No target has live radar, so there is nothing for Rain watch to watch. */
+    val outsideRadar: Boolean = false,
     val summary: String,
 )

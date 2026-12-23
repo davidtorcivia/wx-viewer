@@ -14,8 +14,18 @@ class AlertStatusStore(context: Context) {
 
     fun lastCheckedAt(): Long = prefs.getLong("checked_at", 0)
 
+    /** Target keys ("current" or "saved:<id>") the weather server has no live radar for. */
+    fun placesWithoutRadar(): Set<String> =
+        prefs.getStringSet("without_radar", null)?.toSet().orEmpty()
+
     internal fun save(summary: String, checkedAt: Long) {
         prefs.edit().putString("summary", summary).putLong("checked_at", checkedAt).apply()
+    }
+
+    internal fun saveRadarCoverage(covered: Set<String>, uncovered: Set<String>) {
+        val updated = placesWithoutRadar() - covered + uncovered
+        if (updated != placesWithoutRadar())
+            prefs.edit().putStringSet("without_radar", updated).apply()
     }
 }
 
@@ -40,6 +50,11 @@ internal class AlertLedger(context: Context) {
                         row.optLong("until"),
                         row.optLong("episodeEnd", 0),
                         row.optLong("clearScan", 0).takeIf { it > 0 },
+                        row.optLong("episodeStart", 0),
+                        row.optDouble("peak").takeIf { it.isFinite() },
+                        row.optLong("lastWet", 0).takeIf { it > 0 },
+                        row.optDouble("lat").takeIf { it.isFinite() },
+                        row.optDouble("lon").takeIf { it.isFinite() },
                     )
             }
         }
@@ -58,6 +73,11 @@ internal class AlertLedger(context: Context) {
                     .put("until", record.retainUntil)
                     .put("episodeEnd", record.episodeEndsAt)
                     .put("clearScan", record.firstClearScanMillis ?: JSONObject.NULL)
+                    .put("episodeStart", record.episodeStartsAt)
+                    .put("peak", record.peakValue?.takeIf { it.isFinite() } ?: JSONObject.NULL)
+                    .put("lastWet", record.lastWetMillis ?: JSONObject.NULL)
+                    .put("lat", record.anchorLat ?: JSONObject.NULL)
+                    .put("lon", record.anchorLon ?: JSONObject.NULL)
             )
         }
         return prefs.edit().putString("records", array.toString()).commit()

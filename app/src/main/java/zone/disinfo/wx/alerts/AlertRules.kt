@@ -6,7 +6,11 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.round
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import zone.disinfo.wx.data.AlertSettings
 import zone.disinfo.wx.data.AlertType
 import zone.disinfo.wx.data.AppSettings
@@ -23,6 +27,9 @@ object AlertRules {
     const val MAX_CURRENT_LOCATION_AGE = 6 * HOUR
     const val MAX_MODEL_AGE = 18 * HOUR
     const val MAX_FETCH_AGE = HOUR
+    /** An hour or two back under a threshold does not end a cold, windy or wet spell. */
+    const val SPELL_GAP = 2 * HOUR
+    private const val SAME_PLACE_KM = 5.0
     private const val CLOCK_TOLERANCE = 5 * 60_000L
 
     fun targets(settings: AppSettings, now: Long, hasLocationPermission: Boolean): List<Place> {
@@ -72,6 +79,17 @@ object AlertRules {
         }
     }
 
+    /** Quiet hours hold back everything except severe and extreme official warnings. */
+    fun silenced(
+        candidate: AlertCandidate,
+        settings: AlertSettings,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean =
+        quietNow(settings, now, zone) &&
+            !(candidate.type == AlertType.OFFICIAL &&
+                candidate.warningSeverity?.lowercase(Locale.ROOT) in setOf("severe", "extreme"))
+
     fun modelRunMillis(run: String?): Long? =
         run?.takeIf { it.matches(Regex("[0-9]{10}")) }
             ?.let {
@@ -112,33 +130,45 @@ object AlertRules {
             )
             .filter { it in settings.types }
             .mapNotNull { type ->
-                hours
-                    .firstOrNull { hour ->
-                        val precipitation = type == AlertType.RAIN || type == AlertType.SNOW
-                        // qpf/snow are accumulation ending at the model timestamp; instantaneous
-                        // temperature/wind samples describe their following hourly window.
-                        val start = hour.timeMillis - if (precipitation) HOUR else 0
-                        val end = hour.timeMillis + if (precipitation) 0 else HOUR
-                        end > now &&
-                            start <= until &&
-                            start >= now - HOUR &&
-                            matches(hour, type, settings)
-                    }
-                    ?.let { hour ->
-                        val precipitation = type == AlertType.RAIN || type == AlertType.SNOW
-                        val start = hour.timeMillis - if (precipitation) HOUR else 0
-                        AlertCandidate(
-                            place = place,
-                            type = type,
-                            eventId = "${type.name}:$start",
-                            startsAt = start,
-                            expiresAt = hour.timeMillis + if (precipitation) 0 else HOUR,
-                            value = value(hour, type),
-                            timeZone = forecast.timeZone,
-                        )
-                    }
+                val matching = hours.filter {
+                    windowEnd(it, type) > now && matches(it, type, settings)
+                }
+                val first =
+                    matching.firstOrNull()?.takeIf { windowStart(it, type) <= until }
+                        ?: return@mapNotNull null
+                // The lookahead decides when to speak up; the spell itself runs as long as the
+                // forecast says it does.
+                val spell = mutableListOf(first)
+                for (hour in matching.drop(1)) {
+                    if (windowStart(hour, type) - windowEnd(spell.last(), type) > SPELL_GAP) break
+                    spell += hour
+                }
+                val peak =
+                    if (type == AlertType.COLD) spell.minBy { value(it, type) ?: 0.0 }
+                    else spell.maxBy { value(it, type) ?: 0.0 }
+                val start = windowStart(first, type)
+                AlertCandidate(
+                    place = place,
+                    type = type,
+                    eventId = "${type.name}:$start",
+                    startsAt = start,
+                    expiresAt = windowEnd(spell.last(), type),
+                    value = value(peak, type),
+                    timeZone = forecast.timeZone,
+                    peakAt = windowStart(peak, type),
+                    openEnded = spell.last() === hours.last { value(it, type) != null },
+                )
             }
     }
+
+    // qpf/snow are accumulation ending at the model timestamp; instantaneous temperature/wind
+    // samples describe their following hourly window.
+    private fun accumulates(type: AlertType) = type == AlertType.RAIN || type == AlertType.SNOW
+
+    private fun windowStart(hour: WeatherHour, type: AlertType): Long =
+        hour.timeMillis - if (accumulates(type)) HOUR else 0
+
+    private fun windowEnd(hour: WeatherHour, type: AlertType): Long = windowStart(hour, type) + HOUR
 
     fun warningCandidates(
         place: Place,
@@ -169,6 +199,7 @@ object AlertRules {
                     requireNotNull(it.expiresAt),
                     warningTitle = it.title,
                     warningDescription = it.description,
+                    warningSeverity = it.severity,
                 )
             }
             .toList()
@@ -217,12 +248,23 @@ object AlertRules {
 
     fun targetKey(place: Place): String = if (place.isCurrent) "current" else "saved:${place.id}"
 
-    /** Current-location moves start a new alert area, while minor GPS noise does not. */
-    fun targetAreaKey(place: Place): String =
-        targetKey(place) +
-            if (place.isCurrent) {
-                ":${String.format(Locale.ROOT, "%.1f,%.1f", round(place.lat * 10) / 10, round(place.lon * 10) / 10)}"
-            } else ""
+    /** Current position standing at a saved alert place; both would describe the same weather. */
+    fun savedTwin(targets: List<Place>): Place? {
+        val here = targets.firstOrNull { it.isCurrent } ?: return null
+        fun away(place: Place) = distanceKm(place.lat, place.lon, here.lat, here.lon)
+        return targets
+            .filter { !it.isCurrent && away(it) <= SAME_PLACE_KM }
+            .minByOrNull(::away)
+    }
+
+    fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val a =
+            sin(Math.toRadians(lat2 - lat1) / 2).pow(2) +
+                cos(Math.toRadians(lat1)) *
+                    cos(Math.toRadians(lat2)) *
+                    sin(Math.toRadians(lon2 - lon1) / 2).pow(2)
+        return 2 * 6371.0 * asin(sqrt(a.coerceAtMost(1.0)))
+    }
 }
 
 data class AlertCandidate(
@@ -242,6 +284,11 @@ data class AlertCandidate(
     val radarOnsetKind: zone.disinfo.wx.data.PrecipKind? = null,
     val radarRateMmH: Double? = null,
     val radarHasTypedRates: Boolean = false,
+    /** Start of the hour holding [value], the worst of the spell. */
+    val peakAt: Long? = null,
+    /** The spell was still going at the last hour the forecast covers. */
+    val openEnded: Boolean = false,
+    val warningSeverity: String? = null,
 )
 
 /** Small persisted ledger: event identity excludes model-run ID so new runs do not spam. */
@@ -252,7 +299,26 @@ data class AlertRecord(
     val retainUntil: Long,
     val episodeEndsAt: Long = 0,
     val firstClearScanMillis: Long? = null,
-)
+    val episodeStartsAt: Long = 0,
+    val peakValue: Double? = null,
+    val lastWetMillis: Long? = null,
+    /** Where a current-location alert was sent, to about 1 km. Null for other alerts. */
+    val anchorLat: Double? = null,
+    val anchorLon: Double? = null,
+) {
+    /**
+     * Distance from where the alert was sent, not a map grid: a fix that wanders over a grid line
+     * is still the same place.
+     */
+    internal fun covers(place: Place): Boolean =
+        anchorLat == null ||
+            anchorLon == null ||
+            AlertRules.distanceKm(anchorLat, anchorLon, place.lat, place.lon) <= AREA_KM
+
+    private companion object {
+        const val AREA_KM = 12.0
+    }
+}
 
 object AlertDedupe {
     // Up to 50 saved places plus current location can each have 20 active warnings.
@@ -261,15 +327,21 @@ object AlertDedupe {
     const val MAX_RECORDS = 4096
     const val RETENTION_MILLIS = 14 * 24 * AlertRules.HOUR
     const val WEATHER_COOLDOWN_MILLIS = 6 * AlertRules.HOUR
-    const val RADAR_COOLDOWN_MILLIS = AlertRules.HOUR
 
     fun familyKey(server: String, candidate: AlertCandidate): String =
-        "$server|${AlertRules.targetAreaKey(candidate.place)}|${if (candidate.type in RadarRainAlerts.types) "RADAR_PRECIP" else candidate.type.name}"
+        "$server|${AlertRules.targetKey(candidate.place)}|${if (candidate.type in RadarRainAlerts.types) RadarRainAlerts.FAMILY else candidate.type.name}"
 
-    fun eventKey(server: String, candidate: AlertCandidate): String =
-        familyKey(server, candidate) +
+    fun eventKey(server: String, candidate: AlertCandidate): String {
+        val place = candidate.place
+        val area =
+            if (place.isCurrent && candidate.type != AlertType.OFFICIAL)
+                "|${anchor(place.lat)},${anchor(place.lon)}"
+            else ""
+        return familyKey(server, candidate) +
+            area +
             "|" +
             if (candidate.type in RadarRainAlerts.types) "wet-spell" else candidate.eventId
+    }
 
     fun shouldSend(
         server: String,
@@ -278,7 +350,8 @@ object AlertDedupe {
         now: Long,
     ): Boolean {
         if (candidate.expiresAt <= now) return false
-        if (candidate.type in RadarRainAlerts.types) {
+        val radar = candidate.type in RadarRainAlerts.types
+        if (radar) {
             if (candidate.startsAt <= now) return false
             val scan = candidate.radarScanMillis ?: return false
             if (
@@ -287,34 +360,76 @@ object AlertDedupe {
             )
                 return false
         }
-        val active = prune(records, now)
-        if (
-            candidate.type in RadarRainAlerts.types &&
-                active.any {
-                    it.familyKey == familyKey(server, candidate) &&
-                        (it.eventKey.endsWith("|wet-spell") ||
-                            it.eventKey.endsWith("|wet-spell-wet"))
-                }
-        )
-            return false
-        if (active.any { it.eventKey == eventKey(server, candidate) }) return false
-        val cooldown =
-            if (candidate.type in RadarRainAlerts.types) RADAR_COOLDOWN_MILLIS
-            else WEATHER_COOLDOWN_MILLIS
-        return candidate.type == AlertType.OFFICIAL ||
-            active.none {
-                it.familyKey == familyKey(server, candidate) && now - it.deliveredAt < cooldown
-            }
+        val family = familyKey(server, candidate)
+        val sent =
+            prune(records, now).filter { it.familyKey == family && it.covers(candidate.place) }
+        if (candidate.type == AlertType.OFFICIAL)
+            return sent.none { it.eventKey == eventKey(server, candidate) }
+        // One alert per wet spell; RadarRainAlerts.reconcileSpell removes the record once it ends.
+        if (radar) return sent.isEmpty()
+        val sameSpell = sent.filter { it.overlaps(candidate) }
+        return if (sameSpell.isEmpty())
+            sent.none { now - it.deliveredAt < WEATHER_COOLDOWN_MILLIS }
+        else sameSpell.all { escalated(candidate, it.peakValue) }
     }
 
-    fun record(server: String, candidate: AlertCandidate, now: Long): AlertRecord =
-        AlertRecord(
+    /**
+     * A spell already announced stays announced while later model runs move its ends. Its start is
+     * no identity: for ongoing weather it slides forward every hour.
+     */
+    fun followSpell(
+        server: String,
+        candidate: AlertCandidate,
+        records: List<AlertRecord>,
+    ): List<AlertRecord> {
+        if (candidate.type == AlertType.OFFICIAL || candidate.type in RadarRainAlerts.types)
+            return records
+        val family = familyKey(server, candidate)
+        return records.map {
+            if (it.familyKey == family && it.covers(candidate.place) && it.overlaps(candidate))
+                it.copy(
+                    episodeStartsAt = minOf(it.episodeStartsAt, candidate.startsAt),
+                    episodeEndsAt = maxOf(it.episodeEndsAt, candidate.expiresAt),
+                )
+            else it
+        }
+    }
+
+    private fun AlertRecord.overlaps(candidate: AlertCandidate): Boolean =
+        candidate.startsAt <= episodeEndsAt + AlertRules.SPELL_GAP &&
+            candidate.expiresAt >= episodeStartsAt - AlertRules.SPELL_GAP
+
+    /** Much worse than the person was told, not the usual drift between model runs. */
+    private fun escalated(candidate: AlertCandidate, told: Double?): Boolean {
+        val value = candidate.value ?: return false
+        if (told == null) return false
+        return when (candidate.type) {
+            AlertType.COLD -> value <= told - 10
+            AlertType.HEAT -> value >= told + 10
+            AlertType.WIND -> value >= told + 15
+            AlertType.RAIN -> value >= 2 * told && value >= told + 0.25
+            AlertType.SNOW -> value >= 2 * told && value >= told + 1
+            else -> false
+        }
+    }
+
+    fun record(server: String, candidate: AlertCandidate, now: Long): AlertRecord {
+        val official = candidate.type == AlertType.OFFICIAL
+        val anchored = candidate.place.isCurrent && !official
+        return AlertRecord(
             eventKey(server, candidate),
             familyKey(server, candidate),
             now,
             now + RETENTION_MILLIS,
-            episodeEndsAt = if (candidate.type in RadarRainAlerts.types) candidate.expiresAt else 0,
+            episodeEndsAt = if (official) 0 else candidate.expiresAt,
+            episodeStartsAt = if (official) 0 else candidate.startsAt,
+            peakValue = if (official) null else candidate.value,
+            anchorLat = if (anchored) anchor(candidate.place.lat).toDouble() else null,
+            anchorLon = if (anchored) anchor(candidate.place.lon).toDouble() else null,
         )
+    }
+
+    private fun anchor(degrees: Double): String = String.format(Locale.ROOT, "%.2f", degrees)
 
     fun prune(records: List<AlertRecord>, now: Long): List<AlertRecord> =
         records

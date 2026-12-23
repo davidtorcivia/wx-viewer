@@ -1,5 +1,6 @@
 package zone.disinfo.wx.alerts
 
+import java.time.ZoneId
 import kotlin.math.ceil
 import zone.disinfo.wx.data.AlertSettings
 import zone.disinfo.wx.data.AlertType
@@ -22,6 +23,15 @@ object RadarRainAlerts {
             AlertType.RADAR_SLEET,
             AlertType.RADAR_FREEZING_RAIN,
         )
+    internal const val FAMILY = "RADAR_PRECIP"
+    private const val NEW_SPELL_GAP_MILLIS = 20 * 60_000L
+
+    /**
+     * Checks 15 minutes apart, often late, would step right over a 5 or 10 minute window. Only Rain
+     * watch looks often enough to keep a window that short.
+     */
+    fun scheduledWindow(settings: AlertSettings): AlertSettings =
+        settings.copy(radarLeadMinutes = maxOf(settings.radarLeadMinutes, 25))
 
     fun candidates(
         place: Place,
@@ -146,7 +156,8 @@ object RadarRainAlerts {
     }
 
     /**
-     * Normal recovery is observed wet -> observed current dry. If a predicted shower never arrives
+     * Normal recovery is observed wet -> observed current dry, unless the rain is back within
+     * [NEW_SPELL_GAP_MILLIS]: that is a lull, not a new spell. If a predicted shower never arrives
      * or Android misses it, two distinct fresh dry scans AFTER its validity window can release a
      * pending latch. Cached repeats never advance it.
      */
@@ -158,28 +169,40 @@ object RadarRainAlerts {
         now: Long,
     ): List<AlertRecord> {
         if (!decision.isFresh(now)) return records
-        val family = "$server|${AlertRules.targetAreaKey(place)}|RADAR_PRECIP"
+        val family = "$server|${AlertRules.targetKey(place)}|$FAMILY"
+        fun here(record: AlertRecord) = record.familyKey == family && record.covers(place)
         val knownWet =
             decision.raining &&
                 (!decision.hasTypedRates || rainIntensity(decision.rateMmH, decision.kind) != null)
         if (knownWet)
             return records.map { record ->
-                if (record.familyKey == family && record.eventKey.endsWith("|wet-spell"))
-                    record.copy(eventKey = "$family|wet-spell-wet", firstClearScanMillis = null)
+                if (here(record))
+                    record.copy(
+                        eventKey = record.eventKey.removeSuffix("-wet") + "-wet",
+                        firstClearScanMillis = null,
+                        lastWetMillis = decision.scanMillis,
+                    )
                 else record
             }
         if (!decision.isCurrentlyDry(now)) return records
-        if (records.any { it.familyKey == family && it.eventKey.endsWith("|wet-spell-wet") }) {
-            return records.filterNot { it.familyKey == family }
+        // A pre-migration record has no window; allow the maximum two-hour outlook.
+        fun windowEnd(record: AlertRecord) =
+            record.episodeEndsAt.takeIf { it > 0 } ?: (record.deliveredAt + 2 * AlertRules.HOUR)
+        val open = records.filterNot { record ->
+            // Left over from quiet hours, a phone that was off, or somewhere since left behind.
+            val stale =
+                now - maxOf(windowEnd(record), record.lastWetMillis ?: 0) > 2 * AlertRules.HOUR
+            val over =
+                record.eventKey.endsWith("|wet-spell-wet") &&
+                    (decision.startMillis == null ||
+                        decision.startMillis - (record.lastWetMillis ?: 0) >= NEW_SPELL_GAP_MILLIS)
+            record.familyKey == family && (stale || here(record) && over)
         }
-        val pending = records.filter {
-            it.familyKey == family && it.eventKey.endsWith("|wet-spell")
-        }
-        if (pending.isEmpty()) return records
+        if (decision.notify) return open
+        val pending = open.filter { here(it) && it.eventKey.endsWith("|wet-spell") }
+        if (pending.isEmpty()) return open
         fun expiredAtScan(record: AlertRecord): Boolean {
-            // A pre-migration record has no window; allow the maximum two-hour outlook.
-            val end =
-                record.episodeEndsAt.takeIf { it > 0 } ?: (record.deliveredAt + 2 * AlertRules.HOUR)
+            val end = windowEnd(record)
             return now >= end && decision.scanMillis >= end
         }
         if (
@@ -188,9 +211,9 @@ object RadarRainAlerts {
                     it.firstClearScanMillis?.let { scan -> decision.scanMillis > scan } == true
             }
         ) {
-            return records.filterNot { it.familyKey == family }
+            return open.filterNot(::here)
         }
-        return records.map { record ->
+        return open.map { record ->
             if (record in pending && expiredAtScan(record) && record.firstClearScanMillis == null)
                 record.copy(firstClearScanMillis = decision.scanMillis)
             else record
@@ -201,24 +224,24 @@ object RadarRainAlerts {
         candidate: AlertCandidate,
         now: Long = System.currentTimeMillis(),
         units: DisplayUnits = Units.IMPERIAL,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): String {
         val minutes =
             ceil((candidate.startsAt - now).coerceAtLeast(0) / 60_000.0).toInt().coerceAtLeast(1)
         val span =
             if (minutes < 60) "$minutes min"
             else "${minutes / 60} h" + if (minutes % 60 == 0) "" else " ${minutes % 60} min"
+        // The clock time stays true however long the notification waits to be read.
+        val start = "starting in $span (about ${units.timeOf(candidate.startsAt, zone.id)})"
         // Cached decisions retain their original fetchedAt. Reword the relative start at dispatch.
         var text =
             if (candidate.radarHasTypedRates && candidate.radarOnsetKind != candidate.radarKind) {
-                "Precipitation starting in $span; ${candidate.radarKind?.label ?: "unknown precipitation"} is possible during this spell"
+                "Precipitation $start; ${candidate.radarKind?.label ?: "unknown precipitation"} is possible during this spell"
             } else
                 candidate.radarText
                     ?.trim()
                     .orEmpty()
-                    .replace(
-                        Regex("starting in [0-9]+(?: h(?: [0-9]+ min)?| min)"),
-                        "starting in $span",
-                    )
+                    .replace(Regex("starting in [0-9]+(?: h(?: [0-9]+ min)?| min)"), start)
         if (candidate.radarHasTypedRates && candidate.radarKind?.isSnow == true) {
             val snowInches = (candidate.radarRateMmH ?: 0.0) * 10 / 25.4
             if (snowInches >= 0.1) {
@@ -227,6 +250,6 @@ object RadarRainAlerts {
                 text += ", up to $depth an hour (10:1 snow estimate)"
             }
         }
-        return "$text. Live precipitation heads-up; timing and intensity can change."
+        return "$text. From live radar; timing and intensity can change."
     }
 }

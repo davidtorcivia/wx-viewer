@@ -398,11 +398,15 @@ class RainNowcastRepository(serverUrl: String = DEFAULT_SERVER_URL) {
             decision
         }
 
-    suspend fun fetch(place: Place): RainNowcast =
+    /**
+     * The shared entry can be a scan behind a decision fetched moments ago. [minScanMillis] then
+     * asks again, at most once per scan and point.
+     */
+    suspend fun fetch(place: Place, minScanMillis: Long = 0): RainNowcast =
         withContext(Dispatchers.IO) {
             val point = coordinates(place.lat, place.lon)
-            val nowcast =
-                RainRequestCache.shared.get("$serverUrl|nowcast|$point") {
+            suspend fun load(key: String) =
+                RainRequestCache.shared.get("$serverUrl|nowcast|$point$key") {
                     val response =
                         http.get(
                             "$serverUrl/api/nowcast?$point",
@@ -412,6 +416,10 @@ class RainNowcastRepository(serverUrl: String = DEFAULT_SERVER_URL) {
                     if (response.cacheStatus.equals("STALE", ignoreCase = true))
                         throw IOException("Radar nowcast is temporarily stale")
                     RainNowcastParser.parse(response.body, System.currentTimeMillis())
+                }
+            val nowcast =
+                load("").let {
+                    if (it.timeMillis < minScanMillis) load("|$minScanMillis") else it
                 }
             if (!nowcast.isFresh(System.currentTimeMillis()))
                 throw IOException("Radar scan is over 10 minutes old or unavailable")
@@ -446,7 +454,7 @@ data class RainNotification(
      * Current dry state for wet-spell recovery, independent from a completely dry two-hour outlook.
      */
     fun isCurrentlyDry(now: Long): Boolean {
-        if (!isFresh(now) || notify || raining) return false
+        if (!isFresh(now) || raining) return false
         if (startMillis == null)
             return endMillis == null &&
                 peak == null &&

@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -22,9 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * Visible, user-started and bounded data-fetch session; no alarms, wake locks or location requests.
- */
+/** Visible, user-started and bounded data-fetch session; no alarms or location requests. */
 class RainWatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
@@ -32,6 +31,12 @@ class RainWatchService : Service() {
     private var sessionId: String? = null
     private var launchId: String? = null
     private var foregroundStarted = false
+    /**
+     * Without it the CPU sleeps in a pocket and a two-minute wait takes as long as it likes. Alarms
+     * are no cheaper substitute: Doze spaces them about nine minutes apart. The cost is bounded by
+     * the session, one hour at most.
+     */
+    private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var preferences: SharedPreferences
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val owner = sessionId
@@ -101,6 +106,14 @@ class RainWatchService : Service() {
                     finish("Rain watch stopped")
                     return START_NOT_STICKY
                 }
+        // A few seconds past the deadline, so the guard below can still end the session.
+        wakeLock =
+            getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wx:rain-watch")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 15_000)
+                }
         // Independent guard cancels an in-flight request promptly on opt-out, expiry,
         // quiet hours, or notification permission/channel loss. No network is needed.
         scope.launch {
@@ -126,6 +139,10 @@ class RainWatchService : Service() {
                     val report = engine.check(precipitationOnly = true)
                     RainWatchController.sessionBlocker(this@RainWatchService, sessionId)?.let {
                         finish(it)
+                        return@launch
+                    }
+                    if (report.outsideRadar) {
+                        finish("Rain watch stopped: no live radar for your alert places")
                         return@launch
                     }
                     val interval =
@@ -184,7 +201,7 @@ class RainWatchService : Service() {
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText(
-                        "$summary. Android sleep and network limits may delay checks. No new location fixes are requested."
+                        "$summary. Keeps checking with the screen off, using some battery."
                     )
             )
             .setContentIntent(open)
@@ -213,6 +230,7 @@ class RainWatchService : Service() {
     private fun finish(reason: String) {
         RainWatchController.finished(reason, sessionId ?: launchId)
         scope.cancel()
+        wakeLock?.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -220,6 +238,7 @@ class RainWatchService : Service() {
     override fun onDestroy() {
         preferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
         scope.cancel()
+        wakeLock?.release()
         RainWatchController.finished("Rain watch stopped", sessionId ?: launchId)
         RainWatchController.serviceDestroyed(launchId)
         super.onDestroy()
