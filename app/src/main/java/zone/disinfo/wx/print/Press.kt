@@ -16,6 +16,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -246,6 +247,10 @@ class Press(val width: Int, val height: Int, private val seed: Int) {
         private val mh = rows + 2 * pad
         private val color = FloatArray(w * rows * 3)
 
+        /** The columns of every mask row that hold any coverage: from [begin] up to, but without, [end]. */
+        private val begin = IntArray(mh)
+        private val end = IntArray(mh)
+
         fun run(): IntArray {
             val paper = Ink.Paper.rgb()
             for (i in 0 until w * rows) for (k in 0..2) color[i * 3 + k] = paper[k].toFloat()
@@ -265,14 +270,30 @@ class Press(val width: Int, val height: Int, private val seed: Int) {
                 buffer.rewind()
                 mask.copyPixelsToBuffer(buffer)
                 val m = buffer.array()
+                if (!measure(m, stride)) continue
                 if (b.ink == null) lift(m, stride, paper) else ink(b, b.ink, m, stride, paper)
             }
             mask.recycle()
             return finish()
         }
 
+        /** False if the block has nothing in this band. */
+        private fun measure(m: ByteArray, stride: Int): Boolean {
+            var any = false
+            for (y in 0 until mh) {
+                var a = y * stride
+                var z = a + w
+                while (a < z && m[a].toInt() == 0) a++
+                while (z > a && m[z - 1].toInt() == 0) z--
+                begin[y] = a - y * stride
+                end[y] = z - y * stride
+                any = any || a < z
+            }
+            return any
+        }
+
         private fun lift(m: ByteArray, stride: Int, paper: DoubleArray) {
-            for (y in 0 until rows) for (x in 0 until w) {
+            for (y in 0 until rows) for (x in begin[y + pad] until end[y + pad]) {
                 val a = (m[(y + pad) * stride + x].toInt() and 255) / 255f
                 if (a > 0f) {
                     val i = (y * w + x) * 3
@@ -308,35 +329,51 @@ class Press(val width: Int, val height: Int, private val seed: Int) {
             }
             val wipe = b.grade?.let { FloatArray(w + STEP) }
             val step = if (b.fine) 1 else STEP
+            // A worn edge fetches its ink from up to this far away; nothing further off can print here.
+            val far = if (reach > 0) ceil(reach / 2).toInt() + 1 else 0
             for (y in 0 until rows) {
                 val py = y + top
                 val sy = py / s
+                var from = w
+                var to = 0
+                for (yy in py - oy - far..py - oy + far) {
+                    val r = min(max(min(max(yy, 0), h - 1) - top + pad, 0), mh - 1)
+                    if (begin[r] < end[r]) {
+                        from = min(from, begin[r])
+                        to = max(to, end[r])
+                    }
+                }
+                if (from >= to) continue
+                // The outermost columns stand for everything beyond the page.
+                from = if (from == 0) 0 else max(0, from + ox - far)
+                to = if (to == w) w else min(w, to + ox + far)
+                if (from >= to) continue
                 // Gradations change slowly along a row, so read every fourth pixel and join the readings.
                 if (wipe != null) {
-                    var last = b.grade.at(0f, sy)
-                    for (x in 0 until w step step) {
+                    val first = from / step * step
+                    var last = b.grade.at(first / s, sy)
+                    for (x in first until to step step) {
                         val next = b.grade.at((x + step) / s, sy)
                         for (k in 0 until step) wipe[x + k] = last + (next - last) * k / step
                         last = next
                     }
                 }
-                longGrain.row(sy * .35f)
-                fineGrain.row(sy * .9f + b.shift)
-                if (reach > 0) {
-                    u1.row(sy * .9f)
-                    u2.row(sy * .27f)
-                    v1.row(sy * .9f + b.shift)
-                    v2.row(sy * .23f + b.shift)
-                }
-                for (x in 0 until w) {
+                longGrain.row(sy * .35f, from, to)
+                fineGrain.row(sy * .9f + b.shift, from, to)
+                // Few rows and few pixels lie on an edge: these are read one by one.
+                u1.row(sy * .9f)
+                u2.row(sy * .27f)
+                v1.row(sy * .9f + b.shift)
+                v2.row(sy * .23f + b.shift)
+                for (x in from until to) {
                     val mx = x - ox
                     val my = py - oy
                     var a = at(mx, my)
                     if (reach > 0) {
                         val around = at(mx - wide, my) + at(mx + wide, my) + at(mx, my - wide) + at(mx, my + wide)
                         if (around in 1..1019) {
-                            val u = (u1[x] * .45f + u2[x] * .55f - .5f) * reach
-                            val v = (v1[x] * .45f + v2[x] * .55f - .5f) * reach
+                            val u = (u1.at(x) * .45f + u2.at(x) * .55f - .5f) * reach
+                            val v = (v1.at(x) * .45f + v2.at(x) * .55f - .5f) * reach
                             a = at((mx + u).roundToInt(), (my + v).roundToInt())
                         }
                     }
@@ -365,7 +402,7 @@ class Press(val width: Int, val height: Int, private val seed: Int) {
             val ts = 3f / s
             for (y in 0 until rows) {
                 val py = y + top
-                slow.row(py / s * .012f)
+                slow.row(py / s * .012f, 0, w)
                 for (x in 0 until w) {
                     val tooth = 1 + .011f * grains.paper.at((x * ts).toInt() + (py * ts).toInt() / grains.paper.size * 149, (py * ts).toInt()) + (slow[x] - .5f) * .045f
                     val i = (y * w + x) * 3
@@ -377,29 +414,40 @@ class Press(val width: Int, val height: Int, private val seed: Int) {
         }
     }
 
-    /** Value noise read along pixel rows: the lattice is hashed once per row instead of four times per pixel. */
-    private class RowNoise(private val w: Int, private val step: Float, private val x0: Float) {
+    /** Value noise read along pixel rows: the lattice is hashed once per cell instead of four times per pixel. */
+    private class RowNoise(w: Int, private val step: Float, private val x0: Float) {
         private val line = FloatArray(w)
+        private var j = 0
+        private var v = 0f
+        private var cell = Int.MIN_VALUE
+        private var a = 0f
+        private var b = 0f
 
         operator fun get(x: Int) = line[x]
 
+        /** Goes to a row; [at] then reads single pixels of it. */
         fun row(y: Float) {
-            val j = floor(y).toInt()
-            val v = (y - j).let { it * it * (3 - 2 * it) }
-            var cell = Int.MIN_VALUE
-            var a = 0f
-            var b = 0f
-            for (x in 0 until w) {
-                val p = x * step + x0
-                val i = floor(p).toInt()
-                if (i != cell) {
-                    a = hash(i, j) * (1 - v) + hash(i, j + 1) * v
-                    b = hash(i + 1, j) * (1 - v) + hash(i + 1, j + 1) * v
-                    cell = i
-                }
-                val u = (p - i).let { it * it * (3 - 2 * it) }
-                line[x] = a + (b - a) * u
+            j = floor(y).toInt()
+            v = (y - j).let { it * it * (3 - 2 * it) }
+            cell = Int.MIN_VALUE
+        }
+
+        /** Goes to a row and works out the pixels [from] until [to], to be read with [get]. */
+        fun row(y: Float, from: Int, to: Int) {
+            row(y)
+            for (x in from until to) line[x] = at(x)
+        }
+
+        fun at(x: Int): Float {
+            val p = x * step + x0
+            val i = floor(p).toInt()
+            if (i != cell) {
+                a = hash(i, j) * (1 - v) + hash(i, j + 1) * v
+                b = hash(i + 1, j) * (1 - v) + hash(i + 1, j + 1) * v
+                cell = i
             }
+            val u = (p - i).let { it * it * (3 - 2 * it) }
+            return a + (b - a) * u
         }
 
         private fun hash(x: Int, y: Int): Float {
@@ -507,7 +555,7 @@ fun smooth(p: List<DoubleArray>): List<DoubleArray> {
         val b = p[i]
         val c = p[i + 1]
         val d = p[min(p.size - 1, i + 2)]
-        val n = max(1, kotlin.math.ceil(kotlin.math.hypot(c[0] - b[0], c[1] - b[1]) / 1.2).toInt())
+        val n = max(1, ceil(kotlin.math.hypot(c[0] - b[0], c[1] - b[1]) / 1.2).toInt())
         for (k in 0 until n) {
             val t = k / n.toDouble()
             fun f(j: Int) = .5 * (
