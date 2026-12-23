@@ -69,6 +69,9 @@ internal fun WebWeatherScreen(
     onOpenRadar: () -> Unit,
     onFullPlumes: (String) -> Unit,
     onSky: (HeroSky?) -> Unit = {},
+    /** Set when another page asks for the warnings' full text; [onWarningsShown] answers it. */
+    showWarnings: Boolean = false,
+    onWarningsShown: () -> Unit = {},
 ) {
     val place = state.place ?: return
     val forecast = state.forecast
@@ -139,7 +142,7 @@ internal fun WebWeatherScreen(
                         state.settings.serverUrl,
                         station.id,
                         "refs",
-                        EnsembleCycle.latest("refs"),
+                        EnsembleCycle.latest(),
                         "3hrly-TMP",
                         force = force,
                     )
@@ -232,6 +235,12 @@ internal fun WebWeatherScreen(
             }
         }
         previouslyShowingSavedStatus = showSavedStatus
+    }
+    val warningsIndex = if (showSavedStatus) 2 else 1
+    LaunchedEffect(showWarnings) {
+        if (!showWarnings) return@LaunchedEffect
+        if (state.warnings.isNotEmpty()) listState.scrollToItem(warningsIndex)
+        onWarningsShown()
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Leaves the next section showing, so the page visibly continues.
@@ -336,7 +345,7 @@ internal fun WebWeatherScreen(
                         live,
                         state.loading,
                         state.warnings,
-                        state.warningsUnavailable,
+                        state.warningsUnavailable && state.warnings.isEmpty(),
                         place,
                         units,
                         zone,
@@ -349,9 +358,10 @@ internal fun WebWeatherScreen(
                         },
                         onWarnings = {
                             scope.launch {
-                                listState.animateScrollToItem(if (showSavedStatus) 2 else 1)
+                                listState.animateScrollToItem(warningsIndex)
                             }
                         },
+                        onRetryWarnings = onRefresh,
                         conditions = conditions,
                         palette = palette,
                         minHeight = heroMinimum,
@@ -461,16 +471,23 @@ internal fun WebWeatherScreen(
                         }
                     }
                     item(key = "radar_plumes", contentType = "radar_plumes") {
-                        Column(
-                            Modifier.padding(horizontal = 16.dp).padding(top = 36.dp),
-                            verticalArrangement = Arrangement.spacedBy(28.dp),
-                        ) {
+                        Column(Modifier.padding(horizontal = 16.dp).padding(top = 40.dp)) {
+                            SectionHeading("Nearby radar", rule = true)
                             CompactRadarPanel(
                                 state.settings.serverUrl,
                                 place,
                                 onOpenRadar,
+                                Modifier.padding(top = 12.dp),
                                 timeZone = zone,
+                                displayUnits = units,
                             )
+                            // Drawn only where a station is close enough to speak for the place.
+                            if (forecast.station?.near == true)
+                                SectionHeading(
+                                    "Range of forecasts",
+                                    modifier = Modifier.padding(top = 40.dp, bottom = 12.dp),
+                                    rule = true,
+                                )
                             CompactPlumes(
                                 state.settings.serverUrl,
                                 forecast.station,

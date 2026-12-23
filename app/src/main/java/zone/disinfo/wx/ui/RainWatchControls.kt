@@ -36,7 +36,7 @@ fun RainWatchControls(settings: AppSettings) {
     Column(Modifier.fillMaxWidth().testTag("rain_watch_controls")) {
         SectionHeading("Rain watch", rule = true)
         Note(
-            "Checks radar every 2 to 5 minutes for the next hour, then stops.",
+            "Checks radar every 2 to 5 minutes for the next hour, screen on or off, then stops.",
             Modifier.padding(top = 4.dp, bottom = 6.dp),
         )
         val status = compactWatchSummary(state.summary)
@@ -97,13 +97,13 @@ fun RainWatchControls(settings: AppSettings) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Note(
-                    "Watches for the kinds chosen under Live radar: about every 2 minutes when rain or snow is near or radar is missing, every 5 when the next two hours look dry. Sleep, battery saving and poor signal can delay checks."
+                    "Watches for the kinds chosen under Live radar: about every 2 minutes when rain or snow is near or radar is missing, every 5 when the next two hours look dry. It keeps checking with the screen off, which uses some battery. A lost network connection can still delay checks."
                 )
                 Note(
                     "Uses the places chosen under Where and sends their coordinates to your weather server. It never asks for a new position. Your last one counts for 6 hours, or 30 minutes if alerts follow you."
                 )
                 Note(
-                    "Ends early if you press Stop here or in its notification, change alert settings, or quiet hours begin."
+                    "Ends early if you press Stop here or in its notification, change alert settings, or quiet hours begin. It keeps going if you swipe the app away. If Android closes the app itself, the watch ends and does not restart."
                 )
             }
     }

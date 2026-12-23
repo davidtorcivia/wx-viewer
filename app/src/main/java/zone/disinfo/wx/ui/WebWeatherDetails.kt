@@ -434,11 +434,13 @@ fun WebConditionDetail(
                         13f,
                         modifier = Modifier.heightIn(min = 22.dp),
                     )
+                val today = weatherDate(nowMillis, zone).toString()
+                val periods = precipPeriods(forecast)
                 DetailRows(
-                    forecast.days.take(11).map { day ->
+                    forecast.days.filter { it.date >= today }.take(11).map { day ->
+                        val date = java.time.LocalDate.parse(day.date)
                         val time =
-                            java.time.LocalDate.parse(day.date)
-                                .atTime(12, 0)
+                            date.atTime(12, 0)
                                 .atZone(chartZone(zone))
                                 .toInstant()
                                 .toEpochMilli()
@@ -446,9 +448,12 @@ fun WebConditionDetail(
                             if ((day.snowIn ?: 0.0) >= .1) "${snowAmount(day.snowIn!!,units)} snow"
                             else if ((day.precipIn ?: 0.0) >= .01) chartRain(day.precipIn!!, units)
                             else "dry"
+                        // The same chance as the daily rows, which count the night to come.
+                        val top = wettestPeriod(periods, date, nowMillis)
                         chartWeekday(time, zone, nowMillis) to
-                            (day.pop?.let { "${it.roundToInt()}% · $amount" }
-                                ?: amount.replaceFirstChar { it.uppercase() })
+                            (top?.chance?.let {
+                                "${it.roundToInt()}%${if (top.night) " overnight" else ""} · $amount"
+                            } ?: amount.replaceFirstChar { it.uppercase() })
                     }
                 )
             }

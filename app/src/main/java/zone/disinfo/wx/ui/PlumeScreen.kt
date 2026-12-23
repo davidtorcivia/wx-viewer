@@ -79,7 +79,6 @@ fun PlumeScreen(
     serverUrl: String,
     place: Place,
     units: DisplayUnits = Units.IMPERIAL,
-    initialStation: String? = null,
     onOpenMap: (String, Long) -> Unit = { _, _ -> },
     networkAvailability: NetworkAvailability = NetworkAvailability.UNKNOWN,
     forecastStation: ForecastStation? = null,
@@ -96,8 +95,8 @@ fun PlumeScreen(
     val nearest = forecastStation ?: saved?.station
     val zone = timeZone ?: saved?.timeZone ?: ZoneId.systemDefault().id
     var chosen by rememberSaveable(place.id) { mutableStateOf<String?>(null) }
-    val station = chosen ?: if (nearest == null) initialStation else nearest.id.takeIf { nearest.near }
-    var epoch by rememberSaveable { mutableLongStateOf(EnsembleCycle.latest("refs").epoch) }
+    val station = chosen ?: nearest?.id?.takeIf { nearest.near }
+    var epoch by rememberSaveable { mutableLongStateOf(EnsembleCycle.latest().epoch) }
     val cycle = EnsembleCycle(epoch)
     var following by rememberSaveable { mutableStateOf(true) }
     var styleMode by rememberSaveable {
@@ -117,6 +116,7 @@ fun PlumeScreen(
     val failures =
         remember(serverUrl, station, epoch, refresh) { mutableStateMapOf<PlumeParameter, String>() }
     var loading by remember(serverUrl, station, epoch, refresh) { mutableStateOf(true) }
+    var building by remember(serverUrl, station, epoch, refresh) { mutableStateOf(false) }
     var ptypes by
         remember(serverUrl, station, epoch, refresh) {
             mutableStateOf<List<PrecipTypeHour>>(emptyList())
@@ -140,6 +140,7 @@ fun PlumeScreen(
                             data[spec] = PlumeBundle(current,
                                 priorPlumes(current, prior.toList(), spec.total))
                             loading = false
+                            building = false
                             failures.remove(spec)
                         }
                         coroutineScope {
@@ -158,7 +159,9 @@ fun PlumeScreen(
                             try {
                                 EnsembleRepository.observe(serverUrl, station, "refs", cycle,
                                     spec.api, refresh > 0,
-                                    allowPreviousCycle = following).collect { current -> publish(current) }
+                                    allowPreviousCycle = following,
+                                    awaitBuild = true,
+                                    onBuilding = { building = true }).collect { current -> publish(current) }
                             } catch (error: CancellationException) { throw error }
                             catch (error: Exception) {
                                 failures[spec] = error.message ?: "No data"
@@ -184,7 +187,7 @@ fun PlumeScreen(
                 delay(60_000)
                 minute = System.currentTimeMillis()
                 if (following) {
-                    val latest = EnsembleCycle.latest("refs")
+                    val latest = EnsembleCycle.latest()
                     if (
                         latest.epoch != epoch &&
                             EnsembleRepository.optional(
@@ -209,7 +212,7 @@ fun PlumeScreen(
     val shownCycle = data.values.firstOrNull()?.current?.cycle ?: cycle
     fun showCycle(next: EnsembleCycle) {
         epoch = next.epoch
-        following = next == EnsembleCycle.latest("refs")
+        following = next == EnsembleCycle.latest()
     }
     fun toggleRun(rank: Int) {
         hiddenRuns = if (rank in hiddenRuns) hiddenRuns - rank else hiddenRuns + rank
@@ -291,7 +294,7 @@ fun PlumeScreen(
                             onReload = { refresh++ },
                         )
                     }
-                    if (station != null) FullPlumeSummary(data, failures, units, zone)
+                    if (station != null) FullPlumeSummary(data, failures, building, units, zone)
                     else PlumeStationMissing(place, nearest, units) { chosen = it }
                 }
             }
@@ -301,6 +304,7 @@ fun PlumeScreen(
                         section,
                         data,
                         failures,
+                        building,
                         station,
                         units,
                         zone,
@@ -313,11 +317,12 @@ fun PlumeScreen(
                     )
                 }
                 item(key = "source") {
-                    val next = EnsembleCycle.latest("refs", minute).previous(-1)
+                    val next = EnsembleCycle.latest(minute).previous(-1)
                     // Ready 3.6 hours after it starts, the lag EnsembleCycle.latest assumes.
                     val ready = next.epoch + 216 * 60_000L
                     WebText(
-                        (if (loading) "Loading the ${cycle.run}Z run. "
+                        (if (building) "Preparing the ${cycle.run}Z run. "
+                        else if (loading) "Loading the ${cycle.run}Z run. "
                         else if (data.isEmpty())
                             "No data at $station from the ${cycle.run}Z run on ${plumeDate(cycle)}. It may not be published yet. "
                         else "From the ${shownCycle.run}Z run on ${plumeDate(shownCycle)}. ") +
@@ -564,6 +569,7 @@ private fun PlumeOptions(
 private fun FullPlumeSummary(
     data: Map<PlumeParameter, PlumeBundle>,
     failures: Map<PlumeParameter, String>,
+    building: Boolean,
     units: DisplayUnits,
     zone: String,
 ) {
@@ -571,7 +577,14 @@ private fun FullPlumeSummary(
     val rain = data[PlumeParameter.PRECIPITATION]?.current
     val headline = remember(snow, rain, units, zone) { plumeHeadline(snow, rain, units, zone) }
     val text = buildAnnotatedString {
-        if (headline == null) append(if (PlumeParameter.PRECIPITATION !in failures) "Loading the forecast…" else "No forecast data")
+        if (headline == null)
+            append(
+                when {
+                    PlumeParameter.PRECIPITATION in failures -> "No forecast data"
+                    building -> "Preparing this run…"
+                    else -> "Loading the forecast…"
+                }
+            )
         else {
             withStyle(SpanStyle(fontFamily = webFont(62f, 800), fontWeight = FontWeight(800))) {
                 append(headline.first)
@@ -592,6 +605,7 @@ private fun FullPlumeSection(
     section: PlumeParameter,
     data: Map<PlumeParameter, PlumeBundle>,
     failures: Map<PlumeParameter, String>,
+    building: Boolean,
     station: String,
     units: DisplayUnits,
     zone: String,
@@ -640,7 +654,9 @@ private fun FullPlumeSection(
             Column(Modifier.fillMaxWidth().heightIn(min = 250.dp).padding(top = 12.dp)) {
                 val failure = failures[parameter]
                 WebText(
-                    if (failure == null) "Loading…" else "This chart could not be loaded.",
+                    if (failure != null) "This chart could not be loaded."
+                    else if (building) "Preparing this run…"
+                    else "Loading…",
                     14f,
                 )
                 if (failure != null) WebText(failure, 12f, color = Wx.colors.inkSoft)

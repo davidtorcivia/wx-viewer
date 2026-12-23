@@ -153,11 +153,11 @@ class RadarPlaybackPreviewTest {
         }
 
         // Range and layer changes create new asynchronous inputs while playback is active.
-        for (range in listOf("3½d", "Now", "36h")) {
+        for (range in listOf("3½d", "Recent", "36h")) {
             if (device.findObject(By.desc("Play animation"))?.isEnabled == true) play()
             selectRange(range)
-            awaitLive(requireAnimation = range != "Now")
-            if (range == "Now" && device.findObject(By.desc("Play animation"))?.isEnabled == false) {
+            awaitLive(requireAnimation = range != "Recent")
+            if (range == "Recent" && device.findObject(By.desc("Play animation"))?.isEnabled == false) {
                 // RTMA can legitimately contain a single observed frame. Disabled playback is
                 // truthful here; it must not be mistaken for the multi-frame forecast freeze.
                 assertPaused("single-observed-frame")
@@ -194,7 +194,7 @@ class RadarPlaybackPreviewTest {
     fun coldRadarFreshnessAndAvailableForecastPlayback() = runPreviewProof {
         coldStart()
         selectLayer("Radar")
-        selectRange("Now")
+        selectRange("Recent")
         awaitLive()
         pause()
         val metadata = diagnoseColdRadarMetadata()
@@ -475,8 +475,8 @@ class RadarPlaybackPreviewTest {
         // frozen-map checks remain separate from this clock-pacing measurement.
         scrub(.30f)
         assertPaused("speed-$speed-anchor")
-        fun forecastHour(): Int = label(await(By.text(Pattern.compile("^\\+[0-9]+h$"))))
-            .removePrefix("+").removeSuffix("h").toInt()
+        fun forecastHour(): Int = label(await(By.text(Pattern.compile("^FORECAST \\+[0-9]+h$"))))
+            .removePrefix("FORECAST +").removeSuffix("h").toInt()
         val firstHour = forecastHour()
         val firstStamp = stamp()
         val started = SystemClock.elapsedRealtime()

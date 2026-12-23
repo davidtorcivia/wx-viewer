@@ -4,8 +4,6 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -23,7 +21,6 @@ import org.json.JSONObject
 
 const val ENSEMBLE_HOUR = 3_600_000L
 const val ENSEMBLE_HALF_HOUR = 1_800_000L
-const val SREF_RETIRED_AT = 1791288000000L
 
 data class EnsembleCycle(val epoch: Long) {
     val run: String
@@ -40,15 +37,11 @@ data class EnsembleCycle(val epoch: Long) {
     fun previous(count: Int = 1) = EnsembleCycle(epoch - count * 6 * ENSEMBLE_HOUR)
 
     companion object {
-        fun latest(model: String, now: Long = System.currentTimeMillis()): EnsembleCycle {
-            val lag = ((if (model == "sref") 5.33 else 3.6) * ENSEMBLE_HOUR).toLong()
-            val first = if (model == "sref") 3 * ENSEMBLE_HOUR else 0L
-            val boundedNow = if (model == "sref") minOf(now, SREF_RETIRED_AT + lag) else now
-            return EnsembleCycle(
-                Math.floorDiv(boundedNow - lag - first, 6 * ENSEMBLE_HOUR) * 6 * ENSEMBLE_HOUR +
-                    first
+        /** REFS runs every six hours and is ready about 3.6 hours after it starts. */
+        fun latest(now: Long = System.currentTimeMillis()) =
+            EnsembleCycle(
+                Math.floorDiv(now - 216 * 60_000L, 6 * ENSEMBLE_HOUR) * 6 * ENSEMBLE_HOUR
             )
-        }
 
         fun at(date: String, run: String) =
             EnsembleCycle(Instant.parse("${date}T${run}:00:00Z").toEpochMilli())
@@ -197,7 +190,7 @@ object EnsembleRepository {
         parameter: String,
         force: Boolean = false,
         allowPreviousCycle: Boolean = false,
-        awaitBuild: Boolean = cycle.epoch >= EnsembleCycle.latest(model).epoch,
+        awaitBuild: Boolean = cycle.epoch >= EnsembleCycle.latest().epoch,
         onBuilding: () -> Unit = {},
     ): Flow<EnsembleData> = flow {
         val identity = key(server, station, model, cycle, parameter)
@@ -213,7 +206,7 @@ object EnsembleRepository {
         }
         if (DisplayCache.generation != generation) return@flow
         if (saved != null) emit(saved!!)
-        val historical = cycle.epoch < EnsembleCycle.latest(model).epoch
+        val historical = cycle.epoch < EnsembleCycle.latest().epoch
         if (saved != null && saved!!.cycle == cycle && !force &&
             (historical || cacheAgeMillis(saved!!.fetchedAt) < REFRESH_MILLIS)) return@flow
         if (!DisplayCache.isOnline()) {
@@ -347,7 +340,7 @@ object EnsembleRepository {
         station: ForecastStation?,
     ): List<ChartEnsemblePoint> {
         if (station == null || (station.km ?: Double.POSITIVE_INFINITY) > 40) return emptyList()
-        return optional(serverUrl, station.id, "refs", EnsembleCycle.latest("refs"), "3hrly-TMP")
+        return optional(serverUrl, station.id, "refs", EnsembleCycle.latest(), "3hrly-TMP")
             ?.chartPoints()
             .orEmpty()
     }
@@ -374,14 +367,14 @@ object EnsembleRepository {
         }
         if (DisplayCache.generation != generation) return@flow
         saved?.let { emit(it.first) }
-        if (saved != null && (cycle.epoch < EnsembleCycle.latest("refs").epoch ||
+        if (saved != null && (cycle.epoch < EnsembleCycle.latest().epoch ||
                 cacheAgeMillis(saved!!.second) < REFRESH_MILLIS)) return@flow
         if (!DisplayCache.isOnline()) {
             if (saved == null) throw IOException("Offline: precipitation types not downloaded")
             return@flow
         }
         val result = try {
-            val historical = cycle.epoch < EnsembleCycle.latest("refs").epoch
+            val historical = cycle.epoch < EnsembleCycle.latest().epoch
             suspend fun download() = oneAtATime(identity, historical) {
                 val newer = synchronized(cacheLock) { ptypeCache[identity] }
                 if (newer != null && newer.second > (saved?.second ?: 0L)) newer.first
@@ -462,27 +455,7 @@ object EnsembleRepository {
                 members.toSortedMap().map { (t, p) ->
                     EnsemblePoint(t, p.map { it.value }.average())
                 }
-        if (model == "sref")
-            series["Mean"] =
-                series["Mean"].orEmpty().map { p ->
-                    val vals = members[p.timeMillis].orEmpty().map { it.value }.sorted()
-                    if (vals.isEmpty()) p
-                    else
-                        p.copy(
-                            p10 = quantile(vals, .1),
-                            p25 = quantile(vals, .25),
-                            p75 = quantile(vals, .75),
-                            p90 = quantile(vals, .9),
-                        )
-                }
         return EnsembleData(series, cycle, model)
-    }
-
-    private fun quantile(values: List<Double>, p: Double): Double {
-        val x = (values.size - 1) * p
-        val lo = floor(x).toInt()
-        val hi = ceil(x).toInt()
-        return values[lo] + (values[hi] - values[lo]) * (x - lo)
     }
 }
 
@@ -501,13 +474,4 @@ fun ensembleInterpolate(
     val av = value(a) ?: return null
     val bv = value(b) ?: return null
     return av + (bv - av) * (time - a.timeMillis).toDouble() / (b.timeMillis - a.timeMillis)
-}
-
-fun rebaseEnsemble(
-    previous: List<EnsemblePoint>,
-    current: List<EnsemblePoint>,
-): List<EnsemblePoint> {
-    val first = current.firstOrNull() ?: return emptyList()
-    val at = ensembleInterpolate(previous, first.timeMillis) ?: return emptyList()
-    return previous.map { it.copy(value = it.value - at + first.value) }
 }

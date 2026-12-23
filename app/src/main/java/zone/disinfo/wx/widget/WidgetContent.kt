@@ -159,18 +159,20 @@ private fun placeNames(place: Place): List<String> {
 }
 
 private fun headlines(forecast: Forecast, place: Place, units: DisplayUnits, now: Long): List<String> {
-    // The coming days belong to the app; a glance needs the sky now and the next change.
-    val sentence =
-        sourceHeadline(forecast.copy(days = emptyList()), null, place, units, now).removeSuffix(".")
+    // The coming days and the storm's own figures belong to the app; a glance needs the sky now and
+    // the next change.
+    val hours = forecast.copy(days = emptyList(), odds = null, storm = null)
     val night = webSunAltitude(now, place.lat, place.lon) < -.8
     val condition = weatherCondition(observationRow(forecast, now), night)
     // The picture already shows the sky now, so the next change outranks naming it.
-    val change = sentence.removePrefix(condition).removePrefix(". ")
+    val change =
+        heroStory(hours, null, place, units, now).lead.removeSuffix(".").takeUnless { it == condition }
+            .orEmpty()
     val rest = change.substringAfter(' ')
     val full =
         if (condition.isNotEmpty() && (rest.startsWith("ending") || rest.startsWith("continuing")))
             "$condition, $rest"
-        else sentence
+        else listOf(condition, change).filter { it.isNotEmpty() }.joinToString(". ")
     val short = change.replace(" starting around", " around").replace(" ending around", " until about")
     return listOf(full, change, short, condition)
         .filter { it.isNotBlank() }

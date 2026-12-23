@@ -232,23 +232,6 @@ internal fun chartWind(hour: WeatherHour, units: DisplayUnits): String {
     else "${hour.windFrom?.let { direction(it) + " " }.orEmpty()}${wind(value, units)}$tail"
 }
 
-private fun chartCondition(hour: WeatherHour, place: Place?, time: Long): String {
-    val qpf = hour.precipIn ?: 0.0
-    if (qpf >= .01 || (hour.reflectivityDbz ?: -30.0) >= 20) {
-        if ((hour.reflectivityDbz ?: -30.0) >= 50 && hour.snowy != true) return "Thunderstorms"
-        if (hour.snowy == true)
-            return if (qpf >= .1) "Heavy snow" else if (qpf >= .03) "Snow" else "Light snow"
-        return if (qpf >= .3) "Heavy rain" else if (qpf >= .1) "Rain" else "Light rain"
-    }
-    val night = place?.let { webSunAltitude(time, it.lat, it.lon) < -.8 } ?: false
-    return when {
-        (hour.cloud ?: 0.0) < 20 -> if (night) "Clear" else "Sunny"
-        (hour.cloud ?: 0.0) < 60 -> "Partly cloudy"
-        (hour.cloud ?: 0.0) < 90 -> "Mostly cloudy"
-        else -> "Overcast"
-    }
-}
-
 /** Web signal.js lineColor, unlike the unrestricted temperature band ramp. */
 fun webLineColor(tempF: Double, dark: Boolean): Color {
     val points =
@@ -536,6 +519,7 @@ private fun HourReadout(
             width * density,
             pathEffect = dash,
         )
+    val night = place?.let { webSunAltitude(row.timeMillis, it.lat, it.lon) < -.8 } ?: false
     val readings = buildList {
         add(HourReading("Temperature", degrees(row.tempF, units)) { strokeKey(line, 3f) })
         add(
@@ -562,7 +546,7 @@ private fun HourReadout(
             HourReading(
                 hourPrecipKind(row) ?: "Precipitation",
                 hourPrecipAmount(row, units),
-                if (wet) chartCondition(row, place, row.timeMillis) else "",
+                if (wet) weatherCondition(row, night) else "",
             ) {
                 val color =
                     if (row.snowy == true && wet) colors.snow else colors.rain
@@ -573,16 +557,7 @@ private fun HourReadout(
             HourReading(
                 "Cloud cover",
                 row.cloud?.let { "${it.roundToInt()}%" } ?: "--",
-                row.cloud
-                    ?.let {
-                        weatherSky(
-                            it,
-                            place?.let { p ->
-                                webSunAltitude(row.timeMillis, p.lat, p.lon) < -.8
-                            } ?: false,
-                        )
-                    }
-                    .orEmpty(),
+                weatherSky(row.cloud, night),
             ) {
                 drawRect(colors.ink, alpha = CLOUD_FILL)
                 drawLine(colors.inkSoft, Offset.Zero, Offset(size.width, 0f), 1.5f * density)

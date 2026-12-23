@@ -63,7 +63,7 @@ class OfflinePreviewSeedTest {
                 history.put("hours", observations)
                 DisplayCache.write("history", key, history.toString().toByteArray(), fetchedAt)
                 for (age in 0..3) {
-                    val cycle = EnsembleCycle.latest("refs", now).previous(age)
+                    val cycle = EnsembleCycle.latest(now).previous(age)
                     for (parameter in listOf("3hrly-TMP", "Total-QPF", "3hrly-QPF",
                                               "3h-10mWND", "Total-SNO", "3hrly-SNO")) {
                         val points = JSONArray()
@@ -91,7 +91,7 @@ class OfflinePreviewSeedTest {
                 assertEquals(temperature, repository.cachedForecast(place)!!.forecast.observation!!.tempF!!, .001)
                 assertEquals(25, repository.cachedHistory(place)!!.hours.size)
                 assertNotNull(EnsembleRepository.load(server, station, "refs",
-                    EnsembleCycle.latest("refs", now), "3hrly-TMP"))
+                    EnsembleCycle.latest(now), "3hrly-TMP"))
                 saved.put(JSONObject().put("id", place.id).put("name", place.name)
                     .put("heroF", temperature).put("ensembleF", ensembleTemperature)
                     .put("station", station).put("radarSavedAt", radarSavedAt))

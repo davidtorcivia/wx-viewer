@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -40,6 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,7 @@ import kotlinx.coroutines.launch
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.location.LocationAccess
 
 @Composable
 fun WxApp(
@@ -92,12 +95,19 @@ fun WxApp(
     }
     val pageStates = rememberSaveableStateHolder()
     var page by rememberSaveable { mutableStateOf("Weather") }
-    var fullPlumeStation by rememberSaveable { mutableStateOf<String?>(null) }
     var radarLayer by rememberSaveable { mutableStateOf<String?>(null) }
     var radarTime by rememberSaveable { mutableStateOf<Long?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWarnings by rememberSaveable { mutableStateOf(false) }
     var locationConsent by rememberSaveable { mutableStateOf(false) }
+    val consent = remember { LocationConsent(model.getApplication()) }
+    // Asked once for each server that would receive the coordinates.
+    val locate = {
+        if (consent.given(state.settings.serverUrl)) onLocate() else locationConsent = true
+    }
+    var hideLocationProblem by remember { mutableStateOf(false) }
+    LaunchedEffect(state.locating) { if (state.locating) hideLocationProblem = false }
     var handledNotification by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(
         lifecycle, page, showSettings, showSearch,
@@ -199,7 +209,8 @@ fun WxApp(
                                                 .background(temperatureColor(temp), CircleShape)
                                         )
                                         WebText(
-                                            if (place.isCurrent) "Here"
+                                            if (place.isCurrent)
+                                                hereLabel(place.updatedAt, System.currentTimeMillis())
                                             else place.name.substringBefore(','),
                                             14f,
                                             88f,
@@ -256,6 +267,11 @@ fun WxApp(
                             }
                         }
                     }
+                    // Settings and Alerts explain this beside their own location controls.
+                    if (!showSettings && page != "Alerts")
+                        LocationStatus(state, ink, hideLocationProblem, onLocate) {
+                            hideLocationProblem = true
+                        }
                     if (state.loading) LinearProgressIndicator(
                             Modifier.fillMaxWidth().height(2.dp),
                             color = ink,
@@ -284,7 +300,7 @@ fun WxApp(
                                 state,
                                 model,
                                 onClose = { showSettings = false },
-                                onLocate = { locationConsent = true },
+                                onLocate = locate,
                             )
                         page == "Alerts" ->
                             AlertsScreen(
@@ -292,7 +308,11 @@ fun WxApp(
                                 model,
                                 onEnableNotifications,
                                 onEnableBackgroundLocation,
-                                onLocate = { locationConsent = true },
+                                onLocate = locate,
+                                onOpenWarnings = {
+                                    showWarnings = true
+                                    page = "Weather"
+                                },
                             )
                         state.place == null ->
                             Column(
@@ -312,21 +332,23 @@ fun WxApp(
                                 state.place!!,
                                 radarLayer,
                                 radarTime,
-                                onLocate = { locationConsent = true },
+                                onLocate = locate,
                                 timeZone = state.forecast?.timeZone ?: "UTC",
+                                displayUnits = state.settings.displayUnits,
                             )
                         page == "Plumes" ->
                             PlumeScreen(
                                 state.settings.serverUrl,
                                 state.place!!,
                                 state.settings.displayUnits,
-                                fullPlumeStation,
                                 onOpenMap = { layer, time ->
                                     radarLayer = layer
                                     radarTime = time
                                     page = "Radar"
                                 },
                                 networkAvailability = state.networkAvailability,
+                                forecastStation = state.forecast?.station,
+                                timeZone = state.forecast?.timeZone,
                             )
                         else ->
                             WebWeatherScreen(
@@ -337,11 +359,10 @@ fun WxApp(
                                     radarTime = null
                                     page = "Radar"
                                 },
-                                onFullPlumes = {
-                                    fullPlumeStation = it
-                                    page = "Plumes"
-                                },
+                                onFullPlumes = { page = "Plumes" },
                                 onSky = { heroSky = it },
+                                showWarnings = showWarnings,
+                                onWarningsShown = { showWarnings = false },
                             )
                     }
                 }
@@ -358,7 +379,7 @@ fun WxApp(
                 onLocate = {
                     model.search("")
                     showSearch = false
-                    locationConsent = true
+                    locate()
                 },
             )
         if (locationConsent)
@@ -374,6 +395,7 @@ fun WxApp(
                     TextButton(
                         onClick = {
                             locationConsent = false
+                            consent.give(state.settings.serverUrl)
                             onLocate()
                         }
                     ) {
@@ -384,6 +406,66 @@ fun WxApp(
                     TextButton(onClick = { locationConsent = false }) { Text("Cancel") }
                 },
             )
+    }
+}
+
+/** Remembers which weather server the person agreed to send their position to. */
+private class LocationConsent(context: Context) {
+    private val prefs = context.getSharedPreferences("location_consent", Context.MODE_PRIVATE)
+
+    fun given(server: String) = prefs.getString("server", null) == server
+
+    fun give(server: String) = prefs.edit().putString("server", server).apply()
+}
+
+/** A phone that has moved since may no longer be where this weather is. */
+internal fun hereLabel(measuredAt: Long, now: Long): String {
+    val hours = (now - measuredAt) / WX_HOUR
+    return when {
+        measuredAt <= 0 || hours < 1 -> "Here"
+        hours < 48 -> "Here, $hours h ago"
+        else -> "Here, ${hours / 24} days ago"
+    }
+}
+
+/** Follows a location request started from the search or the radar, on whichever page is open. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LocationStatus(
+    state: WxState,
+    ink: Color,
+    hidden: Boolean,
+    onLocate: () -> Unit,
+    onHide: () -> Unit,
+) {
+    val problem = state.locationError?.takeUnless { hidden }
+    if (!state.locating && problem == null) return
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("location_status"),
+    ) {
+        WebText(
+            if (state.locating) "Finding your position…" else problem.orEmpty(),
+            14f,
+            94f,
+            560,
+            Modifier.padding(bottom = if (state.locating) 10.dp else 0.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            ink,
+            lineHeight = 19f,
+        )
+        if (!state.locating)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                @Composable
+                fun action(label: String, onClick: () -> Unit) =
+                    TextButton(onClick, contentPadding = PaddingValues(0.dp)) {
+                        WebText(label, 14f, 90f, 700, color = ink)
+                    }
+                if (state.locationNeedsSettings)
+                    action("Open Android settings") { LocationAccess.openAppSettings(context) }
+                else action("Try again", onLocate)
+                action("Dismiss", onHide)
+            }
     }
 }
 

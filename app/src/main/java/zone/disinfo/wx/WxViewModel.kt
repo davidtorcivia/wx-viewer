@@ -25,6 +25,7 @@ import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.UNNAMED_CURRENT_PLACE
 import zone.disinfo.wx.location.currentPlace
 import zone.disinfo.wx.location.isSamePlace
+import zone.disinfo.wx.widget.WxWidget
 
 /** Screen state is immutable; a cancelled request can never repaint a newer place. */
 data class WxState(
@@ -294,6 +295,8 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             if (token == generation) {
                                 publishForecast(place.id, result)
+                                // Someone may have left the app before this arrived.
+                                WxWidget.update(getApplication(), place.id)
                                 state = state.copy(loading = false)
                             }
                         } catch (e: CancellationException) {

@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnsembleBuildingTest {
-    private val current = EnsembleCycle.latest("refs")
+    private val current = EnsembleCycle.latest()
     private val building = """{"building": true}"""
     private fun plume(cycle: EnsembleCycle) = """{"Mean":[{"x":${cycle.epoch},"y":40}]}"""
 

@@ -208,7 +208,7 @@ class ScreenBeautyE2eTest {
             .perform(androidx.test.espresso.action.ViewActions.click())
         compose.onNodeWithTag("plume_run").assertIsDisplayed().performClick()
         screenshot("$prefix-plume-menu")
-        compose.onNodeWithText("${EnsembleCycle.latest("refs").run}Z").performClick()
+        compose.onNodeWithText("${EnsembleCycle.latest().run}Z").performClick()
         compose.onNodeWithTag("plume_tools").performClick()
         compose.onNodeWithTag("plume_help").performClick()
         compose.onNodeWithText("Got it").assertIsDisplayed()
@@ -312,7 +312,7 @@ class ScreenBeautyE2eTest {
         field.isAccessible = true
         val cache = field.get(null) as MutableMap<String, EnsembleData>
         for (age in 0..3) {
-            val cycle = EnsembleCycle.latest("refs").previous(age)
+            val cycle = EnsembleCycle.latest().previous(age)
             for (parameter in listOf("3hrly-TMP", "Total-QPF", "3hrly-QPF", "3h-10mWND", "Total-SNO", "3hrly-SNO")) {
                 val points = (0..84 step 3).map { hour ->
                     val value = when (parameter) {

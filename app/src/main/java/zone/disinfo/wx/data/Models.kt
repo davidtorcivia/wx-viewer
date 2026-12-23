@@ -43,6 +43,7 @@ data class WeatherDay(
     val gustMph: Double? = null,
     val cloud: Double? = null,
     val precipType: String? = null,
+    /** Chance for the night ending this morning (00z-12z); tonight's is in tomorrow's row. */
     val nightPop: Double? = null,
     /** Eight outcomes in ten land inside each range. */
     val highRange: ValueRange? = null,

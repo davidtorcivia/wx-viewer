@@ -66,6 +66,44 @@ internal fun chanceSentence(periods: List<PrecipPeriod>, date: LocalDate, now: L
     return "Chance of ${kind.label}: $parts."
 }
 
+/**
+ * "8 in 10 chance: high 68° to 75°, low 52° to 57°, rain 0.1" to 0.4"." Only for a whole day; what
+ * is left of today is not what these ranges are about.
+ */
+internal fun rangeSentence(day: WeatherDay, units: DisplayUnits): String {
+    fun span(range: ValueRange, say: (Double) -> String): String {
+        val low = say(range.low)
+        val high = say(range.high)
+        return if (low == high) low else "$low to $high"
+    }
+    fun amount(name: String, range: ValueRange?, least: Double, snow: Boolean): String? {
+        if (range == null || range.high < least) return null
+        val say = { inches: Double -> units.precip(inches, snow) }
+        return "$name ${if (range.low < least) "up to ${say(range.high)}" else span(range, say)}"
+    }
+    val snowy = day.precipType == "snow" || (day.snowIn ?: 0.0) >= .1
+    val parts =
+        listOfNotNull(
+            day.highRange?.let { "high ${span(it) { value -> degrees(value, units) }}" },
+            day.lowRange?.let { "low ${span(it) { value -> degrees(value, units) }}" },
+            if (snowy) amount("snow", day.snowRange, .1, true)
+            else amount("rain", day.precipRange, .05, false),
+        )
+    return if (parts.isEmpty()) "" else "8 in 10 chance: ${parts.joinToString(", ")}."
+}
+
+/** "40% chance of thunderstorms. 20% chance of a freeze." The same limits as the web's. */
+internal fun dayHazards(day: WeatherDay, wholeDay: Boolean): String {
+    val thunder =
+        day.thunder?.takeIf { it >= 15 }?.let { "${chanceText(it / 100)} chance of thunderstorms." }
+    // News only where days thaw, and only before the morning it belongs to.
+    val freeze =
+        day.freezeChance
+            ?.takeIf { wholeDay && it >= 5 && (day.highF ?: 0.0) >= 40 }
+            ?.let { "${chanceText(it / 100)} chance of a freeze in the morning." }
+    return listOfNotNull(thunder, freeze).joinToString(" ")
+}
+
 @Composable
 fun WebDailyForecast(
     forecast: Forecast,
@@ -432,7 +470,14 @@ private fun DayDetail(
             HourlyDayRibbon(item.hours, units, zone)
             WebText("Top to bottom: temperature, cloud cover, rain or snow.", 12f, color = soft)
         }
-        if (chance.isNotBlank()) WebText(chance, 14f)
+        val whole = !isToday && item.period == DailyTemperaturePeriod.FULL_DAY
+        listOf(
+                chance,
+                if (whole) rangeSentence(day, units) else "",
+                dayHazards(day, whole),
+            )
+            .filter { it.isNotBlank() }
+            .forEach { WebText(it, 14f) }
         if (!item.completeHours)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(28.dp),

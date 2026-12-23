@@ -36,8 +36,6 @@ object AlertScheduler {
     const val OFFICIAL_CHANNEL = "official_weather_v1"
     const val WATCH_CHANNEL = "rain_watch_v1"
     const val PLACE_ID = "place_id"
-    const val LIMITATIONS =
-        "Background checks run about every 15 minutes, or every 30 when the next two hours look dry on live radar and no other alert types are on. Android can delay them. Because of that gap, a rain alert can come up to 25 minutes ahead even if you chose a shorter heads-up.\n\nForecast alerts come once per cold, hot, windy or wet spell, and again only if it turns out much worse. If your current location is at a saved alert place, you get one alert, not two.\n\nRain watch checks every 2 minutes, or every 5 when it is dry, for one hour after you start it. It keeps checking with the screen off, which uses some battery. It carries on if you swipe the app away. Android can still stop it, and it does not restart itself.\n\nQuiet hours follow this device's clock. Severe and extreme warnings still come through; everything else waits. Your phone's own Do Not Disturb still applies.\n\nWithout background location, your current location is the last position the app saw, for up to 6 hours. With it, a position up to 30 minutes old. Saved places need no location.\n\nThis is not an emergency warning service."
     private const val PERIODIC_NAME = "wx-periodic-alerts"
     private const val INITIAL_NAME = "wx-initial-alerts"
     private val schedulingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

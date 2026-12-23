@@ -19,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.ui.WxApp
+import zone.disinfo.wx.widget.WxWidget
 
 /** Android's own last fix is good enough within this age, so an older saved one is worth renewing. */
 private const val RECENT_FIX_MILLIS = 15 * 60_000L
@@ -288,6 +289,8 @@ class MainActivity : ComponentActivity() {
             cancelLocation()
             model.setLocating(false)
         }
+        // Place, units, theme and server may all have changed while the app was open.
+        WxWidget.update(this, model.state.place?.id)
         super.onStop()
     }
 

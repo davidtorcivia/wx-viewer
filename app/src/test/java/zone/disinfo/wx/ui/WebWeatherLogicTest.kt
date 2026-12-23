@@ -27,7 +27,7 @@ class WebWeatherLogicTest {
         Forecast(days = days.toList(), hours = hours, timeZone = ny)
 
     private fun headline(forecast: Forecast, now: String) =
-        sourceHeadline(forecast, null, place, Units.IMPERIAL, at(now))
+        heroStory(forecast, null, place, Units.IMPERIAL, at(now)).text
 
     private val monday =
         forecast(
@@ -71,7 +71,7 @@ class WebWeatherLogicTest {
             )
         assertEquals(
             "Rain starting around 9 PM. Chance of rain Wednesday, 30%.",
-            sourceHeadline(f, null, place, Units.IMPERIAL, now),
+            heroStory(f, null, place, Units.IMPERIAL, now).text,
         )
     }
 
@@ -129,5 +129,41 @@ class WebWeatherLogicTest {
         assertEquals("", dayNote(today.plusDays(6), today, full))
         assertEquals("Dec 29", dayNote(today.plusDays(7), today, full))
         assertEquals("Rest of day", dayNote(today, today, DailyTemperaturePeriod.REST_OF_DAY))
+    }
+
+    @Test
+    fun aDaysRangesAndHazardsAreSaidOnlyWhenTheyMeanSomething() {
+        val day =
+            WeatherDay(
+                "2026-12-23",
+                highF = 44.0,
+                lowF = 31.0,
+                highRange = ValueRange(41.0, 48.0),
+                lowRange = ValueRange(29.0, 33.0),
+                precipRange = ValueRange(0.0, .4),
+                freezeChance = 62.0,
+                thunder = 21.0,
+            )
+        assertEquals(
+            "8 in 10 chance: high 41° to 48°, low 29° to 33°, rain up to ${Units.IMPERIAL.precip(.4)}.",
+            rangeSentence(day, Units.IMPERIAL),
+        )
+        assertEquals(
+            "20% chance of thunderstorms. 60% chance of a freeze in the morning.",
+            dayHazards(day, wholeDay = true),
+        )
+        // Today's morning may be over, and a freeze is no news where it never thaws.
+        assertEquals("20% chance of thunderstorms.", dayHazards(day, wholeDay = false))
+        assertEquals("", dayHazards(day.copy(highF = 20.0, thunder = 10.0), wholeDay = true))
+        assertEquals("", rangeSentence(WeatherDay("2026-12-23"), Units.IMPERIAL))
+    }
+
+    @Test
+    fun anOldPositionCarriesItsAge() {
+        val now = at("2026-12-22T18:00:00Z")
+        assertEquals("Here", hereLabel(now - 50 * 60_000L, now))
+        assertEquals("Here, 3 h ago", hereLabel(now - 3 * WX_HOUR, now))
+        assertEquals("Here, 2 days ago", hereLabel(now - 50 * WX_HOUR, now))
+        assertEquals("Here", hereLabel(0, now))
     }
 }

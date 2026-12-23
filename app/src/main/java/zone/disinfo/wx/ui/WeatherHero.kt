@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
@@ -137,6 +138,7 @@ internal fun WeatherHero(
     selectedTime: Long?,
     onSelect: (Long?) -> Unit,
     onWarnings: () -> Unit,
+    onRetryWarnings: () -> Unit,
     conditions: SkyConditions,
     palette: SkyPalette,
     minHeight: Dp,
@@ -272,11 +274,15 @@ internal fun WeatherHero(
                 }
                 if (warningsUnavailable)
                     WebText(
-                        "Could not check for official warnings",
+                        "Official warnings unavailable · Retry",
                         14f,
                         96f,
                         600,
-                        Modifier.padding(top = 12.dp).quiet("unchecked"),
+                        Modifier.clickable(role = Role.Button, onClick = onRetryWarnings)
+                            .heightIn(min = 48.dp)
+                            .wrapContentHeight()
+                            .testTag("retry_warnings")
+                            .quiet("unchecked"),
                         palette.ink,
                     )
             }

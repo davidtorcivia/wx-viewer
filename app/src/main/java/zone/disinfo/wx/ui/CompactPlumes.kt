@@ -79,12 +79,13 @@ fun CompactPlumes(
             tabScroll.animateScrollTo(target.coerceAtLeast(0))
         }
     }
-    val cycle = remember(refreshRevision) { EnsembleCycle.latest("refs") }
+    val cycle = remember(refreshRevision) { EnsembleCycle.latest() }
     var bundle by remember(serverUrl, station.id, selected) {
         mutableStateOf(EnsembleRepository.peek(serverUrl, station.id, "refs", cycle, parameter.api)
             ?.let { PlumeBundle(it, emptyList()) })
     }
     var pending by remember(serverUrl, station.id, selected) { mutableStateOf(bundle == null) }
+    var building by remember(serverUrl, station.id, selected) { mutableStateOf(false) }
     var snowRefreshRevision by remember(serverUrl, station.id) {
         mutableIntStateOf(refreshRevision)
     }
@@ -129,7 +130,8 @@ fun CompactPlumes(
                             EnsembleRepository.observe(serverUrl, station.id, "refs",
                                 cycle.previous(index), parameter.api,
                                 force = force && index == 0,
-                                allowPreviousCycle = index == 0).collect { data ->
+                                allowPreviousCycle = index == 0,
+                                onBuilding = { if (index == 0) building = true }).collect { data ->
                                 loaded[index] = data
                                 publish()
                             }
@@ -168,7 +170,7 @@ fun CompactPlumes(
         val b = bundle
         if (b == null)
             WebText(
-                if (pending) "Loading ensemble…" else "Ensemble not available right now",
+                if (pending) { if (building) "Preparing this run…" else "Loading ensemble…" } else "Ensemble not available right now",
                 13f,
                 modifier = Modifier.heightIn(min = 36.dp),
             )

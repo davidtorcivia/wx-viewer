@@ -85,8 +85,8 @@ class PlumeParityE2eTest {
             .commit()
         val snow = name.methodName.contains("Snow")
         val cache = ensembleCache()
-        for (model in listOf("refs", "sref")) for (age in 0..3) {
-            val cycle = EnsembleCycle.latest(model).previous(age)
+        for (age in 0..3) {
+            val cycle = EnsembleCycle.latest().previous(age)
             for (param in
                 listOf(
                     "3hrly-TMP",
@@ -127,25 +127,18 @@ class PlumeParityE2eTest {
                         )
                     }
                 val series =
-                    if (model == "refs")
-                        mapOf(
-                            "Mean" to mean,
-                            "RRFS" to
-                                (0..84).map { hour ->
-                                    EnsemblePoint(
-                                        cycle.epoch + hour * ENSEMBLE_HOUR,
-                                        value(hour) + (if (param == "3hrly-TMP") 1.0 else 0.0),
-                                    )
-                                },
-                        )
-                    else
-                        mapOf(
-                            "Mean" to mean,
-                            "ARWC" to mean.map { it.copy(value = it.value + spread) },
-                            "MBCN" to mean.map { it.copy(value = it.value - spread) },
-                        )
-                cache["$server/JFK/$model/${cycle.epoch}/$param"] =
-                    EnsembleData(series, cycle, model)
+                    mapOf(
+                        "Mean" to mean,
+                        "RRFS" to
+                            (0..84).map { hour ->
+                                EnsemblePoint(
+                                    cycle.epoch + hour * ENSEMBLE_HOUR,
+                                    value(hour) + (if (param == "3hrly-TMP") 1.0 else 0.0),
+                                )
+                            },
+                    )
+                cache["$server/JFK/refs/${cycle.epoch}/$param"] =
+                    EnsembleData(series, cycle, "refs")
             }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)

@@ -58,6 +58,19 @@ fun AlertsScreen(
             )
         }
     val here = currentLocationNote(settings, permission, System.currentTimeMillis())
+    val store = remember { AlertStatusStore(context) }
+    var checkedAt by remember { mutableLongStateOf(store.lastCheckedAt()) }
+    var withoutRadar by remember { mutableStateOf(store.placesWithoutRadar()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                checkedAt = store.lastCheckedAt()
+                withoutRadar = store.placesWithoutRadar()
+                delay(2000)
+            }
+        }
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 720.dp)
@@ -77,7 +90,7 @@ fun AlertsScreen(
                 }
                 if (showInfo) AlertsInfo()
                 CurrentWarnings(state, onOpenWarnings)
-                NotificationStatus(state, here, ::save, onEnableNotifications)
+                NotificationStatus(state, here, store, checkedAt, ::save, onEnableNotifications)
             }
             RainWatchControls(settings)
             WhereSection(
@@ -85,6 +98,9 @@ fun AlertsScreen(
                 model,
                 here,
                 movingLocationNote(settings, permission),
+                // Coverage only matters to someone who asked for live radar.
+                withoutRadar.takeIf { settings.alerts.types.any { it in RadarRainAlerts.types } }
+                    .orEmpty(),
                 ::save,
                 onEnableBackgroundLocation,
                 onLocate,
@@ -95,6 +111,8 @@ fun AlertsScreen(
         }
     }
 }
+
+private const val NO_RADAR = "No live radar here"
 
 private typealias SaveAlerts = (AlertSettings.() -> AlertSettings) -> Unit
 
@@ -109,6 +127,9 @@ private fun AlertsInfo() {
         )
         Note(
             "Checks run about every 15 minutes. They slow to 30 when radar shows two dry hours and no other alert is on. Sleep, battery saving and poor signal can delay them further."
+        )
+        Note(
+            "Forecast alerts come once per cold, hot, windy or wet spell, and again only if it turns out much worse. If you are at a saved alert place, you get one alert, not two."
         )
         Note(
             "Following your location uses a position up to 30 minutes old. Without it, alerts use your last position for up to 6 hours. An approximate location gives an approximate forecast."
@@ -184,29 +205,20 @@ private fun CurrentWarnings(state: WxState, onOpen: (() -> Unit)?) {
 private fun NotificationStatus(
     state: WxState,
     here: LocationNote,
+    store: AlertStatusStore,
+    checkedAt: Long,
     save: SaveAlerts,
     onEnableNotifications: () -> Unit,
 ) {
     val context = LocalContext.current
     val settings = state.settings
     val alerts = settings.alerts
-    val store = remember { AlertStatusStore(context) }
     // The app reloads on return from Android settings, when permission may have changed.
     val blocked =
         remember(state.permissionRevision, settings) {
             !NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
     var asked by rememberSaveable { mutableStateOf(false) }
-    var checkedAt by remember { mutableLongStateOf(store.lastCheckedAt()) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                checkedAt = store.lastCheckedAt()
-                delay(2000)
-            }
-        }
-    }
     var requestedAfter by remember { mutableStateOf<Long?>(null) }
     val checking = requestedAfter == checkedAt
     LaunchedEffect(requestedAfter) {
@@ -267,6 +279,7 @@ private fun WhereSection(
     model: WxViewModel,
     here: LocationNote,
     moving: LocationNote,
+    withoutRadar: Set<String>,
     save: SaveAlerts,
     onEnableBackgroundLocation: () -> Unit,
     onLocate: () -> Unit,
@@ -279,7 +292,7 @@ private fun WhereSection(
             LocationFix.USE,
             LocationFix.REFRESH -> onLocate()
             LocationFix.ALWAYS -> onEnableBackgroundLocation()
-            LocationFix.APP_SETTINGS -> context.openAppSettings()
+            LocationFix.APP_SETTINGS -> LocationAccess.openAppSettings(context)
             LocationFix.DEVICE_SETTINGS ->
                 context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         }
@@ -287,7 +300,9 @@ private fun WhereSection(
         SectionHeading("Where", rule = true)
         SwitchRow(
             "Your location",
-            if (state.locating) "Finding your position…" else here.text,
+            if (state.locating) "Finding your position…"
+            else if ("current" in withoutRadar) "${here.text} $NO_RADAR."
+            else here.text,
             alerts.currentLocationEnabled,
             { save { copy(currentLocationEnabled = it) } },
             enabled =
@@ -314,7 +329,7 @@ private fun WhereSection(
         settings.places.forEach { place ->
             SwitchRow(
                 place.name,
-                "",
+                if ("saved:${place.id}" in withoutRadar) NO_RADAR else "",
                 place.id in alerts.enabledPlaceIds,
                 { checked ->
                     save {
@@ -395,6 +410,9 @@ private fun WhatSection(state: WxState, save: SaveAlerts) {
             ) {
                 save { copy(radarLeadMinutes = it.roundToInt()) }
             }
+            Note(
+                "Background checks run about every 15 min, so alerts can come up to 25 min ahead. Rain watch uses the exact window."
+            )
         }
 
         GroupTitle("Forecast", "From the hourly forecast model. Timing is approximate.")

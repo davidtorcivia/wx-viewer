@@ -1,9 +1,5 @@
 package zone.disinfo.wx.ui
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +30,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import zone.disinfo.wx.WxState
+import zone.disinfo.wx.location.LocationAccess
 
 /** Page title with one text action, flush with both margins. */
 @Composable
@@ -299,15 +296,7 @@ internal fun LocationProblem(state: WxState, onLocate: () -> Unit) {
     ) {
         Note(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, error = true)
         if (state.locationNeedsSettings)
-            PillAction(LocationFix.APP_SETTINGS.label) { context.openAppSettings() }
+            PillAction(LocationFix.APP_SETTINGS.label) { LocationAccess.openAppSettings(context) }
         else PillAction("Try again", enabled = !state.locating, onClick = onLocate)
     }
 }
-
-internal fun Context.openAppSettings() =
-    startActivity(
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.fromParts("package", packageName, null),
-        )
-    )

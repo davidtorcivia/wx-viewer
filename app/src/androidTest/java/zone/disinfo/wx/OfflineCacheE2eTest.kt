@@ -115,7 +115,7 @@ class OfflineCacheE2eTest {
             val forecast = forecastFixture(instrumentation.context)
                 .put("station", JSONObject().put("id", "JFK").put("km", 18.0))
             put("forecast", key, forecast.toString(), System.currentTimeMillis() - 20 * 60_000)
-            val cycle = EnsembleCycle.latest("refs").previous()
+            val cycle = EnsembleCycle.latest().previous()
             for (parameter in listOf("3hrly-TMP", "Total-QPF", "3hrly-QPF", "3h-10mWND",
                                       "Total-SNO", "3hrly-SNO")) {
                 val points = JSONArray()

@@ -169,7 +169,7 @@ class RadarLayersPreviewTest {
                 select(layer)
                 // Model fields use the hourly range. Observed radar/satellite exercise their
                 // real native image/tile paths, including any available nowcast transitions.
-                val range = if (layer in listOf("Radar", "Satellite", "Radar + satellite")) "Now" else "36h"
+                val range = if (layer in listOf("Radar", "Satellite", "Radar + satellite")) "Recent" else "36h"
                 repeat(4) {
                     if (label(await(By.desc("Time range"))) != range) await(By.desc("Time range")).click()
                 }

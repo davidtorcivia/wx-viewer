@@ -104,8 +104,8 @@ class BenchmarkFixtureActivity : Activity() {
         field.isAccessible = true
         val cache = field.get(null) as MutableMap<String, EnsembleData>
         cache.clear()
-        for (model in listOf("refs", "sref")) for (age in 0..3) {
-            val cycle = EnsembleCycle.latest(model, now).previous(age)
+        for (age in 0..3) {
+            val cycle = EnsembleCycle.latest(now).previous(age)
             for (parameter in
                 listOf(
                     "3hrly-TMP",
@@ -147,25 +147,18 @@ class BenchmarkFixtureActivity : Activity() {
                         )
                     }
                 val series =
-                    if (model == "refs")
-                        mapOf(
-                            "Mean" to mean,
-                            "RRFS" to
-                                (0..84).map { h ->
-                                    EnsemblePoint(
-                                        cycle.epoch + h * ENSEMBLE_HOUR,
-                                        value(h) + if (parameter == "3hrly-TMP") 1 else 0,
-                                    )
-                                },
-                        )
-                    else
-                        mapOf(
-                            "Mean" to mean,
-                            "ARWC" to mean.map { it.copy(value = it.value + spread) },
-                            "MBCN" to mean.map { it.copy(value = it.value - spread) },
-                        )
-                cache["$server/JFK/$model/${cycle.epoch}/$parameter"] =
-                    EnsembleData(series, cycle, model)
+                    mapOf(
+                        "Mean" to mean,
+                        "RRFS" to
+                            (0..84).map { h ->
+                                EnsemblePoint(
+                                    cycle.epoch + h * ENSEMBLE_HOUR,
+                                    value(h) + if (parameter == "3hrly-TMP") 1 else 0,
+                                )
+                            },
+                    )
+                cache["$server/JFK/refs/${cycle.epoch}/$parameter"] =
+                    EnsembleData(series, cycle, "refs")
             }
         }
         check(cache.filterKeys { it.endsWith("/Total-SNO") }.values.none { it.hasSnow() }) {
