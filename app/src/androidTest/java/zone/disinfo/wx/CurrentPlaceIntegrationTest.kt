@@ -142,10 +142,16 @@ class CurrentPlaceIntegrationTest {
             Thread.sleep(50)
         }
         assertTrue(model.state.warnings.isEmpty())
-        // The new place has not been asked about yet, so nothing is known to have failed.
+        // The old place's failure says nothing about the new one.
+        assertFalse(model.state.withoutWeather().warningsUnavailable)
         onMain {
             model.selectPlace("a")
-            assertFalse(model.state.warningsUnavailable)
+            assertEquals("a", model.state.place!!.id)
+            // Without a connection the new place can fail on its own before this call returns.
+            if (model.state.warningsUnavailable) {
+                assertFalse("A failure was carried over from the old place", model.state.loading)
+                assertEquals("Offline · no saved forecast", model.state.error)
+            }
         }
     }
 
