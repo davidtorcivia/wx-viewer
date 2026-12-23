@@ -69,6 +69,16 @@ class PressCpuTest {
     }
 
     @Test
+    fun aKnifeThatShakesFarLeavesNoSeams() {
+        val small = smallSheet()
+        val rough = Plates(Sheet(60, 70, 7, .5f, small.blocks, listOf(Step.Print(0, listOf(box(5f, 10f, 55f, 60f), box(20f, 25f, 40f, 45f).let { Cut(it.shape, erase = true) }), 7f, 1f))))
+        val whole = press.print(rough, 3f, 0, 0, w, h)
+        for (top in 20 until 190 step 10) {
+            assertArrayEquals("from row $top", whole.copyOfRange(top * w, (top + 10) * w), press.print(rough, 3f, 0, top, w, 10))
+        }
+    }
+
+    @Test
     fun overlappingInksMultiplyAndAReserveIsPaperAgain() {
         val bare = smallSheet().let { Sheet(it.width, it.height, it.seed, it.thirst, it.blocks, emptyList()) }
         val sheet = press.print(Plates(bare), 3f, 0, 0, w, h)
