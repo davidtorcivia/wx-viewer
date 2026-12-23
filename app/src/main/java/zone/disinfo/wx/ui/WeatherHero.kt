@@ -339,10 +339,11 @@ private fun HeroNumeral(text: String, color: Color, screen: Dp, modifier: Modifi
             modifier
                 .padding(top = 8.dp)
                 .offset(x = -inset)
+                // Named here, so that readers and tests see the figures' own box, not the line's.
+                .testTag("hero_temperature")
                 // Trims the empty ascent and descent around figures, which have neither.
                 .height(line)
-                .wrapContentHeight(Alignment.CenterVertically, unbounded = true)
-                .testTag("hero_temperature"),
+                .wrapContentHeight(Alignment.CenterVertically, unbounded = true),
             color = color,
             style = numeralStyle(size),
             maxLines = 1,

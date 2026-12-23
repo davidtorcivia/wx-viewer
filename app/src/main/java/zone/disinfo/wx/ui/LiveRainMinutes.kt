@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,11 +86,12 @@ fun LiveRainMinutes(
         fun label(k: Int) = if (k == 0) "now" else units.timeOf(now + k * 60_000L, zone)
         val measurer = rememberTextMeasurer()
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
             // Enlarged times are shown half as often rather than cut short.
             fun roomy(every: Int): Boolean {
                 val marks = (0 until n step every).toList()
                 val widest = marks.maxOf { measurer.measure(label(it), LabelStyle, maxLines = 1).size.width }
-                return widest <= constraints.maxWidth / marks.size
+                return widest + gap <= constraints.maxWidth / marks.size
             }
             val usual = if (n > 60) 30 else 15
             val every = if (roomy(usual)) usual else usual * 2
