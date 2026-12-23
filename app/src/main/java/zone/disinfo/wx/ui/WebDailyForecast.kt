@@ -34,7 +34,10 @@ import java.time.LocalDate
 import kotlin.math.*
 import zone.disinfo.wx.data.*
 
-private val DayStyle = webTextStyle(21f, 620, 26f)
+/** With the names, these keep the bars as wide as a phone allows. */
+private val NAME_GAP = 5.dp
+private val GLYPH_COLUMN = 28.dp
+private val DayStyle = webTextStyle(20f, 620, 26f)
 private val DayNoteStyle = webTextStyle(11.5f, 460, 14f)
 private val ChanceStyle = webTextStyle(12f, 620, 16f, tabular = true)
 
@@ -172,7 +175,7 @@ fun WebDailyForecast(
                         measure.measure(note, DayNoteStyle).size.width,
                     )
                 } ?: 0
-            (with(metrics) { widest.toDp() } + 8.dp).coerceAtLeast(60.dp)
+            (with(metrics) { widest.toDp() } + NAME_GAP).coerceAtLeast(62.dp)
         }
     val moonSize = with(metrics) { 9.sp.toDp() }
     // Measured: at large settings line heights grow less than the letters in them.
@@ -198,7 +201,7 @@ fun WebDailyForecast(
                 .toFloat()
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val beside = nameWidth + 30.dp + chanceWidth + 18.dp
+        val beside = nameWidth + GLYPH_COLUMN + chanceWidth + 18.dp
         val plot = maxWidth - beside - with(metrics) { (leftGutter + rightGutter).toDp() }
         // Enlarged text can leave the bars no room beside it; they then take a line of their own.
         val stacked = metrics.fontScale > 1.15f && plot < 90.dp
@@ -207,7 +210,7 @@ fun WebDailyForecast(
                 val text = "${degrees(32.0, units)} freezing"
                 Canvas(
                     Modifier.padding(
-                            start = if (stacked) 0.dp else nameWidth + 30.dp,
+                            start = if (stacked) 0.dp else nameWidth + GLYPH_COLUMN,
                             end = if (stacked) 0.dp else chanceWidth + 18.dp,
                         )
                         .fillMaxWidth()
@@ -260,7 +263,7 @@ fun WebDailyForecast(
                     }
                 val name = @Composable {
                     Column(Modifier.width(nameWidth)) {
-                        WebText(title(item), 21f, 620, lineHeight = 26f, maxLines = 1)
+                        WebText(title(item), 20f, 620, lineHeight = 26f, maxLines = 1)
                         if (note.isNotBlank())
                             WebText(
                                 note, 11.5f, 460,
@@ -270,7 +273,7 @@ fun WebDailyForecast(
                                 modifier = Modifier.testTag("day_period_${day.date}"),
                             )
                     }
-                    Box(Modifier.width(30.dp)) {
+                    Box(Modifier.width(GLYPH_COLUMN)) {
                         if (icon.isNotBlank())
                             SourceWeatherGlyph(icon, Modifier.size(24.dp), colors.dark)
                     }
