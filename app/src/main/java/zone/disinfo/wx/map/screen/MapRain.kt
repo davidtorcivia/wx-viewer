@@ -28,7 +28,7 @@ import zone.disinfo.wx.ui.RadarPixels
 internal data class ScanPlan(val time: Long, val revision: Long?)
 
 /** The ground for which scans are fetched. [near]: with the finer picture of the near radars. */
-internal data class RainArea(val crop: RadarCrop, val near: Boolean)
+internal data class RainArea(val crop: RadarCrop, val near: Boolean, val cell: Double = .01)
 
 /** What to fetch, without fetching. */
 internal object RainPlan {
@@ -69,21 +69,22 @@ internal object RainPlan {
             view.east - view.west > 4 -> .5
             else -> .25
         }
-        val west = max(floor((view.west - mx) / grid) * grid, -130.0)
-        val east = min(ceil((view.east + mx) / grid) * grid, -60.0)
-        val south = max(floor((view.south - my) / grid) * grid, 20.0)
-        val north = min(ceil((view.north + my) / grid) * grid, 55.0)
+        val sheet = sheets.maxBy { it.shared(view.west - mx, view.south - my, view.east + mx, view.north + my) }
+        val west = max(floor((view.west - mx) / grid) * grid, sheet.west)
+        val east = min(ceil((view.east + mx) / grid) * grid, sheet.east)
+        val south = max(floor((view.south - my) / grid) * grid, sheet.south)
+        val north = min(ceil((view.north + my) / grid) * grid, sheet.north)
         if (west >= east || south >= north) return null
         val step =
-            maxOf(1, floor(360 / (512 * 2.0.pow(zoom)) / CELL).toInt(), ceil(max(east - west, north - south) / CELL / WIDE).toInt())
+            maxOf(1, floor(360 / (512 * 2.0.pow(zoom)) / sheet.cell).toInt(), ceil(max(east - west, north - south) / sheet.cell / WIDE).toInt())
                 .coerceAtMost(64)
-        return RainArea(RadarCrop(RadarBounds(west, south, east, north), step), zoom >= NEAR && !thin)
+        return RainArea(RadarCrop(RadarBounds(west, south, east, north), step), zoom >= NEAR && !thin, sheet.cell)
     }
 
     /** Whether what was fetched for [area] still serves this view. */
     fun serves(area: RainArea, view: RadarBounds, zoom: Double, thin: Boolean = false): Boolean {
         val wanted = area(view, zoom, thin) ?: return false
-        return area.crop.bounds.contains(view) && area.crop.step <= wanted.crop.step && area.near == wanted.near
+        return area.crop.bounds.contains(view) && area.crop.step <= wanted.crop.step && area.near == wanted.near && area.cell == wanted.cell
     }
 
     /** The newest first, as far as no more than [HOLE] seconds lie between two: over a longer hole nothing is made up. */
@@ -106,7 +107,13 @@ internal object RainPlan {
     }
 
     private const val HOLE = 25 * 60
-    private const val CELL = .01
+
+    /** The server's two national pictures, by their outer rims: the lower 48 and Hawaii, whose cells are half as large. */
+    private class Sheet(val west: Double, val south: Double, val east: Double, val north: Double, val cell: Double) {
+        fun shared(w: Double, s: Double, e: Double, n: Double) = max(0.0, min(e, east) - max(w, west)) * max(0.0, min(n, north) - max(s, south))
+    }
+
+    private val sheets = listOf(Sheet(-130.0, 20.0, -60.0, 55.0, .01), Sheet(-164.0, 15.0, -151.0, 26.0, .005))
     private const val FINE = .0025
     /** Cells to a side of the national picture and of the near one: 21 scans must fit into memory. */
     private const val WIDE = 512
@@ -294,6 +301,7 @@ internal class MapRain(
                     flow.await(),
                     mean.await(),
                     local.await()?.takeIf { it.channels >= 3 },
+                    area.cell,
                 )
             }
         } catch (e: CancellationException) {

@@ -272,7 +272,6 @@ private fun notice(host: PaintedMapHost, offline: Boolean, zone: PlaceClock, uni
         offline && saved != null ->
             "Offline. Saved ${radarClock(saved / 1000, zone.zone.id, units, weekday = true)}, only where the map was seen"
         offline -> "Offline. No radar has been saved here"
-        host.waiting -> "The radar is on its way"
         host.trouble == MapRain.Trouble.OUT_OF_REACH -> "The radar cannot be reached"
         host.trouble == MapRain.Trouble.OTHER_SOURCE -> "Only the plain radar can be had now. It is behind the mark \u00a9"
         host.bare -> "The land could not be loaded"

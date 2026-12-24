@@ -49,13 +49,16 @@ class HeadlineTeller {
     private var told: Headline.Change? = null
     private var place = ""
 
-    fun tell(story: RainStory?, o: Occasion): Headline {
+    /** [coming]: the first pictures are still on their way, which is not the same as none. */
+    fun tell(story: RainStory?, o: Occasion, coming: Boolean = false): Headline {
         if (o.place != place) told = null
         place = o.place
         val dateline = dateline(story, o)
         if (story == null || story.spells.isEmpty() || story.spells.all { it.step < 0 }) {
             told = null
-            val none = if (story == null) "No radar picture" else "No radar here"
+            val none =
+                if (story != null) "No radar here"
+                else if (coming) "The radar is on its way" else "No radar picture"
             return Headline(dateline, none, null, "$none.")
         }
         val age = o.now - story.lastScan

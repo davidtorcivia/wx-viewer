@@ -1,7 +1,45 @@
 # The painted map
 
-Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The code is in `map/paint`, the shaders are in
-`assets/paint`.
+Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The paint is in `map/paint` with its shaders in
+`assets/paint`, the words are in `map/words` ([rain-words.md](rain-words.md)), the land is `assets/land/style.json` with
+`map/land`, and `map/screen` joins them into the page.
+
+## The page
+
+The map runs from edge to edge, behind the system's bars. On it stand only the headline, the names and times of the map,
+and at the foot the word Play, one time scale and the mark ©. The brush leaves those places bare. The page is always light
+paper, also in the dark theme.
+
+- **Switch:** Settings, Radar, "Painted map" (`AppSettings.paintedMap`). Until somebody chooses, it is on in debug builds
+  and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking.
+- **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
+  (`MapSpan`). `MapClock` is live, playing or held.
+  Live creeps on with the motion, at most four times a second and only as often as the picture changes; with reduced motion
+  or battery saver it stands still between scans. Playing takes about 13 seconds for the whole span. The line is firm
+  where scans are loaded, faint where they are not, and dotted for the forecast. A tap on now leads back to live.
+- **A tap on the map** moves the headline there, names a warning, and reads the temperature analysis. The headline speaks
+  for that mark, for the place, or for the middle of the map when neither lies on the ground that was fetched.
+- **Behind ©** are the places, search, location, Settings, the speed, the sources, and all layers of the plain radar.
+  Back from the plain radar leads to the painted map. Links from Plumes open the plain radar as before.
+
+`MapRain` asks for one scan every six minutes (every twelve with Data Saver or little memory, then without near radars),
+the newest first, for the ground in sight and some more around it, once a minute and not in the background. A hole of more
+than 25 minutes ends the row: nothing is made up over it. The scans go through the same cache as those of the plain radar
+([radar-offline.md](radar-offline.md)); offline the page shows what is saved there and says so.
+
+## The land
+
+One MapLibre style for the vector tiles of OpenFreeMap. All of it is ink: there is no background, and white means that the
+paint shows. When map and paint are two stacked views, `LandStyle.onPaper` turns that white into paper. Our own sources in
+the style are `warnings`, `spots` and `rooms`. `rooms` are unseen marks under the headline and the foot, placed before all
+others, so that no name of the land comes to stand there.
+
+The letters are Old Standard (SIL OFL), as signed distance pictures for the ranges we have. MapLibre draws no name of a
+tile while one range is missing, so Gradle's `blankGlyphs` adds an empty file for each of the others. Names are written in
+Latin letters where the tiles have them. `LandStyleTest` holds every layer, property, filter and expression against what
+MapLibre Native 11.8 knows.
+
+What the tiles do not have: heights, streams below about zoom 12, small towns below about zoom 10.
 
 ## The passes
 

@@ -177,6 +177,7 @@ fun WxApp(
         if (painted) ThemeMode.LIGHT else state.settings.themeMode,
         sunUp,
         if (painted) false else heroSky?.night,
+        toTheFoot = painted,
     ) {
         Scaffold(
             topBar = {

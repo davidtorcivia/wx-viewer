@@ -62,7 +62,11 @@ class MapRainTest {
         val far = RainPlan.area(RadarBounds(-110.0, 25.0, -75.0, 50.0), 3.4)!!
         assertTrue(far.crop.step >= 7 && !far.near)
         assertFalse(RainPlan.serves(far, atlanta, 9.4))
-        assertNull(RainPlan.area(RadarBounds(-159.0, 20.5, -157.0, 22.0), 8.0))
+        val hawaii = RainPlan.area(RadarBounds(-158.5, 21.0, -157.5, 21.8), 9.4)!!
+        assertEquals(.005, hawaii.cell, 0.0)
+        assertTrue(hawaii.crop.step in 1..2)
+        // Anchorage is on neither picture.
+        assertNull(RainPlan.area(RadarBounds(-150.2, 60.8, -149.5, 61.5), 9.4))
     }
 
     @Test

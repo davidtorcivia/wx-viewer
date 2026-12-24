@@ -61,9 +61,14 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
     private var working = false
 
     /** [wallMillis] from a clock that never jumps. Null [moment]: there is no radar to read. */
-    fun draw(moment: RainMoment?, occasion: Occasion, wallMillis: Long): WordsFrame {
+    fun draw(
+        moment: RainMoment?,
+        occasion: Occasion,
+        wallMillis: Long,
+        coming: Boolean = false,
+    ): WordsFrame {
         if (moment == null) {
-            headline = teller.tell(null, occasion)
+            headline = teller.tell(null, occasion, coming)
             stage.clear()
             plan = LinesPlan.NONE
             asked = null

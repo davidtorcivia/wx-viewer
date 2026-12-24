@@ -161,6 +161,7 @@ internal class PaintedMapHost(
     private val layers = LandStyle.names(sheet)
     private var names = emptyList<LandBox>()
     private var settled = false
+    private var middle: Pair<Double, Double>? = null
     private var warnings = MapWarnings.NONE
     private var warningsAt: LatLng? = null
     private var warningsJob: Job? = null
@@ -263,7 +264,7 @@ internal class PaintedMapHost(
     }
 
     private fun spots() =
-        put(LandStyle.SPOTS, LandStyle.spots(listOfNotNull(place.lon to place.lat, said?.spot)))
+        put(LandStyle.SPOTS, LandStyle.spots(listOfNotNull(place.lon to place.lat, said?.spot, middle)))
 
     private fun wall() = System.currentTimeMillis() / 1000.0
 
@@ -327,44 +328,75 @@ internal class PaintedMapHost(
         rain.shown = clock.shown
         // The scale is drawn anew only when it differs to the eye.
         if (abs(now.now - span.now) > 10 || now.scan != span.scan || now.loaded != span.loaded || now.whole != span.whole) span = now
-        val spot = said?.spot
+        val spot = spot()
         val occasion =
             Occasion(
-                if (spot == null) place.name.substringBefore(',') else "Here",
+                spot.name,
                 zone,
                 (now.now * 1000).toLong(),
                 (clock.shown * 1000).toLong(),
                 clock.live,
-                nowcast.takeIf { spot == null },
+                nowcast.takeIf { spot.own },
             )
         val moment =
             rain.rain?.let {
                 RainMoment(
                     it, camera, occasion,
-                    World.x(spot?.first ?: place.lon), World.y(spot?.second ?: place.lat),
+                    World.x(spot.lon), World.y(spot.lat),
                     Surroundings(listOfNotNull(foot), names),
                     largeType = largeType, settled = settled, still = still,
                 )
             }
-        val f = words.draw(moment, occasion, SystemClock.uptimeMillis())
+        val f = words.draw(moment, occasion, SystemClock.uptimeMillis(), waiting)
         val gaps = ArrayList<PaintGap>(8)
         gaps += f.paper.gaps(camera)
-        if (moment == null) words.headlineBox?.let { gaps += gap(it, camera, 9f, 3f) }
-        foot?.let { gaps += gap(it, camera, 24f, 0f) }
+        if (moment == null) words.headlineBox?.let { gaps += under(it, camera) }
+        foot?.let { gaps += beneath(it, camera) }
         val old = stage.scene
         if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps)
             stage.scene = PaintScene(line, clock.shown, gaps)
         return clock.playing || f.moving
     }
 
-    /** Bare paper under a box. [more]: dp beyond its rim, [down]: dp lower. */
-    private fun gap(b: Box, c: Camera, more: Float, down: Float) =
+    private class Spot(val name: String, val lon: Double, val lat: Double, val own: Boolean)
+
+    /**
+     * Where the headline speaks for: the spot a finger chose, the person's place, or the middle of
+     * the map when neither lies on the ground that was fetched. Of ground nobody looked at it must
+     * not say that no radar sees it.
+     */
+    private fun spot(): Spot {
+        val seen = rain.timeline.scans.lastOrNull()?.wide?.bounds
+        fun known(lon: Double, lat: Double) =
+            seen == null || lon > seen.west + RIM && lon < seen.east - RIM && lat > seen.south + RIM && lat < seen.north - RIM
+        val chosen = said?.spot
+        val s = when {
+            chosen != null && known(chosen.first, chosen.second) -> Spot("At the mark", chosen.first, chosen.second, false)
+            known(place.lon, place.lat) -> Spot(place.name.substringBefore(','), place.lon, place.lat, true)
+            else -> Spot("Middle of the map", seat.lon, seat.lat, false)
+        }
+        val now = if (s.name == "Middle of the map") s.lon to s.lat else null
+        if (now != middle) {
+            middle = now
+            spots()
+        }
+        return s
+    }
+
+    /** Bare paper under the headline while no rain is there to be kept from it. */
+    private fun under(b: Box, c: Camera) =
         PaintGap(
             (b.left + b.right) / 2 - c.width / 2,
-            (b.top + b.bottom) / 2 - c.height / 2 + down,
-            (b.right - b.left) / 2 + more,
-            (b.bottom - b.top) / 2 + more,
+            (b.top + b.bottom) / 2 - c.height / 2 + 3,
+            (b.right - b.left) / 2 + 9,
+            (b.bottom - b.top) / 2 + 9,
         )
+
+    /** The brush stops above the foot. The gap reaches far beyond the glass, so that only its upper rim is seen. */
+    private fun beneath(b: Box, c: Camera): PaintGap {
+        val h = b.bottom - b.top
+        return PaintGap((b.left + b.right - c.width) / 2, b.top + h - c.height / 2, b.right - b.left, h)
+    }
 
     private fun camera(): Camera? = stage.camera()?.let { Camera(it.x, it.y, it.zoom, it.width, it.height, it.bearing) }
 
@@ -541,6 +573,11 @@ internal class PaintedMapHost(
 
     fun trim() {
         if (!closed) map.onLowMemory()
+    }
+
+    private companion object {
+        /** Degrees within the rim of the fetched ground: beyond, the rain has nowhere to come from. */
+        const val RIM = .15
     }
 
     fun close() {

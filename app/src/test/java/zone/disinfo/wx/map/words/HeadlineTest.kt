@@ -137,6 +137,10 @@ class HeadlineTest {
     @Test
     fun itIsSilentAboutWhatItCannotKnow() {
         assertEquals("No radar picture", HeadlineTeller().tell(null, occasion("8:20")).text)
+        assertEquals(
+            "The radar is on its way",
+            HeadlineTeller().tell(null, occasion("8:20"), coming = true).text,
+        )
         val blind = rain { Double.NaN }
         assertEquals("No radar here", say(blind, "8:20").text)
         assertFalse(say(blind, "8:20").spoken.contains("dry", ignoreCase = true))

@@ -194,6 +194,8 @@ fun WxTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     sunUp: Boolean = true,
     topIsDark: Boolean? = null,
+    /** The page itself lies under the system's bar at the foot. */
+    toTheFoot: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark =
@@ -211,7 +213,8 @@ fun WxTheme(
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !(topIsDark ?: dark)
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
             @Suppress("DEPRECATION")
-            window.navigationBarColor = colors.background.toArgb()
+            window.navigationBarColor =
+                if (toTheFoot) android.graphics.Color.TRANSPARENT else colors.background.toArgb()
         }
     }
     CompositionLocalProvider(LocalWxColors provides wx) {
