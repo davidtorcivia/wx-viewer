@@ -14,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.VisibleForTesting
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -178,6 +179,10 @@ internal class PaintStage(
             if (done || closed || lent !== glass) return@Runnable
             done = true
             try {
+                if (!captures) {
+                    afresh(face)
+                    face.visibility = View.VISIBLE
+                }
                 glass.setDefaultBufferSize(face.width, face.height)
                 // Android breaks the glass that was in the view until now.
                 if (face.surfaceTexture !== glass) face.setSurfaceTexture(glass)
@@ -211,6 +216,18 @@ internal class PaintStage(
                 }
             })
         }
+    }
+
+    /**
+     * Android ties only the first glass to the layer that shows a view: one set later is never emptied, and the view stays clear.
+     * So it is in every version (DeferredLayerUpdater, mGLContextAttached). Taken out and put back, the view gets a new layer.
+     */
+    private fun afresh(face: TextureView) {
+        val parent = face.parent as? ViewGroup ?: return
+        val at = parent.indexOfChild(face)
+        val size = face.layoutParams
+        parent.removeViewAt(at)
+        parent.addView(face, at, size)
     }
 
     /** A few times a second until the first picture of the map has come, and only while the screen is in front. */
@@ -252,7 +269,6 @@ internal class PaintStage(
             handler.post { loop.refuse(why) }
             return
         }
-        face.visibility = View.VISIBLE
         hand(face, listener, SurfaceTexture(false))
         apart()
         note()
