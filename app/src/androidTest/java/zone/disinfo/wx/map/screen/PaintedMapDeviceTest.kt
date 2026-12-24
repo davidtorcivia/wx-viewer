@@ -15,6 +15,9 @@ import android.provider.Settings
 import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Density
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -123,8 +127,9 @@ class PaintedMapDeviceTest {
     // What the tests do
 
     @Test
-    fun landAndPaintAreOnTheGlassAndATouchTellsTheRain() = page {
+    fun landAndPaintAreOnTheGlassAndATouchTellsTheRain() = page { scenario ->
         val seen = sound("open")
+        assertFalse("land and paint do not come in one picture on this phone", parted(scenario))
         assertFalse("a storm is painted where none is: ${seen.east}", seen.east.painted > .05)
         assertEquals("Play the rain", said("map_play"))
         await("the page does not say what the rain does: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Midmap.") }
@@ -161,6 +166,36 @@ class PaintedMapDeviceTest {
     }
 
     @Test
+    fun fromAfarThePlayGoesOnAndBeginsAgain() {
+        // As the page was left the last time: with half a country on the glass, where a run goes through all scans.
+        MapSeat(context, "https://$host", place).run {
+            zoom = FAR
+            save(place)
+        }
+        page {
+            watch("far") { it.west.painted > PAINTED && it.east.painted < .1 }
+            assertEquals(FAR, MapSeat(context, "https://$host", place).zoom, .1)
+            press("map_play")
+            await("the sign does not turn into a pause") { said("map_play") == "Pause the rain" }
+            repeat(2) { round ->
+                var most = knob()
+                var here = most
+                await("round $round: the play does not begin again, it stands at $here after $most", 90) {
+                    here = knob()
+                    most = maxOf(most, here)
+                    here < most - .3f
+                }
+                // Two hours ago is where it must not stay.
+                val from = here
+                await("round $round: it has gone back to $from and stays there") { knob() > from + .1f }
+            }
+            look("far-playing")
+            press("map_play")
+            sane("far")
+        }
+    }
+
+    @Test
     fun closeByTheEdgeOfTheRainIsClearAndNoStormRuns() = page {
         val open = sound("before-zoom")
         fun zoom() = MapSeat(context, "https://$host", place).zoom
@@ -178,7 +213,7 @@ class PaintedMapDeviceTest {
         assertTrue("two taps do not bring the map nearer: from $from to $zoom", zoom >= CLOSE)
         // The minute at which the front goes over the middle of the glass.
         seek(storm.over)
-        watch("close") { it.west.painted > PAINTED && it.east.painted < .1 && it.west.land + it.east.land > LAND }
+        watch("close") { it.west.painted > PAINTED && it.east.painted < .1 && it.west.land + it.east.land > LAND && it.edge > CLEAR }
 
         press("map_play")
         await("the sign does not turn into a pause") { said("map_play") == "Pause the rain" }
@@ -188,23 +223,22 @@ class PaintedMapDeviceTest {
         var least = start
         var most = start
         var last = start
-        var at = SystemClock.elapsedRealtime()
-        val end = at + 40_000
-        while (SystemClock.elapsedRealtime() < end) {
+        var gone = 0.0
+        val began = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() < began + 30_000) {
             Thread.sleep(1_000)
-            val before = at
             val here = knob()
-            at = SystemClock.elapsedRealtime()
-            // The scale tells whole minutes, and its ends go on with the clock.
-            val gone = (here - last) * (MapSpan.BACK + MapSpan.AHEAD)
-            assertTrue("$gone seconds of weather in ${at - before} ms, no more than $fastest a second may be", gone <= fastest * (at - before) / 1000 * 1.1 + 90)
+            gone += (here - last).coerceAtLeast(0f) * (MapSpan.BACK + MapSpan.AHEAD)
             least = minOf(least, here)
             most = maxOf(most, here)
             last = here
         }
+        val seconds = (SystemClock.elapsedRealtime() - began) / 1000.0
+        // The scale tells whole minutes: that is the minute and a half, once for the whole time.
+        assertTrue("$gone seconds of weather in $seconds, no more than $fastest a second may be", gone <= fastest * seconds * 1.1 + 90)
         look("close-playing")
         press("map_play")
-        Log.i(TAG, "close by at zoom $zoom the scale went from $start between $least and $most")
+        Log.i(TAG, "close by at zoom $zoom the scale went from $start between $least and $most, $gone seconds of weather in $seconds at $fastest a second")
         assertTrue("close by the scale does not move in play: $start to $most", most - start > .01)
         // It begins again where it started, and not with the first scan.
         assertTrue("from $start it has gone back to $least", least > start - .02)
@@ -249,6 +283,8 @@ class PaintedMapDeviceTest {
             await("the phone keeps its animations off") { ValueAnimator.areAnimatorsEnabled() }
             show(scenario)
             what(scenario)
+            // So the log says which of the two ways the pictures are of.
+            parted(scenario)
         }
     }
 
@@ -276,7 +312,10 @@ class PaintedMapDeviceTest {
         override fun toString() = "%.3f painted, %.4f land".format(painted, land)
     }
 
-    private class Seen(val width: Int, val height: Int, val west: Piece, val east: Piece)
+    private class Seen(val width: Int, val height: Int, val west: Piece, val east: Piece, edge: () -> Double) {
+        /** See [clear]; only worked out where somebody asks. */
+        val edge by lazy(edge)
+    }
 
     private fun shot(): Bitmap? {
         val b = glass.takeScreenshot() ?: return null
@@ -309,7 +348,55 @@ class PaintedMapDeviceTest {
         return Piece(painted.toDouble() / all.size, land.toDouble() / all.size)
     }
 
-    private fun seen(b: Bitmap) = Seen(b.width, b.height, piece(b, .06, .32), piece(b, .82, .97))
+    /**
+     * The share of the rows of the glass in which the rain ends in the east with one clear edge: within six dp the bare paper has become as dark as
+     * the wash is behind it, and the paper before it is flat. The land's ink does not count.
+     */
+    private fun clear(b: Bitmap): Double {
+        val density = context.resources.displayMetrics.density
+        fun dp(n: Int) = (n * density).toInt()
+        val row = IntArray(b.width)
+        val paint = IntArray(b.width + 1)
+        val plain = IntArray(b.width + 1)
+        // How much darker than paper, or -1 for ink.
+        val dark = IntArray(b.width)
+        fun middle(from: Int, to: Int) = dark.copyOfRange(from, to).filter { it != INK }.sorted().let { if (it.isEmpty()) INK else it[it.size / 2] }
+        var good = 0
+        var all = 0
+        for (y in (b.height * .28).toInt() until (b.height * .58).toInt() step dp(3)) {
+            all++
+            b.getPixels(row, 0, b.width, 0, y, b.width, 1)
+            for ((i, c) in row.withIndex()) {
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val l = Color.blue(c)
+                val ink = l > r + 14 || maxOf(r, g, l) < 100
+                dark[i] = if (ink) INK else 244 - r
+                plain[i + 1] = plain[i] + if (ink) 0 else 1
+                paint[i + 1] = paint[i] + if (!ink && (g > r + 6 && g > l + 4 || r > l + 45)) 1 else 0
+            }
+            var x = (b.width * .97).toInt()
+            val end = (b.width * .06).toInt() + dp(36)
+            // From the east to the first 12 dp of which most are painted: the edge lies about five dp west of their eastern end.
+            while (x > end && paint[x] - paint[x - dp(12)] < .6 * (plain[x] - plain[x - dp(12)]).coerceAtLeast(1)) x--
+            if (x <= end) continue
+            val at = x - dp(5)
+            val wash = middle(at - dp(30), at - dp(12))
+            if (wash > 20 && middle(at - dp(7), at - dp(1)) >= .75 * wash && middle(at + dp(4), at + dp(16)) in -20..8) good++
+        }
+        return good.toDouble() / all
+    }
+
+    private fun seen(b: Bitmap) = Seen(b.width, b.height, piece(b, .06, .32), piece(b, .82, .97)) { clear(b) }
+
+    /** Whether the map shows itself above the paint, as the second best way: its own glass is only then visible. */
+    private fun parted(scenario: ActivityScenario<ComponentActivity>): Boolean {
+        fun find(v: View): TextureView? = v as? TextureView ?: (v as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
+        var seen: Boolean? = null
+        scenario.onActivity { seen = find(it.window.decorView)?.let { glass -> glass.visibility == View.VISIBLE } }
+        Log.i(TAG, "land and paint come ${when (seen) { null -> "without a glass of the map"; true -> "parted, one above the other"; else -> "in one picture" }}")
+        return checkNotNull(seen) { "the map has no glass" }
+    }
 
     /** Waits until the glass shows what is asked, and saves it either way. */
     private fun watch(name: String, seconds: Long = 150, good: (Seen) -> Boolean): Seen {
@@ -325,7 +412,7 @@ class PaintedMapDeviceTest {
             }
             if (SystemClock.uptimeMillis() > end) {
                 if (b != null) save(b, "$name-failed")
-                throw AssertionError("$name: west ${s?.west}, east ${s?.east}, the page says ${said("map_notice")}")
+                throw AssertionError("$name: west ${s?.west}, east ${s?.east}, a clear edge in ${s?.edge} of the rows, the page says ${said("map_notice")}")
             }
             Thread.sleep(700)
         }
@@ -487,6 +574,10 @@ class PaintedMapDeviceTest {
         const val PAINTED = .5
         const val LAND = .002
         const val CLOSE = 12.0
+        const val FAR = 6.0
+        /** Share of the rows with a clear edge. Of the same storm drawn by a script close by it is .84, blurred by six dp .49, and at a city's zoom .16. */
+        const val CLEAR = .65
+        const val INK = -1000
 
         val worlds = ConcurrentHashMap<String, InventedStorm>()
         /** What nobody here could answer. */

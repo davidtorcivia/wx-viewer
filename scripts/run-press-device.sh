@@ -20,5 +20,5 @@ adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I Pa
 cat "$output/times.txt"
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
-grep -qE '^OK \(11 tests\)' "$output/instrumentation.log" || result=1
+grep -qE '^OK \(12 tests\)' "$output/instrumentation.log" || result=1
 exit "$result"
