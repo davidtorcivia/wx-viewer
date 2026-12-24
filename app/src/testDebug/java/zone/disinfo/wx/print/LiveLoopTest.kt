@@ -333,4 +333,26 @@ class LiveLoopTest {
         for (i in 0 until 40) loop.tick(i * 16_666_667L, i / 10f, true)
         assertNull(meter.read())
     }
+
+    @Test
+    fun theWorkerBeginsWithoutBeingAskedAgain() {
+        val orders = ArrayDeque<Runnable>()
+        val done = mutableListOf<Any?>()
+        var wakes = 0
+        val making = Making(orders::add) { wakes++ }
+        assertEquals(false, making.work())
+        // As when another hour needs the other wood: a river at rest comes by only when something wakes it.
+        making.add({ "a" }, done::add)
+        making.add({ "b" }, done::add)
+        assertEquals("one at a time", 1, orders.size)
+        while (orders.isNotEmpty()) {
+            orders.removeFirst().run()
+            assertTrue(making.work())
+        }
+        assertEquals(listOf<Any?>("a", "b"), done)
+        assertEquals(2, wakes)
+        making.add({ error("gone") }, done::add)
+        orders.removeFirst().run()
+        assertTrue(runCatching { making.work() }.exceptionOrNull() is ChipRefused)
+    }
 }

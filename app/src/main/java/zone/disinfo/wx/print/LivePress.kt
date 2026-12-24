@@ -19,6 +19,50 @@ internal interface LiveBlocks {
 }
 
 /**
+ * Work in small pieces, one after the other: [worker] makes a piece ready, then [wake] is called, and the next [work]
+ * finishes it on the thread that everything else here belongs to.
+ */
+internal class Making(private val worker: Executor, private val wake: () -> Unit) {
+    private class Piece(val ready: () -> Any?, val lay: (Any?) -> Unit)
+
+    private val pieces = ArrayDeque<Piece>()
+    @Volatile private var waiting: Result<Any?>? = null
+    private var asked = false
+
+    /** The worker begins at once if it has nothing else to do. Nobody may come by again before something has been made. */
+    fun add(ready: () -> Any?, lay: (Any?) -> Unit) {
+        pieces += Piece(ready, lay)
+        ask()
+    }
+
+    /** Finishes the piece that is ready. False if there is none. */
+    fun work(): Boolean {
+        val done = waiting ?: return false
+        waiting = null
+        asked = false
+        pieces.removeFirst().lay(done.getOrElse { throw ChipRefused("The wood cannot be read: $it") })
+        ask()
+        return true
+    }
+
+    private fun ask() {
+        if (asked) return
+        val next = pieces.firstOrNull() ?: return
+        asked = true
+        worker.execute {
+            waiting = try {
+                Result.success(next.ready())
+            } catch (e: Exception) {
+                Result.failure(e)
+            } catch (e: OutOfMemoryError) {
+                Result.failure(e)
+            }
+            wake()
+        }
+    }
+}
+
+/**
  * The living river: prints the packed wood blocks with the inks of an hour, a whole picture in one draw. The programs
  * are in [LiveShaders], the inks in [LightScript], what a frame is told in [Forme].
  *
@@ -32,8 +76,8 @@ internal interface LiveBlocks {
 internal class LivePress(
     file: RiverFile,
     private val blocks: LiveBlocks,
-    private val worker: Executor,
-    private val wake: () -> Unit,
+    worker: Executor,
+    wake: () -> Unit,
 ) {
     private val script = LightScript(file)
     private val woods = arrayOf(LiveWood(file, false), LiveWood(file, true))
@@ -74,11 +118,7 @@ internal class LivePress(
         val spare = HashMap<String, Texture>()
     }
 
-    private class Piece(val ready: () -> Any?, val lay: (Any?) -> Unit)
-
-    private val pieces = ArrayDeque<Piece>()
-    @Volatile private var waiting: Result<Any?>? = null
-    private var asked = false
+    private val making = Making(worker, wake)
 
     private val programs = HashMap<String, Program>()
     private val shared = HashMap<String, Texture>()
@@ -287,39 +327,12 @@ internal class LivePress(
 
     /** Lays down one piece that the worker has made ready and asks for the next. True if a cutting is ready that was not. */
     fun work(): Boolean {
-        val done = waiting
-        if (done != null) {
-            waiting = null
-            asked = false
-            val had = laid.count { it != null }
-            pieces.removeFirst().lay(done.getOrElse { throw ChipRefused("The wood cannot be read: $it") })
-            check("making")
-            ask()
-            return laid.count { it != null } > had
-        }
-        ask()
-        return false
+        val had = laid.count { it != null }
+        if (making.work()) check("making")
+        return laid.count { it != null } > had
     }
 
-    private fun ask() {
-        if (asked) return
-        val next = pieces.firstOrNull() ?: return
-        asked = true
-        worker.execute {
-            waiting = try {
-                Result.success(next.ready())
-            } catch (e: Exception) {
-                Result.failure(e)
-            } catch (e: OutOfMemoryError) {
-                Result.failure(e)
-            }
-            wake()
-        }
-    }
-
-    private fun piece(ready: () -> Any? = { null }, lay: (Any?) -> Unit) {
-        pieces += Piece(ready, lay)
-    }
+    private fun piece(ready: () -> Any? = { null }, lay: (Any?) -> Unit) = making.add(ready, lay)
 
     /** Reads a picture on the worker and hands its texture to [use]. */
     private fun picture(name: String, smooth: Boolean = false, use: (Texture) -> Unit) = piece({ blocks.picture(name)?.let(::bytes) }) { got ->
