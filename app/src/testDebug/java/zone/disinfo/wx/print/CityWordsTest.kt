@@ -2,6 +2,7 @@ package zone.disinfo.wx.print
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.press.CityNumbers
@@ -11,6 +12,14 @@ import zone.disinfo.wx.city.press.Weather
 class CityWordsTest {
     private val numbers = CityPack.open(File("src/debug/assets/cities/door.pack").readBytes()).use(CityNumbers::of)
     private val words = CityWords(numbers, numbers.example())
+
+    /** The page is measured once for all: whoever can be chosen must have been measured, or "Snow on the ground" gets a line that nobody left room for. */
+    @Test
+    fun aPageHasRoomForEveryWeatherThatCanBeChosen() {
+        val all = words.all().map { it.headline to it.line }.toSet()
+        for (h in 0 until CityWords.COUNT) assertTrue(words.at(h).run { headline to line } in all)
+        for (weather in Weather.entries) for (clock in 0..23) assertTrue("$weather at $clock", words.chosen(weather, clock.toDouble()).run { headline to line } in all)
+    }
 
     @Test
     fun theTwoDays() {

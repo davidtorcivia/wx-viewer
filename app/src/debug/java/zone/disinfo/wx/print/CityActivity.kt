@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -239,8 +240,10 @@ private fun Boston(river: RiverSource, engine: SceneEngine, page: CityPage, swip
             },
         ) {
             if (view != null && words != null) {
-                Words(view, words, weather, shown, head, beside, strength.value)
-                Number(view, words, weather, swipe.stop, numeral, head, panel, if (numberBeside) foot else 0f)
+                // Of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them.
+                val inks by remember(view) { derivedStateOf { view.light(swipe.hour, page.wish).let { view.words(it) to view.top(it) } } }
+                Words(view, words, weather, shown, head, if (beside) SUMI else inks.first.colour, if (beside) SUMI else inks.second.colour, strength.value)
+                Number(view, words, weather, swipe.stop, numeral, head, panel, if (numberBeside) foot else 0f, if (numberBeside) SUMI else inks.first.colour)
             }
         }
         Weathers(
@@ -259,21 +262,17 @@ private fun said(words: CityWords, weather: Weather?, stop: Int, view: CityView)
     return words.chosen(weather, clock) to words.chosenTemperature(weather, clock)
 }
 
-/** The lower edge of the words at the hour that has most of them. On a worker, so with a measurer of its own. */
+/** The lower edge of the words at the hour, or in the chosen weather, that has most of them. On a worker, so with a measurer of its own. */
 private fun lowest(head: Head, words: CityWords, density: Density, fonts: androidx.compose.ui.text.font.FontFamily.Resolver): Double {
     val measurer = TextMeasurer(fonts, density, LayoutDirection.Ltr, 0)
     val room = Constraints(maxWidth = ((head.width - 2 * head.left) * density.density).roundToInt().coerceAtLeast(1))
     fun high(texts: List<String>, style: TextStyle) = texts.distinct().maxOf { measurer.measure(it, style, constraints = room).size.height } / density.density
-    val all = List(CityWords.COUNT, words::at)
+    val all = words.all()
     return (head.headline + high(all.map { it.headline.joinToString("\n") }, head.headlineStyle) + head.gap + high(all.map { it.line }, head.lineStyle)).toDouble()
 }
 
 @Composable
-private fun Words(view: CityView, words: CityWords, weather: Weather?, stop: Int, head: Head, beside: Boolean, strength: Float) {
-    val hours = view.forecast.hours
-    val light = view.light(stop.toFloat(), weather?.let { Wish(it, hours.clock(stop.toDouble()), CityWords.AMOUNT) })
-    val ink = if (beside) SUMI else view.words(light).colour
-    val names = if (beside) SUMI else view.top(light).colour
+private fun Words(view: CityView, words: CityWords, weather: Weather?, stop: Int, head: Head, ink: Color, names: Color, strength: Float) {
     val said = said(words, weather, stop, view).first
     val at = Modifier.width((head.width - 2 * head.left).dp).clearAndSetSemantics {}
     BasicText(view.numbers.city.name, Modifier.offset(head.left.dp, head.top.dp).then(at), head.nameStyle.copy(names))
@@ -286,11 +285,9 @@ private fun Words(view: CityView, words: CityWords, weather: Weather?, stop: Int
 
 /** Where the camera hangs it over the picture; with [foot], in the panel beside the picture, above that. */
 @Composable
-private fun Number(view: CityView, words: CityWords, weather: Weather?, stop: Int, numeral: Numeral, head: Head, panel: Float, foot: Float) {
+private fun Number(view: CityView, words: CityWords, weather: Weather?, stop: Int, numeral: Numeral, head: Head, panel: Float, foot: Float, ink: Color) {
     val placed = view.placed
     val text = "${said(words, weather, stop, view).second}°"
-    val light = view.light(stop.toFloat(), weather?.let { Wish(it, view.forecast.hours.clock(stop.toDouble()), CityWords.AMOUNT) })
-    val ink = if (foot > 0) SUMI else view.words(light).colour
     val high = if (foot > 0) min(view.numbers.city.number.height.toFloat(), foot - head.headline - 150) else placed.numberHeight?.toFloat() ?: return
     if (high <= 0) return
     Canvas(Modifier.fillMaxSize()) {

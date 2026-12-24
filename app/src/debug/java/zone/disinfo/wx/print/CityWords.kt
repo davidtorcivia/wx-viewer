@@ -36,6 +36,9 @@ internal class CityWords(private val numbers: CityNumbers, private val hours: Ho
 
     fun temperature(stop: Int): Int = all[stop].temperature
 
+    /** Everything it ever says: of every hour, and of every weather that can be chosen, by day and by night. A page has to have room for all of it. */
+    fun all(): List<Said> = said + Weather.entries.flatMap { w -> listOf(facts.sunrise + 1, facts.sunset + 1).map { chosen(w, it) } }
+
     fun date(stop: Int): String = "${DAYS[(DAY + floor((stop + hours.start) / 24).toInt()) % 7]}, ${clock(all[stop].clock)}"
 
     fun chosen(weather: Weather, clock: Double): Said {
