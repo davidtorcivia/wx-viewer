@@ -3,10 +3,16 @@ package zone.disinfo.wx.map.screen
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The warnings that touch the map, drawn as lines of the pen. */
+/**
+ * The warnings that touch the map. A forecaster's own box around a storm is drawn as a line of the pen. A watch or an advisory for whole
+ * counties is not: its line would be theirs, with every island, and comes so coarse that each island is a triangle. A touched
+ * spot tells of both.
+ */
 internal class MapWarnings private constructor(private val all: List<Warning>, val geoJson: String) {
     /** [rings]: longitude and latitude in turn; a point within an odd number of them lies in the warning. */
     class Warning(val title: String, val expires: Long, val ink: String, val rings: List<DoubleArray>, val ground: JSONObject) {
+        val drawn = pieces(ground) == 1 && title.lowercase().let { t -> BOXES.any { it in t } && NOT_BOXES.none { it in t } }
+
         fun holds(now: Long) = expires <= 0 || expires > now
     }
 
@@ -27,6 +33,19 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
         private const val OCHRE = "#8a6a00"
         private const val GREY = "#4a423a"
         private val ORDER = listOf(RED, ORANGE, VIOLET, GREEN, OCHRE, GREY)
+
+        /** What the National Weather Service warns of with a box of a few corners, and what sounds like it but goes by counties. */
+        private val BOXES = listOf(
+            "tornado warning", "severe thunderstorm warning", "extreme wind warning", "flash flood warning", "flood warning", "flood advisory",
+            "snow squall warning", "dust storm warning", "special marine warning",
+        )
+        private val NOT_BOXES = listOf("coastal", "lakeshore")
+
+        private fun pieces(ground: JSONObject): Int = when (ground.optString("type")) {
+            "Polygon" -> 1
+            "MultiPolygon" -> ground.optJSONArray("coordinates")?.length() ?: 0
+            else -> 0
+        }
 
         /** The same choice as the old radar's, in inks that can be read on paper and over wet paint. */
         fun ink(title: String, severity: String): String = when {
@@ -61,7 +80,7 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
 
         private fun of(all: List<Warning>): MapWarnings {
             // The gravest is drawn last and lies on top.
-            val lines = all.sortedByDescending { ORDER.indexOf(it.ink) }.map {
+            val lines = all.filter { it.drawn }.sortedByDescending { ORDER.indexOf(it.ink) }.map {
                 JSONObject().put("type", "Feature").put("properties", JSONObject().put("ink", it.ink)).put("geometry", it.ground)
             }
             return MapWarnings(all, JSONObject().put("type", "FeatureCollection").put("features", JSONArray(lines)).toString())

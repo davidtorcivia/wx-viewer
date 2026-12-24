@@ -130,6 +130,8 @@ class PaintedMapDeviceTest {
     fun landAndPaintAreOnTheGlassAndATouchTellsTheRain() = page { scenario ->
         val seen = sound("open")
         assertFalse("land and paint do not come in one picture on this phone", parted(scenario))
+        val time = timeInk(checkNotNull(shot()))
+        assertTrue("the time over the knob is no writing: $time of it is ink", time in .08..<.55)
         assertFalse("a storm is painted where none is: ${seen.east}", seen.east.painted > .05)
         assertEquals("Play the rain", said("map_play"))
         await("the page does not say what the rain does: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Midmap.") }
@@ -346,6 +348,17 @@ class PaintedMapDeviceTest {
             else if (maxOf(r, g, l) >= 100 && (g > r + 6 && g > l + 4 || r > l + 45)) painted++
         }
         return Piece(painted.toDouble() / all.size, land.toDouble() / all.size)
+    }
+
+    /** The share of ink in the middle of the shown time, which stands over the knob. Letters are mostly paper; a third at most was seen of good ones. */
+    private fun timeInk(b: Bitmap): Double {
+        val d = context.resources.displayMetrics.density
+        val room = Rect().also { need("map_time").getBoundsInScreen(it) }
+        val middle = room.left + 8 * d + knob() * (room.width() - 35 * d)
+        val foot = room.bottom - 16 * d
+        val all = IntArray((40 * d).toInt() * (9 * d).toInt())
+        b.getPixels(all, 0, (40 * d).toInt(), (middle - 20 * d).toInt(), (foot - 9 * d).toInt(), (40 * d).toInt(), (9 * d).toInt())
+        return all.count { maxOf(Color.red(it), Color.green(it), Color.blue(it)) < 110 }.toDouble() / all.size
     }
 
     /**

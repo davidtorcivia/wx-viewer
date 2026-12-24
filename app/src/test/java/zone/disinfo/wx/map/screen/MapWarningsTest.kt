@@ -33,11 +33,34 @@ class MapWarningsTest {
         assertNull(w.at(-84.6, 33.6, 1000))
         assertNull(w.at(-85.5, 33.0, 1000))
         assertNull(MapWarnings.NONE.at(-84.0, 33.0, 1000))
-        val lines = JSONObject(w.geoJson).getJSONArray("features")
-        assertEquals(2, lines.length())
-        // The gravest is drawn last.
-        assertEquals("#a3122a", lines.getJSONObject(1).getJSONObject("properties").getString("ink"))
-        assertEquals("#1f6b3c", lines.getJSONObject(0).getJSONObject("properties").getString("ink"))
+    }
+
+    private fun lines(vararg features: String, now: Long = 1000) =
+        MapWarnings.parse(JSONObject("""{"type":"FeatureCollection","features":[${features.joinToString()}]}"""), now).let { JSONObject(it.geoJson).getJSONArray("features") }
+
+    @Test
+    fun `only a box around a storm is drawn, not the coast of whole counties`() {
+        val one = """{"type":"Polygon","coordinates":[${square(-73.6, 40.7, .2)}]}"""
+        val islands = """{"type":"MultiPolygon","coordinates":[[${square(-73.6, 40.6, .01)}],[${square(-73.5, 40.6, .02)}],[${square(-73.4, 40.7, .3)}]]}"""
+        fun drawn(title: String, ground: String) = lines(feature("$title issued December 24", "Severe", 5000, ground)).length() == 1
+        for (box in listOf("Tornado Warning", "Severe Thunderstorm Warning", "Flash Flood Warning", "Flood Advisory", "Snow Squall Warning")) {
+            assertEquals(box, true, drawn(box, one))
+            assertEquals(box, false, drawn(box, islands))
+        }
+        for (area in listOf("Coastal Flood Advisory", "Coastal Flood Warning", "Lakeshore Flood Warning", "Flood Watch", "Tornado Watch", "Wind Advisory", "Winter Storm Warning"))
+            assertEquals(area, false, drawn(area, one))
+        // What is not drawn is still told where one touches.
+        val w = MapWarnings.parse(JSONObject("""{"type":"FeatureCollection","features":[${feature("Coastal Flood Advisory", "Minor", 5000, islands)}]}"""), 1000)
+        assertEquals("Coastal Flood Advisory", w.at(-73.4, 40.7, 1000)?.title)
+    }
+
+    @Test
+    fun `the gravest is drawn last`() {
+        val all = lines(
+            feature("Tornado Warning", "Extreme", 2000, """{"type":"Polygon","coordinates":[${square(-84.0, 33.0, .2)}]}"""),
+            feature("Flood Warning", "Severe", 5000, """{"type":"Polygon","coordinates":[${square(-84.0, 33.0, 1.0)}]}"""),
+        )
+        assertEquals(listOf("#1f6b3c", "#a3122a"), (0 until all.length()).map { all.getJSONObject(it).getJSONObject("properties").getString("ink") })
     }
 
     @Test
@@ -47,7 +70,8 @@ class MapWarningsTest {
         assertEquals("Tornado Warning", w.at(-84.0, 33.0, 1999)?.title)
         assertEquals("Flood Watch", w.at(-84.0, 33.0, 2000)?.title)
         val later = w.at(2000)
-        assertEquals(1, JSONObject(later.geoJson).getJSONArray("features").length())
+        assertEquals(1, JSONObject(w.geoJson).getJSONArray("features").length())
+        assertEquals(0, JSONObject(later.geoJson).getJSONArray("features").length())
         assertEquals(0, JSONObject(w.at(5000).geoJson).getJSONArray("features").length())
     }
 
