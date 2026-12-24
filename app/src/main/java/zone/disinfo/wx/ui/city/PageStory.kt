@@ -1,0 +1,82 @@
+package zone.disinfo.wx.ui.city
+
+import java.time.LocalDate
+import zone.disinfo.wx.city.press.Hours
+
+/** One line of Details: "Wind", "7 mph, gusts 11". */
+internal class PageFact(val name: String, val says: String)
+
+/** A place where the page comes to rest: one of the next hours, or a whole day. All words are ready, in the units and by the clock of the reader. */
+internal sealed interface PageStop {
+    /** Where it lies on the axis of the page: the hour of [PageStory.sky] that the press prints. */
+    val at: Int
+    /** Over the headline: "Wednesday, 3 PM". Null now, and on whole days. */
+    val date: String?
+    /** One or two lines, broken where they are to be broken; none where the forecast says nothing. */
+    val headline: List<String>
+    val line: String?
+    /** The big number, in degrees of the reader. Null: there is none. */
+    val number: Int?
+    /** The head of Details: "Wednesday 3 PM, 59°". */
+    val title: String
+    val facts: List<PageFact>
+    /** All of it as one sentence, for who listens. */
+    val spoken: String
+}
+
+internal class PageHour(
+    override val at: Int,
+    /** When it begins. Never reckoned with: a day of 23 or 25 hours has its hours here as they are. */
+    val time: Long,
+    /** On the strip: "Now", "3 PM", "15:00". */
+    val label: String,
+    /** The day that begins with this hour, "Thursday", for its name on the strip. */
+    val begins: String?,
+    override val date: String?,
+    override val headline: List<String>,
+    override val line: String?,
+    override val number: Int?,
+    override val title: String,
+    override val facts: List<PageFact>,
+    override val spoken: String,
+) : PageStop
+
+internal class PageDay(
+    override val at: Int,
+    val day: LocalDate,
+    /** "Today", "Saturday", and "Sat" on the strip. */
+    val name: String,
+    val short: String,
+    val high: Int?,
+    val low: Int?,
+    override val headline: List<String>,
+    override val line: String?,
+    override val title: String,
+    override val facts: List<PageFact>,
+    override val spoken: String,
+) : PageStop {
+    override val date get() = null
+    override val number get() = high
+}
+
+/** The one line that says a warning is in force; it opens the page of Alerts. [many]: how many there are. */
+internal class PageWarning(val says: String, val many: Int)
+
+/**
+ * Everything the page draws and says, made of a forecast by [pageStory] and changed by nobody. The page knows no weather, no units and no clock of its own.
+ *
+ * There is one axis for all of it, hours from the present one: the press prints its hour, the strip lies along it, and every stop has its place on it.
+ */
+internal class PageStory(
+    val place: String,
+    /** What the press prints: every hour of the axis, to the evening of the last day. */
+    val sky: Hours,
+    /** Up to 48; the first is now. Where no forecast is here yet, that one alone, without words and number. */
+    val hours: List<PageHour>,
+    /** From today to the last day of the forecast, at most ten, for Ten days. */
+    val days: List<PageDay>,
+    val warning: PageWarning?,
+) {
+    /** Where the page rests: at every hour, then on every day whose noon lies behind the last hour. */
+    val stops: List<PageStop> = hours + days.filter { it.at > hours.last().at }
+}
