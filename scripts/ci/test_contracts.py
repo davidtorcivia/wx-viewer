@@ -82,7 +82,7 @@ class InstrumentationContractTest(unittest.TestCase):
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
         # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, and the cities.
-        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'scripts/river/**'):
+        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/debug/assets/cities/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'scripts/river/**'):
             with self.subTest(path=path):
                 self.assertIn(f"- '{path}'\n", workflow)
         self.assertIn('-e press true', (root / 'scripts/run-press-device.sh').read_text())

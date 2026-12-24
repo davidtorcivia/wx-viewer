@@ -2,4 +2,5 @@
 <resources>
     <string name="press_bench">Time the press</string>
     <string name="living_river">Living river</string>
+    <string name="living_boston">Living Boston</string>
 </resources>

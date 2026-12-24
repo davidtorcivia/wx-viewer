@@ -56,7 +56,7 @@ class CityPressDeviceTest {
         private var moment = PressMoment(0.0)
 
         init {
-            val bytes = context.assets.open("press/door.pack").use { it.readBytes() }
+            val bytes = context.assets.open("cities/door.pack").use { it.readBytes() }
             pack = CityPack.open(bytes, CityStore.sha256(bytes))
             numbers = CityNumbers.of(pack)
             shelf = PlaneShelf(pack, numbers, planes)
