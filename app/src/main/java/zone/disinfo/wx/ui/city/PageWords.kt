@@ -313,7 +313,8 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         val at = Instant.ofEpochMilli(time).atZone(zone)
         return when (at.hour) {
             0 -> "late ${name(at.toLocalDate().minusDays(1))}"
-            in 1..5 -> "early ${name(at.toLocalDate())}"
+            // "until early Wednesday" is as wide as the narrowest phone.
+            in 1..5 -> name(at.toLocalDate()).let { if (it.length > 8) it else "early $it" }
             in 6..17 -> name(at.toLocalDate())
             else -> "late ${name(at.toLocalDate())}"
         }
