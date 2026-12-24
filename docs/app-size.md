@@ -11,7 +11,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 | before the packs and the code for them | 5.83 | 15.69 |
 | the app without cities | 5.84 | 15.71 |
 | cities: Atlanta 0.94, Los Angeles 0.89, Augusta 0.85, New York 0.77, the river 0.70 | 4.14 | 4.16 |
-| **together** | **9.97** | **19.86** |
+| **together** | **9.98** | **19.86** |
 
 The reader of the packs is not in it yet, because nothing calls it before the shared engine is here; it will add about 0.06 MB.
 
@@ -19,12 +19,12 @@ The reader of the packs is not in it yet, because nothing calls it before the sh
 
 | file | for | version code | size of the file | packed, as sent | on the phone |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 15.69 | 5.83 | 15.69 |
-| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 12.59 | 5.42 | 12.59 |
-| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 15.95, 15.91 | 5.97, 6.03 | the same |
-| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.20 | 16.57 | 47.20 |
+| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 15.71 | 5.84 | 15.71 |
+| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 12.61 | 5.43 | 12.61 |
+| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 15.97, 15.93 | 5.98, 6.04 | the same |
+| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.21 | 16.58 | 47.21 |
 
-"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.85 MB more**, for it writes the code out in any case:
+"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.86 MB more**, for it writes the code out in any case:
 arm64 19.56, armv7 16.46. Both are over the limit of 16 MB (see [the gate](#the-gate)).
 
 Before, only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
@@ -47,6 +47,8 @@ would send 5.74 MB to an arm64 phone with Android 15, which become 15.51 MB ther
 English).
 
 ## What weighs what
+
+This and the next table were made just before the packs came in, so they are 0.02 MB below the ones above.
 
 The arm64 file:
 
