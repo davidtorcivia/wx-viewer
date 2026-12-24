@@ -22,12 +22,12 @@ internal class PressBench(figures: Int, private val room: Int = ROOM, private va
 
     fun isShown(figure: Int) = figure in needs.now
 
+    /** Only what the picture shows may lie here: see [spare]. */
+    val isTight: Boolean get() = tight
+
     fun isHere(figure: Int) = state[figure] == Is.Here
 
     fun isMissing(figure: Int) = state[figure] == Is.Never
-
-    /** Everybody whom the picture shows lies here, or cannot be had. */
-    val isWhole: Boolean get() = needs.now.none { state[it] == Is.Away || state[it] == Is.Coming }
 
     /** Whom to fetch now; whoever asks must fetch it. Null: nobody. */
     fun next(): Int? {

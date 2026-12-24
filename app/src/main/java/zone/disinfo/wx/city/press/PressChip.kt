@@ -35,6 +35,10 @@ internal class PressChip {
         private set
 
     private var frame = 0
+    /** What is held in [frame] now. */
+    private val held = IntArray(TARGETS)
+    /** Kinds of targets that this chip has said it can print into. */
+    private val checked = HashSet<List<Boolean>>()
     private val one = IntArray(1)
     private var transfer: ByteBuffer = direct(0)
 
@@ -98,6 +102,11 @@ internal class PressChip {
         if (t.isGone) return
         t.isGone = true
         bytes -= t.bytes
+        // What a frame that is not bound still holds would go on taking memory.
+        if (t.id in held) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
+            for (i in held.indices) if (held[i] == t.id) hold(i, 0)
+        }
         one[0] = t.id
         GLES30.glDeleteTextures(1, one, 0)
     }
@@ -149,9 +158,19 @@ internal class PressChip {
     fun aim(vararg sheets: Texture) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
         // One that is still held here from before could be the one that is read now.
-        for (i in 0 until TARGETS) GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, sheets.getOrNull(i)?.id ?: 0, 0)
+        for (i in 0 until TARGETS) hold(i, sheets.getOrNull(i)?.id ?: 0)
         GLES30.glDrawBuffers(sheets.size, OUTPUTS, 0)
+        // Asked once for each kind: it makes some chips wait.
+        if (checked.add(sheets.map { it.bytes == it.width * it.height })) {
+            val e = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            if (e != GLES30.GL_FRAMEBUFFER_COMPLETE) throw ChipRefused("Cannot print into ${sheets.size} sheets: 0x${Integer.toHexString(e)}")
+        }
         GLES30.glViewport(0, 0, sheets[0].width, sheets[0].height)
+    }
+
+    private fun hold(i: Int, id: Int) {
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, id, 0)
+        held[i] = id
     }
 
     /** What is printed from now on goes to the frame buffer [target], 0 for the glass. */
@@ -181,8 +200,35 @@ internal class PressChip {
 
     fun flush() = GLES30.glFlush()
 
-    /** What lies in the frame buffer that [aim] named last, 4 bytes a dot, from the lowest row up. It waits for the chip. */
-    fun read(w: Int, h: Int): ByteBuffer = direct(w * h * 4).also { GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, it) }
+    /** A picture on its way back from the chip. */
+    class Reading(val width: Int, val height: Int, val buffer: Int, val sign: Long)
+
+    /** Asks for what lies in the frame buffer that [aim] named last. Nobody waits for it: [taken] has it a picture or two later. */
+    fun read(w: Int, h: Int): Reading {
+        GLES30.glGenBuffers(1, one, 0)
+        val buffer = one[0]
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer)
+        GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, w * h * 4, null, GLES30.GL_STREAM_READ)
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        return Reading(w, h, buffer, GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0))
+    }
+
+    /** False as long as the chip is still at it. */
+    fun isThere(r: Reading): Boolean = GLES30.glClientWaitSync(r.sign, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 0) != GLES30.GL_TIMEOUT_EXPIRED
+
+    /** 4 bytes a dot, from the lowest row up; null if the chip would not. Once. */
+    fun taken(r: Reading): ByteBuffer? {
+        val size = r.width * r.height * 4
+        GLES30.glDeleteSync(r.sign)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, r.buffer)
+        val mine = (GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, size, GLES30.GL_MAP_READ_BIT) as? ByteBuffer)?.let { direct(size).put(it).flip() as ByteBuffer }
+        if (mine != null) GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        one[0] = r.buffer
+        GLES30.glDeleteBuffers(1, one, 0)
+        return mine
+    }
 
     fun check(what: String) {
         val e = GLES30.glGetError()

@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import android.util.Log
 import java.io.IOException
 import java.util.concurrent.Executor
+import kotlin.math.abs
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
@@ -81,6 +82,7 @@ internal class PressHand(
     private lateinit var paper: PressChip.Program
     private lateinit var figure: PressChip.Program
     private lateinit var frame: PressChip.Program
+    private lateinit var over: PressChip.Program
     private lateinit var nothing: PressChip.Texture
     private lateinit var palette: PressChip.Texture
     private var sky: Ask<Map<String, Grey>>? = null
@@ -112,6 +114,35 @@ internal class PressHand(
         private set
     override var moves = Moves.Steps
         private set
+    override var sort = 0
+        private set
+
+    /** The last weather: it is printed on until the next one is ready, but no longer than [HOLD]. */
+    private class Hold(val from: PressMoment, val since: Long) {
+        private var wanted: PressNeeds? = null
+        private lateinit var both: PressNeeds
+        /** What [next] needs comes first, and nobody whom the last weather shows goes. */
+        fun needs(old: PressNeeds, next: PressNeeds): PressNeeds {
+            if (wanted !== next) {
+                wanted = next
+                both = PressNeeds(next.now, old.now.filter { it !in next.now } + next.next.filter { it !in old.now })
+            }
+            return both
+        }
+    }
+
+    /** A finished picture that goes, over the one that is printed. */
+    private class Fade(val picture: PressChip.Texture, val since: Long, val time: Long)
+
+    private var hold: Hold? = null
+    private var fade: Fade? = null
+    /** What was printed last, and who should have been in it and was not. */
+    private var last: PressMoment? = null
+    private var missed: Set<Int> = emptySet()
+
+    override val hurries: Boolean get() = hold != null || fade != null
+    /** Everybody is in the picture that was printed last, and nothing of another one. */
+    val isWhole: Boolean get() = hasPrinted && !hurries && missed.isEmpty()
     /** Somebody lies on the chip now who belongs into the last picture and was not there. */
     private var isNew = false
     /** For the log: when this began, and what took how long. */
@@ -141,10 +172,12 @@ internal class PressHand(
         figure = chip.program("FIGURE", PressPrograms.FOLK, PressPrograms.FIGURE)
         yield(Pace.More)
         frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.FRAME)
+        yield(Pace.More)
+        over = chip.program("OVER", PressPrograms.WHOLE, PressPrograms.OVER)
         nothing = chip.grey(1, 1, ByteArray(1), false)
         palette = chip.numbers(PressFrame.PALETTE_WIDTH, PressFrame.PALETTE_HEIGHT, FloatArray(inks.capacity()))
         yield(Pace.More)
-        for (p in listOf(loads, numbers, grain, paper, figure, frame)) {
+        for (p in listOf(loads, numbers, grain, paper, figure, frame, over)) {
             chip.finish(p)
             yield(Pace.More)
         }
@@ -366,30 +399,87 @@ internal class PressHand(
 
     /** Prints [moment] into the frame buffer [target], 0 for the glass. False if the wood for this [page] is not laid yet: then nothing is drawn. */
     fun print(moment: PressMoment, page: PressPage, target: Int = 0): Boolean {
-        bench.turnTo(mind.needs(moment))
+        val before = last
+        if (hold?.from?.wish?.weather == moment.wish?.weather || bench.isTight) hold = null
+        if (hold == null && before != null && before.wish?.weather != moment.wish?.weather && !bench.isTight) hold = Hold(before, nanos())
+        val needs = mind.needs(moment)
+        val old = hold?.let { mind.needs(it.from) }
+        bench.turnTo(if (old == null) needs else hold!!.needs(old, needs))
         if (!page.lay.same(wanted)) begin(page.lay)
         val on = laid
         if (laying != null || opening != null || on == null) return false
         fetch()
         // The first picture comes in over a finished one: nobody may be missing in it. Later ones do not wait.
-        if (!hasPrinted && !bench.isWhole) return false
+        if (!hasPrinted && needs.now.any { !shows(it) }) return false
+        hold?.let { h ->
+            if (needs.now.any { !shows(it) } && nanos() - h.since < HOLD && old!!.now.all(::shows)) {
+                val then = PressMoment(h.from.hour, moment.step, moment.moving, h.from.wish)
+                print(on, mind.frame(then, page), emptySet(), target)
+                last = then
+                return true
+            }
+            if (moment.moving) goOver(on, PressMoment(h.from.hour, moment.step, true, h.from.wish), page, emptySet(), CHANGE)
+            hold = null
+            bench.turnTo(needs)
+            missed = emptySet()
+        }
         val p = mind.frame(moment, page)
+        // Whoever comes too late comes in softly, but not while the hours fly: then nobody sees where he was missing. One goes over at a time.
+        var hidden = if (missed.isEmpty() || !moment.moving || before == null || abs(moment.hour - before.hour) > SLOW) emptySet() else p.figures.mapNotNullTo(HashSet()) { f -> f.figure.takeIf { it in missed && folk[it] != null } }
+        if (hidden.isNotEmpty() && fade == null) {
+            goOver(on, moment, page, hidden, LATE)
+            hidden = emptySet()
+        }
+        print(on, if (fade == null) p else mind.frame(moment, page), hidden, target)
+        missed = p.figures.mapNotNullTo(HashSet()) { f -> f.figure.takeIf { it in hidden || !shows(it) } }
+        last = moment
+        moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing
+        sort = (if (p.wx1[2] > 0) 1 else 0) + (if (p.wx1[3] > 0) 2 else 0) + (if (p.wx1[1] > .02f) 4 else 0) + (if (p.nl > 0) 8 else 0)
+        if (!hasPrinted) told("the first picture")
+        hasPrinted = true
+        return true
+    }
+
+    /** The picture [p] without the [hidden], and what still goes over it. */
+    private fun print(on: Laid, p: PressFrame, hidden: Set<Int>, target: Int, into: PressChip.Texture? = null) {
         if (p.paletteTurn != turn) {
             inks.clear()
             inks.put(p.palette).flip()
             chip.refill(palette, inks)
             turn = p.paletteTurn
         }
-        stand(on, p.figures)
-        frame(on, p, target)
-        moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing
-        if (!hasPrinted) told("the first picture")
-        hasPrinted = true
-        return true
+        stand(on, if (hidden.isEmpty()) p.figures else p.figures.filter { it.figure !in hidden })
+        if (into != null) chip.aim(into) else chip.aim(target, on.lay.width, on.lay.height)
+        frame(on, p)
+        val f = fade ?: return
+        val part = clamp((nanos() - f.since).toDouble() / f.time)
+        if (part < 1) {
+            chip.use(over)
+            chip.bind(over, "pic", f.picture)
+            over.one("part", (1 - part * part * (3 - 2 * part)).toFloat())
+            chip.blend(true)
+            chip.draw()
+            chip.blend(false)
+        }
+        if (part >= 1 || into != null) endFade()
+    }
+
+    /** What was seen until now, [moment] without the [hidden], goes away in the [time] over whatever is printed from now on. */
+    private fun goOver(on: Laid, moment: PressMoment, page: PressPage, hidden: Set<Int>, time: Long) {
+        val picture = chip.sheet(on.lay.width, on.lay.height)
+        print(on, mind.frame(moment, page), hidden, 0, picture)
+        fade = Fade(picture, nanos(), time)
+    }
+
+    private fun endFade() {
+        fade?.let { chip.free(it.picture) }
+        fade = null
     }
 
     private fun begin(lay: PressLay) {
         wanted = lay
+        endFade()
+        hold = null
         // The picture stands on the glass meanwhile: the old sheets go before the new ones come, never both at once.
         laid?.sheets?.forEach(chip::free)
         passing.forEach(chip::free)
@@ -441,9 +531,8 @@ internal class PressHand(
         x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend
     }
 
-    private fun frame(on: Laid, f: PressFrame, target: Int) {
+    private fun frame(on: Laid, f: PressFrame) {
         val p = frame
-        chip.aim(target, on.lay.width, on.lay.height)
         chip.use(p)
         chip.bind(p, "A2", on.a); chip.bind(p, "B2", on.b); chip.bind(p, "I2", on.i); chip.bind(p, "J2", on.j)
         chip.bind(p, "FA", on.folk); chip.bind(p, "FB", on.folkInks); chip.bind(p, "pap", on.paper); chip.bind(p, "pal", palette)
@@ -451,7 +540,7 @@ internal class PressHand(
         p.two("size", on.lay.width.toFloat(), on.lay.height.toFloat())
         p.four("cam", on.at); p.four("sky_", f.sky); p.four("band", f.band)
         p.four("wx1", f.wx1); p.four("wx2", f.wx2); p.four("wx3", f.wx3)
-        p.four("sunp", f.sunp); p.four("moonp", f.moonp)
+        p.four("sunp", f.sunp); p.four("moonp", f.moonp); p.one("moonk", f.moonk)
         p.four("qb1", f.qb1); p.four("qb2", f.qb2); p.four("qb3", f.qb3); p.three("foot", f.foot)
         p.one("nc", f.nc)
         if (f.nc > 0) { p.four("cw", f.cw, f.nc); p.four("ci", f.ci, f.nc) }
@@ -478,8 +567,14 @@ internal class PressHand(
         const val TAG = "CityPress"
         /** Flats, and people, that are read at a time, or have been read and are not on the chip yet. */
         private const val AHEAD = 2
-        private const val PROGRAMS = 5
+        private const val PROGRAMS = 6
         private const val FLECK = "tK"
+        /** Nanoseconds: so long the last weather stays for sheets that are still on their way; so long it goes over; and so long somebody who is late comes in. */
+        private const val HOLD = 300_000_000L
+        private const val CHANGE = 280_000_000L
+        private const val LATE = 150_000_000L
+        /** Hours from one picture to the next. */
+        private const val SLOW = .02
         /** The grain is reckoned for every dot of the page; in so many pieces that none of them holds up the screen. */
         private const val BANDS = 8
         /** Nanoseconds that one call of [work] takes, but for its last piece: while the hand turns the hours, and while there is no picture. */

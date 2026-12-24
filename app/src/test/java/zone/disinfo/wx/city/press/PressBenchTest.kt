@@ -15,17 +15,20 @@ class PressBenchTest {
         while (true) bench.arrived(bench.next() ?: return, weight)
     }
 
+    /** Everybody of these lies here, or cannot be had. */
+    private fun whole(vararg now: Int) = now.all { bench.isHere(it) || bench.isMissing(it) }
+
     private fun here() = (0..5).filter(bench::isHere)
 
     @Test
     fun whoeverIsInThePictureComesFirstThenTheNearest() {
         bench.turnTo(PressNeeds(listOf(4, 1), listOf(3, 0)))
         assertEquals(listOf(4, 1, 3, 0, null), List(5) { bench.next() })
-        assertFalse(bench.isWhole)
+        assertFalse(whole(4, 1))
         assertTrue(bench.arrived(1, 30))
-        assertFalse(bench.isWhole)
+        assertFalse(whole(4, 1))
         assertTrue(bench.arrived(4, 30))
-        assertTrue(bench.isWhole)
+        assertTrue(whole(4, 1))
     }
 
     @Test
@@ -67,7 +70,7 @@ class PressBenchTest {
         bench.turnTo(PressNeeds(listOf(0, 1, 2), listOf(3)))
         fetchAll(90)
         assertEquals(listOf(0, 1, 2), here())
-        assertTrue(bench.isWhole)
+        assertTrue(whole(0, 1, 2))
     }
 
     @Test
@@ -75,7 +78,7 @@ class PressBenchTest {
         bench.turnTo(PressNeeds(listOf(0), listOf(1)))
         assertFalse(bench.arrived(bench.next()!!, null))
         assertTrue(bench.isMissing(0))
-        assertTrue("the picture goes on without", bench.isWhole)
+        assertTrue("the picture goes on without", whole(0))
         fetchAll()
         bench.turnTo(PressNeeds(listOf(1), emptyList()))
         bench.turnTo(PressNeeds(listOf(0, 1), emptyList()))

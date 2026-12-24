@@ -114,6 +114,18 @@ class PlanesTest {
         }
     }
 
+    /** Much of what is broken can still be unpacked, into other dots: only the checksum knows. */
+    @Test
+    fun `no byte of a kept plane may be another`() {
+        val b = pack()
+        val sha = PackKit.sha(b)
+        val bytes = open(b).use { PlaneBytes.write(it.flat(1), sha) }
+        for (at in bytes.indices) for (bit in listOf(1, 128)) {
+            val x = bytes.copyOf().also { it[at] = (it[at].toInt() xor bit).toByte() }
+            assertNull("byte $at", PlaneBytes.read(x, sha, "place.back"))
+        }
+    }
+
     /** With a right checksum, but nonsense behind it: nothing is believed. */
     @Test
     fun `numbers in the cache are measured before room is made`() {

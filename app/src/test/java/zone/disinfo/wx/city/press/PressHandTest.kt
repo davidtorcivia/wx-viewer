@@ -24,7 +24,7 @@ class PressHandTest {
     fun close() = paper.close()
 
     private val programs = listOf(
-        PressPrograms.WHOLE, PressPrograms.FLAT, PressPrograms.FOLK, PressPrograms.LOADS, PressPrograms.NUMBERS, PressPrograms.GRAIN, PressPrograms.PAPER, PressPrograms.FIGURE, PressPrograms.FRAME,
+        PressPrograms.WHOLE, PressPrograms.FLAT, PressPrograms.FOLK, PressPrograms.LOADS, PressPrograms.NUMBERS, PressPrograms.GRAIN, PressPrograms.PAPER, PressPrograms.FIGURE, PressPrograms.FRAME, PressPrograms.OVER,
     )
 
     private fun plane(w: Int, h: Int) = PressPlane(ByteArray(w * h) { 1 }, 1, 2, w, h)
@@ -56,6 +56,8 @@ class PressHandTest {
     }
 
     private var needs = PressNeeds(listOf(0), listOf(1))
+    /** Under a chosen weather. */
+    private val wished = PressNeeds(listOf(2), emptyList())
     private var turn = 0
     private val mind = object : PressMind {
         private fun box() = floatArrayOf(0f, 0f, 20f, 15f)
@@ -63,11 +65,11 @@ class PressHandTest {
             "test", 9, FloatArray(PressCity.GRAIN_ROWS * 4 * 4), FloatArray(3), List(4) { PressFlat(it + 1, "f$it", box(), 0f, 0f, IntArray(64)) }, List(3) { PressFigure("p$it", box(), 2, 1, 2, IntArray(64)) },
         )
         private val palette = FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4)
-        override fun needs(moment: PressMoment) = needs
+        override fun needs(moment: PressMoment) = if (moment.wish != null) wished else needs
         override fun frame(moment: PressMoment, page: PressPage): PressFrame {
             val v = FloatArray(4)
             return PressFrame(
-                palette, turn, needs.now.map { FigureAt(it, moment.step.toFloat(), 0f, 1, 1, false, 0f) }, v, v, v, v, v, v, v, v, v, v, FloatArray(3), 0, v, v, FloatArray(68), 0, v, v, v, 0, v,
+                palette, turn, needs(moment).now.map { FigureAt(it, moment.step.toFloat(), 0f, 1, 1, false, 0f) }, v, v, v, v, v, v, v, 1f, v, v, v, FloatArray(3), 0, v, v, FloatArray(68), 0, v, v, v, 0, v,
                 v, v, v, v, v, v, v, v, v, v, v, WordInk.Pale, WordInk.Pale, false, false,
             )
         }
@@ -153,8 +155,8 @@ class PressHandTest {
             assertTrue("${paper.made - textures} textures at once", paper.made - textures <= 7)
             assertTrue(++works < 500)
         }
-        // At least: every plane and the printing of four flats, seven tiles, six programs.
-        assertTrue("$works pieces", works >= 4 * 5 + 7 + 6)
+        // At least: every plane and the printing of four flats, seven tiles, seven programs.
+        assertTrue("$works pieces", works >= 4 * 5 + 7 + 7)
     }
 
     @Test
@@ -204,6 +206,147 @@ class PressHandTest {
         }
         assertTrue("a new picture is wanted now", shows)
         assertTrue(hand.shows(2))
+    }
+
+    /** Works and prints, with somebody missing or not, until [end]; gives what every picture on the glass was made of. */
+    private fun PressHand.go(hour: Double = 0.0, wish: Wish? = null, moving: Boolean = true) = print(PressMoment(hour, 0.0, moving, wish), page())
+
+    @Test
+    fun nobodyIsMissingInTheFirstPictureHoweverLittleTimeThereIs() {
+        // Each look at the clock takes 5 ms, so a call of `work` lays one piece: somebody has been read, but only half of his planes lie there.
+        val hand = hand(tick = 5_000_000)
+        hand.open()
+        while (!hand.print(0f, 0, 100, 200)) hand.work()
+        assertTrue(needs.now.all(hand::shows))
+        assertEquals(1, paper.pictures)
+    }
+
+    @Test
+    fun anotherWeatherWaitsForItsSheetsAndThenGoesOverSoftly() {
+        val hand = hand(worker = { waiting += it })
+        hand.open()
+        while (!hand.go()) { hand.work(); waiting.removeFirstOrNull()?.run() }
+        repeat(20) { waiting.removeFirstOrNull()?.run(); hand.work() }
+        hand.go()
+        assertFalse(hand.hurries)
+        val before = paper.bytes
+        val rain = Wish(Weather.Rain, 12.0)
+        // The old weather is printed on, with whom it shows, while the new one is on its way.
+        now += 100_000_000
+        assertTrue(hand.go(wish = rain))
+        assertTrue(hand.hurries && hand.shows(0) && !hand.shows(2) && !hand.isWhole)
+        assertEquals("nothing goes over yet", 0, paper.overs)
+        repeat(8) { waiting.removeFirstOrNull()?.run(); hand.work() }
+        assertTrue(hand.shows(2))
+        now += 50_000_000
+        val strengths = ArrayList<Float>()
+        while (true) {
+            val overs = paper.overs
+            hand.go(wish = rain)
+            if (paper.overs == overs) break
+            strengths += paper.strength
+            assertTrue(hand.hurries && !hand.isWhole)
+            now += 16_000_000
+        }
+        assertEquals("the first picture looks like the last one", 1f, strengths.first(), 0f)
+        assertTrue("$strengths", strengths.zipWithNext().all { (a, b) -> b < a } && strengths.size in 14..22 && strengths.last() < .02f)
+        assertTrue(!hand.hurries && hand.isWhole)
+        // Two planes of numbers more or fewer: the finished picture itself is gone.
+        assertTrue("${paper.bytes - before}", paper.bytes <= before + somebody)
+    }
+
+    @Test
+    fun noWeatherWaitsLongerThanItMay() {
+        val hand = hand(worker = { waiting += it })
+        hand.open()
+        while (!hand.go()) { hand.work(); waiting.removeFirstOrNull()?.run() }
+        val rain = Wish(Weather.Rain, 12.0)
+        hand.go(wish = rain)
+        now += 299_000_000
+        hand.go(wish = rain)
+        assertEquals(0, paper.overs)
+        now += 2_000_000
+        hand.go(wish = rain)
+        assertEquals(1, paper.overs)
+        assertFalse("somebody is still on his way", hand.shows(2) || hand.isWhole)
+    }
+
+    @Test
+    fun withoutMotionAnotherWeatherIsThereAtOnceWhenItIsReady() {
+        val hand = hand()
+        hand.open()
+        while (!hand.go(moving = false)) hand.work()
+        val rain = Wish(Weather.Rain, 12.0)
+        hand.go(wish = rain, moving = false)
+        repeat(20) { hand.work() }
+        hand.go(wish = rain, moving = false)
+        assertEquals(0, paper.overs)
+        assertTrue(hand.shows(2) && !hand.hurries && hand.isWhole)
+    }
+
+    @Test
+    fun whoIsLateComesInSoftlyWhileTheHoursTurnSlowly() = late(1.001, 1.002, 1)
+
+    @Test
+    fun whoIsLateIsThereAtOnceWhenTheHoursFly() = late(1.1, 1.2, 0)
+
+    private fun late(next: Double, after: Double, overs: Int) {
+        needs = PressNeeds(listOf(0), listOf(1))
+        val hand = hand(worker = { waiting += it })
+        hand.open()
+        while (!hand.go()) { hand.work(); waiting.removeFirstOrNull()?.run() }
+        needs = PressNeeds(listOf(0, 2), listOf(1))
+        hand.go(1.0)
+        assertFalse("somebody is missing", hand.isWhole)
+        repeat(20) { waiting.removeFirstOrNull()?.run(); hand.work() }
+        assertTrue(hand.shows(2))
+        hand.go(next)
+        assertEquals(overs, paper.overs)
+        now += 151_000_000
+        hand.go(after)
+        assertTrue(hand.isWhole && !hand.hurries)
+    }
+
+    @Test
+    fun aFigureThatIsDroppedWhileItArrivesLeavesNothingBehind() {
+        // One plane at a time: the hours go on when half of him lies there.
+        val hand = hand(tick = 5_000_000)
+        hand.open()
+        while (!hand.print(0f, 0, 100, 200)) hand.work()
+        repeat(200) { hand.work() }
+        val before = paper.bytes
+        needs = PressNeeds(listOf(0), listOf(1, 2))
+        hand.print(0f, 0, 100, 200)
+        var tries = 0
+        while (paper.bytes == before) { hand.work(); check(++tries < 99) }
+        assertTrue("${paper.bytes - before}", paper.bytes < before + somebody)
+        needs = PressNeeds(listOf(0), listOf(1))
+        hand.print(0f, 0, 100, 200)
+        repeat(20) { hand.work() }
+        assertFalse(hand.shows(2))
+        assertEquals(before, paper.bytes)
+    }
+
+    @Test
+    fun aFaultOfTheChipComesOutOfTheMaking() {
+        val hand = hand()
+        hand.open()
+        paper.fault = 0x505
+        assertThrows(ChipRefused::class.java) { hand.printed() }
+    }
+
+    @Test
+    fun whatIsReadBackComesWhenTheChipIsReadyAndLeavesNothingBehind() {
+        val hand = hand()
+        hand.open()
+        hand.printed()
+        paper.isDone = false
+        val reading = hand.chip.read(100, 200)
+        assertFalse(hand.chip.isThere(reading))
+        paper.isDone = true
+        assertTrue(hand.chip.isThere(reading))
+        assertEquals(sheet(), hand.chip.taken(reading)!!.remaining())
+        assertEquals(0, paper.left)
     }
 
     @Test
