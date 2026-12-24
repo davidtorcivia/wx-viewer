@@ -118,6 +118,9 @@ class StripPainterTest {
         val p = StripPainter(numbers, h, boston)
         val end = StripAxis.x(12f)
         assertEquals(end + StripAxis.TAIL, p.wide.toFloat(), 1f)
+        // First the land is still there as a drawing without colours, then nothing.
+        val drawn = p.paint(end.toInt() + 90, 40, 3f)
+        assertTrue(drawn.dots.count { (it shr 16 and 255) < 190 } in 50..drawn.dots.size / 10)
         val tail = p.paint(end.toInt() + 240, 40, 3f)
         assertTrue(tail.dots.all { (it shr 16 and 255) in 218..234 && (it and 255) in 178..198 })
     }

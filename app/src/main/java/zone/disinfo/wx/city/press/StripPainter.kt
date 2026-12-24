@@ -1,6 +1,7 @@
 package zone.disinfo.wx.city.press
 
 import android.util.Log
+import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -10,7 +11,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
-import zone.disinfo.wx.city.PackRefused
 
 /**
  * Prints the strip of hours piece by piece. Every column stands in the light that the press has at its hour, and has the weather of it: the sky with sun, moon,
@@ -26,11 +26,11 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
     private val lights = CityLight(numbers)
     private val lean = if (numbers.city.windFromRight) 1f else -1f
 
-    /** Unpacked by whoever paints first. A pack whose strip is broken still has a sky. */
+    /** Unpacked by whoever paints first. A pack whose strip is refused, or cannot be read, still has a sky. */
     private val land: StripLand? by lazy {
         try {
             find()
-        } catch (e: PackRefused) {
+        } catch (e: IOException) {
             Log.w(PressHand.TAG, "No land on the strip", e)
             null
         }
@@ -47,7 +47,7 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
 
     /** [width] dp of the strip from [left] dp on, [HIGH] dp high, with [dots] to a dp. */
     fun paint(left: Int, width: Int, dots: Float): Pixels {
-        // Finer than the wood on a coarse glass, and then two dots to one: thin lines stay whole.
+        // A coarse glass has fewer dots than the wood: twice as fine, then four dots to one, and thin lines stay whole.
         if (dots < 2.2f) return halved(Sheet(left, width, dots * 2).print())
         return Sheet(left, width, dots).print()
     }
@@ -540,7 +540,7 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
 
         /** After the last hour that is told the colour runs out in rough strokes, and of the land there is only the drawing. */
         private fun runOut() {
-            val line = wood?.layers?.lastOrNull { it.wood.line != null && it.mirror }?.wood
+            val bank = wood?.layers.orEmpty().filter { it.mirror && it.wood.line != null }.map { it.wood }
             for (y in 0 until h) {
                 val at = (y + .5f) / dots
                 val row = grain(at)
@@ -551,11 +551,12 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
                     if (paper <= 0) continue
                     val g = 1 + .012f * grain(dp(x), row)
                     lay(x, y, 226 * g, 216 * g, 188 * g, paper)
-                    if (line == null) continue
-                    val v = floor(at * wood!!.dots).toInt()
-                    if (v >= line.height) continue
-                    val i = v * line.width + floor((dp(x) - left + along) * wood.dots).toInt().mod(line.width)
-                    lay(x, y, 58f, 66f, 74f, paper * .6f * (1 - soft(120.0, 230.0, u.toDouble()).toFloat()) * (line.line!![i].toInt() and 255) / 255f)
+                    for (l in bank) {
+                        val v = floor(at * wood!!.dots).toInt()
+                        if (v >= l.height) continue
+                        val i = v * l.width + floor((dp(x) - left + along) * wood.dots).toInt().mod(l.width)
+                        lay(x, y, 58f, 66f, 74f, paper * .6f * (1 - soft(120.0, 230.0, u.toDouble()).toFloat()) * (l.line!![i].toInt() and 255) / 255f)
+                    }
                 }
             }
         }
