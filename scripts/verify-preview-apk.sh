@@ -25,6 +25,11 @@ if grep -q '^assets/cities/door' <<< "$entries" || unzip -p "$apk" assets/cities
   echo "Preview contains the city of the debug app" >&2
   exit 1
 fi
+# Nor the grain and the clouds that only a city of numbers needs, as long as no page of the app shows one. When one does, take this out.
+if grep -q '^assets/press/' <<< "$entries"; then
+  echo "Preview contains pictures of the city press, which nothing in it uses" >&2
+  exit 1
+fi
 badging=$("$build_tools/aapt2" dump badging "$apk")
 printf '%s\n' "$badging" | sed -n '1,3p'
 sha256sum "$apk"

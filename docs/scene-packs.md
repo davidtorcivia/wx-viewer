@@ -1,6 +1,6 @@
 # Scene packs
 
-A city's scene is one file, a pack: blocks, numbers, words, licences and one small first picture. Hours and weathers are printed
+A city's scene is one file, a pack: blocks, numbers, words, licences and small finished pictures. Hours and weathers are printed
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
@@ -11,7 +11,8 @@ its own ([Boston](#boston-in-the-debug-app)). Nothing is downloaded. No phone an
 
 ## What is in a pack
 
-The kit's `PACK.md` is the word on the format. The app reads: `first` (a small noon picture), `moods` (colours of other hours for it), `text`
+The kit's `PACK.md` is the word on the format. The app reads: `first` (a small noon picture), `moods` (colours of other hours for it), in packs of the kit `looks`
+instead of both (35 small pictures of hours and weathers, 204 x 312 dots of the whole sheet, nobody in them), `text`
 (numbers, words), `sheets` (blocks: loads and numbers, a byte a dot), `webp` (clouds). A text named `dots/<x>` belongs to `sheets/<x>`: single
 dots that are laid in after the numbers have been grown by two dots. `CityPack.sheets` does that by itself.
 
@@ -118,11 +119,15 @@ table, before a single part is read.
   the two days of Boston are named in one line of the debug screen. Another forecast is another engine, and its scene comes in like another city.
 - `CityPage` is what page and city tell each other. In: `measure`, which gives the window, the words, the foot and the number in dp, and `wish`, a chosen
   weather. Out: `view`, with the place of the number and the inks. Whoever changes the foot or the type gives another `measure`; the page is then laid anew.
-- **The first picture** is the last living print of the present hour, if it is of the same pack, place and weather and under an hour old, else noon in the colours
-  of the hour (`moods()`), laid where the print will lie. Beside the old page of the city, on wide windows, its colours go on softly. When the press prints, it goes in .35 s.
+- **The first picture** is the last living print of the present hour, if it is of the same pack, place, window and weather and under an hour old, with everybody in it. Else the
+  two of the pack's 35 finished pictures whose light is nearest are mixed (`FinishedLooks`), laid where the print will lie, on any window. The press prints for the first time when all
+  that the moment needs is on the chip; then the picture goes in .35 s.
+- **Another weather, chosen or come,** waits on the old print until its sheets are there, at most .3 s, and then comes over it in .28 s. Whoever is later than that, and every
+  figure that arrives while the hand turns the hours slowly, comes in over .15 s.
 - **Rain and snow never stand** while the page is seen. Until the press prints, and where the chip refuses, thin strokes fall over the finished picture, in the box `air`
   of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 15 ms, else 7 or fewer, always at the same pace. A slow chip first gets
-  a coarser glass (down to .8 dots a dp) and is asked again later. All else that moves goes in seven steps a second, and a picture in which nothing moves is printed once.
+  a coarser glass (down to .8 dots a dp). It is timed without waiting for it (a fence of OpenGL), only at rest, for each sort of picture on its own (sun, rain, snow, fog), again every 45 s while
+  something falls, and at once when several pictures in a row come late. No window is printed with more than 2.6 million dots. All else that moves goes in seven steps a second, and a picture in which nothing moves is printed once.
 - With "remove animations" everything stands, strokes too, and a swipe shows whole hours only.
 - Two or three threads read the planes. When the first print is there, the rest is unpacked into the cache (`cacheDir/city`), and then the last print is kept.
 
@@ -133,8 +138,8 @@ What an engine must keep to:
 - Read the pack's numbers with `PlainJson`, not with the phone's parser alone.
 - Put each sheet on the chip and forget it. All planes of New York together are 189 MB. Each plane's plan tells the `box` that holds anything
   at all: room on the chip is needed for no more than that.
-- `moods()` are the colours of 25 hours and weathers, 12 x 26 blots each, to be laid over the first picture so that it is not always a sunny
-  noon (`Moods.colour`).
+- `moods()` are, in the packs of the older press, the colours of 25 hours and weathers, 12 x 26 blots each, to be laid over the first picture so that it is not always a sunny
+  noon. Nothing in the app reads them now.
 - Reading needs memory of its own, reckoned from the tables: at most 63 MB for a part that Atlanta cannot do without (its people), 66 for one of
   New York's; for late parts up to 106 MB (New York's winter). A phone that gives the app 256 MB has room for the first, and may refuse the last:
   then New York has no snow on the ground.
@@ -158,6 +163,9 @@ PRESS_PROOF=<folder> bash ./gradlew :app:testDebugUnitTest --tests '*PressProofT
 node scripts/cities/proof.js end <folder> <prints of the web press> <where to put the app's prints>
 ```
 
+The job `proof` of `.github/workflows/press.yml` does this with four prints of half the width, which lie in `scripts/cities/prints/` (`PRESS_WIDTH=412`), and fails over a mean of .5 or a
+square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: the kit's `golden.js` with `prints dots=1 at=4.66,20,snow@21,thunder@15`.
+
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
 
@@ -166,9 +174,10 @@ This proves formulas, layout, planes, camera and light. It does not prove a phon
 Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
 all thirteen weathers. Date, headline, line and number stand where the page will have them, in the press's inks; the screen is a proof, not a page.
 
-The pack is `app/src/debug/assets/cities/door.pack` (version 4, 521,034 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
+The pack is `app/src/debug/assets/cities/door.pack` (version 6, 672,052 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
 entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
-preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does. It stays so for now because all six cities together would be 5.18 MB, over the limit of 5 MB.
+preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does, and, as long as no page of the app shows a city of the kit, one with the pictures of `assets/press/` too. It stays so for now because all six cities
+together would be 5.33 MB, over the limit of 5 MB.
 
 ## A new or changed city
 
