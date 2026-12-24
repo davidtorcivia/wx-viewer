@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.alerts.AlertScheduler
+import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.UNNAMED_CURRENT_PLACE
 import zone.disinfo.wx.location.currentPlace
@@ -219,6 +220,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
             state = state.copy(loading = false, refreshing = false)
             return
         }
+        Cities.of(getApplication()).look(place, state.places)
         val target = LoadTarget(state.settings.serverUrl, place.id, place.lat, place.lon)
         if (userInitiated && loadTarget == target && loadJob?.isActive == true) {
             if (!state.refreshing) {
@@ -444,6 +446,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 chipJob?.cancelAndJoin()
                 rainJob?.cancelAndJoin()
                 DisplayCache.clear()
+                Cities.of(getApplication()).clear()
                 WeatherRepository.clearMemoryCache()
                 EnsembleRepository.clearMemoryCache()
                 withContext(Dispatchers.IO) {
@@ -633,6 +636,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         val before = state.place
         state = state.copy(settings = next)
         val after = state.place
+        if (next.places != previous.places) Cities.of(getApplication()).look(after, state.places)
         state = state.copy(selectedPlaceId = after?.id.orEmpty())
         val serverChanged = next.serverUrl != previous.serverUrl
         if (
