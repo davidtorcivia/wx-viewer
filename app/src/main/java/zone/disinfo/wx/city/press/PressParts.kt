@@ -106,6 +106,8 @@ internal class PressFrame(
     val wx3: FloatArray,
     val sunp: FloatArray,
     val moonp: FloatArray,
+    /** How far the moon has come up out of the haze, 0..1. */
+    val moonk: Float,
     val qb1: FloatArray,
     val qb2: FloatArray,
     val qb3: FloatArray,
@@ -201,7 +203,10 @@ internal interface PressPlanes : AutoCloseable {
 internal enum class Weather { Clear, Few, Overcast, Fog, Drizzle, Rain, Thunder, Snow, Snowy, Wind, Heat, Ice, Smoke }
 
 /** A chosen weather instead of that of the hours: [amount] 0..1, [clock] 0..24, [wind] in miles an hour, null as the weather brings it. */
-internal class Wish(val weather: Weather, val clock: Double, val amount: Double = .6, val wind: Double? = null)
+internal class Wish(val weather: Weather, val clock: Double, val amount: Double = .6, val wind: Double? = null) {
+    /** The same weather, [hours] later. */
+    fun later(hours: Double) = Wish(weather, ((clock + hours) % 24 + 24) % 24, amount, wind)
+}
 
 /**
  * Which picture is wanted. [hour] counts from the first hour of the forecast and may lie between two. [step] counts what moves by itself:

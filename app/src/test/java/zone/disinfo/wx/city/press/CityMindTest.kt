@@ -83,7 +83,7 @@ class CityMindTest {
     }
 
     private fun numbersOf(p: PressFrame): Map<String, FloatArray> = mapOf(
-        "sky_" to p.sky, "band" to p.band, "wx1" to p.wx1, "wx2" to p.wx2, "wx3" to p.wx3, "sunp" to p.sunp, "moonp" to p.moonp, "qb1" to p.qb1, "qb2" to p.qb2, "qb3" to p.qb3, "foot" to p.foot,
+        "sky_" to p.sky, "band" to p.band, "wx1" to p.wx1, "wx2" to p.wx2, "wx3" to p.wx3, "sunp" to p.sunp, "moonp" to p.moonp, "moonk" to floatArrayOf(p.moonk), "qb1" to p.qb1, "qb2" to p.qb2, "qb3" to p.qb3, "foot" to p.foot,
         "cw" to p.cw, "ci" to p.ci, "fd" to p.fd, "lp" to p.lp, "lq" to p.lq, "lc" to p.lc, "bz" to p.bz, "paper" to p.paper, "Kband" to p.kBand, "Kcl" to p.kCl, "Kcs" to p.kCs, "Ksun" to p.kSun, "Kmoon" to p.kMoon,
         "Kfog" to p.kFog, "Kline" to p.kLine, "Ksnow" to p.kSnow, "Kwarm" to p.kWarm, "Kflake" to p.kFlake, "nc" to floatArrayOf(p.nc.toFloat()), "nl" to floatArrayOf(p.nl.toFloat()), "nz" to floatArrayOf(p.nz.toFloat()),
     )

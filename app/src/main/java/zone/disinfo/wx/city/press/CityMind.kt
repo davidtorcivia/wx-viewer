@@ -1,6 +1,7 @@
 package zone.disinfo.wx.city.press
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -63,9 +64,52 @@ internal class CityMind(
         return lights.at(hours, moment.hour, moment.wish).also { light = it }
     }
 
-    /** The ink of headline, date and number at this moment. */
-    fun words(a: Light): WordInk {
-        a.own?.words?.let { return it }
+    private class Turn(val hour: Long, val wish: Wish?, val before: WordInk, val after: WordInk, val at: Double)
+
+    private var turn: Turn? = null
+
+    /**
+     * The ink of headline, date and number at this moment. It belongs to the whole hours, for there the page rests. Where two neighbours have
+     * different inks it turns between them: where the sky carries either ink, but never nearer to a whole hour than 21 minutes.
+     */
+    fun pen(a: Light): Pen {
+        val x = if (a.wish == null) a.hour else a.clock - (hours.start - floor(hours.start))
+        val hour = floor(x)
+        val f = x - hour
+        if (f < 1e-6 || f > 1 - 1e-6) return Pen(rule(a), 1.0)
+        val known = turn?.takeIf { t ->
+            t.hour == hour.toLong() && (t.wish == null) == (a.wish == null) && (a.wish == null || t.wish!!.weather == a.wish.weather && t.wish.amount == a.wish.amount && t.wish.wind == a.wish.wind)
+        }
+        val t = known ?: turn(a, hour.toLong(), f).also { turn = it }
+        return if (t.before == t.after) Pen(t.before, 1.0) else Pen(if (f < t.at) t.before else t.after, soft(0.0, .3, abs(f - t.at)))
+    }
+
+    private fun turn(a: Light, hour: Long, f: Double): Turn {
+        fun at(d: Double) = if (a.wish != null) lights.at(hours, a.hour, a.wish.later(d - f)) else lights.at(hours, a.hour + d - f)
+        val before = rule(at(0.0))
+        val after = rule(at(1.0))
+        var t = .5
+        if (before != after) {
+            fun dark(d: Double) = CityLight.bright(at(d).tone) > CityLight.EITHER
+            val first = dark(0.0)
+            if (dark(1.0) != first) {
+                var lo = 0.0
+                var hi = 1.0
+                repeat(12) {
+                    val m = (lo + hi) / 2
+                    if (dark(m) == first) lo = m else hi = m
+                }
+                t = clamp((lo + hi) / 2, .35, .65)
+            }
+        }
+        return Turn(hour, a.wish, before, after, t)
+    }
+
+    fun words(a: Light): WordInk = pen(a).ink
+
+    /** The ink of a whole hour. */
+    private fun rule(a: Light): WordInk {
+        a.named?.words?.let { return it }
         val name = a.wish?.let { "${it.weather.name.lowercase()}@${whole(it.clock)}" } ?: "${whole(a.hour)}"
         // What the pack says to an hour belongs to the hours of its own example.
         return numbers.wordInks[name].takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone)
@@ -113,8 +157,19 @@ internal class CityMind(
         val lamps = if (max(a.house, seen) > .02) numbers.lamps else emptyList()
         val bolt = bolt(a, step, moving, page)
         val heavy = max(w.rain, w.drizzle * .55)
-        val ink = words(a)
+        val pen = pen(a)
+        val ink = pen.ink
         val pale = ink == WordInk.Pale
+        val sure = pen.sure
+        // Near the hour at which the ink of the words turns, the ground behind them holds the one brightness that carries either ink. From there it opens
+        // softly: to the side of the ink until it is as deep or as light as that ink likes it, to the other side without end.
+        val open = max(1e-3, 1 - sure)
+        fun limits(forPale: Double, forDark: Double) =
+            if (pale) (if (sure < 1) .17 * open else -1.0) to mix(.19, forPale, sure) else mix(.17, forDark, sure) to if (sure < 1) .19 / open else 9.0
+        val behindWords = limits(.12, .25)
+        // Rain falls over the number too, in pale strokes, so its ground is deeper there.
+        val behindNumber = if (page.numberBox == null) 1.0 to 0.0 else limits(mix(.20, .172, min(1.0, heavy * 1.6)), .165)
+        val fade = mix(110.0, 46.0, sure).let { if (number != null && number[3] > number[1]) it else it - 20 }
         val quiet = page.wordsBox != null || page.numberBox != null
         return PressFrame(
             palette = palette, paletteTurn = paletteTurn,
@@ -124,13 +179,11 @@ internal class CityMind(
             wx1 = floats(w.lid, w.fog, if (heavy > .02) heavy else 0.0, w.fall),
             wx2 = floats(max(w.lie, w.ice * .22), w.wet, w.wind, min(.55, w.wind * .013) * if (facts.windFromRight) 1 else -1),
             wx3 = floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)),
-            sunp = sun, moonp = floats(moonX, moonY, if (a.moonUp > .25) moon.radius else 0.0, a.moonAge),
-            qb1 = page.wordsBox ?: FloatArray(4), qb2 = page.numberBox ?: FloatArray(4),
+            sunp = sun, moonp = floats(moonX, moonY, if (a.moonUp > .01) moon.radius else 0.0, a.moonAge), moonk = soft(.05, .3, a.moonUp).toFloat(),
+            // How near the turn is, where the words begin, how softly the ground ends below, where they end.
+            qb1 = if (quiet) floats(1 - sure, (page.wordsBox?.get(1) ?: 0f).toDouble(), fade, (page.wordsBox?.get(3) ?: 0f).toDouble()) else FloatArray(4), qb2 = page.numberBox ?: FloatArray(4),
             // The least and the most brightness behind words and number: contrast by rule.
-            qb3 = if (!quiet) floats(1.0, 0.0, 1.0, 0.0) else floats(
-                if (pale) -1.0 else .25, if (pale) .120 else 9.0,
-                if (page.numberBox == null) 1.0 else if (pale) -1.0 else .165, if (page.numberBox == null) 0.0 else if (pale) .20 else 9.0,
-            ),
+            qb3 = if (!quiet) floats(1.0, 0.0, 1.0, 0.0) else floats(behindWords.first, behindWords.second, behindNumber.first, behindNumber.second),
             foot = if (foot != null) floatArrayOf(foot[0], foot[1], .098f) else FloatArray(3),
             nc = clouds.size, cw = clouds.flat(4) { it.place }, ci = clouds.flat(4) { it.cut },
             fd = depths.also { d -> numbers.flats.forEachIndexed { i, f -> d[i * 4 + 6] = (f.slide[1] * lay.slide).toFloat() } },
@@ -228,11 +281,12 @@ internal class CityMind(
             out[n++] = p[1].toFloat()
             out[n++] = (if (i > 0) p[2] else -p[2]).toFloat()
         }
+        // Its head grows out of the cloud: it has no end there.
         val trunk = List(TRUNK) { i ->
             val t = i / (TRUNK - 1.0)
             val inside = i in 1 until TRUNK - 1
             val aside = if (inside) (if (i % 2 != 0) 1 else -1) * (4 + r.next() * 11) * (1 - .35 * t) else 0.0
-            doubleArrayOf(mix(x0, x1, t) + aside, mix(y0, y1, t.pow(.94)) + if (inside) (r.next() - .5) * 8 else 0.0, mix(1.9, .55, t))
+            doubleArrayOf(mix(x0, x1, t) + aside, mix(y0, y1, t.pow(.94)) + if (inside) (r.next() - .5) * 8 else 0.0, mix(1.9, .55, t) * min(1.0, .10 + i * .40))
         }
         put(trunk)
         for ((from, way) in listOf(4 to if (side != 0) side else 1, 7 to if (side != 0) side else -1)) {
@@ -263,10 +317,9 @@ internal class CityMind(
     }
 
     /** An ink of noon in this light, and then in the haze: far things take the colour of the foot of the sky. */
-    private fun inLight(a: Light, noon: DoubleArray, own: DoubleArray?, depth: Double, line: Boolean, people: Boolean): DoubleArray {
+    private fun inLight(a: Light, noon: DoubleArray, own: Said?, depth: Double, line: Boolean, people: Boolean): DoubleArray {
         val t = a.tone
-        val c = when {
-            own != null -> own
+        val rule = when {
             line -> t.colour(Tone.Part.line)
             else -> {
                 val lo = t[Tone.Part.lo]
@@ -282,6 +335,7 @@ internal class CityMind(
                 )
             }
         }
+        val c = own?.over(rule) ?: rule
         val haze = clamp(t[Tone.Part.haze] * (1 - depth).pow(1.3) * (1 + .6 * a.air.heat + .5 * a.air.smoke))
         return Colour.mix(c, t.sky(Tone.ROWS - 1), if (line) haze * .8 else haze)
     }
@@ -307,10 +361,10 @@ internal class CityMind(
         for (f in 0..MAX_FLATS) {
             val flat = if (f > 0) numbers.flats.getOrNull(f - 1) else null
             val depth = if (f == 0) .7 else flat?.depth ?: 1.0
-            setInk(200 + f, 4, inLight(a, BARE, a.own?.ink("key"), depth, line = true, people = false), 1.0)
-            val bare = inLight(a, BARE, a.own?.ink("bare"), depth, line = false, people = false)
+            setInk(200 + f, 4, inLight(a, BARE, a.said("key"), depth, line = true, people = false), 1.0)
+            val bare = inLight(a, BARE, a.said("bare"), depth, line = false, people = false)
             val cold = if (flat?.winter != null) soft(.2, .6, max(w.lie, w.ice)) else 0.0
-            setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, inLight(a, flat!!.winter!!, a.own?.ink("bare"), depth, line = false, people = false), cold) else bare, 1.0)
+            setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, inLight(a, flat!!.winter!!, a.said("bare"), depth, line = false, people = false), cold) else bare, 1.0)
         }
         // The wipes belong to the city, not to the hour.
         if (first) numbers.grades.forEachIndexed { j, g ->
@@ -326,7 +380,7 @@ internal class CityMind(
 
     private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double) {
         val w = a.air
-        val own = a.own?.ink(k.key)
+        val own = a.said(k.key)
         var c = inLight(a, k.colour, own, k.depth, wood.key, wood.people)
         var load = k.load
         var kind = 0
@@ -339,8 +393,8 @@ internal class CityMind(
                 if (k.manner == Manner.Shade) {
                     val shade = a.tone[Tone.Part.shade]
                     val falls = when (k.side) {
-                        "L" -> if ((a.sun?.side ?: 0) > 0) shade else 0.0
-                        "R" -> if ((a.sun?.side ?: 0) < 0) shade else 0.0
+                        "L" -> shade * (a.sun?.left ?: 0.0)
+                        "R" -> shade * (a.sun?.right ?: 0.0)
                         null -> .35 * a.day + .65 * shade
                         else -> shade
                     }
@@ -361,6 +415,7 @@ internal class CityMind(
             Manner.Beacon -> if (beacon > 0) {
                 c = Colour.mix(c, Colour.lab(a.beacon.colour), beacon)
                 kind = 4
+                darkens = soft(0.0, .5, beacon)
             }
             Manner.Lamp, Manner.Glass -> {
                 val dark = if (numbers.story.lamps != null) max(a.lamp, .9 * a.house) else a.lamp
@@ -368,15 +423,19 @@ internal class CityMind(
                 if (k.manner == Manner.Glass) {
                     val (from, until, again) = k.window!!
                     val clock = if (a.clock < 4) a.clock + 24 else a.clock
-                    burns = clamp((dark - from * .6) * 3) * if (clock < until) 1 else 0
-                    if (again >= 0 && a.clock >= again && a.clock < 12) burns = max(burns, dark)
+                    // Somebody puts the light out or on: it takes a few minutes.
+                    burns = clamp((dark - from * .6) * 3) * max(1 - soft(until - .15, until, clock), if (a.clock < 4) soft(3.85, 4.0, a.clock) else 0.0)
+                    if (again >= 0 && a.clock < 12) burns = max(burns, dark * soft(again - .15, again, a.clock))
                 }
                 if (k.wet) burns *= clamp(w.wet * 1.3 - .1)
                 if (burns <= .3) takes = k.takes ?: 0.0
                 if (burns > 0) {
-                    val shine = if (k.manner == Manner.Glass) k.lit ?: LIT else own ?: k.lit ?: k.colour
+                    val shine = if (k.manner == Manner.Glass) k.lit ?: LIT else (k.lit ?: k.colour).let { own?.over(it) ?: it }
                     c = Colour.mix(c, shine, burns * (1 - w.fog * .35 * (1 - k.depth)))
-                    if (burns > .3) kind = 4
+                    if (burns > .3) {
+                        kind = 4
+                        darkens = soft(.3, .7, burns)
+                    }
                 }
             }
             Manner.Plain, Manner.Water -> {

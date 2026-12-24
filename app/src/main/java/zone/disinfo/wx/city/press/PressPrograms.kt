@@ -217,6 +217,7 @@ uniform vec3 bz[30];
 uniform vec4 band;
 uniform vec3 lc[16], Kband, paper, Kcl, Kcs, Ksun, Kmoon, Kfog, Kline, Ksnow, Kwarm, Kflake;
 uniform int nc, nl, nz;
+uniform float moonk;
 out vec4 o;
 // wx1 lid,fog,rain,fall ; wx2 lie,wet,wind,slant ; wx3 step,stars,heat,day ; sky_ y0,y1 of the row, horizon, turn of the thunder
 vec4 T(int x, int y) {
@@ -275,7 +276,7 @@ vec3 sky(vec2 p, float g) {
     if (d > 0.) {
       vec2 e = (p-moonp.xy)/moonp.z;
       float ph = moonp.w, x = sqrt(max(0., 1.-e.y*e.y)), lit = ph < .5 ? e.x-x*(1.-4.*ph) : -(e.x-x*(4.*ph-3.));
-      d *= ph > .47 && ph < .53 ? 1. : cut(lit*moonp.z); D = mix(D, Kmoon*g, d);
+      d *= moonk*(ph > .47 && ph < .53 ? 1. : cut(lit*moonp.z)); D = mix(D, Kmoon*g, d);
     }
   }
   for (int i = 0; i < nc; i++) {
@@ -324,8 +325,11 @@ vec3 sky(vec2 p, float g) {
   return D;
 }
 struct S {
-  vec3 D; float cov; int fl; float key; vec3 kk; float lit, snow; int wid; float wl, hv, cap, shn;
+  vec3 D; float cov; int fl; float key; vec3 kk; float lit, snow; int wid; float wl, hv, cap, shn, fig; int ff, bf;
 };
+// fig: how much of a figure stands here, on the flat ff ; bf: the flat behind it
+// under a roof nothing falls: 1 for what stands in the house we look out of
+float roof = 0.;
 // hv: how much ink there is; what is left is bare paper, and that has a colour too when it is dark
 float lies(vec2 p, float take, float lie) {
   float s = lie*take;
@@ -363,7 +367,7 @@ void ink(int id, float g, vec2 p, inout S s) {
   else if (kd == 6) g *= ss(.2, .6, sky_.w);
   else if (kd == 1) g *= 1.-.8*ss(.3, .9, wx2.x)*m.y;
   else if (kd == 0) {
-    float a = lies(p, m.y, wx2.x);
+    m.y *= 1.-roof; float a = lies(p, m.y, wx2.x);
     if (a > 0.) { s.snow = max(s.snow, a*min(1., g)); g *= 1.-a; }
     // glaze: level streaks of bare paper on all that lies open to the sky
     if (sky_.w > .05 && m.y > .25) g *= 1.-.62*m.y*sky_.w*ss(.50, .62, .62*n2(p*vec2(.018, .16)+9.)+.38*n2(p*vec2(.07, .9)));
@@ -371,14 +375,14 @@ void ink(int id, float g, vec2 p, inout S s) {
   }
   if (w.w > .5) { s.wid = id; s.wl = min(1., g); }
   s.D += k.rgb*k.a*g;
-  if (kd == 4) s.lit = max(s.lit, min(1., g)*k.a);
+  if (kd == 4) s.lit = max(s.lit, min(1., g)*k.a*m.z);
 }
 // what the laid flats show at a dot ; only flats up to mx
 S blk(ivec2 c, vec2 p, int mx) {
   S s; s.D = vec3(0.); s.cov = 0.; s.fl = 0; s.key = 0.; s.kk = vec3(0.); s.lit = 0.; s.snow = 0.; s.wid = 0; s.wl = 0.;
-  s.hv = 0.; s.cap = 0.; s.shn = 0.; vec4 J = texelFetch(J2, c, 0); int f = int(J.b*255.+.5);
+  s.hv = 0.; s.cap = 0.; s.shn = 0.; s.fig = 0.; s.ff = 0; s.bf = 0; vec4 J = texelFetch(J2, c, 0); int f = int(J.b*255.+.5);
   if (f > mx) return s;
-  vec4 A = texelFetch(A2, c, 0), B = texelFetch(B2, c, 0); ivec4 I = ivec4(texelFetch(I2, c, 0)*255.+.5); s.fl = f; s.cov = B.a;
+  vec4 A = texelFetch(A2, c, 0), B = texelFetch(B2, c, 0); ivec4 I = ivec4(texelFetch(I2, c, 0)*255.+.5); s.fl = f; s.bf = f; roof = fd[f].y; s.cov = B.a;
   s.key = A.r; s.kk = T(200+f, 4).rgb; ink(I.r, A.g, p, s); ink(I.g, A.b, p, s); ink(I.b, A.a, p, s); ink(I.a, B.r, p, s);
   ink(int(J.r*255.+.5), B.g, p, s); ink(int(J.g*255.+.5), B.b, p, s); s.D *= 1.-s.cap;
   s.D = mix(s.D, s.D*.12+Kwarm*.42, min(1., s.shn));
@@ -389,6 +393,7 @@ void folk(ivec2 c, vec2 p, int mx, inout S s) {
   if (A.r+A.a+A.g+A.b < .004) return;
   ivec4 I = ivec4(texelFetch(FB, c, 0)*255.+.5);
   if (I.b > mx && mx < 200) return;
+  roof = fd[I.b].y;
   // at the rim of a body the load may lie where only the other place has a name
   if (I.r == 0) I.r = I.g;
   if (I.g == 0) I.g = I.r;
@@ -396,7 +401,7 @@ void folk(ivec2 c, vec2 p, int mx, inout S s) {
   float g = 1.-.05*un8b(p); ink(I.r, A.g*g/1.3, p, q); ink(I.g, A.b*g/1.3, p, q); q.D *= 1.-q.cap;
   // the loads of a body are already weighed by its shape: weighed twice they leave a pale hair round it at night
   s.D = s.D*(1.-a)+q.D; s.lit = max(s.lit*(1.-a), q.lit); s.snow = s.snow*(1.-a)+q.snow; s.hv = min(1., s.hv)*(1.-a)+q.hv;
-  s.cov = max(s.cov, a);
+  s.cov = max(s.cov, a); s.fig = min(1., a); s.ff = I.b;
   if (a > .5) { s.fl = I.b; s.wid = 0; }
   s.key = max(s.key*(1.-a), A.r);
   if (A.r > .1 || a > .5) s.kk = T(200+max(s.fl, I.b), 4).rgb;
@@ -416,6 +421,16 @@ float fogat(int f, vec2 p) {
   a = max(a, fo*.20*(1.-d.y));
   if (d.x < .2) a *= 1.-(1.-ss(.52, .93, fo))*ss(sky_.z-20., sky_.z-62., p.y);
   return a;
+}
+// the fog of what is laid at a dot, soft across the edge between two flats ; own: the nearest flat that touches it, whose line it is
+float fogsoft(ivec2 c, vec2 p, int f, out int own) {
+  float a = fogat(f, p), n = a*2.; own = f;
+  for (int i = 0; i < 4; i++) {
+    ivec2 e = clamp(c+ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), ivec2(size)-1);
+    int g = max(int(texelFetch(J2, e, 0).b*255.+.5), 1);
+    n += g == f ? a : fogat(g, p); own = max(own, g);
+  }
+  return n/6.;
 }
 float rnl(vec2 p, float cwd, float ch, float w, float dn, float sd) {
   float u = p.x+p.y*wx2.w, i = floor(u/cwd), h = h1(i+sd), v = (p.y-wx3.x*ch*.37)/ch+h*37., j = floor(v), f = fract(v), r = h2(vec2(i+sd, j)),
@@ -486,7 +501,14 @@ void main() {
     }
   }
   s.D = s.D+Ksnow*s.snow+(s.wid > 0 ? vec3(0.) : bare(s)); vec3 D = s.D; float un = s.key*(1.-.35*s.snow); vec3 kk = s.kk;
-  float fo = s.cov+s.key > .02 ? fogat(max(s.fl, 1), p) : 0.; D = mix(D, Kfog*(.93+.07*sg)*s.cov, fo); un *= 1.-fo;
+  float fo = 0., fk = 0.;
+  if (wx1.y > 0. && s.cov+s.key > .02) {
+    // a body goes into the fog by as much as there is of it, and what stands before the water keeps its line
+    int own; fo = fogsoft(c, p, max(s.bf, 1), own);
+    if (s.fig > .004) { fo = mix(fo, fogat(max(s.ff, 1), p), min(1., s.fig)); if (s.fig > .3) own = s.ff; }
+    fk = fd[own].w < .5 && fd[own].x > .5 ? min(fo, fogat(own, p))*.55 : fo;
+  }
+  D = mix(D, Kfog*mix(.93+.07*sg, sg, ss(.5, .2, fd[max(s.fl, 1)].x))*s.cov, fo); un *= 1.-fk;
   // heat: the feet of all that is far stand in a pale band ; nothing ripples
   if (wx3.z > .01 && s.cov > .02 && fd[max(s.fl, 1)].x < .4) {
     float h = wx3.z*ss(34., 3., sky_.z+4.-p.y)*.72; D = mix(D, Kfog*.8*s.cov, h); un *= 1.-h;
@@ -528,33 +550,37 @@ void main() {
   float t = dot(Dk, vec3(.30, .55, .15));
   if (t > 1.5) { float z = 1.5+.9*(1.-exp((1.5-t)/.9)); Dk *= z/t; }
   vec3 c3 = paper*exp(-Dk);
-  // behind the words and the number the sky keeps away from the middle tones: contrast by rule
-  for (int i = 0; i < 2; i++) {
-    vec4 b = i == 0 ? qb1 : qb2; vec2 z = i == 0 ? qb3.xy : qb3.zw;
-    if (z.y <= z.x || ho < .5) continue;
-    float w = ss(b.y-50., b.y-4., p.y)*ss(b.w+(i == 1 ? 46. : 26.), b.w-2., p.y);
-    if (band.w > .5 && i == 0) {
+  // behind the words and the number the sky keeps away from the middle tones: contrast by rule. One soft slope from the top of the words to well under the number
+  bool q1 = qb1.w > qb1.y && qb3.y > qb3.x, q2 = qb2.w > qb2.y && qb3.w > qb3.z;
+  if ((q1 || q2) && ho > .5) {
+    float y0 = q1 ? qb1.y : qb2.y, y1 = q2 ? qb2.w : qb1.w, w = ss(y0-50., y0-4., p.y)*ss(y1+qb1.z, y1-2., p.y), near = qb1.x;
+    vec2 a = q1 ? qb3.xy : qb3.zw; bool wipe = band.w > .5 && q1;
+    if (wipe) {
       // the place names stand pale on the band; between them and the date the band is wiped out, and the ground comes up softly to what dark letters
       // need
       float t = ss(band.x+12., band.x+23., p.y);
-      if (p.y < band.x+13.) z = vec2(-1., .138);
-      else if (z.x > 0.) z = vec2(mix(.13, mix(.242, max(.242, z.x), ss(band.x+26., band.x+80., p.y)), t), 9.);
+      if (p.y < band.x+13.) a = vec2(-1., .138);
+      else if (a.x > .1699) a = mix(vec2(mix(.13, mix(.242, max(.242, a.x), ss(band.x+26., band.x+80., p.y)), t), 9.), a, near);
       w = max(w, step(p.y, band.x+13.));
     }
+    vec2 z = mix(a, q2 ? qb3.zw : a, ss(qb1.w-2., max(qb1.w+24., mix(qb2.y, qb2.w, .7)), p.y));
+    // the print keeps its grain there, and under dark letters a rest of its clouds
+    z *= clamp(1.+.5*(1.-sg), .85, 1.15); z.x *= pow(clamp(dot(pow(c3, vec3(2.2)), vec3(.2126, .7152, .0722))/max(z.x, .01), .05, 1.), .08*(1.-near));
     w *= 1.-bolt;
-    if (moonp.z > 0. && moonp.w < .99) w *= 1.-disc(p, vec3(moonp.xy, moonp.z+.5));
-    if (w <= 0.) continue;
-    vec3 l3 = pow(c3, vec3(2.2)); float l = dot(l3, vec3(.2126, .7152, .0722));
-    if (l > z.y) c3 *= pow(mix(1., z.y/l, w), 1./2.2);
-    else if (l < z.x) {
-      if (band.w > .5 && i == 0) {
-        // under the band first a lighter print of the same colour, not chalk
-        l3 = min(l3*mix(1., min(z.x/max(l, .01), 2.2), w), vec3(.95)); c3 = pow(l3, vec3(1./2.2));
-        l = dot(l3, vec3(.2126, .7152, .0722));
-        if (l >= z.x-.002) continue;
+    if (moonp.z > 0. && moonp.w < .99) w *= 1.-disc(p, vec3(moonp.xy, moonp.z+.5))*moonk;
+    if (w > 0.) {
+      vec3 l3 = pow(c3, vec3(2.2)); float l = dot(l3, vec3(.2126, .7152, .0722));
+      // what must be much deeper than it is goes to violet, as a sky does at that hour, not to brown
+      if (l > z.y) c3 *= pow(mix(1., z.y/l, w), 1./2.2)*mix(vec3(1.), vec3(.89, .97, 1.13), near*w*(1.-z.y/l));
+      else if (l < z.x) {
+        // first a lighter print of the same colour, not chalk
+        float up = wipe ? 1. : near;
+        l3 = min(l3*mix(1., min(z.x/max(l, .01), 2.2), w*up), vec3(.95)); c3 = pow(l3, vec3(1./2.2)); l = dot(l3, vec3(.2126, .7152, .0722));
+        if (l < z.x-.002) {
+          float k = (z.x-l)/(max(.2, dot(pow(paper, vec3(2.2)), vec3(.2126, .7152, .0722)))-l);
+          c3 = pow(mix(l3, pow(paper, vec3(2.2)), clamp(k*w, 0., 1.)), vec3(1./2.2));
+        }
       }
-      float k = (z.x-l)/(max(.2, dot(pow(paper, vec3(2.2)), vec3(.2126, .7152, .0722)))-l);
-      c3 = pow(mix(l3, pow(paper, vec3(2.2)), clamp(k*w, 0., 1.)), vec3(1./2.2));
     }
   }
   // the ground under the strip of hours carries pale letters at every hour
@@ -571,6 +597,11 @@ void main() {
   }
   o = vec4(c3*texelFetch(pap, c, 0).rgb*1.2, 1.);
 }
+"""
+
+    /** A finished picture over another, so strong as `part` says. */
+    const val OVER = HEAD + """uniform sampler2D pic; uniform float part; out vec4 o;
+void main() { o = vec4(texelFetch(pic, ivec2(gl_FragCoord.xy), 0).rgb*part, part); }
 """
 
     /** The textures of a program, in the order in which they are declared: that is the unit each one reads. */

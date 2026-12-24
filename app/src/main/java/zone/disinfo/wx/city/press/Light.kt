@@ -130,7 +130,23 @@ internal enum class Beacon(val colour: String, val flash: Boolean) {
 }
 
 /** Where the sun stands, in units. [side] 1 in the morning, -1 after noon; [low] 1 at the horizon. */
-internal class Sun(val x: Double, val y: Double, val side: Int, val low: Double)
+internal class Sun(
+    val x: Double,
+    val y: Double,
+    val side: Int,
+    val low: Double,
+    /** How far shadows fall that come with a sun at the left and at the right. They come up with it and go over at noon. */
+    val left: Double,
+    val right: Double,
+)
+
+/** What a city says to one light, and the [share] that this light has in a moment. */
+internal class Share(val own: OwnLight, val share: Double)
+
+/** A colour that the city says itself, already weighed; [rest] is the share of the lights that say nothing. */
+internal class Said(private val part: DoubleArray, val rest: Double) {
+    fun over(rule: DoubleArray): DoubleArray = DoubleArray(3) { part[it] + rule[it] * rest }
+}
 
 /** The light of one moment with everything that follows from the clock and the weather. */
 internal class Light(
@@ -153,10 +169,32 @@ internal class Light(
     /** The dark band at the top: how strong, 0 where a city has none, and its colour. */
     val band: Double,
     val bandColour: DoubleArray?,
-    /** What the city itself says about this light. */
-    val own: OwnLight?,
+    /** What the city itself says about the lights that make this one. */
+    val own: List<Share>,
+    /** What it says about the one that has the [name]. */
+    val named: OwnLight?,
     val wish: Wish?,
-)
+) {
+    /** The city's own colour of an ink, each light by its share; null where none of them names it. */
+    fun said(key: String): Said? = said(own) { it.ink(key) }
+
+    companion object {
+        fun said(own: List<Share>, of: (OwnLight) -> DoubleArray?): Said? {
+            var part: DoubleArray? = null
+            var rest = 1.0
+            for (s in own) {
+                val v = of(s.own) ?: continue
+                val p = part ?: DoubleArray(v.size).also { part = it }
+                for (k in p.indices) p[k] += v[k] * s.share
+                rest -= s.share
+            }
+            return part?.let { Said(it, rest.let { r -> if (r < 1e-6) 0.0 else r }) }
+        }
+    }
+}
+
+/** The ink of the words at a moment. [sure]: 0 where it turns, 1 from 18 minutes on. */
+internal class Pen(val ink: WordInk, val sure: Double)
 
 /** `LIGHTS.at` of the kit: the light of any moment, by rule and by the few numbers of the city's own. */
 internal class CityLight(private val numbers: CityNumbers) {
@@ -171,8 +209,17 @@ internal class CityLight(private val numbers: CityNumbers) {
         val d = daylight(c, sunlight)
         val night = hours.night(hour) ?: city.moon.night
         val up = if (c >= night.from) c else c + 24
-        val moonUp = (if (up >= night.from && up <= night.to) 1 else 0) * (1 - air.lid) * (1 - air.fog * .7) * (1 - air.smoke) * (1 - d)
-        var (tone, name) = byClock(c, sunlight, moonUp)
+        // The moon's light comes and goes in a third of an hour outside its hours.
+        val back = if (c >= night.from - .3 && c < night.from) c else up
+        val moonUp = soft(-.3, 0.0, back - night.from) * soft(-.3, 0.0, night.to - back) * (1 - air.lid) * (1 - air.fog * .7) * (1 - air.smoke) * (1 - d)
+        // A city's own colours turn softly: every light has a share, and between two lights it goes over in the middle of the way.
+        val shares = DoubleArray(LightName.entries.size)
+        var (tone, name) = byClock(c, sunlight, moonUp, shares)
+        fun share(t: Double, a: LightName, b: LightName = a, ofA: Double = 1.0) {
+            for (k in shares.indices) shares[k] *= 1 - t
+            shares[a.ordinal] += t * ofA
+            shares[b.ordinal] += t * (1 - ofA)
+        }
 
         // Grey weathers take the hour's own light away; a rest of it stays, so that a grey dawn is not a grey noon.
         val wet = maxOf(air.rain, air.drizzle * .7)
@@ -180,23 +227,25 @@ internal class CityLight(private val numbers: CityNumbers) {
         fun grey(byDay: LightName, byNight: LightName, t: Double) {
             tone = Tone.mix(tone, Tone.mix(byNight.tone, byDay.tone, d), t)
             if (t > .5) name = if (d > .5) byDay else byNight
+            share(turn(t), byDay, byNight, turn(d))
         }
         grey(LightName.Grey, LightName.GreyNight, air.lid * .92 * (1 - .25 * low) + air.fog * .55 * (1 - air.lid))
         grey(LightName.Rain, LightName.RainNight, wet * .85)
-        grey(LightName.Snow, LightName.SnowNight, maxOf(air.fall * .9, air.lie * .42 * (1 - air.lid * .4) * if (d > .5) .35 else 1.0))
+        grey(LightName.Snow, LightName.SnowNight, maxOf(air.fall * .9, air.lie * .42 * (1 - air.lid * .4) * mix(1.0, .35, turn(d))))
         grey(LightName.Storm, LightName.RainNight, air.bolt * .8 * d)
         grey(LightName.Winter, LightName.WinterNight, air.lie * (1 - air.fall) * (1 - air.lid) * .95 * (1 - .62 * low))
         grey(LightName.Ice, LightName.GreyNight, air.ice * .85)
         if (air.heat != 0.0) {
             tone = Tone.mix(tone, LightName.Heat.tone, air.heat * .85 * d)
             if (air.heat * d > .5) name = LightName.Heat
+            share(turn(air.heat * d), LightName.Heat)
         }
         grey(LightName.Smoke, LightName.SmokeNight, air.smoke * .9)
         // What is wet or frozen white is cold by day, never the yellow of our paper.
         if (air.lie > .02 || air.ice > .02) tone = tone.with { v -> Colour.mix(tone.colour(Tone.Part.snow), COLD, d * .8).copyInto(v, Tone.Part.snow.at) }
 
-        val mine = own[name]
-        if (mine != null) tone = mine.over(tone)
+        val mine = LightName.entries.mapNotNull { n -> own[n]?.takeIf { shares[n.ordinal] > 1e-6 }?.let { Share(it, shares[n.ordinal]) } }
+        tone = OwnLight.over(mine, tone)
         val top = tone.sky(0)
         return Light(
             hour, c, name, tone, air, d, sun(c, sunlight), soft(.25, .7, tone[Tone.Part.lamp]),
@@ -205,15 +254,20 @@ internal class CityLight(private val numbers: CityNumbers) {
             wish?.let { Beacon.of(it.weather) } ?: Beacon.ahead(hours.spells, hour),
             // It is wiped from the edge down: the place names stand on it in pale letters. In fog there is none.
             if (city.band) 1 - soft(.35, .8, air.fog) else 0.0,
-            if (!city.band) null else mine?.band ?: doubleArrayOf(minOf(.43, top[0] * mix(.86, .68, d)), top[1] * mix(.9, .55, d), top[2] * mix(.95, 1.1, d)),
-            mine, wish,
+            if (!city.band) null else doubleArrayOf(minOf(.43, top[0] * mix(.86, .68, d)), top[1] * mix(.9, .55, d), top[2] * mix(.95, 1.1, d)).let { rule -> Light.said(mine) { it.band }?.over(rule) ?: rule },
+            mine, own[name], wish,
         )
     }
 
-    private fun byClock(c: Double, day: DayLight, moon: Double): Pair<Tone, LightName> {
+    private fun byClock(c: Double, day: DayLight, moon: Double, shares: DoubleArray): Pair<Tone, LightName> {
+        fun between(a: LightName, b: LightName, t: Double) {
+            shares[a.ordinal] += 1 - turn(t)
+            shares[b.ordinal] += turn(t)
+        }
         fun tone(n: LightName) = if (n == LightName.Night) Tone.mix(LightName.Night.tone, LightName.Moon.tone, moon) else n.tone
         if (!day.seen) {
             val t = clamp(1 - abs(c - (day.sunrise + day.sunset) / 2) / 3.5)
+            between(LightName.Night, LightName.Dawn, t)
             return Tone.mix(tone(LightName.Night), LightName.Dawn.tone, t) to if (t > .5) LightName.Dawn else LightName.Night
         }
         val rise = day.sunrise
@@ -226,6 +280,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         var i = 0
         while (i < at.size - 2 && t >= at[i + 1]) i++
         val f = clamp((t - at[i]) / (at[i + 1] - at[i]))
+        between(CLOCK[i], CLOCK[i + 1], f)
         return Tone.mix(tone(CLOCK[i]), tone(CLOCK[i + 1]), f) to CLOCK[if (f < .5) i else i + 1]
     }
 
@@ -241,12 +296,18 @@ internal class CityLight(private val numbers: CityNumbers) {
         if (!day.seen || a < -.03 || a > 1.03) return null
         val p = city.sun
         val foot = city.horizon + 18
-        return Sun(mix(p.from, p.to, a), foot - (foot - p.top) * sin(PI * clamp(a, -.03, 1.03)), if (a < .5) 1 else -1, 1 - soft(0.0, .3, minOf(a, 1 - a)))
+        return Sun(
+            mix(p.from, p.to, a), foot - (foot - p.top) * sin(PI * clamp(a, -.03, 1.03)), if (a < .5) 1 else -1, 1 - soft(0.0, .3, minOf(a, 1 - a)),
+            soft(-.03, -.003, a) * soft(0.0, .04, .5 - a), soft(-.03, -.003, 1 - a) * soft(0.0, .04, a - .5),
+        )
     }
 
     companion object {
         private val COLD = Colour.lab("#eef3f5")
         private val CLOCK = listOf(LightName.Night, LightName.Dawn, LightName.Sunrise, LightName.Morning, LightName.Noon, LightName.Late, LightName.Gold, LightName.Dusk, LightName.Night, LightName.Night)
+
+        /** How far the colours have gone over where the light has gone the part [f] of its way. A light that stands has its own colours wholly. */
+        private fun turn(f: Double) = soft(.28, .72, f)
 
         /** How far lamps are on that come on and go off by the clock: [times] is on, off, on, off. */
         fun lampsBy(times: List<Double>, c: Double): Double {
@@ -254,21 +315,27 @@ internal class CityLight(private val numbers: CityNumbers) {
             for (i in times.indices step 2) {
                 val a = times[i]
                 val b = if (times[i + 1] < a) times[i + 1] + 24 else times[i + 1]
-                val x = if (c < a) c + 24 else c
+                val x = if (c < a - .3) c + 24 else c
                 on = maxOf(on, soft(a - .3, a + .2, x) * (1 - soft(b - .2, b + .3, x)))
             }
             return on
         }
 
         /** Pale or dark letters, by the sky behind them. */
-        fun words(tone: Tone): WordInk {
+        fun words(tone: Tone): WordInk = if (bright(tone) > EITHER) WordInk.Dark else WordInk.Pale
+
+        /** A sky of this brightness carries pale letters as well as dark ones. */
+        const val EITHER = .185
+
+        /** How bright the sky is where the words stand. */
+        fun bright(tone: Tone): Double {
             var sum = 0.0
             var n = 0
             for (i in 0 until Tone.ROWS) if (i / (Tone.ROWS - 1.0) in .1..0.62) {
                 sum += Colour.brightness(Colour.rgb(tone.sky(i)))
                 n++
             }
-            return if (sum / n > .185) WordInk.Dark else WordInk.Pale
+            return sum / n
         }
     }
 }
@@ -284,9 +351,21 @@ internal class OwnLight(
 ) {
     fun ink(key: String): DoubleArray? = inks[key] ?: inks[key.substringAfterLast('.')]
 
-    fun over(tone: Tone): Tone = if (sky == null && parts.isEmpty()) tone else tone.with { v ->
-        sky?.copyInto(v)
-        for ((part, value) in parts) value.copyInto(v, part.at)
+    companion object {
+        /** The numbers of [own], each light by its share, laid over the rule. */
+        fun over(own: List<Share>, tone: Tone): Tone = if (own.all { it.own.sky == null && it.own.parts.isEmpty() }) tone else tone.with { v ->
+            fun lay(at: Int, size: Int, of: (OwnLight) -> DoubleArray?) {
+                if (own.none { of(it.own) != null }) return
+                val rest = 1 - own.sumOf { if (of(it.own) != null) it.share else 0.0 }
+                for (k in 0 until size) {
+                    var x = v[at + k] * rest
+                    for (s in own) of(s.own)?.let { x += it[k] * s.share }
+                    v[at + k] = x
+                }
+            }
+            lay(0, Tone.ROWS * 3) { it.sky }
+            for (part in Tone.Part.entries) lay(part.at, if (part.colour) 3 else 1) { it.parts[part] }
+        }
     }
 }
 
