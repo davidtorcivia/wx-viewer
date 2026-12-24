@@ -133,7 +133,7 @@ internal class LivePress(
     private val blocks: LiveBlocks,
     worker: Executor,
     wake: () -> Unit,
-) {
+) : ScenePress {
     private val script = LightScript(file)
     private val woods = arrayOf(LiveWood(file, false), LiveWood(file, true))
     private val strokes = file.row("rain")
@@ -194,11 +194,13 @@ internal class LivePress(
 
     /* ---------------------------------------------------------------- every frame */
 
+    override fun print(hour: Float, step: Int, width: Int, height: Int) = print(hour, step, width, height, 0)
+
     /**
      * Prints the picture of [hour] into the frame buffer [target]. [step] counts the steps of reeds, water, smoke and
      * rain; below 0 they stand still. False if the wood for this hour is not on the press yet: then nothing is drawn.
      */
-    fun print(hour: Float, step: Int, width: Int, height: Int, target: Int = 0): Boolean {
+    fun print(hour: Float, step: Int, width: Int, height: Int, target: Int): Boolean {
         val from = hour - script.swap
         val turning = abs(from) < TURN
         bench.turnTo(hour)
@@ -357,7 +359,7 @@ internal class LivePress(
     /* ---------------------------------------------------------------- what lies on the press */
 
     /** The phone is short of memory: what the picture on the screen does not need goes now, and only that lies here from now on. */
-    fun spare() {
+    override fun spare() {
         bench.spare()
         // Nothing may be printed for a long time, and what is not sent to the chip frees nothing.
         GLES30.glFlush()
@@ -372,7 +374,7 @@ internal class LivePress(
     }
 
     /** Lays down one piece that the worker has made ready and asks for the next. True if a cutting is ready that was not. */
-    fun work(): Boolean {
+    override fun work(): Boolean {
         val had = lying
         if (making.work()) check("making")
         return lying > had
@@ -399,7 +401,7 @@ internal class LivePress(
     }
 
     /** Programs, tiles and what both cuttings share. */
-    fun open() {
+    override fun open() {
         fun limit(what: Int) = IntArray(1).also { GLES30.glGetIntegerv(what, it, 0) }[0]
         if (limit(GLES30.GL_MAX_TEXTURE_IMAGE_UNITS) < 16) throw ChipRefused("No 16 texture units")
         if (limit(GLES30.GL_MAX_TEXTURE_SIZE) < 4096) throw ChipRefused("No textures of 4096")

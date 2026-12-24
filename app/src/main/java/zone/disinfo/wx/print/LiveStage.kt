@@ -9,7 +9,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES30
 
 /**
- * [LivePress] with a context of its own that prints straight into a window. The context outlives the window: while there
+ * A [ScenePress] with a context of its own that prints straight into a window. The context outlives the window: while there
  * is none, a surface of one dot keeps it current, and the wood stays on the press.
  */
 internal class LiveStage private constructor(
@@ -17,7 +17,7 @@ internal class LiveStage private constructor(
     private val config: EGLConfig,
     private val context: EGLContext,
     private val dot: EGLSurface,
-    private val press: LivePress,
+    private val press: ScenePress,
 ) : LiveChip {
     private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var width = 0
@@ -111,7 +111,7 @@ internal class LiveStage private constructor(
         }
 
         /** Throws [ChipRefused] when this phone lacks what the press needs. [press] is made once the context is there. */
-        fun open(press: () -> LivePress): LiveStage {
+        fun open(press: () -> ScenePress): LiveStage {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             var context: EGLContext = EGL14.EGL_NO_CONTEXT
             var dot: EGLSurface = EGL14.EGL_NO_SURFACE

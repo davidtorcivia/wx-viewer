@@ -39,6 +39,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -48,15 +49,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 /** The files of the living river: its numbers, its wood, and finished pictures of some hours. */
-internal class RiverSource(context: Context, private val folder: String = "river") {
+internal class RiverSource(context: Context, private val folder: String = "river") : SceneSource {
     private val assets = context.applicationContext.assets
     val file: RiverFile by lazy { RiverFile.read(assets.open("$folder/river.bin")) }
     val blocks: LiveBlocks = AssetBlocks(assets, folder)
 
-    /** The finished picture nearest to [hour], by its number. */
-    fun still(hour: Float): Int = file.stills.indices.minBy { abs(file.stills[it] - hour) }
+    override fun press(worker: Executor, wake: () -> Unit): ScenePress = LivePress(file, blocks, worker, wake)
 
-    fun still(number: Int): Bitmap? = try {
+    override fun still(hour: Float): Int = file.stills.indices.minBy { abs(file.stills[it] - hour) }
+
+    override fun still(number: Int): Bitmap? = try {
         assets.open("$folder/still_%02d.webp".format(java.util.Locale.ROOT, number)).use { BitmapFactory.decodeStream(it) }
     } catch (e: IOException) {
         null
@@ -64,10 +66,10 @@ internal class RiverSource(context: Context, private val folder: String = "river
 }
 
 /**
- * The window of the living river and its thread. The thread prints when the screen asks for the next picture, as long as
+ * The window of a living scene and its thread. The thread prints when the screen asks for the next picture, as long as
  * there is something new to show, and sleeps otherwise. Everything here is called on the main thread.
  */
-private class RiverWindow(context: Context, source: RiverSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
+private class SceneWindow(context: Context, source: SceneSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
     SurfaceHolder.Callback, ComponentCallbacks2 {
     private val app = context.applicationContext
     private val main = Handler(context.mainLooper)
@@ -75,7 +77,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
     private val thread = HandlerThread("river", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private val loop = LiveLoop(
-        open = { LiveStage.open { LivePress(source.file, source.blocks, worker) { beat.wake() } } },
+        open = { LiveStage.open { source.press(worker) { beat.wake() } } },
         tell = { state -> main.post { tell(state) } },
         meter = meter,
     )
@@ -113,7 +115,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
             beat.wake()
         }
 
-    val view = SurfaceView(context).apply { holder.addCallback(this@RiverWindow) }
+    val view = SurfaceView(context).apply { holder.addCallback(this@SceneWindow) }
 
     init {
         handler.post { frames = Choreographer.getInstance() }
@@ -195,15 +197,16 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
 }
 
 /**
- * The river at [hour], 0 to [LightScript.HOURS], printed as often as [hour] changes. With [moving], reeds, water, smoke
+ * [source] at [hour], 0 to [LightScript.HOURS], printed as often as [hour] changes. With [moving], reeds, water, smoke
  * and rain move too. A finished picture of a near hour stands in until the first print is ready, on phones whose chip
  * cannot print, and on phones with little memory. A wide window shows the whole sheet, a tall one is filled.
  *
- * It says nothing to screen readers: whoever knows what hour this is and how to change it must do that.
+ * It says nothing to screen readers: whoever knows what hour this is and how to change it must do that. Another [source]
+ * needs another one of these.
  */
 @Composable
-internal fun LivingRiver(
-    source: RiverSource,
+internal fun LivingScene(
+    source: SceneSource,
     hour: () -> Float,
     modifier: Modifier = Modifier,
     moving: Boolean = true,
@@ -220,7 +223,7 @@ internal fun LivingRiver(
         val wide = maxWidth / maxHeight > .62f
         Box(if (wide) Modifier.size(maxHeight * 412 / 892, maxHeight) else Modifier.fillMaxSize()) {
             if (state !is LiveLoop.State.Refused) {
-                val window = remember { RiverWindow(context, source, meter) { state = it } }
+                val window = remember { SceneWindow(context, source, meter) { state = it } }
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
                 DisposableEffect(window, lifecycle) {
                     val watch = LifecycleEventObserver { _, event ->
@@ -241,11 +244,11 @@ internal fun LivingRiver(
 
 /** The finished picture that is nearest. */
 @Composable
-private fun Still(source: RiverSource, hour: () -> Float) {
+private fun Still(source: SceneSource, hour: () -> Float) {
     val now by rememberUpdatedState(hour)
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(source) {
-        withContext(Dispatchers.IO) { source.file }
+        withContext(Dispatchers.IO) { source.still(now()) }
         snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap() } }
     }
     picture?.let { Image(it, null, Modifier.fillMaxSize(), alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop) }
