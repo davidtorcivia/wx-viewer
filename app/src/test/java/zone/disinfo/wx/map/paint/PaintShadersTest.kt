@@ -46,6 +46,30 @@ class PaintShadersTest {
         assertEquals(2, Regex("""\btexture\(""").findAll(brush.substringAfter("if (u_gaps > 0)")).count())
     }
 
+    /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */
+    @Test
+    fun hatchingIsLinesOfInkBetweenThePaintAndTheLand() {
+        val print = shaders.getValue("print.frag")
+        val main = print.substringAfter("void main()")
+        assertEquals(2, Regex("""\btexture2D\(""").findAll(main).count())
+        assertEquals(2, Regex("""\btexture2D\(""").findAll(print.substringBefore("void main()")).count())
+        // Depths go to 160 and more; without a word a sampler need not hold more than 2.
+        assertTrue("uniform highp sampler2D u_hatch, u_hatchOld;" in print)
+        assertEquals(setOf("u_paint", "u_hatch", "u_hatchOld", "u_land"), PaintPress.samplers(print).toSet())
+        // Beyond the end of a picture nothing is known, and nothing is drawn.
+        assertTrue("within(v_hatch)" in print && "within(v_hatchOld)" in print && "return known *" in print)
+        val line = main.lines().single { "hatching()" in it }
+        assertTrue(line, "if (u_hatched.x > 0.)" in line)
+        // The land cuts it: water, roads and rims are white that covers, and there [bare] is nothing.
+        assertTrue(line, "* bare" in line && "bare = 1. - i.a;" in main)
+        assertTrue("under the land and over the paint", main.indexOf("u_paper, rim") < main.indexOf(line) && main.indexOf(line) < main.indexOf("vec3 through"))
+        // Of the map's own waters: opaque and white at every zoom.
+        val water = org.json.JSONObject(File("src/main/assets/land/style.json").readText()).getJSONArray("layers")
+            .let { a -> (0 until a.length()).map(a::getJSONObject) }.single { it.getString("id") == "water" }
+        assertEquals("#ffffff", water.getJSONObject("paint").getString("fill-color"))
+        assertTrue(!water.getJSONObject("paint").has("fill-opacity") && !water.has("minzoom") && !water.has("maxzoom"))
+    }
+
     /** smoothstep with its edges the wrong way round is undefined, and some chips make nothing of it. */
     @Test
     fun noStepIsWrittenBackwards() {

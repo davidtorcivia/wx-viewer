@@ -15,6 +15,7 @@ internal class PaintWay(private val patience: Long = PATIENCE) {
         private set
     private var waited = 0L
     private var before = 0L
+    private var asked = 0L
 
     /** Whether there is still something to wait for. */
     val waiting get() = !arrived && way != Way.NONE
@@ -24,6 +25,7 @@ internal class PaintWay(private val patience: Long = PATIENCE) {
         arrived = false
         waited = 0
         before = 0
+        asked = 0
     }
 
     /** A picture of the map came. */
@@ -43,6 +45,16 @@ internal class PaintWay(private val patience: Long = PATIENCE) {
         return waited >= patience && next()
     }
 
+    /**
+     * Whether the map should be given its glass once more, true once in [ASK] milliseconds of waiting. A map whose picture failed
+     * while the glass was changed forgets the new one too, and no wish for a picture reaches it any more.
+     */
+    fun ask(): Boolean {
+        if (!waiting || waited - asked < ASK) return false
+        asked = waited
+        return true
+    }
+
     /** This way is closed. True when there is another one, or none is left; false when none was left before. */
     fun next(): Boolean {
         if (way == Way.NONE) return false
@@ -54,6 +66,8 @@ internal class PaintWay(private val patience: Long = PATIENCE) {
     companion object {
         /** Milliseconds in front of the eyes in which the first picture must come. */
         const val PATIENCE = 4000L
+        /** Milliseconds without a picture after which the map gets its glass again. */
+        const val ASK = 1000L
         /** Between two looks a busy main thread may sleep; that is not the map's fault. */
         private const val LONGEST = 500L
         /** Milliseconds between two looks. */

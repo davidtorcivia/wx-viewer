@@ -41,8 +41,10 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
+import zone.disinfo.wx.map.paint.PaintArea
 import zone.disinfo.wx.map.paint.PaintCamera
 import zone.disinfo.wx.map.paint.PaintGap
+import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
 import zone.disinfo.wx.map.paint.PaintScene
 import zone.disinfo.wx.map.paint.PaintStage
@@ -183,6 +185,10 @@ internal class PaintedMapHost(
     private var warningsAt: LatLng? = null
     private var warningsJob: Job? = null
     private var warningsAsked = false
+    /** The hatched ground, for which piece of the world and which warnings it was made, and the work on the next one. */
+    private var hatch: PaintHatch? = null
+    private var hatchFor: Pair<PaintHatch.Ground, List<PaintArea>>? = null
+    private var hatchJob: Job? = null
     private val haste = Haste()
     private var known: RainNowcast? = null
     private var frostJob: Job? = null
@@ -403,11 +409,38 @@ internal class PaintedMapHost(
         val x = camera.screenX(homeX, homeY) - c.width / 2
         val y = camera.screenY(homeX, homeY) - c.height / 2
         val gaps = if (abs(x) < c.width / 2 + 20 && abs(y) < c.height / 2 + 20) listOf(PaintGap(x, y, RING, RING)) else emptyList()
+        hatch(c)
         val old = stage.scene
         val runs = clock.playing || clock.leading
-        if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top)
-            stage.scene = PaintScene(line, clock.shown, gaps, running = runs, still = still, bar = frame.top)
+        if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
+            stage.scene = PaintScene(line, clock.shown, gaps, running = runs, still = still, bar = frame.top, hatch = hatch)
         return clock.playing || clock.leading || f.moving || calm < 1f
+    }
+
+    /**
+     * Sees to it that the hatched ground reaches beyond the glass on all sides. It is worked out beside the main thread, one piece after the
+     * other, and until the new one is there the old one stands.
+     */
+    private fun hatch(c: PaintCamera) {
+        val areas = warnings.areas
+        if (areas.isEmpty()) {
+            hatchJob?.cancel()
+            hatchJob = null
+            hatchFor = null
+            hatch = null
+            return
+        }
+        // The server's next answer mostly says the same again: compared once, and not with every picture.
+        hatchFor?.let { (ground, of) -> if (of !== areas && of == areas) hatchFor = ground to areas }
+        if (hatchJob?.isActive == true || hatchFor?.let { (ground, of) -> of === areas && ground.serves(c) } == true) return
+        val ground = PaintHatch.around(c)
+        hatchJob = scope.launch {
+            val made = withContext(Dispatchers.Default) { PaintHatch.of(ground, areas) }
+            hatch = made
+            hatchFor = ground to areas
+            hatchJob = null
+            ask()
+        }
     }
 
     private class Spot(val name: String, val lon: Double, val lat: Double, val own: Boolean)
@@ -533,6 +566,7 @@ internal class PaintedMapHost(
                     )
                 warnings = MapWarnings.parse(json, System.currentTimeMillis() / 1000)
                 warnedAt = System.currentTimeMillis()
+                ask()
                 put(LandStyle.WARNINGS, warnings.geoJson)
             } catch (e: CancellationException) {
                 throw e
@@ -552,6 +586,7 @@ internal class PaintedMapHost(
         if (left === warnings) return
         warnings = left
         put(LandStyle.WARNINGS, left.geoJson)
+        ask()
     }
 
     /** Asks how cold the air is, but only where snow is about, and once for a scan and a sight. */
@@ -726,6 +761,7 @@ internal class PaintedMapHost(
         closed = true
         rain.close()
         warningsJob?.cancel()
+        hatchJob?.cancel()
         frostJob?.cancel()
         sightJob?.cancel()
         reading?.cancel()

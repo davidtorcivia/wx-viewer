@@ -81,7 +81,7 @@ position is really another. `MapSeat` remembers the views of the last twelve pla
 left at home.
 
 Warnings leave the map in the minute they run out (`MapWarnings.at`). When they are older than ten minutes or cannot be had,
-the page says so. Where snow falls and the server's temperatures are near freezing, it says that some of it may be sleet or
+the page says so. How they look is told under [Warnings](#warnings). Where snow falls and the server's temperatures are near freezing, it says that some of it may be sleet or
 freezing rain, for the radar cannot tell (`MapFrost`).
 
 ## The land
@@ -106,6 +106,34 @@ would stand is set below or above its point, or on the other side of its dot. Al
 
 What the tiles do not have: heights, streams below about zoom 12, small towns below about zoom 10.
 
+## Warnings
+
+A forecaster's own box round a storm is a line of the pen, in the style of the land (`Warning.drawn`). What holds for whole counties or
+zones and is a warning, a watch or an advisory is hatched in red (`Warning.hatched`): crossed along its border, single slanted lines
+inside, never a tint, for a tint would look like weather. Statements, outlooks, air quality and tests are only told where one touches the
+map, and so are the warnings for ships: they hold on the water, where nothing is hatched, and would only spill over the coast. Some of the
+gravest have none of the three words in their names and are hatched as warnings: Evacuation Immediate, Civil Emergency Message, Local Area Emergency,
+Extreme Fire Danger, orders to take shelter.
+
+- **The ground** (`PaintHatch`). The server follows every island of a coast, but so coarsely that islands are triangles. So all areas are
+  joined, gaps of up to 4.4 km are closed (between 10 and 84 dp, so from afar a free strip narrower than that is hatched too), the border is smoothed
+  and lies .2 km further out, at least 3.5 dp, so that it reaches the shore. Smoothing alone would take away what is narrower than about 3.5 km: barrier
+  beaches, small islands, small cities. These come back .8 km wider on all sides, at least 5.5 dp, and the map's own water cuts them to their shore.
+  No warning is so small that nothing of it is seen. What comes of all this is a small picture of the distance to that border on a north-up grid of 5 dp, once
+  for all areas and once for the warnings alone. It reaches 190 dp beyond the glass, is nailed to the ground and is worked out off the main
+  thread, again only when less than 88 dp of that are left, the zoom goes to another step or the warnings change. From zoom 10 on it is always the same.
+- **The lines** are drawn in `print.frag` for every dot of the window, over the rain and under the land's ink. Whatever the land has laid
+  keeps itself free: water, roads and the rims of names are white that covers, so the map's own coast cuts the hatching and no
+  other coast is needed. Behind the status bar it is as faint as the land.
+- They are counted from the corner of the world and lie on the ground. From line to line it is 6.2 dp at a whole zoom; where they part, others come
+  up between them, and at the next whole zoom these are lines like all the rest. A line is .55 dp wide inside and 1.05 at the border.
+- From afar whole states may be under a warning, and the storm comes first: from zoom 7.5 down to 5 the crossed border narrows from 27 to 13 dp and the
+  ink falls to .7 of its strength (`PaintLines`).
+- Within a watch or an advisory a warning has a crossed border of its own, and its lines are a little stronger.
+- New ones come up within .4 seconds, and those that have run out go so; another border moves over (`PaintLoop.ink`). With reduced motion it is at once.
+  The next piece of the same ground takes the place of the last one unseen. Where the glass runs ahead of both, nothing is hatched until the lines come softly.
+  Without a warning in sight there is no texture and no read.
+
 ## The passes
 
 1. **Sheet** (`scan.frag`, `smaller.frag`), once for a scan. The server's crops (dBZ, snow, coverage; a near radar over the
@@ -125,10 +153,10 @@ What the tiles do not have: heights, streams below about zoom 12, small towns be
 | Brush | 6, and 2 more while the ring of the place is in sight | - |
 | Field | - | 2 scans of 21 (close) or 4 (afar), and 14 of the motion |
 | Lay | - | 65 |
-| Print | 2 for a dot of the window | - |
+| Print | 2 for a dot of the window, 1 more with hatching, 2 while it goes over into another | - |
 
 A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 reads a dot. Textures, for 412 x 892 dp: paint
-6.6 MB, net about 8 MB, paper 1.8 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
+6.6 MB, net about 8 MB, paper 1.8 MB, hatched ground .1 to .25 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
 
 ## Calm close by
@@ -253,7 +281,13 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
   and ice 2.9 and 5.8; close by 4.1 and 7.9, 6.3 and 11.4, 4.1 and 7.3. For eyes without green snow and ice are only 1.3 and 2.7
   apart at a city, 1.8 and 3.6 close by. The washes are as thin as on the web page, and less far apart than they were. Flecks and
   ticks tell snow and ice apart, fewer of them close by.
-
+- **Hatching**, with sixteen coarse counties around New York and four of them under a warning, on 412 x 892 dp, on the machine that builds this and
+  not on a phone: 7 to 20 ms for a piece of ground, up to 24 the first time, and 25 to 179 KB of texture; on a tablet of 2560 x 1440 dp up to 95 ms and
+  1 MB, and up to 232 ms and 3.1 MB with the map turned by 45 degrees. 800 zones of 3000 corners each take 160 ms for a new answer, then 31. Each of the
+  3230 counties, warned alone, is hatched at its middle at all eight zooms tried from 4 to 12. In pictures of
+  `print.frag` at 2 dots a dp a pan by 37 dp gives the same lines to 1 of 255. From zoom 8.9999 to 9.0001 no dot changes by more than 19;
+  where the ground goes to another step (8.5) .5 percent of the dots change by more than 60, with counties scattered at random up to 3.6 percent
+  at zoom 5.55, and these go over in .4 seconds.
 - **Words on the map**, on twelve pictures of this storm at 412 x 725 dp, against what lies within 1 dp of their strokes (the
   worst tenth of the dots): arrival times 7.7 and more, the words of the page 14.9, its signs 7.5 and more. Names of the land in
   the darkest rain and snow: 6.9 against the darkest fifth of the dots around them; without their rim black on that red is
@@ -265,11 +299,12 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
 ## Tests
 
 `map/**` in the JVM tests: motion against a storm with a known way, loop and pace, `PaintWay`, uniforms and reads of the
-shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, seats, land.
+shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, hatched ground, seats, land.
 `PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the background and back,
 and forces the second way. `PaintedMapDeviceTest` opens the page itself with a storm and a land made up in the test
 (`InventedWorld.kt`; tiles and radar are answered inside the process, no network), touches it, plays it at a city and from afar, where the
-run must begin again and go on, taps nearer, sets large type and turns the phone. It takes the whole screen as the system shows it, looks for rain in the west, dry paper in the east
+run must begin again and go on, taps nearer, sets large type and turns the phone. With an advisory of 288 made-up islands and a narrow warning in it, it looks for red lines on the land,
+more of them at the border and under the warning, none on the lake and none beyond the border, looks again nearer, and waits until they have run out. It takes the whole screen as the system shows it, looks for rain in the west, dry paper in the east
 and the blue ink of the waters on both. Close by it holds all the weather that went by in half a minute against the pace above, and asks for one clear edge
 between flat paper and the wash. It fails where land and paint do not come in one picture, and the log says it for every page. Its pictures are `map-*.png`. Both run in the
 press lane (`scripts/run-press-device.sh`), which must pass there.
@@ -280,6 +315,7 @@ press lane (`scripts/run-press-device.sh`), which must pass there.
   glass on every phone. The device tests compile and have not run. The steps between the threads were read from MapLibre's
   classes.
 - The numbers come from one day of weather, 9 January 2024.
+- Where no radar looks, the grey ruling for that and the red lines slant the same way; only the colour tells them apart there.
 - Sleet and freezing rain are painted as rain or snow. Only words speak of them.
 - While another view loads, its ground is paper; there is no coarser picture beneath.
 - Names that step aside for the ring make room for others, and these may take the place of an arrival time.

@@ -3,6 +3,9 @@
 All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files built on 24 December 2026 (version 0.2.7-preview,
 `preview` build). Nothing on this page was measured on a phone.
 
+**Since then the painted map came in** (its paint, its land, its letters): the app without cities is now 6.61 as sent and 16.72 on the phone (arm64), 6.20 and
+13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **17.5 MB on the phone until MapLibre is replaced**; it was 16.
+
 **The app and its cities are counted apart.** Five scene packs are built in for now, 4.66 MB, until it is decided where they are hosted
 ([scene packs](scene-packs.md)). The tables below are the app without them.
 
@@ -28,7 +31,7 @@ The press of the cities and most of the reader are not in it yet, because no pag
 | `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.21 | 16.58 | 47.21 |
 
 "On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.86 MB more**, for it writes the code out in any case:
-arm64 19.56, armv7 16.46. Both are over the limit of 16 MB (see [the gate](#the-gate)).
+arm64 19.56, armv7 16.46 before the painted map, 20.83 and 17.73 with it: over the limit (see [the gate](#the-gate)).
 
 Before, only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
 
@@ -78,7 +81,7 @@ Not packed, it runs from the app file itself, and nothing has to be unpacked at 
 | code packed, library not (as before) | 13.74 | 5.83 | 17.58 |
 | both packed | 5.98 | 5.98 | 21.19 |
 
-The limits are 8 MB to download and 16 MB on the phone. On Android 9 and later only the first row keeps both. **On Android 8 no row does**:
+The limits were then 8 MB to download and 16 MB on the phone. On Android 9 and later only the first row keeps both. **On Android 8 no row does**:
 19.53, 17.58 and 21.19 MB. The first row costs nothing on the way, because CI hands out a ZIP anyway and a store packs what it sends. It
 costs 9.7 MB only when somebody sends the bare app file by another way. So never send the bare file: the delivery script makes
 `wx-viewer-phone-arm64.zip` for this.
@@ -109,15 +112,15 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 ## The gate
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
-over 16 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
+over 17.5 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
 together are over 5 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
-**Open question for the owner: does the limit of 16 MB on the phone hold for Android 8 too?** There the app without cities is over it:
-19.56 MB (arm64) and 16.46 MB (armv7). It was over it before the files were split, too. The gate shows this in a line of its own and warns, but
+**Open question for the owner: does the limit on the phone hold for Android 8 too?** There the app without cities is over it:
+20.83 MB (arm64) and 17.73 MB (armv7). It was over it before the files were split, too. The gate shows this in a line of its own and warns, but
 does not fail, and the limit has not been changed. Two ways out, both computed and not built:
 
 - armv7, the file for just these old phones: with its code packed it would be about 14.5 MB on every Android, instead of 12.6 and 16.5.
-- arm64: packed code gives 17.58 MB on every Android, still too much. Only leaving MapLibre out brings it under the limit.
+- arm64: packed code gives 17.58 MB on every Android, still too much. Only leaving MapLibre out brings it under the limit. Both amounts are from before the painted map, which adds about 1 MB.
 
 ```sh
 bash gradlew :app:assemblePreview

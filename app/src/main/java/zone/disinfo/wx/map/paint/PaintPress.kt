@@ -9,6 +9,7 @@ import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import zone.disinfo.wx.print.ChipRefused
@@ -34,13 +35,57 @@ internal class PaintScene(
     val still: Boolean = false,
     /** Height of the system's status bar, dp: there the land is printed faintly, so that its clock can be read. */
     val bar: Float = 0f,
+    /** Ground under a warning, null where there is none. */
+    val hatch: PaintHatch? = null,
 ) {
     /** The same moment as another list of scans tells it. */
-    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar)
+    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar, hatch)
 
     companion object {
         /** Bare paper, until the first scan is there. */
         val Paper = PaintScene(PaintTimeline(emptyList()), 0.0)
+    }
+}
+
+/** The hatching on its way from [old] to [new], [over] of the way. Null is none: then the lines come or go and stand still. */
+internal data class PaintInking(val old: PaintHatch?, val new: PaintHatch?, val over: Float) {
+    companion object {
+        val None = PaintInking(null, null, 1f)
+    }
+}
+
+/**
+ * What `print.frag` is told of the hatching for one picture, null without any. [old] and [new] are the two grounds it reads, the same one
+ * twice when nothing goes over; [over]: how far. [ruling]: units from line to line, how far the lines between these have come, dp of a unit,
+ * dots of a dp.
+ */
+internal class PaintLines private constructor(
+    val old: PaintHatch, val new: PaintHatch, val strength: Float, val over: Float, val oldAt: FloatArray, val newAt: FloatArray,
+    val dp: FloatArray, val spread: FloatArray, val past: FloatArray, val ruling: FloatArray, val band: Float,
+) {
+    companion object {
+        /** dp from the border at which the crossed lines have mostly become single ones: afar, over some counties, close by. */
+        private const val AFAR = 13f
+        private const val MIDWAY = 27f
+        private const val CLOSE = 38f
+        /** How strong the ink is afar, where the whole land may be under a warning and the storm comes first. */
+        private const val QUIET = .7f
+
+        fun of(camera: PaintCamera, inking: PaintInking, dot: Float): PaintLines? {
+            val there = inking.over >= 1f
+            val new = inking.new ?: inking.old?.takeIf { !there } ?: return null
+            val old = inking.old?.takeIf { !there } ?: new
+            val coming = if (inking.new == null) 1 - inking.over else if (inking.old == null) inking.over else 1f
+            val zoom = camera.zoom.toFloat()
+            val near = PaintTimeline.smooth(5f, 7.5f, zoom)
+            val p = PaintPlan(camera)
+            return PaintLines(
+                old, new, coming * (QUIET + (1 - QUIET) * near), if (old === new) 1f else inking.over, old.ground.place(p), new.ground.place(p),
+                floatArrayOf(2.0.pow(camera.zoom - new.ground.step).toFloat(), 2.0.pow(camera.zoom - old.ground.step).toFloat()),
+                p.spread, p.past(PaintHatch.GAP), floatArrayOf(PaintHatch.GAP.toFloat(), PaintTimeline.smooth(.1f, .9f, p.between), p.unit.toFloat(), dot),
+                AFAR + (MIDWAY - AFAR) * near + (CLOSE - MIDWAY) * PaintTimeline.smooth(8f, 10.4f, zoom),
+            )
+        }
     }
 }
 
@@ -131,6 +176,8 @@ internal class PaintPress(private val text: (String) -> String) {
     private var picture: Texture? = null
     private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
     private var kinds: Pair<PaintKinds, Texture>? = null
+    /** The hatched ground, the older one only while it goes over into the newer. */
+    private val hatches = LinkedHashMap<PaintHatch, Texture>()
     private var needed = emptySet<PaintScan>()
     /** Scans on their way to a sheet, and through what the pixels go to the chip. */
     private val halves = LinkedHashMap<PaintScan, Half>()
@@ -143,7 +190,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -573,8 +620,11 @@ internal class PaintPress(private val text: (String) -> String) {
      * The picture into the window that is current. [land]: the map's own picture (an external texture) with its matrix, 0
      * for none. [camera]: the one that picture was drawn with. [bar]: see [PaintScene].
      */
-    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette, bar: Float) {
+    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette, bar: Float, inking: PaintInking = PaintInking.None) {
         val out = picture ?: return
+        val dot = height / camera.height
+        val lines = PaintLines.of(camera, inking, dot)
+        val hatched = hatches(lines)
         val f = PaintPlan.fit(camera, this.camera ?: camera)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
@@ -587,14 +637,49 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_paper", *palette.paper)
             put("u_hasLand", if (land == 0) 0f else 1f)
             put("u_glaze", 1f)
-            val dot = height / camera.height
             put("u_bar", height - (bar + SOFT) * dot, height - (bar - SOFT) * dot, if (bar > 0) FAINT else 1f)
+            put("u_hatched", lines?.strength ?: 0f, lines?.over ?: 1f)
+            if (lines != null && hatched != null) {
+                texture("u_hatch", hatched.second.id)
+                texture("u_hatchOld", hatched.first.id)
+                put("u_ground", *lines.spread)
+                put("u_hatchAt", *lines.newAt)
+                put("u_hatchOldAt", *lines.oldAt)
+                put("u_hatchDp", *lines.dp)
+                put("u_past", *lines.past)
+                put("u_ruling", *lines.ruling)
+                put("u_band", lines.band)
+                put("u_hatchInk", *palette.hatch)
+            }
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, corners)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, 0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glDisableVertexAttribArray(0)
+    }
+
+    /** The two pictures of hatched ground on the chip. What is no longer shown is let go, so that without a warning nothing is held. */
+    private fun hatches(lines: PaintLines?): Pair<Texture, Texture>? {
+        val all = hatches.entries.iterator()
+        while (all.hasNext()) {
+            val (hatch, t) = all.next()
+            if (lines != null && (hatch === lines.old || hatch === lines.new)) continue
+            free(listOf(t))
+            all.remove()
+        }
+        if (lines == null) return null
+        return hatches.getOrPut(lines.old) { raw(lines.old) } to hatches.getOrPut(lines.new) { raw(lines.new) }
+    }
+
+    private fun raw(h: PaintHatch): Texture {
+        val t = texture(h.ground.columns, h.ground.rows, GLES30.GL_RG16F, 4, true)
+        val data = ByteBuffer.allocateDirect(h.far.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(h.far)
+        data.position(0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.id)
+        GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GLES30.GL_RG, GLES30.GL_FLOAT, data)
+        return t
     }
 
     /** Keeps only what the picture on the screen needs. */
@@ -633,7 +718,7 @@ internal class PaintPress(private val text: (String) -> String) {
         /** Units of the pen's squares: strokes, flecks, ticks. */
         private val SQUARES = doubleArrayOf(16.0, 8.0, 20.0)
 
-        fun samplers(text: String) = Regex("""uniform sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
+        fun samplers(text: String) = Regex("""uniform (?:highp )?sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
             .flatMap { it.groupValues[1].split(",") }.map { it.trim() }.toList()
 
         /** What this phone lacks, null if nothing. */

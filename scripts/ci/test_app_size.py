@@ -43,18 +43,18 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(self.gate(path), 0)
 
     def test_packed_libraries_and_code_count_twice_on_the_phone(self):
-        path = self.app(bytes(15_900_000), packed=True)
-        self.assertEqual(size.measure(path)["installed"], path.stat().st_size + 15_900_000 + 300)
+        path = self.app(bytes(17_400_000), packed=True)
+        self.assertEqual(size.measure(path)["installed"], path.stat().st_size + 17_400_000 + 300)
         self.assertEqual(self.gate(path), 0)
-        self.assertEqual(self.gate(self.app(bytes(16_000_000), packed=True)), 1)
+        self.assertEqual(self.gate(self.app(bytes(17_500_000), packed=True)), 1)
 
     def test_android_8_writes_the_code_out_and_is_named_but_does_not_fail(self):
-        path = self.app(bytes(15_800_000), code=90_000)
+        path = self.app(bytes(17_300_000), code=90_000)
         app = size.measure(path)
         self.assertEqual(app["installed"], path.stat().st_size)
         self.assertEqual(app["installed_8"], path.stat().st_size + 90_000)
         self.assertEqual(size.warnings(app), [])
-        path = self.app(bytes(15_800_000), code=120_000)
+        path = self.app(bytes(17_300_000), code=120_000)
         self.assertIn("Android 8", " ".join(size.warnings(size.measure(path))))
         self.assertIn("installed without cities on Android 8", size.table([size.measure(path)]))
         self.assertEqual(self.gate(path), 0)
@@ -66,7 +66,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(self.gate(self.app(os.urandom(8_000_001))), 1)
 
     def test_installed_over_the_limit_fails(self):
-        self.assertEqual(self.gate(self.app(bytes(16_000_000))), 1)
+        self.assertEqual(self.gate(self.app(bytes(17_500_000))), 1)
 
     def test_more_or_less_than_one_processor_type_fails(self):
         self.assertEqual(self.gate(self.app(b"so", types=("arm64-v8a", "x86_64"))), 1)

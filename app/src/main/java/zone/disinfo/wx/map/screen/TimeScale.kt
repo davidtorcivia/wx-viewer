@@ -30,6 +30,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import zone.disinfo.wx.map.words.Halo
 import zone.disinfo.wx.map.words.PlaceClock
 
@@ -114,7 +115,9 @@ private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame
     ).filter { it.to > it.from }
     // Half hours of the place's own clock, and now.
     val marks = generateSequence(at.ceil((span.from * 1000).toLong(), 30)) { it + 30 * PlaceClock.MINUTE }
-        .map { it / 1000.0 }.takeWhile { it <= span.until }.map { it to 3f }.toList() + (span.now to 7f)
+        .map { it / 1000.0 }.takeWhile { it <= span.until }
+        // Two marks that touch look like one that was drawn badly: now is the one that counts.
+        .filter { abs(x(it) - x(span.now)) > 3 * d }.map { it to 3f }.toList() + (span.now to 7f)
 
     val end = stretches.maxOfOrNull { it.to } ?: span.now
     for ((wide, thick) in Halo.rims) {

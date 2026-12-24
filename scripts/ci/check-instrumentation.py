@@ -37,6 +37,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#playingMovesTheScaleAndTheStorm',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#fromAfarThePlayGoesOnAndBeginsAgain',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#closeByTheEdgeOfTheRainIsClearAndNoStormRuns',
+    'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns',
 }
 

@@ -58,7 +58,8 @@ internal fun Modifier.at(b: GlassBox) = absoluteOffset(b.left.dp, b.top.dp).size
 internal fun DrawScope.haloed(text: TextLayoutResult, at: Offset = Offset.Zero, ink: Boolean = true) {
     for ((wide, thick) in Halo.rims)
         drawText(text, Survey.paper, at, thick, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    if (ink) drawText(text, topLeft = at)
+    // Said outright: a text keeps the style it was last drawn in, and that was the widest pen.
+    if (ink) drawText(text, topLeft = at, drawStyle = Fill)
 }
 
 /** A sign drawn with the pen, and its rim. [thick] 0: filled. */

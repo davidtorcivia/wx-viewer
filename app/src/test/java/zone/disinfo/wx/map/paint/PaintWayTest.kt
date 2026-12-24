@@ -52,6 +52,23 @@ class PaintWayTest {
     }
 
     @Test
+    fun aMapThatShowsNothingGetsItsGlassAgainOnceASecond() {
+        var asked = 0
+        for (t in 0 until 3600 step PaintWay.LOOK.toInt()) {
+            now += PaintWay.LOOK
+            assertFalse(way.look(now, true))
+            if (way.ask()) asked++
+        }
+        assertEquals(3, asked)
+        way.came()
+        now += 5000
+        way.look(now, true)
+        assertFalse(way.ask())
+        way.again()
+        assertFalse(way.ask())
+    }
+
+    @Test
     fun anotherGlassIsWaitedForAnew() {
         way.came()
         way.again()

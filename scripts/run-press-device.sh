@@ -18,7 +18,12 @@ set -e
 # The times are worth having whether or not the pictures agree.
 adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I CityPress:I CityPressDeviceTest:I City:I CityScreenDeviceTest:I PaintDeviceTest:I PaintedMapDeviceTest:I paint:W AndroidRuntime:E > "$output/times.txt" || true
 cat "$output/times.txt"
+if [ "$result" != 0 ]; then
+  # What the map, the chip and Android's drawing said: a failure here is seldom seen twice.
+  adb logcat -d -v time > "$output/logcat.txt" || true
+  grep -E "/(paint|Mbgl[^(]*|libEGL|EGL_emulation|OpenGLRenderer|HWUI|SurfaceTexture|BufferQueue[A-Za-z]*|GLConsumer|ImageConsumer|TestRunner|emuglGLESv2_enc) *\\(" "$output/logcat.txt" | tail -400 || true
+fi
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
-grep -qE '^OK \(17 tests\)' "$output/instrumentation.log" || result=1
+grep -qE '^OK \(18 tests\)' "$output/instrumentation.log" || result=1
 exit "$result"

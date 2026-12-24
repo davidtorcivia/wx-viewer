@@ -107,11 +107,11 @@ internal class PaintGlass private constructor(
 
     override fun fills(camera: PaintCamera) = press.camera?.let { PaintPlan.fills(PaintPlan.fit(camera, it)) } ?: false
 
-    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn {
+    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
         // Never finer than the window itself.
         if (anew || press.camera == null) press.paint(scene, camera, minOf(density, width / camera.width), from, over)
-        press.show(camera, width, height, if (there) landId else 0, matrix, scene.palette, scene.bar)
+        press.show(camera, width, height, if (there) landId else 0, matrix, scene.palette, scene.bar, inking)
         if (unchecked > 0) {
             // Asking makes some chips wait, so only the first pictures are asked.
             val e = GLES30.glGetError()

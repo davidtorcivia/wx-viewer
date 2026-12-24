@@ -114,6 +114,7 @@ class PaintedMapDeviceTest {
 
     @After
     fun asBefore() {
+        warned.remove(host)
         if (worlds.remove(host) == null) return
         glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
         glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
@@ -130,6 +131,8 @@ class PaintedMapDeviceTest {
     fun landAndPaintAreOnTheGlassAndATouchTellsTheRain() = page { scenario ->
         val seen = sound("open")
         assertFalse("land and paint do not come in one picture on this phone", parted(scenario))
+        val time = timeInk(checkNotNull(shot()))
+        assertTrue("the time over the knob is no writing: $time of it is ink", time in .08..<.55)
         assertFalse("a storm is painted where none is: ${seen.east}", seen.east.painted > .05)
         assertEquals("Play the rain", said("map_play"))
         await("the page does not say what the rain does: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Midmap.") }
@@ -276,6 +279,82 @@ class PaintedMapDeviceTest {
         sane("sideways")
     }
 
+    /**
+     * An advisory for a whole county, as the server sends one: many small pieces with sounds between them, from beyond the eastern and the northern
+     * rim of the glass to its western third, and in the south only a little beyond the middle. Within it a warning for a narrow strip. The rain
+     * stands west of the lake, so what is red here is only the hatching. The page asks for warnings only where the phone has a network.
+     */
+    @Test
+    fun anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake() {
+        fun ground(pieces: List<Pair<Double, Double>>, wide: Double, high: Double) = pieces.joinToString(",") { (x, y) ->
+            "[[[$x,$y],[${x + wide - .002},${y + .001}],[${x + wide},${y + high - .002}],[${x + .002},${y + high}],[$x,$y]]]"
+        }
+        val county = ground((0 until 18).flatMap { i -> (-3..12).map { j -> place.lon - .12 + i * .04 to place.lat + j * .04 } }, .036, .035)
+        // A kilometre and a half wide, in two pieces, north of the lake.
+        val strip = ground(listOf(place.lon + .02 to place.lat + .118, place.lon + .19 to place.lat + .118), .166, .014)
+        fun warnings(until: Long) = listOf("Coastal Flood Advisory" to county, "High Wind Warning" to strip).joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { (title, pieces) ->
+            """{"type":"Feature","properties":{"title":"$title issued today","severity":"Minor","expires":$until},"geometry":{"type":"MultiPolygon","coordinates":[$pieces]}}"""
+        }
+        /** Share of red dots between these degrees from the place, and not at the very border of that. */
+        fun Bitmap.red(west: Double, south: Double, east: Double, north: Double): Double {
+            val dp = context.resources.displayMetrics.density
+            val seat = MapSeat(context, "https://$host", place)
+            val degree = 512 * Math.pow(2.0, seat.zoom) / 360 * dp
+            val up = degree / Math.cos(Math.toRadians(place.lat))
+            val x0 = (width / 2 + (place.lon + west - seat.lon) * degree + 5 * dp).toInt().coerceAtLeast(0)
+            val y0 = (height / 2 - (place.lat + north - seat.lat) * up + 5 * dp).toInt()
+            val wide = (width / 2 + (place.lon + east - seat.lon) * degree - 5 * dp).toInt().coerceAtMost(width) - x0
+            val high = (height / 2 - (place.lat + south - seat.lat) * up - 5 * dp).toInt() - y0
+            val all = IntArray(wide * high)
+            getPixels(all, 0, wide, x0, y0, wide, high)
+            return all.count { Color.red(it) > Color.green(it) + 35 && Color.red(it) > Color.blue(it) + 35 }.toDouble() / all.size
+        }
+        warned[host] = warnings(born + 24 * 3600)
+        page {
+            // The red lines in the east are coloured dots too, so whether it is dry there cannot be asked here.
+            watch("advisory-open") { it.west.painted > PAINTED && it.east.land > LAND && it.west.land > LAND }
+            seek(storm.over)
+            var inside = 0.0
+            await("no red lines on the land: $inside") { inside = shot()?.red(.10, -.02, .17, .03) ?: 0.0; inside > HATCHED }
+            // The lines come in less than half a second; then all of them are there.
+            Thread.sleep(1_500)
+            val b = checkNotNull(shot())
+            save(b, "advisory")
+            inside = b.red(.10, -.02, .17, .03)
+            // The lake of InventedLand, the southern border of the advisory, what lies beyond it, and the strip under the warning.
+            val lake = b.red(.10, .05, .17, .10)
+            val rim = b.red(.10, -.115, .17, -.09)
+            val free = b.red(.10, -.17, .17, -.135)
+            val grave = b.red(.10, .115, .17, .135)
+            val all = "red dots: inside $inside, lake $lake, border $rim, beyond it $free, warning $grave"
+            Log.i(TAG, all)
+            assertTrue("the lake is hatched, $all", lake < HATCHED / 20)
+            assertTrue("free land is hatched, $all", free < HATCHED / 20)
+            assertTrue("the lines are no lines, $all", rim < .5 && inside < .35)
+            assertTrue("the border is not crossed, $all", rim > inside * 1.4)
+            assertTrue("the warning has no border of its own, $all", grave > inside * 1.4)
+
+            // Nearer, and another piece of the world: the lines are there again, and still none south of the advisory.
+            val from = MapSeat(context, "https://$host", place).zoom
+            for (turn in 1..5) {
+                tap(b.width / 2f, b.height * .45f, twice = true)
+                val end = SystemClock.uptimeMillis() + 6_000
+                while (MapSeat(context, "https://$host", place).zoom < from + .5 && SystemClock.uptimeMillis() < end) Thread.sleep(200)
+                if (MapSeat(context, "https://$host", place).zoom >= from + .5) break
+            }
+            assertTrue("two taps do not bring the map nearer", MapSeat(context, "https://$host", place).zoom >= from + .5)
+            var close = 0.0
+            await("nearer there are no red lines: $close", 30) { close = shot()?.red(.04, -.02, .09, .03) ?: 0.0; close > HATCHED }
+            look("advisory-nearer")
+
+            // The next answer comes within two minutes and says that it ends soon; then it goes with its own minute, or with that answer.
+            warned[host] = warnings(System.currentTimeMillis() / 1000 + 130)
+            await("run out, and still red: $close", 300) { Thread.sleep(1_000); close = shot()?.red(.04, -.02, .09, .03) ?: 1.0; close == 0.0 }
+            look("advisory-over")
+            sane("advisory")
+        }
+    }
+
     // The page
 
     private fun page(what: (ActivityScenario<ComponentActivity>) -> Unit) {
@@ -346,6 +425,17 @@ class PaintedMapDeviceTest {
             else if (maxOf(r, g, l) >= 100 && (g > r + 6 && g > l + 4 || r > l + 45)) painted++
         }
         return Piece(painted.toDouble() / all.size, land.toDouble() / all.size)
+    }
+
+    /** The share of ink in the middle of the shown time, which stands over the knob. Letters are mostly paper; a third at most was seen of good ones. */
+    private fun timeInk(b: Bitmap): Double {
+        val d = context.resources.displayMetrics.density
+        val room = Rect().also { need("map_time").getBoundsInScreen(it) }
+        val middle = room.left + 8 * d + knob() * (room.width() - 35 * d)
+        val foot = room.bottom - 16 * d
+        val all = IntArray((40 * d).toInt() * (9 * d).toInt())
+        b.getPixels(all, 0, (40 * d).toInt(), (middle - 20 * d).toInt(), (foot - 9 * d).toInt(), (40 * d).toInt(), (9 * d).toInt())
+        return all.count { maxOf(Color.red(it), Color.green(it), Color.blue(it)) < 110 }.toDouble() / all.size
     }
 
     /**
@@ -456,7 +546,8 @@ class PaintedMapDeviceTest {
         val to = (time - (now - MapSpan.BACK)) / (MapSpan.BACK + MapSpan.AHEAD)
         val how = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, to.toFloat()) }
         assertTrue("the scale cannot be set", need("map_time").performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, how))
-        await("the scale does not go to $to, it stands at ${knob()}") { abs(knob() - to) < .015 }
+        // The scale tells whole minutes, and may itself be ten seconds late.
+        await("the scale does not go to $to, it stands at ${knob()}") { abs(knob() - to) < 100 / (MapSpan.BACK + MapSpan.AHEAD) }
     }
 
     private fun press(tag: String) {
@@ -546,7 +637,7 @@ class PaintedMapDeviceTest {
             val query = url.query.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
             when {
                 path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
-                path == "/alerts" -> body = """{"type":"FeatureCollection","features":[]}""".toByteArray()
+                path == "/alerts" -> body = (warned[url.host] ?: """{"type":"FeatureCollection","features":[]}""").toByteArray()
                 else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
             }
         }
@@ -581,8 +672,12 @@ class PaintedMapDeviceTest {
          */
         const val CLEAR = .55
         const val INK = -1000
+        /** Share of red dots where single lines stand: a line of .55 dp every 6 to 9 dp, at half strength. */
+        const val HATCHED = .02
 
         val worlds = ConcurrentHashMap<String, InventedStorm>()
+        /** The warnings of a server, none unless a test has some. */
+        val warned = ConcurrentHashMap<String, String>()
         /** What nobody here could answer. */
         val strangers = CopyOnWriteArrayList<String>()
         private var answers = false

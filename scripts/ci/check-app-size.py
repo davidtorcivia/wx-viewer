@@ -26,7 +26,7 @@ from pathlib import Path
 
 # docs/app-size.md. Raise a limit only when the owner of the app says so.
 DOWNLOAD_LIMIT = 8_000_000
-INSTALLED_LIMIT = 16_000_000
+INSTALLED_LIMIT = 17_500_000  # As long as MapLibre is in the app; before the painted map came it was 16. The owner said so on 24 December 2026.
 CITY_LIMIT = 1_000_000
 CITIES_LIMIT = 5_000_000
 
