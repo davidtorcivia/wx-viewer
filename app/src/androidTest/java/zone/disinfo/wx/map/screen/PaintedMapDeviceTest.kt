@@ -358,7 +358,7 @@ class PaintedMapDeviceTest {
         val row = IntArray(b.width)
         val paint = IntArray(b.width + 1)
         val plain = IntArray(b.width + 1)
-        // How much darker than paper, or -1 for ink.
+        // How much darker than paper, or INK.
         val dark = IntArray(b.width)
         fun middle(from: Int, to: Int) = dark.copyOfRange(from, to).filter { it != INK }.sorted().let { if (it.isEmpty()) INK else it[it.size / 2] }
         var good = 0
@@ -575,8 +575,11 @@ class PaintedMapDeviceTest {
         const val LAND = .002
         const val CLOSE = 12.0
         const val FAR = 6.0
-        /** Share of the rows with a clear edge. Of the same storm drawn by a script close by it is .84, blurred by six dp .49, and at a city's zoom .16. */
-        const val CLEAR = .65
+        /**
+         * Share of the rows with a clear edge. Of the same storm drawn by a script close by it is .84, blurred by six dp .49, and at a city's
+         * zoom .16; the ring of the place and an arrival time, which that drawing has not, may take some rows.
+         */
+        const val CLEAR = .55
         const val INK = -1000
 
         val worlds = ConcurrentHashMap<String, InventedStorm>()
