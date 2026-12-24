@@ -24,7 +24,7 @@ internal fun TenDays(lie: PageLie, story: PageStory, onClose: () -> Unit, onDay:
     Column(Modifier.fillMaxSize().background(PAPER).verticalScroll(rememberScrollState()).padding(start = lie.left.dp, end = lie.left.dp, top = lie.names.dp, bottom = (lie.bottom + 12).dp)) {
         SheetHead(lie, "Ten days", onClose)
         for (day in story.days) Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onDay(day) }.padding(vertical = 14.dp), Arrangement.SpaceBetween) {
-            BasicText("${day.name}: ${day.headline.joinToString(" ")}", style = lie.style(density, 15.5f * lie.letters, 460, 20 * lie.letters).copy(SUMI))
+            BasicText(listOfNotNull(day.name, day.says).joinToString(": "), style = lie.style(density, 15.5f * lie.letters, 460, 20 * lie.letters).copy(SUMI))
             BasicText(listOfNotNull(day.high, day.low).joinToString(" ") { "$it°" }, style = lie.style(density, 15.5f * lie.letters, 600, 20 * lie.letters).copy(SUMI))
         }
     }
