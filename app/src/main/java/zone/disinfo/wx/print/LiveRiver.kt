@@ -12,6 +12,8 @@ import android.os.Process
 import android.view.Choreographer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -71,7 +74,7 @@ internal class RiverSource(context: Context, private val folder: String = "river
  * The window of a living scene and its thread. The thread prints when the screen asks for the next picture, as long as
  * there is something new to show, and sleeps otherwise. Everything here is called on the main thread.
  */
-private class SceneWindow(context: Context, source: SceneSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
+private class SceneWindow(context: Context, private val source: SceneSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
     SurfaceHolder.Callback, ComponentCallbacks2 {
     private val app = context.applicationContext
     private val main = Handler(context.mainLooper)
@@ -82,6 +85,7 @@ private class SceneWindow(context: Context, source: SceneSource, meter: LiveMete
         open = { LiveStage.open { source.press(worker) { beat.wake() } } },
         tell = { state -> main.post { tell(state) } },
         meter = meter,
+        glass = { main.post { share = it; size() } },
     )
     private lateinit var frames: Choreographer
     private val frame = Choreographer.FrameCallback { beat.frame(it) }
@@ -135,9 +139,21 @@ private class SceneWindow(context: Context, source: SceneSource, meter: LiveMete
         handler.post { loop.pause() }
     }
 
-    /** The view has this size, px. More than [WIDEST] dots show nothing more: the wood is cut at 2 px per dp. */
+    private val density = context.resources.displayMetrics.density
+    private var share = 1f
+    private var width = 0
+    private var height = 0
+
+    /** The view has this size, px. */
     fun size(width: Int, height: Int) {
-        val w = minOf(width, WIDEST)
+        this.width = width
+        this.height = height
+        size()
+    }
+
+    /** More than [WIDEST] dots show nothing more: the wood is cut at 2 px per dp. A city gets just that, or less if the chip is slow. */
+    private fun size() {
+        val w = if (source.fills) minOf(width, (width / density * 2 * share).roundToInt()).coerceAtLeast(1) else minOf(width, WIDEST)
         if (width > 0 && height > 0) view.holder.setFixedSize(w, (height.toFloat() * w / width).roundToInt())
     }
 
@@ -203,6 +219,9 @@ private class SceneWindow(context: Context, source: SceneSource, meter: LiveMete
  * and rain move too. A finished picture of a near hour stands in until the first print is ready, on phones whose chip
  * cannot print, and on phones with little memory. A wide window shows the whole sheet, a tall one is filled.
  *
+ * A source that [SceneSource.fills] gets the whole window. Its finished picture goes softly when the press prints, and rain falls over
+ * it until then; [onStill] says that it is there.
+ *
  * It says nothing to screen readers: whoever knows what hour this is and how to change it must do that. Another [source]
  * needs another one of these.
  */
@@ -213,6 +232,7 @@ internal fun LivingScene(
     modifier: Modifier = Modifier,
     moving: Boolean = true,
     meter: LiveMeter? = null,
+    onStill: () -> Unit = {},
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -221,7 +241,7 @@ internal fun LivingScene(
     val report by rememberUpdatedState(onState)
     val now by rememberUpdatedState(hour)
     LaunchedEffect(state) { report(state) }
-    SheetBox(modifier) {
+    SceneBox(source, modifier) {
         if (state !is LiveLoop.State.Refused) {
             val window = remember { SceneWindow(context, source, meter) { state = it } }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -237,9 +257,22 @@ internal fun LivingScene(
             LaunchedEffect(window, moving) { window.moving = moving }
             AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
         }
-        if (state !is LiveLoop.State.Live) Still(source, hour)
+        val prints = state is LiveLoop.State.Live || state is LiveLoop.State.Held
+        if (!source.fills) {
+            if (!prints) Still(source, hour)
+            return@SceneBox
+        }
+        val strength = remember { Animatable(1f) }
+        LaunchedEffect(prints) { if (!prints) strength.snapTo(1f) else if (moving) strength.animateTo(0f, tween(AWAY)) else strength.snapTo(0f) }
+        if (!prints || strength.value > 0) Box(Modifier.fillMaxSize().alpha(strength.value)) {
+            Still(source, hour, onStill)
+            if (moving) FallingStrokes(source, hour)
+        }
     }
 }
+
+/** Milliseconds in which the finished picture of a city goes from over its living print. */
+private const val AWAY = 350
 
 /** How wide the sheet lies in a page of this size: a wide page shows all of it, a tall one is filled. */
 internal fun sheetWidth(width: Float, height: Float): Float = if (width / height > .62f) height * 412 / 892 else width
@@ -253,6 +286,11 @@ internal fun SheetBox(modifier: Modifier, content: @Composable BoxScope.() -> Un
     }
 }
 
+/** The place of [source] in its page. */
+@Composable
+internal fun SceneBox(source: SceneSource, modifier: Modifier, content: @Composable BoxScope.() -> Unit) =
+    if (source.fills) Box(modifier, content = content) else SheetBox(modifier, content)
+
 /** A finished picture as it fills its [SheetBox]. */
 @Composable
 internal fun SheetPicture(picture: ImageBitmap, modifier: Modifier = Modifier) =
@@ -260,13 +298,14 @@ internal fun SheetPicture(picture: ImageBitmap, modifier: Modifier = Modifier) =
 
 /** The finished picture that is nearest. */
 @Composable
-private fun Still(source: SceneSource, hour: () -> Float) {
+private fun Still(source: SceneSource, hour: () -> Float, onStill: () -> Unit = {}) {
+    val there by rememberUpdatedState(onStill)
     val now by rememberUpdatedState(hour)
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(source) {
         try {
             withContext(Dispatchers.IO) { source.still(now()) }
-            snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap() } }
+            snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap(); there() } }
         } catch (_: IOException) {
             // The last picture stays. If a pack is broken, PackScene has said so, and another scene is on its way.
         }

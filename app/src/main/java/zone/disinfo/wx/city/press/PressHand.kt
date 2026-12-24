@@ -5,6 +5,7 @@ import android.util.Log
 import java.io.IOException
 import java.util.concurrent.Executor
 import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
 
 /**
@@ -106,7 +107,11 @@ internal class PressHand(
     private var turn = Int.MIN_VALUE
     /** Who stands in the laid sheets now. */
     private var standing: List<FigureAt>? = null
-    private var hasPrinted = false
+    /** There has been a picture since this press was opened. */
+    var hasPrinted = false
+        private set
+    override var moves = Moves.Steps
+        private set
     /** Somebody lies on the chip now who belongs into the last picture and was not there. */
     private var isNew = false
     /** For the log: when this began, and what took how long. */
@@ -354,8 +359,10 @@ internal class PressHand(
 
     /* ---------------------------------------------------------------- every picture */
 
-    override fun print(hour: Float, step: Int, width: Int, height: Int): Boolean =
-        print(PressMoment(hour.toDouble(), maxOf(step, 0).toDouble(), step >= 0), page(width, height))
+    override fun print(hour: Float, step: Int, width: Int, height: Int): Boolean = printBetween(hour, step.toDouble(), width, height)
+
+    override fun printBetween(hour: Float, step: Double, width: Int, height: Int): Boolean =
+        print(PressMoment(hour.toDouble(), maxOf(step, 0.0), step >= 0), page(width, height))
 
     /** Prints [moment] into the frame buffer [target], 0 for the glass. False if the wood for this [page] is not laid yet: then nothing is drawn. */
     fun print(moment: PressMoment, page: PressPage, target: Int = 0): Boolean {
@@ -375,6 +382,7 @@ internal class PressHand(
         }
         stand(on, p.figures)
         frame(on, p, target)
+        moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing
         if (!hasPrinted) told("the first picture")
         hasPrinted = true
         return true

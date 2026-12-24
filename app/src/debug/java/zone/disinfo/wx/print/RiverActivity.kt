@@ -198,7 +198,7 @@ private fun Speed(meter: LiveMeter, state: LiveLoop.State, modifier: Modifier) {
             text = when (state) {
                 LiveLoop.State.Blank -> "Making the wood ready"
                 is LiveLoop.State.Refused -> "Finished pictures: ${state.why}"
-                LiveLoop.State.Live -> meter.read()?.words() ?: "Drag to count pictures"
+                LiveLoop.State.Live, LiveLoop.State.Held -> meter.read()?.words() ?: "Drag to count pictures"
             }
             delay(500)
         }

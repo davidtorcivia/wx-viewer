@@ -35,11 +35,20 @@ import zone.disinfo.wx.data.Place
  *
  * It takes over every scene it is given but the [river], and closes each when it has gone from the screen, or when [picture]
  * throws; then everything is as it was, and what was thrown comes out of [to].
+ *
+ * If it [waits], nothing at all is shown before the first [to]: the river is not begun for a place that has a city.
  */
-internal class SceneChange(private val river: SceneSource, private val picture: suspend (SceneSource) -> ImageBitmap?) {
+internal class SceneChange(private val river: SceneSource, waits: Boolean = false, private val picture: suspend (SceneSource) -> ImageBitmap?) {
     var shown: SceneSource by mutableStateOf(river)
         private set
+    var waiting by mutableStateOf(waits)
+        private set
+    /** The finished picture of [shown] is on the screen by itself. */
+    var standing by mutableStateOf(false)
     var cover: ImageBitmap? by mutableStateOf(null)
+        private set
+    /** The scene that [cover] is a picture of. */
+    var covering: SceneSource by mutableStateOf(river)
         private set
     val strength = Animatable(0f)
     /** What the window of [shown] says. */
@@ -52,18 +61,23 @@ internal class SceneChange(private val river: SceneSource, private val picture: 
             picture(next)?.let {
                 if (cover == null) strength.snapTo(0f)
                 cover = it
-                turn(1f, moving)
+                covering = next
+                // Over nothing, nothing need come in softly.
+                turn(1f, moving && !waiting)
             }
             val before = shown
             state = LiveLoop.State.Blank
+            standing = false
             shown = next
             if (before !== river) before.close()
         } finally {
             if (next !== shown && next !== river) next.close()
         }
+        waiting = false
         if (cover == null) return
-        snapshotFlow { state }.first { it !is LiveLoop.State.Blank }
-        turn(0f, moving)
+        // A city's own finished picture lies where the cover lies, and rain falls over it: then the cover may go at once.
+        snapshotFlow { state !is LiveLoop.State.Blank || standing }.first { it }
+        turn(0f, moving && state !is LiveLoop.State.Blank)
         cover = null
     }
 
@@ -81,8 +95,8 @@ internal class SceneChange(private val river: SceneSource, private val picture: 
 }
 
 /**
- * The scene of [place]: the [river] at once, and its city as soon as that is there. See [LivingScene] for the rest. Every
- * place shows the river as long as there is no [engine].
+ * The scene of [place]: its city if it has one that [engine] can print, else the [river]. While that is not known yet, nothing is
+ * shown; from then on one scene gives way to the next. See [LivingScene] for the rest. Without an [engine] every place shows the river.
  */
 @Composable
 internal fun LivingPlace(
@@ -92,28 +106,28 @@ internal fun LivingPlace(
     modifier: Modifier = Modifier,
     moving: Boolean = true,
     meter: LiveMeter? = null,
-    engine: SceneEngine? = SceneEngine.here,
+    engine: SceneEngine? = null,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val now by rememberUpdatedState(hour)
     val change = remember(river) {
-        SceneChange(river) { scene -> withContext(Dispatchers.IO) { scene.still(scene.still(now()))?.asImageBitmap() } }
+        SceneChange(river, waits = engine != null && place != null) { scene -> withContext(Dispatchers.IO) { scene.still(scene.still(now()))?.asImageBitmap() } }
     }
     DisposableEffect(change) { onDispose(change::close) }
     if (engine != null && place != null) City(change, place, engine, moving)
     else LaunchedEffect(change) { change.to(null, moving) }
     val report by rememberUpdatedState(onState)
     Box(modifier) {
-        key(change.shown) {
+        if (!change.waiting) key(change.shown) {
             val mine = change.shown
-            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter) {
+            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter, onStill = { if (mine === change.shown) change.standing = true }) {
                 // The window that goes may still say something after the change.
                 if (mine === change.shown) change.state = it
                 report(it)
             }
         }
         // It lies where the scene under it lies, or the city would shrink while it comes in.
-        change.cover?.let { SheetBox(Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
+        change.cover?.let { SceneBox(change.covering, Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
     }
 }
 

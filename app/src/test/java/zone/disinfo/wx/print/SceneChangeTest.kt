@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -170,5 +171,44 @@ class SceneChangeTest {
         change.state = LiveLoop.State.Live
         frames(2)
         assertNull(change.cover)
+    }
+
+    @Test
+    fun whoWaitsShowsNothingUntilItIsKnownWhatComes() = page {
+        val first = SceneChange(river, waits = true) { (it as Scene).picture }
+        val job = launch { first.to(city, true) }
+        assertTrue(first.waiting)
+        frames(1)
+        assertFalse(first.waiting)
+        assertSame("the river was never begun, and nothing comes in softly over nothing", city, first.shown)
+        assertEquals(1f, first.strength.value, 0f)
+        first.standing = true
+        frames(2)
+        assertNull("the city's own picture stands there now", first.cover)
+        assertTrue(job.isCompleted)
+        val back = launch { first.to(null, false) }
+        frames(3)
+        assertEquals(1, city.closed)
+        first.state = LiveLoop.State.Live
+        frames(3)
+        assertTrue(back.isCompleted)
+    }
+
+    @Test
+    fun whoWaitsGetsTheRiverIfNoCityComes() = page {
+        val first = SceneChange(river, waits = true) { (it as Scene).picture }
+        first.to(null, true)
+        assertFalse(first.waiting)
+        assertSame(river, first.shown)
+        assertNull(first.cover)
+        val broken = SceneChange(river, waits = true) { throw PackRefused(Refusal.Damaged, "first") }
+        try {
+            broken.to(city, true)
+        } catch (_: PackRefused) {
+        }
+        assertTrue("the next best may still come", broken.waiting)
+        assertEquals(1, city.closed)
+        broken.to(null, true)
+        assertSame(river, broken.shown)
     }
 }

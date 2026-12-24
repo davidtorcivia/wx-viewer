@@ -49,9 +49,28 @@ internal class LiveStage private constructor(
 
     override fun work(): Boolean = press.work().also { if (it) unchecked = true }
 
-    override fun draw(hour: Float, step: Int): Drawn {
+    private var hour = 0f
+    private var step = -1.0
+
+    override val moves get() = press.moves
+
+    override fun time(): Long {
+        GLES30.glFinish()
+        val from = System.nanoTime()
+        repeat(2) {
+            if (!press.printBetween(hour, step, width, height)) return 0
+            GLES30.glFinish()
+        }
+        return (System.nanoTime() - from) / 2
+    }
+
+    override fun draw(hour: Float, step: Int): Drawn = draw(hour, step.toDouble())
+
+    override fun draw(hour: Float, step: Double): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
-        if (!press.print(hour, step, width, height)) return Drawn.NotReady
+        if (!press.printBetween(hour, step, width, height)) return Drawn.NotReady
+        this.hour = hour
+        this.step = step
         if (unchecked) {
             // Asking makes some chips wait, so it is done once after each cutting.
             val e = GLES30.glGetError()

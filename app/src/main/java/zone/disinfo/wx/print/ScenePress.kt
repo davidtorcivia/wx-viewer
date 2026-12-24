@@ -1,10 +1,27 @@
 package zone.disinfo.wx.print
 
+import android.content.Context
 import android.graphics.Bitmap
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.press.AssetStock
+import zone.disinfo.wx.city.press.CityEngine
+import zone.disinfo.wx.city.press.CityForecast
+import zone.disinfo.wx.city.press.CityNumbers
+import zone.disinfo.wx.city.press.CityPage
+
+/** What of a picture moves by itself. */
+internal enum class Moves {
+    /** A step later it would look the same. */
+    Nothing,
+    /** Seven steps a second, as a flip book. */
+    Steps,
+    /** Rain or snow, at the same pace but in smaller steps where the chip has time: it must never stand still. */
+    Falls,
+}
 
 /**
  * Prints one scene. It belongs to one thread and to the context that is current there, and losing the context takes
@@ -25,8 +42,18 @@ internal interface ScenePress {
      */
     fun print(hour: Float, step: Int, width: Int, height: Int): Boolean
 
+    /** The same between two steps, for what falls. */
+    fun printBetween(hour: Float, step: Double, width: Int, height: Int): Boolean = print(hour, whole(step), width, height)
+
+    /** What moves in the picture that was printed last. Null: this press counts whole steps, and nobody asks how long it takes. */
+    val moves: Moves? get() = null
+
     /** Memory is short: keeps no more than the picture on the screen needs, from now on. */
     fun spare()
+
+    companion object {
+        fun whole(step: Double): Int = if (step < 0) -1 else step.toInt()
+    }
 }
 
 /**
@@ -44,6 +71,12 @@ internal interface SceneSource : AutoCloseable {
     /** Makes a press; [wake] is to be called, from any thread, when a piece is ready for it. */
     fun press(worker: Executor, wake: () -> Unit): ScenePress
 
+    /** It fills whatever window it gets, at two dots a dp or fewer; otherwise it is a sheet of its own shape, see [sheetWidth]. */
+    val fills: Boolean get() = false
+
+    /** What falls over the finished picture of [hour] until the press prints; null if nothing does. Quick, and for the main thread. */
+    fun strokes(hour: Float): Strokes? = null
+
     /** Lets go of whatever it holds. A press that still waits for a piece then refuses. */
     override fun close() = Unit
 }
@@ -56,8 +89,12 @@ internal fun interface SceneEngine {
     fun scene(pack: CityPack): SceneSource?
 
     companion object {
-        /** None yet: until then no pack is opened, and every place shows the river. */
-        val here: SceneEngine? = null
+        /**
+         * The press of the kit. It prints the cities that are made of numbers; of any other it reads no more than what kind it is, and
+         * says null. [hours] gives the forecast that a city is printed for, [page] is where it lies and which weather somebody has chosen.
+         */
+        fun here(context: Context, page: CityPage, hours: (CityNumbers) -> CityForecast): SceneEngine =
+            context.applicationContext.let { CityEngine(page, File(it.cacheDir, "city"), AssetStock(it), hours) }
     }
 }
 
@@ -77,9 +114,15 @@ internal class PackScene(private val scene: SceneSource, private val broken: (Pa
             override fun open() = printing { press.open() }
             override fun work() = printing { press.work() }
             override fun print(hour: Float, step: Int, width: Int, height: Int) = printing { press.print(hour, step, width, height) }
+            override fun printBetween(hour: Float, step: Double, width: Int, height: Int) = printing { press.printBetween(hour, step, width, height) }
+            override val moves get() = press.moves
             override fun spare() = printing { press.spare() }
         }
     }
+
+    override val fills get() = scene.fills
+
+    override fun strokes(hour: Float) = scene.strokes(hour)
 
     override fun close() = scene.close()
 

@@ -434,4 +434,114 @@ class LiveLoopTest {
         assertEquals(1, LiveStage.usual(listOf(ten, bits(8, 8, 8, 0))))
         assertEquals("better than none", 0, LiveStage.usual(listOf(ten, ten)))
     }
+
+    /** A chip with something that falls, and the nanoseconds it needs for a picture on the finest glass. */
+    private class CityChip(var cost: Long, override var moves: Moves = Moves.Falls) : LiveChip {
+        val steps = mutableListOf<Double>()
+        var width = 0
+        var asked = 0
+        var answer = Drawn.Shown
+        var piece = false
+        override fun window(window: Any?, width: Int, height: Int) {
+            this.width = width
+        }
+
+        override fun work() = piece.also { piece = false }
+        override fun draw(hour: Float, step: Int) = draw(hour, step.toDouble())
+        override fun draw(hour: Float, step: Double): Drawn = answer.also { if (it == Drawn.Shown) steps += step }
+        override fun time(): Long {
+            asked++
+            return cost * width * width / (800 * 800)
+        }
+
+        override fun spare() = Unit
+        override fun close() = Unit
+    }
+
+    private fun city(cost: Long, moves: Moves = Moves.Falls, work: LiveLoop.(CityChip, MutableList<Float>) -> Unit) {
+        val chip = CityChip(cost, moves)
+        val shares = mutableListOf<Float>()
+        LiveLoop({ chip }, told::add, null, { clock }, shares::add).apply { resume(); window(window, 800, 1400) }.work(chip, shares)
+    }
+
+    private fun LiveLoop.seconds(from: Int, to: Int, moving: Boolean = true) {
+        // The screen asks 60 times a second.
+        for (i in from * 60 until to * 60) tick(i * 16_666_667L, 3f, moving)
+    }
+
+    @Test
+    fun rainIsPrintedOftenerWhereTheChipHasTimeAndAlwaysAtTheSamePace() {
+        for ((millis, often) in listOf(3 to 24, 12 to 14)) city(millis * 1_000_000L) { chip, shares ->
+            seconds(0, 1)
+            chip.steps.clear()
+            seconds(1, 3)
+            assertEquals("$millis ms", often * 2.0, chip.steps.size.toDouble(), 2.0)
+            assertEquals("seven steps a second", 14.0, chip.steps.last() - chip.steps.first(), .8)
+            assertTrue(chip.steps.zipWithNext().all { (a, b) -> b > a && b - a < 1.2 })
+            assertTrue(shares.isEmpty())
+            assertEquals("asked once", 1, chip.asked)
+        }
+    }
+
+    @Test
+    fun aSlowChipGetsACoarserGlassAndTheOldPictureStaysMeanwhile() = city(30_000_000) { chip, shares ->
+        seconds(0, 1)
+        assertTrue("a bad reading is asked again first", shares.isEmpty() && chip.asked in 2..4)
+        seconds(1, 3)
+        assertEquals(listOf(.65f), shares)
+        told.clear()
+        chip.answer = Drawn.NotReady
+        window(window, 520, 910)
+        seconds(3, 4)
+        assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Held), told)
+        chip.answer = Drawn.Shown
+        chip.piece = true
+        chip.steps.clear()
+        seconds(4, 6)
+        assertEquals(LiveLoop.State.Live, told.last())
+        assertEquals("14 a second now", 28.0, chip.steps.size.toDouble(), 3.0)
+        // It was only busy: asked again later, it gets the fine glass back.
+        chip.cost = 4_000_000
+        seconds(6, 12)
+        assertEquals(listOf(.65f, 1f), shares)
+    }
+
+    @Test
+    fun aChipThatIsTooSlowForAnyGlassPrintsSeldomerAtTheSamePace() = city(2_000_000_000) { chip, _ ->
+        seconds(0, 3)
+        window(window, 320, 560)
+        seconds(3, 4)
+        chip.steps.clear()
+        seconds(4, 14)
+        assertTrue("${chip.steps.size}", chip.steps.size in 8..13)
+        assertEquals("seven steps a second", 7.0, (chip.steps.last() - chip.steps.first()) / (chip.steps.size - 1) / 10 * chip.steps.size, 1.0)
+    }
+
+    @Test
+    fun aPictureInWhichNothingMovesIsPrintedOnce() = city(3_000_000, Moves.Nothing) { chip, _ ->
+        seconds(0, 5)
+        assertEquals(1, chip.steps.size)
+        assertEquals("and nobody asks again", LiveLoop.NEVER, tick(6_000_000_000L, 3f, true))
+        tick(6_100_000_000L, 3f, false)
+        assertEquals("without motion it stands", -1.0, chip.steps.last(), 0.0)
+        tick(6_200_000_000L, 3f, false)
+        assertEquals(2, chip.steps.size)
+    }
+
+    @Test
+    fun withoutMotionRainStandsAndNobodyTimesTheChip() = city(30_000_000) { chip, _ ->
+        seconds(0, 3, moving = false)
+        assertEquals(listOf(-1.0), chip.steps)
+        assertEquals(0, chip.asked)
+    }
+
+    @Test
+    fun anotherShapeOfWindowIsNoCoarserGlass() = city(30_000_000) { chip, shares ->
+        seconds(0, 3)
+        assertEquals(1, shares.size)
+        chip.answer = Drawn.NotReady
+        window(window, 910, 520)
+        seconds(3, 4)
+        assertEquals(LiveLoop.State.Blank, told.last())
+    }
 }

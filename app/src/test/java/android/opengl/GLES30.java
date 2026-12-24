@@ -49,6 +49,8 @@ public class GLES30 extends GLES20 {
     public static int glGetUniformLocation(int a, String name) { return to("getUniformLocation", a, name); }
     public static void glLinkProgram(int a) { to("linkProgram", a); }
     public static void glPixelStorei(int a, int b) { to("pixelStorei", a, b); }
+    /** Paper has nothing on it: every byte is nought. */
+    public static void glReadPixels(int a, int b, int c, int d, int e, int f, Buffer v) { to("readPixels", a, b, c, d, e, f); }
     public static void glScissor(int a, int b, int c, int d) { to("scissor", a, b, c, d); }
     public static void glShaderSource(int a, String text) { to("shaderSource", a, text); }
     public static void glTexImage2D(int a, int b, int c, int d, int e, int f, int g, int h, Buffer v) { to("texImage2D", a, b, c, d, e, f, g, h, v); }

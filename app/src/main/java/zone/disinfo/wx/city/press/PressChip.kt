@@ -181,6 +181,9 @@ internal class PressChip {
 
     fun flush() = GLES30.glFlush()
 
+    /** What lies in the frame buffer that [aim] named last, 4 bytes a dot, from the lowest row up. It waits for the chip. */
+    fun read(w: Int, h: Int): ByteBuffer = direct(w * h * 4).also { GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, it) }
+
     fun check(what: String) {
         val e = GLES30.glGetError()
         if (e != GLES30.GL_NO_ERROR) throw ChipRefused("$what: GL error 0x${Integer.toHexString(e)}")
