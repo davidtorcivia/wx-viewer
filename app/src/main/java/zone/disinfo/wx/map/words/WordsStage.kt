@@ -21,19 +21,26 @@ class Cuts(val color: Int, val alpha: Float, val outline: FloatArray, val count:
     }
 }
 
-/** All that is drawn at one moment, and the paper kept bare for it. Never changed once made. */
+/** What the weather is at a spot that a finger touched: a dot there, and [figure] beside it. */
+data class Reading(val x: Double, val y: Double, val figure: Figure, val color: Int)
+
+/** The dot of a [Reading] on the glass, dp. */
+data class Dot(val x: Float, val y: Float, val color: Int, val alpha: Float)
+
+/** All that is drawn at one moment. Never changed once made. */
 data class WordsFrame(
     val cuts: List<Cuts>,
     val letters: List<Letter>,
-    val paper: BarePaper,
     /** Boxes of the times that can be seen, for tests and for the finger. */
     val times: List<Box>,
     /** Something still fades: draw again. Otherwise nothing changes by itself. */
     val moving: Boolean,
+    val dot: Dot? = null,
+    /** The box of the reading beside [dot]. */
+    val reading: Box? = null,
 ) {
     companion object {
-        val NONE =
-            WordsFrame(emptyList(), emptyList(), BarePaper.NONE, emptyList(), false)
+        val NONE = WordsFrame(emptyList(), emptyList(), emptyList(), false)
     }
 }
 
@@ -47,6 +54,8 @@ class WordsStage {
 
     private val shown = ArrayList<Shown>()
     private var wall = 0L
+    private var sideOf: Pair<Double, Double>? = null
+    private var side = 0
 
     /** Take a new plan. Lines that did not move simply stay. */
     fun take(plan: LinesPlan) {
@@ -86,8 +95,8 @@ class WordsStage {
         inks: RainInks,
         wallMillis: Long,
         still: Boolean = false,
-        headline: Box? = null,
         calm: Float = 1f,
+        reading: Reading? = null,
     ): WordsFrame {
         val dt = if (wall == 0L) 0f else (wallMillis - wall).coerceIn(0, 64) / 1000f
         wall = wallMillis
@@ -100,6 +109,9 @@ class WordsStage {
 
         val glass = Box(0f, 0f, camera.width, camera.height)
         val names = around.names.map { it.on(camera) }
+        val told = reading?.let { beside(it, camera, glass, names, around.furniture, minute) }
+        val point = told?.let { Dot(camera.screenX(reading.x, reading.y), camera.screenY(reading.x, reading.y), reading.color, calm) }
+        val mine = listOfNotNull(told, point?.let { Box.around(it.x, it.y, 5f, 5f, 5f) })
         val taken = ArrayList<Box>()
         val drawn = ArrayList<Triple<ArrivalLine, Box, Float>>()
         for (s in shown.sortedBy { it.line.at }) {
@@ -112,6 +124,8 @@ class WordsStage {
             a *= ease(box.inside(glass) / 8)
             for (f in around.furniture) a *= ease(f.gap(box) / 8)
             for (n in names) a *= ease(n.gap(box) / 4)
+            // What was asked for stays; a time it would lie on goes.
+            for (m in mine) a *= ease(m.gap(box) / 8)
             for (t in taken) a *= ease(t.gap(box) / 8)
             if (a < .004f) continue
             taken += box
@@ -119,34 +133,60 @@ class WordsStage {
         }
         val cuts = ArrayList<Cuts>()
         val letters = ArrayList<Letter>()
-        val paper = ArrayList<PaperBox>()
-        if (headline != null)
-            paper +=
-                PaperBox(
-                    (headline.left + headline.right) / 2,
-                    (headline.top + headline.bottom) / 2 + 3,
-                    (headline.right - headline.left) / 2 + 9,
-                    (headline.bottom - headline.top) / 2 + 9,
-                    1f,
-                )
+        val words = taken + mine
         for ((l, box, a) in drawn) {
             val x = camera.screenX(l.timeX, l.timeY)
             val y = camera.screenY(l.timeX, l.timeY)
             val color = inks.of(l.step, l.kind)
-            cut(l, camera, color, a, box, taken, names, around.furniture)?.let { cuts += it }
+            cut(l, camera, color, a, box, words, names, around.furniture)?.let { cuts += it }
             l.figure.letters(x, y, color, a, letters)
-            if (paper.size < BarePaper.MOST)
-                paper +=
-                    PaperBox(
-                        x,
-                        (box.top + box.bottom) / 2,
-                        l.figure.halfWidth,
-                        (l.figure.up + l.figure.down) / 2,
-                        a,
-                    )
         }
+        if (told != null)
+            reading.figure.letters(
+                (told.left + told.right) / 2, told.top + reading.figure.up, reading.color, calm, letters,
+            )
         val moving = shown.any { it.leaving || it.presence < 1f }
-        return WordsFrame(cuts, letters, BarePaper(paper), taken, moving)
+        return WordsFrame(cuts, letters, taken, moving, point, told)
+    }
+
+    /**
+     * Where a reading stands: above its spot, below it or at its side, wherever it lies on the least. It keeps its side
+     * while that is free. Null once the spot has left the glass.
+     */
+    private fun beside(
+        r: Reading,
+        c: Camera,
+        glass: Box,
+        names: List<Box>,
+        furniture: List<Box>,
+        minute: Long,
+    ): Box? {
+        val x = c.screenX(r.x, r.y)
+        val y = c.screenY(r.x, r.y)
+        val f = r.figure
+        if (!glass.holds(x, y)) return null
+        val times = shown.filter { !it.leaving && life(it.line, minute) > 0 }
+            .map { it.line.figure.box(c.screenX(it.line.timeX, it.line.timeY), c.screenY(it.line.timeX, it.line.timeY)) }
+        fun at(side: Int): Box {
+            val b = when (side) {
+                0 -> f.box(x, y - AWAY - f.down)
+                1 -> f.box(x, y + AWAY + f.up)
+                2 -> f.box(x + AWAY + f.halfWidth, y)
+                else -> f.box(x - AWAY - f.halfWidth, y)
+            }
+            // Up and down it may slide along its spot, to stay on the glass.
+            if (side > 1) return b
+            return b.shifted((8 - b.left).coerceAtLeast(0f) - (b.right - glass.right + 8).coerceAtLeast(0f), 0f)
+        }
+        fun cost(b: Box) =
+            (if (b.inside(glass) < 0) 1000 else 0) + (if (furniture.any { it.gap(b) < 0 }) 100 else 0) +
+                (if (times.any { it.gap(b) < 8 }) 10 else 0) +
+                if (names.any { it.gap(b) < 0 }) 1 else 0
+        val spot = r.x to r.y
+        val costs = IntArray(4) { cost(at(it)) }
+        if (sideOf != spot || costs[side] >= 10 && costs.min() < costs[side]) side = costs.indices.minBy { costs[it] }
+        sideOf = spot
+        return at(side)
     }
 
     /** Up over the first half pace of its life, away shortly before the front is there. */
@@ -230,6 +270,8 @@ class WordsStage {
 
     private companion object {
         const val PITCH = 13f
+        /** dp from the spot to the words that belong to it. */
+        const val AWAY = 9f
         const val LIFE = LinesPlanner.LIVES + .5f
     }
 }

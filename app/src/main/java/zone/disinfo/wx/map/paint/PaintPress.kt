@@ -14,11 +14,8 @@ import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
-/**
- * Bare paper for words: middle and half size in dp from the middle of the map; [hush] how much of the land's ink goes under it;
- * [soft] dp over which the paint runs out before it, 0 for a loose painted edge.
- */
-data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float, val hush: Float = 1f, val soft: Float = 0f)
+/** Paper that the paint leaves bare, such as under the ring of the place: middle and half size in dp from the middle of the map. */
+data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float)
 
 /** Shares of snow and ice (0 to 255 each, two channels) where the radar cannot tell them, such as freezing rain from a model. */
 internal class PaintKinds(val pixels: RadarPixels)
@@ -466,15 +463,11 @@ internal class PaintPress(private val text: (String) -> String) {
         }
         val gaps = scene.gaps.take(GAPS)
         val where = FloatArray(GAPS * 4)
-        val hush = FloatArray(GAPS)
-        val soft = FloatArray(GAPS)
         gaps.forEachIndexed { i, g ->
             where[i * 4] = g.x
             where[i * 4 + 1] = g.y
             where[i * 4 + 2] = max(1f, g.halfWidth)
             where[i * 4 + 3] = max(1f, g.halfHeight)
-            hush[i] = g.hush
-            soft[i] = g.soft
         }
         val netX = (1 / (PaintPlan.CELL * n.columns)).toFloat()
         val netY = (1 / (PaintPlan.CELL * n.rows)).toFloat()
@@ -505,13 +498,11 @@ internal class PaintPress(private val text: (String) -> String) {
             row("u_iceAt", PaintLevels.iceAt)
             whole("u_gaps", gaps.size)
             fours("u_gap", where)
-            row("u_hush", hush)
-            row("u_soft", soft)
         }
         aim(listOf(out))
         forget(1)
         sheet()
-        marks(p, n, pal, gaps.size, where, soft, netX, netY, minutes, now?.ahead ?: 0f)
+        marks(p, n, pal, gaps.size, where, netX, netY, minutes, now?.ahead ?: 0f)
         this.camera = camera
     }
 
@@ -522,9 +513,9 @@ internal class PaintPress(private val text: (String) -> String) {
         return t
     }
 
-    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, soft: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float) {
+    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float) {
         GLES30.glEnable(GLES30.GL_BLEND)
-        // The picture's alpha says how much of the land's ink is to be seen; the pen leaves it.
+        // The picture stays without a hole; the pen only touches its colours.
         GLES30.glColorMask(true, true, true, false)
         val small = PaintTimeline.smooth(.1f, .9f, p.between)
         val m = use(mark)
@@ -535,7 +526,6 @@ internal class PaintPress(private val text: (String) -> String) {
         m.put("u_view", p.width / 2, p.height / 2, 0f, 0f)
         m.whole("u_gaps", gaps)
         m.fours("u_gap", where)
-        m.row("u_soft", soft)
         m.put("u_pen", *pal.pen)
         m.put("u_penWorst", *pal.penWorst)
         m.put("u_penIce", *pal.penIce)

@@ -27,8 +27,8 @@ internal data class MapSpan(
     val from = now - BACK
     /** The far end of the scale. */
     val end = now + AHEAD
-    /** A scan older than ten minutes says nothing of the hour to come. */
-    val fresh = scan != null && now - scan in -120.0..FRESH
+    /** A scan ten minutes old says nothing of the hour to come. */
+    val fresh = scan != null && now - scan >= -120 && now - scan < FRESH
     /** The last minute that can be shown: an hour after the newest scan, or that scan. */
     val until = when {
         scan == null -> now

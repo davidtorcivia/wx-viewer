@@ -62,6 +62,10 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
     fun holds(px: Float, py: Float, air: Float = 0f): Boolean =
         px > left - air && px < right + air && py > top - air && py < bottom + air
 
+    val area get() = (right - left) * (bottom - top)
+
+    fun shifted(dx: Float, dy: Float) = Box(left + dx, top + dy, right + dx, bottom + dy)
+
     /** How far inside [o] this box stays; below zero it sticks out. */
     fun inside(o: Box): Float =
         minOf(left - o.left, top - o.top, minOf(o.right - right, o.bottom - bottom))
@@ -93,7 +97,7 @@ data class LandBox(
 
 /** What lies on the glass beside the rain's own words. */
 data class Surroundings(
-    /** Headline, time scale, buttons: nothing is written there. Boxes on the glass. */
+    /** Time scale, signs, a notice: nothing is written there. Boxes on the glass. */
     val furniture: List<Box> = emptyList(),
     /** Names and marks of the map, as last rendered. */
     val names: List<LandBox> = emptyList(),
@@ -143,42 +147,6 @@ class PictureInk(
         if (n <= 0) return 0f
         val w = width + 1
         return (sum[y1 * w + x1] - sum[y0 * w + x1] - sum[y1 * w + x0] + sum[y0 * w + x0]) / n
-    }
-}
-
-/**
- * Paper the paint engine keeps bare, in dp on the glass, soft at the rim. [strength] 0 paints as if
- * nothing were written there, 1 holds the paint back entirely.
- */
-data class PaperBox(
-    val x: Float,
-    val y: Float,
-    val halfWidth: Float,
-    val halfHeight: Float,
-    val strength: Float,
-)
-
-data class BarePaper(val boxes: List<PaperBox>) {
-    /** x, y, half width, half height for each of [count] boxes, zeros where there is none. */
-    fun places(count: Int): FloatArray =
-        FloatArray(count * 4).also { out ->
-            boxes.take(count).forEachIndexed { i, b ->
-                out[i * 4] = b.x
-                out[i * 4 + 1] = b.y
-                out[i * 4 + 2] = b.halfWidth
-                out[i * 4 + 3] = b.halfHeight
-            }
-        }
-
-    fun strengths(count: Int): FloatArray =
-        FloatArray(count).also { out ->
-            boxes.take(count).forEachIndexed { i, b -> out[i] = b.strength }
-        }
-
-    companion object {
-        /** Never more than this many at once: the headline and the times of the lines. */
-        const val MOST = 6
-        val NONE = BarePaper(emptyList())
     }
 }
 

@@ -2,7 +2,7 @@ package zone.disinfo.wx.map.words
 
 import zone.disinfo.wx.data.PrecipKind
 
-/** The faces of the map's own words: Old Standard on the land, Texturina in the headline. */
+/** The faces of what is lettered on the land: Old Standard, regular and italic. */
 enum class Face {
     SURVEY,
     SURVEY_ITALIC,
@@ -41,6 +41,9 @@ data class Figure(
     val up: Float,
     val down: Float,
 ) {
+    /** Under a g, p or y the small word stands a little lower. */
+    private val drop get() = if (caption != null && deep(time)) timeSize * .14f else 0f
+
     fun box(x: Float, y: Float) = Box.around(x, y, halfWidth, up, down)
 
     fun letters(x: Float, y: Float, color: Int, alpha: Float, into: MutableList<Letter>) {
@@ -60,7 +63,7 @@ data class Figure(
                 Letter(
                     caption,
                     x - captionWidth / 2,
-                    y + timeSize * .4f + captionSize * .871f,
+                    y + timeSize * .4f + drop + captionSize * .871f,
                     captionSize,
                     captionSize * CAPTION_TRACKING,
                     Face.SURVEY_ITALIC,
@@ -75,6 +78,8 @@ data class Figure(
         const val TIME_TRACKING = .031f
         const val CAPTION_TRACKING = .016f
 
+        private fun deep(word: String) = word.any { it in "gpqy," }
+
         /** [large]: 1, or more where the person reads large type. */
         fun of(time: String, caption: String?, large: Float, measure: Measure): Figure {
             val f = TIME * large
@@ -83,7 +88,7 @@ data class Figure(
             val cw =
                 if (caption == null) 0f
                 else measure.width(caption, Face.SURVEY_ITALIC, c, c * CAPTION_TRACKING)
-            val deep = time.any { it == 'g' || it == 'p' || it == 'y' }
+            val deep = deep(time)
             return Figure(
                 time,
                 caption,
@@ -94,7 +99,7 @@ data class Figure(
                 maxOf(tw, cw) / 2 + 2,
                 f * (if (time.any { it.isLetter() }) .46f else .444f) + 1.5f,
                 if (caption == null) f * (if (deep) .58f else .4f) + 1.5f
-                else f * .4f + c * 1.16f + 1.5f,
+                else f * (if (deep) .54f else .4f) + c * 1.16f + 1.5f,
             )
         }
     }
@@ -106,6 +111,8 @@ data class RainInks(
     val rain: Int = 0xff15483a.toInt(),
     val snow: Int = 0xff143f6e.toInt(),
     val ice: Int = 0xff5a2a6b.toInt(),
+    /** Where nothing falls. */
+    val plain: Int = 0xff1b1a18.toInt(),
 ) {
     fun of(step: Int, kind: PrecipKind): Int =
         when {
@@ -114,4 +121,15 @@ data class RainInks(
             step >= RainSteps.VERY_HEAVY -> veryHeavy
             else -> rain
         }
+}
+
+/**
+ * The thin rim of paper round every word and sign that lies on the map, so that they can be read over the darkest rain, a
+ * railway or the red: strokes under the letters, dp wide in all and how thick the paper is, the widest first.
+ */
+object Halo {
+    const val PAPER = 0xfff4eddc.toInt()
+    val rims = listOf(7f to .34f, 5.2f to .62f, 3.4f to 1f)
+    /** How far it reaches beyond the ink, dp. */
+    val reach = rims.first().first / 2
 }

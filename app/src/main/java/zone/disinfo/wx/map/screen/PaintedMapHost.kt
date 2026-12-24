@@ -3,8 +3,10 @@ package zone.disinfo.wx.map.screen
 import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -13,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,8 +54,8 @@ import zone.disinfo.wx.map.words.RainMoment
 import zone.disinfo.wx.map.words.RainWordsState
 import zone.disinfo.wx.map.words.Surroundings
 import zone.disinfo.wx.map.words.SurveyType
+import zone.disinfo.wx.map.words.Touched
 import zone.disinfo.wx.map.words.World
-import zone.disinfo.wx.map.words.gaps
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarMapCache
 import zone.disinfo.wx.ui.loadRadarFrames
@@ -60,10 +64,11 @@ import zone.disinfo.wx.ui.loadRadarPixels
 import zone.disinfo.wx.ui.nativeWeatherJson
 import zone.disinfo.wx.ui.radarAwayFrom
 import zone.disinfo.wx.ui.radarClock
-import zone.disinfo.wx.ui.radarPointLines
 
-/** What a finger asked of the map: a warning's words, or the weather at a spot. */
-internal data class MapSaid(val lines: List<String>, val spot: Pair<Double, Double>?)
+/** The spot a finger asked about. [temperature]: as lettered, once the server has answered. */
+internal data class MapTouch(val lon: Double, val lat: Double, val warning: String?, val until: String?, val temperature: String? = null) {
+    val words = Touched(World.x(lon), World.y(lat), temperature, warning)
+}
 
 /**
  * Joins the map, the paint and the words of one place. All on the main thread. One picture is made
@@ -93,11 +98,17 @@ internal class PaintedMapHost(
     var span by mutableStateOf(MapSpan(wall(), null, whole = false))
         private set
 
-    var said by mutableStateOf<MapSaid?>(null)
+    var touched by mutableStateOf<MapTouch?>(null)
         private set
 
-    var away by mutableStateOf(false)
+    /** The map does not stand at the person's place. */
+    private var away = false
+
+    /** The place is no longer seen at all: only then is there a sign that leads back. */
+    var strayed by mutableStateOf(false)
         private set
+
+    private var sight by mutableStateOf(MapSayings.Sight.WHOLE)
 
     var trouble by mutableStateOf(MapRain.Trouble.NONE)
         private set
@@ -122,7 +133,7 @@ internal class PaintedMapHost(
     var bare by mutableStateOf(false)
         private set
 
-    /** The map stands above the paint, so paper must be laid under the words by the screen itself. */
+    /** The map stands above the paint: they are two pictures and not one. */
     var apart by mutableStateOf(false)
         private set
 
@@ -131,15 +142,23 @@ internal class PaintedMapHost(
     lateinit var units: DisplayUnits
     var nowcast: RainNowcast? = null
     var still = false
-    var largeType = 1f
-    /** Boxes of the foot on the glass, dp. */
-    var foot: Box? = null
+    /** Where the words and signs of the page lie. */
+    var frame = MapFrame(0f, 0f)
         set(value) {
             if (field == value) return
             field = value
-            ask()
-            rooms(true)
+            stray()
+            furnish()
         }
+    /** A line stands above the scale. */
+    var noticed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            furnish()
+        }
+    /** The words and signs of the page on the glass, dp. */
+    private var furniture = emptyList<Box>()
 
     val map: MapView
     private val stage: PaintStage
@@ -151,7 +170,6 @@ internal class PaintedMapHost(
     private val layers = LandStyle.names(sheet)
     private var names = emptyList<LandBox>()
     private var settled = false
-    private var middle: Pair<Double, Double>? = null
     private var warnings = MapWarnings.NONE
     private var warningsAt: LatLng? = null
     private var warningsJob: Job? = null
@@ -165,7 +183,8 @@ internal class PaintedMapHost(
     private var started = false
     private var resumed = false
     private var lastRooms = 0L
-    private var sight: RadarBounds? = null
+    private var ground: RadarBounds? = null
+    private var sightJob: Job? = null
     private var roomsFor: List<Any?>? = null
 
     private val beat = Channel<Unit>(Channel.CONFLATED)
@@ -220,7 +239,7 @@ internal class PaintedMapHost(
         libre = ready
         with(ready.uiSettings) {
             isCompassEnabled = false
-            // The credits are behind the map's own mark.
+            // The page has its own credits, and a sign that leads to all of them.
             isAttributionEnabled = false
             isLogoEnabled = false
             isTiltGesturesEnabled = false
@@ -259,11 +278,8 @@ internal class PaintedMapHost(
         style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(json)
     }
 
-    private fun spots() =
-        put(LandStyle.SPOTS, LandStyle.spots(marks()))
-
-    /** What the map marks: the person's place, the spot a finger chose, and the middle where the headline speaks for that. */
-    private fun marks() = listOfNotNull(place.lon to place.lat, said?.spot, middle)
+    /** The ring of the place. */
+    private fun spots() = put(LandStyle.SPOTS, LandStyle.spots(listOf(place.lon to place.lat)))
 
     private fun wall() = System.currentTimeMillis() / 1000.0
 
@@ -275,6 +291,7 @@ internal class PaintedMapHost(
         trouble = rain.trouble
         savedAt = rain.savedAt
         chill()
+        look()
         if (rain.timeline.scans.isNotEmpty() || rain.whole) waiting = false
         ask()
     }
@@ -344,26 +361,22 @@ internal class PaintedMapHost(
                 clock.live,
                 nowcast.takeIf { spot.own },
             )
+        val homeX = World.x(place.lon)
+        val homeY = World.y(place.lat)
         val moment =
-            rain.rain?.let {
-                RainMoment(
-                    it, camera, occasion,
-                    World.x(spot.lon), World.y(spot.lat),
-                    Surroundings(listOfNotNull(foot), names + marks().map { (lon, lat) -> LandBox(World.x(lon), World.y(lat), -MARK, -MARK, MARK, MARK) }),
-                    largeType = largeType, settled = settled, still = still,
-                )
-            }
-        val f = words.draw(moment, occasion, SystemClock.uptimeMillis(), waiting, calm)
-        val gaps = ArrayList<PaintGap>(12)
-        foot?.let { gaps += beneath(it, camera) }
-        // The ring of the place stands on paper; the land's own ink, the ring, stays.
-        for ((lon, lat) in marks()) {
-            val x = camera.screenX(World.x(lon), World.y(lat)) - c.width / 2
-            val y = camera.screenY(World.x(lon), World.y(lat)) - c.height / 2
-            if (abs(x) < c.width / 2 + 20 && abs(y) < c.height / 2 + 20) gaps += PaintGap(x, y, RING, RING, hush = 0f, soft = 4f)
-        }
-        gaps += f.paper.gaps(camera)
-        if (moment == null) words.headlineBox?.let { gaps += under(it, camera) }
+            RainMoment(
+                rain.rain, camera, occasion,
+                World.x(spot.lon), World.y(spot.lat),
+                Surroundings(furniture, names + LandBox(homeX, homeY, -MARK, -MARK, MARK, MARK)),
+                largeType = frame.type, settled = settled, still = still, touched = touched?.words,
+            )
+        val reads = words.frame.reading != null
+        val f = words.draw(moment, SystemClock.uptimeMillis(), waiting, calm)
+        if (reads != (f.reading != null)) rooms(true)
+        // The paint leaves the ring of the place its paper, and nothing else: it runs on under every word.
+        val x = camera.screenX(homeX, homeY) - c.width / 2
+        val y = camera.screenY(homeX, homeY) - c.height / 2
+        val gaps = if (abs(x) < c.width / 2 + 20 && abs(y) < c.height / 2 + 20) listOf(PaintGap(x, y, RING, RING)) else emptyList()
         val old = stage.scene
         val runs = clock.playing || clock.leading
         if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still)
@@ -374,51 +387,56 @@ internal class PaintedMapHost(
     private class Spot(val name: String, val lon: Double, val lat: Double, val own: Boolean)
 
     /**
-     * Where the headline speaks for: the spot a finger chose, the person's place, or the middle of
-     * the map when neither lies on the ground that was fetched. Of ground nobody looked at it must
-     * not say that no radar sees it.
+     * What the spoken sentence is about: the person's place, or the middle of the map when the place does not lie on the
+     * ground that was fetched. Of ground nobody looked at it must not say that no radar sees it.
      */
     private fun spot(): Spot {
         val seen = rain.timeline.scans.lastOrNull()?.wide?.bounds
-        fun known(lon: Double, lat: Double) =
-            seen == null || lon > seen.west + RIM && lon < seen.east - RIM && lat > seen.south + RIM && lat < seen.north - RIM
-        val chosen = said?.spot
-        val s = when {
-            chosen != null && known(chosen.first, chosen.second) -> Spot("At the mark", chosen.first, chosen.second, false)
-            known(place.lon, place.lat) -> Spot(place.name.substringBefore(','), place.lon, place.lat, true)
-            else -> Spot("Middle of the map", seat.lon, seat.lat, false)
-        }
-        val now = if (s.name == "Middle of the map") s.lon to s.lat else null
-        if (now != middle) {
-            middle = now
-            spots()
-        }
-        return s
+        val known = seen == null || place.lon > seen.west + RIM && place.lon < seen.east - RIM && place.lat > seen.south + RIM && place.lat < seen.north - RIM
+        return if (known) Spot(place.name.substringBefore(','), place.lon, place.lat, true)
+        else Spot("Middle of the map", seat.lon, seat.lat, false)
     }
 
-    /** Bare paper under the headline while no rain is there to be kept from it. */
-    private fun under(b: Box, c: Camera) =
-        PaintGap(
-            (b.left + b.right) / 2 - c.width / 2,
-            (b.top + b.bottom) / 2 - c.height / 2 + 3,
-            (b.right - b.left) / 2 + 9,
-            (b.bottom - b.top) / 2 + 9,
-        )
+    /** What the rain does, and what the spot under the finger says, for those who cannot see it. */
+    fun spoken(): String {
+        val story = words.told?.let { "${it.dateline}. ${it.spoken}" } ?: "The radar is on its way."
+        val at = touched ?: return story
+        val here = words.reading ?: return story
+        return "At this spot: ${here.spoken}${at.until?.let { ", until $it" }.orEmpty()}. $story"
+    }
 
-    /** Towards the foot the paint runs out softly, and is all gone where the words of the scale begin. The gap reaches far beyond the glass, so that only its upper rim is seen. */
-    private fun beneath(b: Box, c: Camera): PaintGap {
-        val h = b.bottom - b.top
-        return PaintGap((b.left + b.right - c.width) / 2, b.top + FOOT + h * 2 - c.height / 2, (b.right - b.left) * 2, h * 2, soft = FADE)
+    /** All that may be wrong with the map; [MapSayings.notice] makes a line of it. */
+    fun troubles(offline: Boolean, zone: PlaceClock, units: DisplayUnits): MapSayings.Trouble {
+        fun clock(ms: Long, weekday: Boolean = false) = radarClock(ms / 1000, zone.zone.id, units, weekday)
+        val empty = span.scan == null
+        return MapSayings.Trouble(
+            offline, savedAt?.let { clock(it, true) }, trouble, bare, empty, waiting, if (empty) MapSayings.Sight.WHOLE else sight, span,
+            if (warningsOld(System.currentTimeMillis())) warnedAt?.let { clock(it) }.orEmpty() else null, frost,
+        )
+    }
+
+    private fun furnish() {
+        furniture = frame.taken(noticed, strayed)
+        ask()
+        rooms(true)
+    }
+
+    private fun stray() {
+        val c = camera() ?: return
+        val now = frame.lost(c, World.x(place.lon), World.y(place.lat))
+        if (now == strayed) return
+        strayed = now
+        furnish()
     }
 
     private fun camera(): Camera? = stage.camera()?.let { Camera(it.x, it.y, it.zoom, it.width, it.height, it.bearing) }
 
-    /** Names make room for the words. While a finger moves the map a few times a second are enough: the land's ink is hushed there anyway. */
+    /** No name of the land stands under a word of the page or of a reading. While a finger moves the map a few times a second are enough. */
     private fun rooms(at: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (style == null || !at && now - lastRooms < 160) return
         val c = camera() ?: return
-        val boxes = listOfNotNull(words.headlineBox?.let { it.copy(it.left - 8, it.top - 6, it.right + 8, it.bottom + 8) }, foot)
+        val boxes = furniture + listOfNotNull(words.frame.reading)
         val key = listOf(c, boxes)
         if (key == roomsFor) return
         roomsFor = key
@@ -436,14 +454,16 @@ internal class PaintedMapHost(
         seat.zoom = c.zoom
         seat.save(place)
         away = radarAwayFrom(place, seat.lat, seat.lon, seat.zoom)
+        stray()
         rooms(true)
         val b = ready.projection.visibleRegion.latLngBounds
         runCatching { RadarBounds(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth) }
             .getOrNull()
             ?.let {
-                sight = it
+                ground = it
                 rain.look(it, c.zoom)
                 chill()
+                look()
             }
         val last = warningsAt
         if (last == null || abs(last.latitude - seat.lat) > 3 || abs(last.longitude - seat.lon) > 3) warn()
@@ -467,12 +487,6 @@ internal class PaintedMapHost(
         if (found == names && settled) return
         names = found
         settled = true
-        ask()
-    }
-
-    /** The headline has another size. */
-    fun laid() {
-        rooms(true)
         ask()
     }
 
@@ -513,7 +527,7 @@ internal class PaintedMapHost(
     /** Asks how cold the air is, but only where snow is about, and once for a scan and a sight. */
     private fun chill() {
         val line = rain.timeline
-        val view = sight ?: return
+        val view = ground ?: return
         val key = listOf(line.last?.div(600), view)
         if (key == frostFor || line.scans.isEmpty()) return
         frostFor = key
@@ -535,6 +549,16 @@ internal class PaintedMapHost(
         }
     }
 
+    /** Looks how much of the glass lies beyond every radar, or on ground that is still to come. */
+    private fun look() {
+        val read = rain.rain ?: return
+        val c = camera() ?: return
+        sightJob?.cancel()
+        sightJob = scope.launch {
+            sight = withContext(Dispatchers.Default) { MapSayings.sight(read, c, read.lastScan) }
+        }
+    }
+
     /**
      * The phone has found its position anew. The map goes along only if it stood at the person's place, and only when that
      * is really another one.
@@ -546,6 +570,7 @@ internal class PaintedMapHost(
         spots()
         val followed = !away && !clockwork()
         away = radarAwayFrom(to, seat.lat, seat.lon, seat.zoom)
+        stray()
         if (!isSamePlace(old, to) && followed) libre?.moveCamera(CameraUpdateFactory.newLatLng(LatLng(to.lat, to.lon)))
         ask()
     }
@@ -553,51 +578,60 @@ internal class PaintedMapHost(
     /** A finger is on the map or it still glides. */
     private fun clockwork() = libre != null && !settled
 
-    /** The spot chosen before the screen was made anew. */
-    fun choose(lat: Double, lon: Double) = touch(LatLng(lat, lon))
-
+    /** A finger touched the map: what lies there is told at that very spot, until the next touch or for some seconds. */
     private fun touch(at: LatLng) {
         reading?.cancel()
-        val warning = warnings.at(at.longitude, at.latitude, System.currentTimeMillis() / 1000)
-        val spot = at.longitude to at.latitude
-        val first =
-            listOfNotNull(
-                warning?.let {
-                    if (it.expires > 0) "${it.title}, until ${radarClock(it.expires, zone.zone.id, units, weekday = true)}"
-                    else it.title
-                }
-            )
-        said = MapSaid(first, spot)
-        spots()
+        val c = camera() ?: return
+        val old = touched
+        val again = old != null &&
+            hypot(
+                c.screenX(old.words.x, old.words.y) - c.screenX(World.x(at.longitude), World.y(at.latitude)),
+                c.screenY(old.words.x, old.words.y) - c.screenY(World.x(at.longitude), World.y(at.latitude)),
+            ) < NEAR
+        touched = null
         ask()
+        // A second touch on the same spot only takes it away.
+        if (again) return
+        val warning = warnings.at(at.longitude, at.latitude, System.currentTimeMillis() / 1000)
+        val spot = MapTouch(
+            at.longitude, at.latitude, warning?.title,
+            warning?.takeIf { it.expires > 0 }?.let { radarClock(it.expires, zone.zone.id, units, weekday = true) },
+        )
+        touched = spot
         reading = scope.launch {
-            try {
-                val now = clock.shown.toLong()
-                val field = loadRadarFrames(server, "temp", "now").frames.minByOrNull { abs(it.time - now) } ?: return@launch
-                val json =
-                    nativeWeatherJson(
-                        "$server/api/radar/field/${field.field}/point?lat=${"%.4f".format(Locale.US, at.latitude)}&lon=${"%.4f".format(Locale.US, at.longitude)}"
-                    )
-                val lines = radarPointLines(json, field, zone.zone.id, units)
-                if (said?.spot == spot) said = MapSaid(first + lines, spot)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // The sentence above already speaks for the spot; there is only nothing more to say.
+            launch {
+                try {
+                    val now = clock.shown.toLong()
+                    val field = loadRadarFrames(server, "temp", "now").frames.minByOrNull { abs(it.time - now) } ?: return@launch
+                    // The air of another hour is not the air of this one.
+                    if (abs(field.time - now) > 5400) return@launch
+                    val json =
+                        nativeWeatherJson(
+                            "$server/api/radar/field/${field.field}/point?lat=${"%.4f".format(Locale.US, at.latitude)}&lon=${"%.4f".format(Locale.US, at.longitude)}"
+                        )
+                    val warmth = json.optDouble("tmp")
+                    if (!warmth.isNaN()) touched = spot.copy(temperature = "${units.toTemp(warmth).roundToInt()}\u00b0")
+                    ask()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // What falls is said without the server; there is only no more to say.
+                }
             }
+            delay(patience())
+            touched = null
+            ask()
         }
     }
 
-    /** The headline speaks for the place again. */
-    fun forget() {
-        reading?.cancel()
-        said = null
-        spots()
-        ask()
-    }
+    /** How long a reading stands: longer for those who have asked their phone for more time. */
+    private fun patience(): Long =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) STANDS
+        else
+            app.getSystemService(AccessibilityManager::class.java)
+                ?.getRecommendedTimeoutMillis(STANDS.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: STANDS
 
     fun home() {
-        forget()
         val to = CameraUpdateFactory.newLatLng(LatLng(place.lat, place.lon))
         if (still) libre?.moveCamera(to) else libre?.animateCamera(to, 600)
     }
@@ -608,9 +642,9 @@ internal class PaintedMapHost(
         ask()
     }
 
-    fun seek(time: Double) {
-        // Three dp of the scale: close enough to mean now.
-        clock.seek(time, span, 150.0)
+    /** [first]: the finger has just come down. Then the mark of now is as wide as a fingertip, afterwards a few dp. */
+    fun seek(time: Double, first: Boolean) {
+        clock.seek(time, span, if (first) 300.0 else 150.0)
         ask()
     }
 
@@ -657,9 +691,10 @@ internal class PaintedMapHost(
         /** dp on each side of a mark of the map that belong to it. */
         const val MARK = 14f
         const val RING = 6f
-        /** dp over which the paint runs out above the foot, and where within it the last of it is gone. */
-        const val FADE = 72f
-        const val FOOT = 6f
+        /** dp between two touches that mean the same spot. */
+        const val NEAR = 40f
+        /** Milliseconds for which a reading stands. */
+        const val STANDS = 8_000L
         /** Milliseconds after which warnings are no longer today's news. */
         const val OLD = 10 * 60_000L
     }
@@ -672,6 +707,7 @@ internal class PaintedMapHost(
         rain.close()
         warningsJob?.cancel()
         frostJob?.cancel()
+        sightJob?.cancel()
         reading?.cancel()
         // The paint lets go of the map's glass first, or the map's thread would wait for nobody.
         stage.close()

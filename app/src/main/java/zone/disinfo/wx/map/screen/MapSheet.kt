@@ -1,14 +1,18 @@
 package zone.disinfo.wx.map.screen
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +23,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -37,7 +42,7 @@ import zone.disinfo.wx.ui.WebText
 import zone.disinfo.wx.ui.radarOverlays
 import zone.disinfo.wx.ui.webTextStyle
 
-/** Behind the one mark: the ways out of the map, the other maps, and where all of it comes from. */
+/** Behind the ©: where all of it comes from, what the colours mean, the other maps, the speed, and the places. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun MapSheet(
@@ -68,19 +73,15 @@ internal fun MapSheet(
                 to()
             }
             if (onAgain != null) Door("Try again", onClick = leave(onAgain))
-            Head("Places")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                for (p in doors.places)
-                    Door(
-                        if (p.isCurrent) "Here" else p.name.substringBefore(','),
-                        chosen = p.id == place.id,
-                        onClick = leave { doors.onPlace(p) },
-                    )
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Door("Find a place", Modifier.testTag("map_search"), onClick = leave(doors.onSearch))
-                Door("Use my location", Modifier.testTag("map_locate"), onClick = leave(doors.onLocate))
-                Door("Settings", Modifier.testTag("map_settings"), onClick = leave(doors.onSettings))
+            Head("Sources")
+            Text(credits, style = webTextStyle(14f, BODY_WEIGHT, 20f).copy(color = Survey.soft))
+            Head("Colors")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((name, color) in colours)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(18.dp, 13.dp).background(color).border(.7.dp, Survey.soft))
+                        WebText(name, 14f, color = Survey.soft)
+                    }
             }
             Head("Other maps")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -98,8 +99,16 @@ internal fun MapSheet(
                     Door(name, chosen = i == speed, onClick = { onSpeed(i) })
                 }
             }
-            Head("Sources")
-            Text(credits, style = webTextStyle(14f, BODY_WEIGHT, 20f).copy(color = Survey.soft))
+            Head("Places")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                for (p in doors.places)
+                    Door(
+                        if (p.isCurrent) "Here" else p.name.substringBefore(','),
+                        chosen = p.id == place.id,
+                        onClick = leave { doors.onPlace(p) },
+                    )
+            }
+            Door("Use my location", Modifier.testTag("map_locate"), onClick = leave(doors.onLocate))
         }
     }
 }
@@ -123,6 +132,18 @@ private fun Door(text: String, modifier: Modifier = Modifier, chosen: Boolean? =
         )
     }
 }
+
+/** What the brush makes of each step on a wide even field, measured on the painted sheet. */
+private val colours =
+    listOf(
+        "Light rain" to Color(0xffdce1cc),
+        "Rain" to Color(0xffb6cdb2),
+        "Heavy rain" to Color(0xff97b083),
+        "Very heavy rain" to Color(0xffc35657),
+        "Snow" to Color(0xff9fb7ca),
+        "Very heavy snow" to Color(0xff5f86b6),
+        "Ice" to Color(0xffbc9eb3),
+    )
 
 private val credits: AnnotatedString = buildAnnotatedString {
     fun link(text: String, url: String) =

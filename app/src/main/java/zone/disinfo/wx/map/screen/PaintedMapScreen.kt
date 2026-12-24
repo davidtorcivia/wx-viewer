@@ -3,18 +3,30 @@ package zone.disinfo.wx.map.screen
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,23 +35,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -47,6 +57,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.NetworkAvailability
 import zone.disinfo.wx.data.NetworkConnectivity
@@ -54,16 +65,13 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.normalizeServerUrl
 import zone.disinfo.wx.map.paint.PaintLoop
-import zone.disinfo.wx.map.words.Box as GlassBox
 import zone.disinfo.wx.map.words.PlaceClock
-import zone.disinfo.wx.map.words.RainHeadline
 import zone.disinfo.wx.map.words.RainWordsLayer
 import zone.disinfo.wx.ui.RadarSessions
-import zone.disinfo.wx.ui.radarClock
 import zone.disinfo.wx.ui.radarRecenterLabel
 import zone.disinfo.wx.ui.skyMotionAllowed
 
-/** What leads away from the map; all of it is behind the one mark. */
+/** What leads away from the map. */
 internal class MapDoors(
     val places: List<Place>,
     val onPlace: (Place) -> Unit,
@@ -74,9 +82,13 @@ internal class MapDoors(
     val onLayer: (String) -> Unit,
 )
 
+/** The search for the person's position, or what went wrong with it and what can be done. */
+internal class MapSearchState(val says: String, val actions: List<Pair<String, () -> Unit>> = emptyList())
+
 /**
- * One continuous sheet from the status bar to the tabs: land, paint and words, a thin time scale at
- * its foot and one small mark. [footInset]: height of the tabs, which stand on the same bare paper.
+ * The map is the whole screen, behind the system's bars and behind every word. On it lie, each with a thin rim of paper,
+ * the signs for search and settings, a hairline time scale with the time over its knob, a small © and, only when something
+ * is wrong, one short line. Where they lie is told by [MapFrame]. The page words are [zone.disinfo.wx.ui]'s own.
  */
 @Composable
 internal fun PaintedMapScreen(
@@ -86,12 +98,10 @@ internal fun PaintedMapScreen(
     units: DisplayUnits,
     nowcast: RainNowcast?,
     doors: MapDoors,
-    footInset: Dp,
     /** This phone cannot paint: show the radar as it was. */
     onRefused: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Finding the position, and what went wrong with it. */
-    status: @Composable () -> Unit = {},
+    locating: MapSearchState? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -104,12 +114,6 @@ internal fun PaintedMapScreen(
     val clock = rememberSaveable(key, saver = ClockSaver) { MapClock(speed = seat.speed) }
     val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat) }
     LaunchedEffect(host, place) { host.moved(place) }
-    // The spot a finger chose outlives a turned phone.
-    var chosen by rememberSaveable(key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(host) {
-        chosen?.split(',')?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 }?.let { host.choose(it[1], it[0]) }
-        snapshotFlow { host.said?.spot }.collect { s -> chosen = s?.let { "${it.first},${it.second}" } }
-    }
     val motion = skyMotionAllowed()
     val zone = remember(timeZone, units) {
         PlaceClock(
@@ -123,7 +127,6 @@ internal fun PaintedMapScreen(
         host.units = units
         host.nowcast = nowcast
         host.still = !motion
-        host.largeType = density.fontScale.coerceIn(1f, 1.6f)
     }
 
     DisposableEffect(host, lifecycle) {
@@ -168,85 +171,69 @@ internal fun PaintedMapScreen(
     }
     val refused by rememberUpdatedState(onRefused)
     LaunchedEffect(host, host.paint) { if (host.paint is PaintLoop.State.Refused) refused() }
-    LaunchedEffect(host) { snapshotFlow { host.words.headlineBox }.collect { host.laid() } }
-
     var open by rememberSaveable { mutableStateOf(false) }
-    Box(modifier.fillMaxSize().background(Survey.paper).testTag("painted_map")) {
-        androidx.compose.runtime.key(host) {
-            AndroidView(
-                factory = { host.view },
-                modifier = Modifier.fillMaxSize(),
-                update = {
-                    host.map.contentDescription =
-                        "Weather map near ${place.name}. Scroll by dragging two fingers. Zoom by pinching two fingers."
-                },
-            )
-        }
-        // Until the first picture stands, the sheet is bare and not black.
-        if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(Survey.paper))
-        RainWordsLayer(host.words, host.type, Modifier.fillMaxSize())
-        RainHeadline(
-            host.words,
-            Modifier.align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(start = 18.dp, top = 10.dp, end = 18.dp)
-                .paperWhen(host.apart)
-                .testTag("map_headline"),
-            live = clock.live,
-            below = {
-                Column {
-                    host.said?.lines?.forEachIndexed { i, line ->
-                        Quiet(line, if (i == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
-                    }
-                    notice(host, offline, zone, units)?.let {
-                        Quiet(it, Modifier.testTag("map_notice").semantics { liveRegion = LiveRegionMode.Polite })
-                    }
-                    status()
-                }
-            },
-        )
-        Column(
-            Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .onGloballyPositioned {
-                    val b = it.boundsInParent()
-                    val d = density.density
-                    host.foot = GlassBox(b.left / d, b.top / d, b.right / d, b.bottom / d)
-                }
-                .then(
-                    // Parted from the paint the land's ink cannot be kept from the foot: real paper lies there then.
-                    if (host.apart)
-                        Modifier.background(Brush.verticalGradient(0f to Color.Transparent, .16f to Survey.paper))
-                    else Modifier
-                )
-                .padding(bottom = footInset),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (host.away || host.said != null)
-                MapWord(
-                    radarRecenterLabel(place),
-                    radarRecenterLabel(place),
-                    Modifier.testTag("map_home").align(Alignment.Start).padding(start = 18.dp),
-                    size = 17f,
-                    italic = true,
-                    onClick = host::home,
-                )
-            TimeScale(
-                clock,
-                host.span,
-                zone,
-                onPlay = host::play,
-                onSeek = host::seek,
-                Modifier.widthIn(max = 640.dp).padding(horizontal = 6.dp),
-            ) {
-                MapWord(
-                    "Places\n\u00a9",
-                    "Places, other maps and sources",
-                    Modifier.testTag("map_mark"),
-                    size = 16f,
-                    onClick = { open = true },
+    // A map opens with nothing on it: only when it takes longer than a moment is that worth a word.
+    var late by remember(host) { mutableStateOf(false) }
+    LaunchedEffect(host) {
+        delay(2_000)
+        late = true
+    }
+    // The licence of the land asks that its makers are named when the map opens; after that the sign will do.
+    var credited by rememberSaveable(key) { mutableStateOf(false) }
+    LaunchedEffect(host) {
+        delay(6_000)
+        credited = true
+    }
+    // The land lies as it lies and time runs to the right, whatever the language reads.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(modifier.fillMaxSize().background(Survey.paper).testTag("painted_map")) {
+            val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            val frame = with(density) {
+                MapFrame(
+                    maxWidth.value, maxHeight.value, bars.getTop(this).toDp().value, WindowInsets.navigationBars.getBottom(this).toDp().value,
+                    bars.getLeft(this, LayoutDirection.Ltr).toDp().value, bars.getRight(this, LayoutDirection.Ltr).toDp().value, fontScale,
                 )
             }
+            val notice = MapSayings.notice(host.troubles(offline, zone, units)).takeIf { late || !host.waiting }
+            SideEffect {
+                host.frame = frame
+                host.noticed = notice != null
+            }
+            androidx.compose.runtime.key(host) {
+                AndroidView(
+                    factory = { host.view },
+                    modifier = Modifier.fillMaxSize(),
+                    update = {
+                        host.map.contentDescription =
+                            "Weather map near ${place.name}. Double tap for the weather at its middle. " +
+                                "Scroll by dragging two fingers. Zoom by pinching two fingers."
+                    },
+                )
+            }
+            // Until the first picture stands, the sheet is bare and not black.
+            if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(Survey.paper))
+            RainWordsLayer(host.words, host.type, Modifier.fillMaxSize())
+            // Not to be seen: what the rain does, said to those who cannot see the map. It lets every finger through.
+            val spoken by remember(host) { derivedStateOf { host.spoken() } }
+            Box(
+                Modifier.at(frame.spoken).testTag("map_spoken").semantics {
+                    contentDescription = spoken
+                    heading()
+                    // While it plays or is dragged TalkBack is not talked over.
+                    if (clock.live || host.touched != null) liveRegion = LiveRegionMode.Polite
+                }
+            )
+            MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
+            MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
+            if (host.strayed)
+                MapSign(Signs.home, radarRecenterLabel(place), frame.home, Modifier.testTag("map_home"), middle = CREDIT, onClick = host::home)
+            Credit(frame, whole = !credited) { open = true }
+            if (notice != null)
+                Box(Modifier.at(frame.notice), Alignment.CenterStart) {
+                    Fitted(notice, frame.noticeSize, frame.notice.right - frame.notice.left)
+                }
+            TimeScale(clock, host.span, zone, frame, onPlay = host::play, onSeek = host::seek)
+            if (locating != null) Locating(locating, frame)
         }
     }
     if (open)
@@ -273,40 +260,66 @@ internal fun PaintedMapScreen(
         )
 }
 
-/** What keeps the map from being whole, in one line; null when nothing does. The age of the radar is in the headline. */
-private fun notice(host: PaintedMapHost, offline: Boolean, zone: PlaceClock, units: DisplayUnits): String? {
-    val saved = host.savedAt
-    return when {
-        offline && saved != null ->
-            "Offline. Saved ${radarClock(saved / 1000, zone.zone.id, units, weekday = true)}, only where the map was seen"
-        offline -> "Offline. No radar has been saved here"
-        host.trouble == MapRain.Trouble.OUT_OF_REACH -> "The radar cannot be reached"
-        host.trouble == MapRain.Trouble.OTHER_SOURCE -> "Only the plain radar can be had now. It is behind Places"
-        host.bare -> "The land could not be loaded"
-        host.span.fresh && !host.span.moves -> "The movement of the rain is not known yet, so there is no forecast"
-        host.warningsOld(System.currentTimeMillis()) ->
-            host.warnedAt?.let { "Warnings as of ${radarClock(it / 1000, zone.zone.id, units)}" } ?: "Warnings cannot be had now"
-        host.frost -> "Some of this may be sleet or freezing rain. The radar cannot tell them apart"
-        else -> null
+/** One line, as large as the person reads and as the glass is wide. */
+@Composable
+private fun Fitted(text: String, size: Float, width: Float) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val style = remember(text, size, width, density) {
+        with(density) {
+            val wide = measurer.measure(text, mapType(size, 560), softWrap = false).size.width.toDp().value
+            mapType(if (wide <= width) size else size * width / wide, 560)
+        }
+    }
+    HaloText(text, style, Modifier.testTag("map_notice").semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+/** Whose land this is: in full while the map opens, then the sign that leads to it. */
+@Composable
+private fun Credit(frame: MapFrame, whole: Boolean, onOpen: () -> Unit) {
+    val density = LocalDensity.current
+    val room = frame.credit
+    if (whole) {
+        val style = with(density) { mapType(11.5f, 460) }
+        Box(Modifier.at(room.copy(left = frame.home.right)), Alignment.CenterEnd) {
+            HaloText(OWNERS, style, Modifier.absoluteOffset(x = (-6).dp, y = (CREDIT - 24).dp))
+        }
+    }
+    val style = with(density) { mapType(17f * frame.type.coerceAtMost(1.3f), 460) }
+    Box(
+        Modifier.at(room)
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onOpen)
+            .testTag("map_mark")
+            .semantics { contentDescription = "Sources, other maps, speed of the rain and your location" },
+        Alignment.Center,
+    ) {
+        if (!whole) HaloText("\u00a9", style, Modifier.absoluteOffset(y = (CREDIT - 24).dp).clearAndSetSemantics {})
     }
 }
 
+/** The person is waiting for it, so it may stand in the way for a while. */
 @Composable
-private fun Quiet(text: String, modifier: Modifier = Modifier) {
-    val density = LocalDensity.current
-    val size = with(density) { (15.5f * minOf(fontScale, 1.75f)).dp.toSp() }
-    Text(
-        text,
-        modifier.padding(top = 3.dp),
-        style = TextStyle(
-            color = Survey.soft, fontFamily = Survey.roman, fontStyle = FontStyle.Normal, fontSize = size, lineHeight = size * 1.25f,
-        ),
-    )
+private fun BoxWithConstraintsScope.Locating(state: MapSearchState, frame: MapFrame) {
+    val style = with(LocalDensity.current) { mapType(frame.noticeSize, 560) }
+    Column(
+        Modifier.align(Alignment.BottomStart)
+            .absolutePadding(left = frame.notice.left.dp, right = 64.dp, bottom = (frame.height - frame.home.top + 4).dp)
+            .testTag("location_status"),
+    ) {
+        HaloText(state.says, style, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 5)
+        if (state.actions.isNotEmpty())
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                for ((word, act) in state.actions)
+                    MapWord(word, Modifier.heightIn(min = 48.dp).wrapContentHeight(), size = frame.noticeSize, onClick = act)
+            }
+    }
 }
 
-private fun Modifier.paperWhen(apart: Boolean): Modifier =
-    if (!apart) this
-    else background(Brush.radialGradient(0f to Survey.paper, .8f to Survey.paper, 1f to Color.Transparent, center = Offset.Unspecified))
+/** The signs near the foot stand low in their rooms, dp from the top of these. */
+private const val CREDIT = 32f
+
+/** As OpenFreeMap words it. */
+private const val OWNERS = "OpenFreeMap \u00a9 OpenMapTiles  Data from OpenStreetMap"
 
 private val ClockSaver =
     listSaver<MapClock, Any>(save = { it.saved() }, restore = { MapClock.restored(it) })

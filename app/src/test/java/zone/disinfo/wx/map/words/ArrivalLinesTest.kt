@@ -21,14 +21,13 @@ class ArrivalLinesTest {
         fun at(
             r: RainOverTime,
             t: Long,
-            change: Headline.Change? = null,
             settled: Boolean = true,
             still: Boolean = false,
         ): WordsFrame {
             plan =
                 planner.plan(
                     LinesRequest(
-                        r, camera, t, clock, around, JvmMeasure, change, settled = settled,
+                        r, camera, t, clock, around, JvmMeasure, settled = settled,
                     ),
                     plan,
                 )
@@ -38,7 +37,7 @@ class ArrivalLinesTest {
 
         fun look(t: Long, still: Boolean = false): WordsFrame {
             wall += 50
-            return stage.frame(camera, t, around, RainInks(), wall, still, HEAD)
+            return stage.frame(camera, t, around, RainInks(), wall, still)
         }
     }
 
@@ -118,15 +117,21 @@ class ArrivalLinesTest {
     }
 
     @Test
-    fun rainAtAllHasLinesWhenItIsTheNextChange() {
+    fun theLinesSpeakOfTheMapAndAgreeWithTheSentence() {
         val r = Invented.fromNorth()
         val story = RainStory.of(r, PLACE_X, PLACE_Y)
         val h = HeadlineTeller().tell(story, Occasion("Atlanta", clock, storm("8:00"), storm("8:00")))
         assertEquals(0, h.change!!.from)
+        // Whatever comes to the place, the lines are of the heaviest that comes to the map.
         val s = Show()
-        s.at(r, storm("8:00"), h.change, still = true)
-        assertEquals(RainSteps.LIGHT, s.plan.step)
-        assertEquals("rain", s.plan.lines.first().figure.caption)
+        s.at(r, storm("8:00"), still = true)
+        assertEquals(RainSteps.VERY_HEAVY, s.plan.step)
+        // Where nothing heavier comes, rain at all has them.
+        val light = InventedRain { x, _, t -> (1.6 - (x - t + 10) / 12).coerceIn(.0, 1.6) }
+        val soft = Show()
+        soft.at(light, storm("8:00"), still = true)
+        assertEquals(RainSteps.LIGHT, soft.plan.step)
+        assertEquals("rain", soft.plan.lines.first().figure.caption)
         // The words and the lines agree: the headline's minute lies where the lines say it does.
         val front = Fronts.trace(Sheet(Region.of(CITY), h.change!!.at, r), RainSteps.LIGHT)
         val near =
@@ -139,10 +144,6 @@ class ArrivalLinesTest {
                 }
             } * World.km(PLACE_Y)
         assertTrue("$near km between headline and line", near < 1.6)
-        // Later, while it already rains, the heavy heart is what comes.
-        val later = Show()
-        later.at(r, storm("8:09"), Headline.Change(storm("8:12"), 1, 4, PrecipKind.RAIN), still = true)
-        assertEquals(RainSteps.VERY_HEAVY, later.plan.step)
     }
 
     @Test
@@ -295,8 +296,53 @@ class ArrivalLinesTest {
         assertTrue(thick(middle, 3) > 1.8f * thick(middle, Cuts.STEPS))
         val all = (0 until c.count).map { thick(it, 3) }
         assertTrue("the line runs out", all.min() < .75f * all.max())
-        assertEquals(f.times.size + 1, f.paper.boxes.size)
-        assertEquals(24, f.paper.places(6).size)
+    }
+
+    @Test
+    fun aReadingStandsAtItsSpotAndNoTimeLiesOnIt() {
+        val r = Invented.fromNorth()
+        val figure = SpotWords("Heavy rain, 52\u00b0", "Flood Warning", 3, PrecipKind.RAIN).figure(1f, 412f, 725f, JvmMeasure)
+        for (still in listOf(true, false)) {
+            val s = Show()
+            var met = 0
+            // Under the finger: everywhere, also on the times themselves and at the rim of the glass.
+            val first = s.at(r, storm("8:00"), still = true)
+            val spots = first.times.map { (it.left + it.right) / 2 to (it.top + it.bottom) / 2 } +
+                listOf(4f to 300f, 408f to 300f, 206f to 3f, 206f to 655f, 100f to 400f, 300f to 200f)
+            for ((x, y) in spots) {
+                val reading = Reading(CITY.worldX(x, y), CITY.worldY(x, y), figure, RainInks().rain)
+                var t = storm("8:00")
+                while (t < storm("8:12")) {
+                    s.wall += 50
+                    s.plan = s.planner.plan(LinesRequest(r, CITY, t, clock, around, JvmMeasure), s.plan)
+                    s.stage.take(s.plan)
+                    val f = s.stage.frame(CITY, t, around, RainInks(), s.wall, still, 1f, reading)
+                    val b = f.reading!!
+                    assertTrue("$b leaves the glass", b.inside(Box(0f, 0f, 412f, 725f)) >= 0)
+                    assertTrue("$b is far from $x, $y", b.gap(Box(x, y, x, y)) < 24)
+                    for (o in f.times) assertTrue("$o on $b", o.gap(b) >= 0)
+                    for (c in f.cuts) for (i in 0 until c.outline.size / 2)
+                        assertTrue("a line through it", !b.holds(c.outline[2 * i], c.outline[2 * i + 1]))
+                    assertEquals(x, f.dot!!.x, .1f)
+                    met += f.times.size
+                    t += 30_000
+                }
+            }
+            assertTrue("the times that do not touch it stay", met > 100)
+            // Gone from the glass, it is gone; and without it the times are back.
+            val away = Reading(CITY.worldX(-20f, 300f), CITY.worldY(-20f, 300f), figure, 0)
+            assertEquals(null, s.stage.frame(CITY, storm("8:00"), around, RainInks(), s.wall + 50, true, 1f, away).reading)
+        }
+    }
+
+    @Test
+    fun largeTypeLeavesTheMapToBeSeen() {
+        for (glass in listOf(CITY, CITY.copy(width = 320f, height = 480f), CITY.copy(width = 780f, height = 360f)))
+            for (large in listOf(1f, 1.3f, 1.6f)) for (r in listOf(Invented.fromNorth(), Invented.splitting())) {
+                val plan = LinesPlanner().plan(LinesRequest(r, glass, storm("8:00"), clock, Surroundings(), JvmMeasure, largeType = large))
+                val boxes = plan.lines.map { it.figure.box(0f, 0f) }
+                assertTrue("$large on ${glass.width}", boxes.sumOf { it.area.toDouble() } <= LinesPlanner.SHARE * glass.width * glass.height)
+            }
     }
 
     @Test

@@ -13,12 +13,12 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** What the map knows when it draws. [rain] is read on another thread and must not change. */
+/** What the map knows when it draws. [rain] is read on another thread and must not change; null: there is no radar to read. */
 data class RainMoment(
-    val rain: RainOverTime,
+    val rain: RainOverTime?,
     val camera: Camera,
     val occasion: Occasion,
-    /** The spot the headline speaks for, web mercator 0..1: the person's place or the middle. */
+    /** The spot the spoken sentence is about, web mercator 0..1: the person's place or the middle of the map. */
     val placeX: Double,
     val placeY: Double,
     val around: Surroundings,
@@ -29,24 +29,27 @@ data class RainMoment(
     val settled: Boolean = true,
     /** Reduced motion: nothing fades. */
     val still: Boolean = false,
+    /** Where a finger asked what the weather is. */
+    val touched: Touched? = null,
 )
 
 /**
  * Holds the rain's words between the map's loop and the screen. [draw] is called by the map for
  * each picture it paints, on the main thread; it is quick, and lines are planned on a thread of
- * their own, always for the newest moment. The bare paper of the returned frame belongs to the same
- * picture of paint.
+ * their own, always for the newest moment.
  */
 @Stable
 class RainWordsState(private val scope: CoroutineScope, private val measure: Measure) {
     var frame by mutableStateOf(WordsFrame.NONE)
         private set
 
-    var headline by mutableStateOf<Headline?>(null)
+    /** What the rain does, for TalkBack. It is not written on the map. */
+    var told by mutableStateOf<Headline?>(null)
         private set
 
-    /** The headline's box on the glass, dp, as laid out. Set by [RainHeadline]. */
-    var headlineBox by mutableStateOf<Box?>(null)
+    /** What the spot under the finger says. */
+    var reading by mutableStateOf<SpotWords?>(null)
+        private set
 
     /** Plans were made that [draw] has not shown yet: the map asks this to draw once more. */
     var onChanged: () -> Unit = {}
@@ -57,53 +60,53 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
     private var plan = LinesPlan.NONE
     private var story: Pair<Any, RainStory>? = null
     private var asked: List<Any?>? = null
-    private val waiting = AtomicReference<Pair<List<Any?>, RainMoment>?>(null)
+    private val waiting = AtomicReference<Pair<RainOverTime, RainMoment>?>(null)
     private var working = false
 
-    /** [wallMillis] from a clock that never jumps. Null [moment]: there is no radar to read. */
+    /** [wallMillis] from a clock that never jumps. [coming]: the first pictures are still on their way. */
     fun draw(
-        moment: RainMoment?,
-        occasion: Occasion,
+        moment: RainMoment,
         wallMillis: Long,
         coming: Boolean = false,
         /** 0 while the map flies under the finger, see [Haste]. */
         calm: Float = 1f,
     ): WordsFrame {
-        if (moment == null) {
-            headline = teller.tell(null, occasion, coming)
+        if (moment.rain == null) {
+            told = teller.tell(null, moment.occasion, coming)
             stage.clear()
             plan = LinesPlan.NONE
             asked = null
             waiting.set(null)
-            return WordsFrame.NONE.also { frame = it }
+        } else {
+            // Until the story of a new scan is ready the old words stay.
+            story?.takeIf { it.first == storyKey(moment) }?.let { told = teller.tell(it.second, moment.occasion) }
+            ask(moment, moment.rain)
         }
-        val told = story?.takeIf { it.first == storyKey(moment) }?.second
-        // Until the story of a new scan is ready the old words stay.
-        if (told != null) headline = teller.tell(told, moment.occasion)
-        val around =
-            headlineBox?.let {
-                moment.around.copy(furniture = moment.around.furniture + it)
-            } ?: moment.around
-        val full = moment.copy(around = around)
-        ask(full)
+        val says = moment.touched?.let { SpotWords.of(moment.rain, it, moment.occasion.shown) }
+        reading = says
         val f =
             stage.frame(
                 moment.camera,
                 moment.occasion.shown,
-                around,
+                moment.around,
                 moment.inks,
                 wallMillis,
                 moment.still,
-                headlineBox,
                 calm,
+                says?.let {
+                    Reading(
+                        moment.touched.x, moment.touched.y, it.figure(moment.largeType, moment.camera.width, moment.camera.height, measure),
+                        if (it.step == 0) moment.inks.plain else moment.inks.of(it.step, it.kind),
+                    )
+                },
             )
         if (f != frame) frame = f
         return f
     }
 
-    private fun storyKey(m: RainMoment): Any = listOf(m.rain.revision, m.placeX, m.placeY)
+    private fun storyKey(m: RainMoment): Any = listOf(m.rain?.revision, m.placeX, m.placeY)
 
-    private fun ask(m: RainMoment) {
+    private fun ask(m: RainMoment, rain: RainOverTime) {
         // Lines belong to the land and the hour; a plan holds while neither has really changed.
         val key =
             listOf(
@@ -114,44 +117,41 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
                 m.around,
                 m.settled,
                 m.largeType,
-                headline?.change,
             )
         if (key == asked) return
         asked = key
-        waiting.set(key to m)
+        waiting.set(rain to m)
         if (working) return
         working = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 while (true) {
-                    val (_, now) = waiting.getAndSet(null) ?: break
+                    val (rainNow, now) = waiting.getAndSet(null) ?: break
                     val before = plan
                     val oldStory = story
                     val storyKey = storyKey(now)
-                    val change = headline?.change
-                    val (made, told) =
+                    val (made, tale) =
                         withContext(thread) {
-                            val told =
+                            val tale =
                                 if (oldStory?.first == storyKey) oldStory.second
-                                else RainStory.of(now.rain, now.placeX, now.placeY)
+                                else RainStory.of(rainNow, now.placeX, now.placeY)
                             planner.plan(
                                 LinesRequest(
-                                    now.rain,
+                                    rainNow,
                                     now.camera,
                                     now.occasion.shown,
                                     now.occasion.clock,
                                     now.around,
                                     measure,
-                                    change,
                                     now.ink,
                                     now.largeType,
                                     now.settled,
                                 ),
                                 before,
-                            ) to told
+                            ) to tale
                         }
                     if (asked == null) break // the radar went away meanwhile
-                    story = storyKey to told
+                    story = storyKey to tale
                     plan = made
                     stage.take(made)
                     onChanged()

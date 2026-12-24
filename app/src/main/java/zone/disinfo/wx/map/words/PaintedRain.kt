@@ -4,7 +4,6 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sqrt
 import zone.disinfo.wx.data.PrecipKind
-import zone.disinfo.wx.map.paint.PaintGap
 import zone.disinfo.wx.map.paint.PaintLevels
 import zone.disinfo.wx.map.paint.PaintReader
 import zone.disinfo.wx.map.paint.PaintTimeline
@@ -37,6 +36,9 @@ internal class PaintedRain(
         return RainSteps.strength(rate(dbz(r.level), kind), kind)
     }
 
+    override fun asked(x: Double, y: Double, at: Long): Boolean =
+        reader.at(World.lon(x), World.lat(y), at / 1000.0)?.known != false
+
     override fun kind(x: Double, y: Double, at: Long): PrecipKind {
         val lon = World.lon(x)
         val lat = World.lat(y)
@@ -64,19 +66,3 @@ internal class PaintedRain(
         }
     }
 }
-
-/**
- * The bare paper as the paint engine takes it, measured from the middle of the map. A word that
- * fades up opens its paper from a drop to its full size, so that nothing starts all at once.
- */
-fun BarePaper.gaps(camera: Camera): List<PaintGap> =
-    boxes.map {
-        val open = sqrt(it.strength)
-        PaintGap(
-            it.x - camera.width / 2,
-            it.y - camera.height / 2,
-            it.halfWidth * open,
-            it.halfHeight * open,
-            it.strength,
-        )
-    }
