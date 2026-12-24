@@ -10,7 +10,8 @@ import zone.disinfo.wx.map.words.World
 
 /**
  * The land under the rain: `assets/land/style.json` and nothing else. White in it is bare paper,
- * for the ink is laid over the paint as a glaze.
+ * for the ink is laid over the paint as a glaze. Pure yellow is the rim round a name: there the printer lifts the
+ * paint towards paper (`print.frag`), so that the name can be read in the darkest rain.
  */
 internal object LandStyle {
     const val ASSET = "land/style.json"
@@ -18,13 +19,16 @@ internal object LandStyle {
     const val WARNINGS = "warnings"
     const val SPOTS = "spots"
     const val ROOMS = "rooms"
+    /** The rim round every name, a colour that nothing else on the map comes near. */
+    const val RIM = "#ffff00"
+    private const val PAPER = "\"#f4eddc\""
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
     fun read(context: Context): String =
         context.assets.open(ASSET).use { it.readBytes().decodeToString() }
 
     /** For the map that stands before the paint as a picture of its own: there white would be white. */
-    fun onPaper(style: String): String = style.replace("\"#ffffff\"", "\"#f4eddc\"")
+    fun onPaper(style: String): String = style.replace("\"#ffffff\"", PAPER).replace("\"$RIM\"", PAPER)
 
     /**
      * How the names that stand at a point are lettered, taken from the style itself, so that the
@@ -113,7 +117,7 @@ internal object LandStyle {
         return out.append("]}").toString()
     }
 
-    /** Rings at the spots the headline speaks for, longitude and latitude. */
+    /** Rings at the places of the map, longitude and latitude. */
     fun spots(at: List<Pair<Double, Double>>): String =
         at.joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { point(it.first, it.second, 1f) }
 

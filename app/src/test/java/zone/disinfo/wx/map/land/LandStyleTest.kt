@@ -168,5 +168,35 @@ class LandStyleTest {
     fun `apart from the paint white becomes paper`() {
         assertTrue("#ffffff" in text)
         assertFalse("#ffffff" in LandStyle.onPaper(text))
+        assertFalse(LandStyle.RIM in LandStyle.onPaper(text))
+    }
+
+    @Test
+    fun `every name has the rim that lifts the paint and nothing else looks like it`() {
+        val layers = JSONObject(text).getJSONArray("layers")
+        var names = 0
+        for (i in 0 until layers.length()) {
+            val paint = layers.getJSONObject(i).optJSONObject("paint") ?: continue
+            for (k in paint.keys()) if ("color" in k) {
+                val v = paint.get(k).toString()
+                if (k == "text-halo-color") {
+                    assertEquals(LandStyle.RIM, v)
+                    names++
+                } else for (c in Regex("#[0-9a-f]{6}").findAll(v)) {
+                    assertEquals("$k $v", 0, rim(c.value))
+                }
+            }
+        }
+        assertEquals(13, names)
+        // Nor does a warning, whose colour comes with it.
+        for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText()))
+            assertEquals(c.value, 0, rim(c.value))
+        assertEquals(255, rim(LandStyle.RIM))
+    }
+
+    /** As the printer tells the rim from every ink. */
+    private fun rim(colour: String): Int {
+        val (r, g, b) = listOf(1, 3, 5).map { colour.substring(it, it + 2).toInt(16) }
+        return maxOf(0, minOf(r, g) - b - 4 * maxOf(0, r - g))
     }
 }
