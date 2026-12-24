@@ -160,7 +160,7 @@ private fun River(source: RiverSource, runNow: Boolean, say: (String) -> Unit) {
                 .landDrag(drag, "River by the hour") { "${clock.first.format(moment)}, ${clock.second.format(moment)}. ${script.name(stop)}" },
         ) {
             // The colour script knows how dark the print is in two places of the sheet, and has an ink for each.
-            val sheet = if (maxWidth / maxHeight > .62f) maxHeight / 892 else maxWidth / 412
+            val sheet = sheetWidth(maxWidth.value, maxHeight.value).dp / 412
             val left = (maxWidth - sheet * 412) / 2
             val top = maxHeight - sheet * 892
             // The page itself says all this as one value.

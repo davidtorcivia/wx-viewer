@@ -14,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -219,28 +221,42 @@ internal fun LivingScene(
     val report by rememberUpdatedState(onState)
     val now by rememberUpdatedState(hour)
     LaunchedEffect(state) { report(state) }
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val wide = maxWidth / maxHeight > .62f
-        Box(if (wide) Modifier.size(maxHeight * 412 / 892, maxHeight) else Modifier.fillMaxSize()) {
-            if (state !is LiveLoop.State.Refused) {
-                val window = remember { SceneWindow(context, source, meter) { state = it } }
-                val lifecycle = LocalLifecycleOwner.current.lifecycle
-                DisposableEffect(window, lifecycle) {
-                    val watch = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_START) window.resume() else if (event == Lifecycle.Event.ON_STOP) window.pause()
-                    }
-                    lifecycle.addObserver(watch)
-                    onDispose { lifecycle.removeObserver(watch) }
+    SheetBox(modifier) {
+        if (state !is LiveLoop.State.Refused) {
+            val window = remember { SceneWindow(context, source, meter) { state = it } }
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(window, lifecycle) {
+                val watch = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_START) window.resume() else if (event == Lifecycle.Event.ON_STOP) window.pause()
                 }
-                DisposableEffect(window) { onDispose(window::close) }
-                LaunchedEffect(window) { snapshotFlow { now() }.collect { window.hour = it } }
-                LaunchedEffect(window, moving) { window.moving = moving }
-                AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
+                lifecycle.addObserver(watch)
+                onDispose { lifecycle.removeObserver(watch) }
             }
-            if (state !is LiveLoop.State.Live) Still(source, hour)
+            DisposableEffect(window) { onDispose(window::close) }
+            LaunchedEffect(window) { snapshotFlow { now() }.collect { window.hour = it } }
+            LaunchedEffect(window, moving) { window.moving = moving }
+            AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
         }
+        if (state !is LiveLoop.State.Live) Still(source, hour)
     }
 }
+
+/** How wide the sheet lies in a page of this size: a wide page shows all of it, a tall one is filled. */
+internal fun sheetWidth(width: Float, height: Float): Float = if (width / height > .62f) height * 412 / 892 else width
+
+/** The one place of a scene in its page, for everything that shows it: the window, the finished pictures, and those that fade. */
+@Composable
+internal fun SheetBox(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val width = sheetWidth(maxWidth.value, maxHeight.value).dp
+        Box(if (width < maxWidth) Modifier.size(width, maxHeight) else Modifier.fillMaxSize(), content = content)
+    }
+}
+
+/** A finished picture as it fills its [SheetBox]. */
+@Composable
+internal fun SheetPicture(picture: ImageBitmap, modifier: Modifier = Modifier) =
+    Image(picture, null, modifier.fillMaxSize(), alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop)
 
 /** The finished picture that is nearest. */
 @Composable
@@ -248,8 +264,12 @@ private fun Still(source: SceneSource, hour: () -> Float) {
     val now by rememberUpdatedState(hour)
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(source) {
-        withContext(Dispatchers.IO) { source.still(now()) }
-        snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap() } }
+        try {
+            withContext(Dispatchers.IO) { source.still(now()) }
+            snapshotFlow { source.still(now()) }.collectLatest { n -> withContext(Dispatchers.IO) { source.still(n) }?.let { picture = it.asImageBitmap() } }
+        } catch (_: IOException) {
+            // The last picture stays. If a pack is broken, PackScene has said so, and another scene is on its way.
+        }
     }
-    picture?.let { Image(it, null, Modifier.fillMaxSize(), alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop) }
+    picture?.let { SheetPicture(it) }
 }

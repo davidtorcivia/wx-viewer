@@ -19,6 +19,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.Refusal
 
 /** How a city takes the place of the river, and the river that of a city. */
 class SceneChangeTest {
@@ -121,6 +123,25 @@ class SceneChangeTest {
         frames(20)
         assertNull(change.cover)
         assertEquals(1, city.closed)
+    }
+
+    @Test
+    fun aCityWhosePictureCannotBeReadIsClosedAndNothingChanges() = page {
+        val fault = PackRefused(Refusal.Damaged, "part first")
+        val change = SceneChange(river) { throw fault }
+        assertSame(fault, runCatching { change.to(city, true) }.exceptionOrNull())
+        assertEquals(1, city.closed)
+        assertSame(river, change.shown)
+        assertNull(change.cover)
+    }
+
+    @Test
+    fun aWideWindowShowsAWholeSheetAndATallOneIsFilled() {
+        // Both the scene and the picture that comes in over it take their place from this one function.
+        assertEquals(369.5f, sheetWidth(1280f, 800f), .05f)
+        assertEquals("a phone on its side", 190.3f, sheetWidth(892f, 412f), .05f)
+        assertEquals("an unfolded one", 388.4f, sheetWidth(673f, 841f), .05f)
+        for ((w, h) in listOf(412f to 892f, 360f to 640f, 411f to 731f)) assertEquals(w, sheetWidth(w, h), 0f)
     }
 
     @Test

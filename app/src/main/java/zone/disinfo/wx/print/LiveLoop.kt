@@ -143,7 +143,12 @@ internal class LiveLoop(
 
     /** [all]: the app is out of sight, so everything goes; otherwise only what the picture on the screen does not need. */
     fun trim(all: Boolean) {
-        if (all) close() else chip?.spare()
+        if (all) return close()
+        try {
+            chip?.spare()
+        } catch (e: ChipRefused) {
+            failed(e.message.orEmpty())
+        }
     }
 
     /**

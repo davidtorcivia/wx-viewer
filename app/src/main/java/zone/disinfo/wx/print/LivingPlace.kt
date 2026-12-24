@@ -2,13 +2,11 @@ package zone.disinfo.wx.print
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -16,24 +14,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.city.Cities
+import zone.disinfo.wx.city.CityPack
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.data.Place
 
 /**
  * One scene takes the place of another, with never more than one of them on the chip: the finished picture of the next one
  * comes in over the old one, under it the windows change, and when the next one prints, the picture goes.
  *
- * It takes over every scene it is given but the [river], and closes each when it has gone from the screen.
+ * It takes over every scene it is given but the [river], and closes each when it has gone from the screen, or when [picture]
+ * throws; then everything is as it was, and what was thrown comes out of [to].
  */
 internal class SceneChange(private val river: SceneSource, private val picture: suspend (SceneSource) -> ImageBitmap?) {
     var shown: SceneSource by mutableStateOf(river)
@@ -111,32 +112,60 @@ internal fun LivingPlace(
                 report(it)
             }
         }
-        change.cover?.let {
-            Image(it, null, Modifier.fillMaxSize().alpha(change.strength.value), alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop)
-        }
+        // It lies where the scene under it lies, or the city would shrink while it comes in.
+        change.cover?.let { SheetBox(Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
     }
 }
 
-/** Opens the pack of [place], again whenever one has come, and puts it on the screen if it is another one than before. */
 @Composable
 private fun City(change: SceneChange, place: Place, engine: SceneEngine, moving: Boolean) {
     val context = LocalContext.current
-    val cities = remember { Cities.of(context) }
-    val arrived by cities.arrived.collectAsState()
-    // Not state: nobody but the next opening asks for it.
-    val last = remember(change) { arrayOfNulls<Any>(2) }
-    LaunchedEffect(change, place.lat, place.lon, arrived) {
+    val motion by rememberUpdatedState(moving)
+    val city = remember(change, engine) { CityScene(change, Cities.of(context), engine) }
+    LaunchedEffect(city, place.lat, place.lon) { city.follow(place) { motion } }
+}
+
+/** Puts the city of a place on the screen through [change], and the river where there is none or none that can be read. */
+internal class CityScene(private val change: SceneChange, private val cities: Cities, private val engine: SceneEngine) {
+    /** What was opened last, by its checksum, and what became of it. */
+    private var last = ""
+    private var scene: SceneSource? = null
+
+    /** Opens the pack of [place], again whenever [Cities.arrived] says so, and shows it if it is another one than before. */
+    suspend fun follow(place: Place, moving: () -> Boolean) = cities.arrived.collectLatest { show(place, moving()) }
+
+    private suspend fun show(place: Place, moving: Boolean) {
         val pack = cities.open(place)
-        val name = pack?.let { "${it.city} ${it.version}" }
-        if (name != null && name == last[1] && last[0] === change.shown) {
+        if (pack != null && pack.sha256 == last && scene === change.shown) {
             pack.close()
             // It may have been stopped half way while it came in.
             change.to(change.shown, moving)
-            return@LaunchedEffect
+            return
         }
-        val scene = pack?.let { p -> engine.scene(p).also { if (it == null) p.close() } }
-        last[0] = scene
-        last[1] = name
-        change.to(scene, moving)
+        try {
+            scene = pack?.let { made(it) }
+            last = pack?.sha256.orEmpty()
+            change.to(scene, moving)
+        } catch (e: IOException) {
+            // If the pack is to blame, `arrived` has gone up, and this begins again with the next best one.
+            if (e is PackRefused && pack != null && cities.refuse(pack, e.why)) return
+            change.to(null, moving)
+        }
+    }
+
+    private suspend fun made(pack: CityPack): SceneSource? {
+        var made: SceneSource? = null
+        try {
+            // The engine may read for seconds.
+            withContext(Dispatchers.Default) { made = engine.scene(pack) }
+            made?.let { return PackScene(it) { e -> cities.refuse(pack, e.why) } }
+            pack.close()
+            return null
+        } catch (e: Throwable) {
+            // Also when nobody wants it any more by the time it is made.
+            made?.close()
+            pack.close()
+            throw e
+        }
     }
 }

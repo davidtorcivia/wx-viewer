@@ -39,6 +39,7 @@ class LiveLoopTest {
         }
 
         override fun spare() {
+            refuse?.let { throw ChipRefused(it) }
             thrifty++
         }
 
@@ -262,6 +263,18 @@ class LiveLoopTest {
         assertTrue(chips.single().closed)
         loop.tick(1, 3f, false)
         assertEquals("comes back by itself", 2, chips.size)
+    }
+
+    @Test
+    fun aChipThatRefusesWhileItMakesRoomIsMadeAnew() {
+        begin()
+        loop.tick(0, 3f, false)
+        chips.single().refuse = "no"
+        loop.trim(all = false)
+        assertTrue(chips.single().closed)
+        loop.tick(1, 3f, false)
+        assertEquals(LiveLoop.State.Live, told.last())
+        assertEquals(2, chips.size)
     }
 
     @Test
