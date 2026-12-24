@@ -511,7 +511,7 @@ internal fun decodeRadarPng(bytes: ByteArray, bounds: RadarBounds? = null): Rada
     }
 }
 
-private class RadarImageHttpException(val status: Int) :
+internal class RadarImageHttpException(val status: Int) :
     IOException(
         if (status == 404) "Motion data for this scan is not available yet"
         else "Radar image returned HTTP $status"

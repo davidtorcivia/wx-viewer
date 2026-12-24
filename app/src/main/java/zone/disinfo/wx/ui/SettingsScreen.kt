@@ -36,7 +36,16 @@ private data class RemovedPlace(
 )
 
 @Composable
-fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLocate: () -> Unit) {
+fun SettingsScreen(
+    state: WxState,
+    model: WxViewModel,
+    onClose: () -> Unit,
+    onLocate: () -> Unit,
+    /** The painted map was tried since the app started and this phone could not draw it. */
+    cannotPaint: Boolean = false,
+    /** The switch was used: try it again. */
+    onPaint: () -> Unit = {},
+) {
     val settings = state.settings
     val units = settings.displayUnits.asPreferences()
     var url by rememberSaveable(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
@@ -208,6 +217,21 @@ fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLo
                 Note("Sky: light while the sun is up at your place, dark after it sets.")
             }
             Column {
+                SectionHeading("Radar", rule = true)
+                SwitchRow(
+                    "Painted map",
+                    "The Radar page as one map, with the rain in wet paint. The other maps are behind its © sign.",
+                    paintedMapWanted(settings),
+                    {
+                        onPaint()
+                        model.updateSettings(model.state.settings.copy(paintedMap = it))
+                    },
+                    tag = "painted_map_switch",
+                )
+                if (cannotPaint && paintedMapWanted(settings))
+                    Note("This phone could not draw it, so the Radar page shows the plain radar. Switch it off and on to try again.")
+            }
+            Column {
                 SectionHeading("Advanced", rule = true)
                 OutlinedTextField(
                     url,
@@ -269,7 +293,7 @@ fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLo
                             "Forecasts send coordinates to your weather server. Maps load from their own providers. Background location and notifications stay off until you turn them on in Alerts."
                         )
                         Note(
-                            "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes. MapLibre: BSD."
+                            "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes; Old Standard by Alexey Kryukov, SIL OFL. MapLibre: BSD."
                         )
                     }
                 Spacer(Modifier.height(8.dp))

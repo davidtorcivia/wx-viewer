@@ -5,14 +5,22 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -37,12 +45,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -53,14 +63,22 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.LocationAccess
+import zone.disinfo.wx.map.screen.HaloText
+import zone.disinfo.wx.map.screen.MapDoors
+import zone.disinfo.wx.map.screen.MapFrame
+import zone.disinfo.wx.map.screen.MapSearchState
+import zone.disinfo.wx.map.screen.PaintedMapScreen
+import zone.disinfo.wx.map.screen.Survey
 
 @Composable
 fun WxApp(
@@ -101,6 +119,11 @@ fun WxApp(
     var page by rememberSaveable { mutableStateOf("Weather") }
     var radarLayer by rememberSaveable { mutableStateOf<String?>(null) }
     var radarTime by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The radar as it was, asked for from the painted map or needed because this phone cannot paint.
+    var plainRadar by rememberSaveable { mutableStateOf(false) }
+    // Remembered through a turn of the phone, but tried again with each new start of the app and each use of the switch.
+    var refusedIn by rememberSaveable { mutableIntStateOf(0) }
+    val cannotPaint = refusedIn == android.os.Process.myPid()
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWarnings by rememberSaveable { mutableStateOf(false) }
@@ -144,6 +167,10 @@ fun WxApp(
                 showSearch = false
             }
             showSettings -> showSettings = false
+            page == "Radar" && plainRadar && !cannotPaint && paintedMapWanted(state.settings) -> {
+                plainRadar = false
+                radarLayer = null
+            }
             else -> page = "Weather"
         }
     }
@@ -157,9 +184,19 @@ fun WxApp(
                 delay(60_000L - now % 60_000L)
             }
         }
-    WxTheme(state.settings.themeMode, sunUp, heroSky?.night) {
+    val painted =
+        page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
+            radarLayer == null && radarTime == null && paintedMapWanted(state.settings)
+    // A sheet of paper has no night.
+    WxTheme(
+        if (painted) ThemeMode.LIGHT else state.settings.themeMode,
+        sunUp,
+        if (painted) false else heroSky?.night,
+        toTheFoot = painted,
+    ) {
         Scaffold(
             topBar = {
+                if (painted) return@Scaffold
                 val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
                 val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
                 // Room for a name and its status at any text size, so the page stays put as statuses come and go.
@@ -304,18 +341,23 @@ fun WxApp(
             },
             bottomBar = {
                 if (!showSettings) {
-                    WxNavigationBar(page) { title ->
+                    val go = { title: String ->
                         // A map link from Plumes picks the layer once; the tab always opens live radar.
                         radarLayer = null
                         radarTime = null
+                        plainRadar = false
                         page = title
                     }
+                    if (painted) MapTabs(page, go) else WxNavigationBar(page, go)
                 }
             },
         ) { padding ->
-            Box(Modifier.padding(padding)) {
+            // The map is the whole screen: it runs on behind the system's bars and the page words.
+            Box(if (painted) Modifier else Modifier.padding(padding)) {
                 pageStates.SaveableStateProvider(
-                    if (showSettings) "settings" else "${state.place?.id}:$page"
+                    if (showSettings) "settings"
+                    else if (painted) "${state.place?.id}:PaintedMap"
+                    else "${state.place?.id}:$page"
                 ) {
                     when {
                         showSettings ->
@@ -324,6 +366,8 @@ fun WxApp(
                                 model,
                                 onClose = { showSettings = false },
                                 onLocate = locate,
+                                cannotPaint = cannotPaint,
+                                onPaint = { refusedIn = 0 },
                             )
                         page == "Alerts" ->
                             AlertsScreen(
@@ -349,6 +393,31 @@ fun WxApp(
                                 Text("Save a place to begin")
                                 Button(onClick = { showSearch = true }) { Text("Find a place") }
                             }
+                        painted ->
+                            PaintedMapScreen(
+                                state.settings.serverUrl,
+                                state.place!!,
+                                timeZone = state.forecast?.timeZone ?: ZoneId.systemDefault().id,
+                                units = state.settings.displayUnits,
+                                nowcast = state.rainNowcast,
+                                doors =
+                                    MapDoors(
+                                        state.places,
+                                        onPlace = { model.selectPlace(it.id) },
+                                        onSearch = {
+                                            model.search("")
+                                            showSearch = true
+                                        },
+                                        onLocate = locate,
+                                        onSettings = { showSettings = true },
+                                        onLayer = {
+                                            radarLayer = it
+                                            plainRadar = true
+                                        },
+                                    ),
+                                onRefused = { refusedIn = android.os.Process.myPid() },
+                                locating = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true },
+                            )
                         page == "Radar" ->
                             RadarScreen(
                                 state.settings.serverUrl,
@@ -380,6 +449,7 @@ fun WxApp(
                                 onOpenRadar = {
                                     radarLayer = null
                                     radarTime = null
+                                    plainRadar = false
                                     page = "Radar"
                                 },
                                 onFullPlumes = { page = "Plumes" },
@@ -432,6 +502,10 @@ fun WxApp(
     }
 }
 
+/** On in debug builds; elsewhere only for those who have switched it on. */
+internal fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =
+    settings.paintedMap ?: debug
+
 /** Remembers which weather server the person agreed to send their position to. */
 private class LocationConsent(context: Context) {
     private val prefs = context.getSharedPreferences("location_consent", Context.MODE_PRIVATE)
@@ -451,42 +525,41 @@ internal fun hereLabel(measuredAt: Long, now: Long): String {
     }
 }
 
+/** What there is to say of a location request, wherever it was started, and what can be done about it. */
+@Composable
+private fun locationState(state: WxState, hidden: Boolean, onLocate: () -> Unit, onHide: () -> Unit): MapSearchState? {
+    val context = LocalContext.current
+    if (state.locating) return MapSearchState("Finding your position…")
+    val problem = state.locationError?.takeUnless { hidden } ?: return null
+    return MapSearchState(
+        problem,
+        listOf(
+            if (state.locationNeedsSettings) "Open Android settings" to { LocationAccess.openAppSettings(context) }
+            else "Try again" to onLocate,
+            "Dismiss" to onHide,
+        ),
+    )
+}
+
 /** Follows a location request started from the search or the radar, on whichever page is open. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LocationStatus(
-    state: WxState,
-    ink: Color,
-    hidden: Boolean,
-    onLocate: () -> Unit,
-    onHide: () -> Unit,
-) {
-    val problem = state.locationError?.takeUnless { hidden }
-    if (!state.locating && problem == null) return
-    val context = LocalContext.current
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("location_status"),
-    ) {
+private fun LocationStatus(state: WxState, ink: Color, hidden: Boolean, onLocate: () -> Unit, onHide: () -> Unit) {
+    val now = locationState(state, hidden, onLocate, onHide) ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("location_status")) {
         WebText(
-            if (state.locating) "Finding your position…" else problem.orEmpty(),
+            now.says,
             14.5f,
             520,
-            Modifier.padding(bottom = if (state.locating) 10.dp else 0.dp)
+            Modifier.padding(bottom = if (now.actions.isEmpty()) 10.dp else 0.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             ink,
             lineHeight = 19f,
         )
-        if (!state.locating)
+        if (now.actions.isNotEmpty())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                @Composable
-                fun action(label: String, onClick: () -> Unit) =
-                    TextButton(onClick, contentPadding = PaddingValues(0.dp)) {
-                        WebText(label, 14f, 620, color = ink)
-                    }
-                if (state.locationNeedsSettings)
-                    action("Open Android settings") { LocationAccess.openAppSettings(context) }
-                else action("Try again", onLocate)
-                action("Dismiss", onHide)
+                for ((label, act) in now.actions)
+                    TextButton(act, contentPadding = PaddingValues(0.dp)) { WebText(label, 14f, 620, color = ink) }
             }
     }
 }
@@ -494,12 +567,60 @@ private fun LocationStatus(
 private const val TAB_SIZE = 12f
 
 private val destinations =
-    listOf(
-        "Weather" to Icons.Outlined.WbSunny,
-        "Radar" to Icons.Outlined.Radar,
-        "Plumes" to Icons.Outlined.ShowChart,
-        "Alerts" to Icons.Outlined.NotificationsNone,
+    MapFrame.TAB_WORDS.zip(
+        listOf(Icons.Outlined.WbSunny, Icons.Outlined.Radar, Icons.Outlined.ShowChart, Icons.Outlined.NotificationsNone)
     )
+
+/** The largest type, up to [size], in which each of the four words fits its cell. */
+@Composable
+private fun BoxWithConstraintsScope.tabSize(size: TextUnit): TextUnit {
+    val metrics = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val room = (maxWidth - 8.dp * (destinations.size - 1)) / destinations.size - 5.dp
+    return remember(room, metrics, size) {
+        val style = webTextStyle(size.value, STRONG_WEIGHT)
+        val widest = with(metrics) {
+            destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
+        }
+        with(metrics) { (size.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
+    }
+}
+
+/** The page words alone, lying on the map, each with its middle where the navigation bar of the other pages has it. */
+@Composable
+private fun MapTabs(page: String, onSelect: (String) -> Unit) {
+    BoxWithConstraints(Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
+        // They grow as all words of the map do, and are never larger than the time above them.
+        val window = LocalWindowInfo.current.containerSize
+        val density = LocalDensity.current
+        val size = with(density) {
+            val type = MapFrame.grown(window.width.toDp().value, window.height.toDp().value, fontScale)
+            tabSize((MapFrame.TAB * type).dp.toSp())
+        }
+        Row(
+            Modifier.fillMaxWidth().height(MapFrame.TABS.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for ((title, _) in destinations) {
+                val selected = page == title
+                Box(
+                    Modifier.weight(1f)
+                        .fillMaxHeight()
+                        .selectable(selected, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(title) }
+                        .testTag("tab_${title.lowercase()}"),
+                    Alignment.Center,
+                ) {
+                    HaloText(
+                        title,
+                        webTextStyle(MapFrame.TAB, if (selected) 700 else 560)
+                            .copy(color = Survey.ink, fontSize = size, lineHeight = 1.35.em),
+                        Modifier.offset(y = (MapFrame.TABS / 2 - MapFrame.TAB_MIDDLE).dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 /** The top rule is a horizon; a small sun stands on it over the current page. */
 @Composable
@@ -507,19 +628,8 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
     val colors = Wx.colors
     val index = destinations.indexOfFirst { it.first == page }.coerceAtLeast(0)
     val position by animateFloatAsState(index + .5f, tween(260), label = "tab sun")
-    val metrics = LocalDensity.current
-    val measurer = rememberTextMeasurer()
     BoxWithConstraints {
-        // Four fixed cells: on a narrow screen the largest text settings stop where a label fills its own.
-        val room = (maxWidth - 8.dp * (destinations.size - 1)) / destinations.size - 5.dp
-        val labelSize =
-            remember(room, metrics) {
-                val style = webTextStyle(TAB_SIZE, STRONG_WEIGHT)
-                val widest = with(metrics) {
-                    destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
-                }
-                with(metrics) { (TAB_SIZE.sp.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
-            }
+        val labelSize = tabSize(TAB_SIZE.sp)
         NavigationBar(containerColor = colors.paper, tonalElevation = 0.dp) {
             destinations.forEach { (title, icon) ->
                 val selected = page == title

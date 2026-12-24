@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui
 
+import android.os.Build
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -194,6 +195,8 @@ fun WxTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     sunUp: Boolean = true,
     topIsDark: Boolean? = null,
+    /** The page itself lies under the system's bar at the foot. */
+    toTheFoot: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark =
@@ -210,8 +213,11 @@ fun WxTheme(
         view.context.activity()?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !(topIsDark ?: dark)
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
+            // The system lays a pale veil behind three buttons, unless it is told not to.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = !toTheFoot
             @Suppress("DEPRECATION")
-            window.navigationBarColor = colors.background.toArgb()
+            window.navigationBarColor =
+                if (toTheFoot) android.graphics.Color.TRANSPARENT else colors.background.toArgb()
         }
     }
     CompositionLocalProvider(LocalWxColors provides wx) {

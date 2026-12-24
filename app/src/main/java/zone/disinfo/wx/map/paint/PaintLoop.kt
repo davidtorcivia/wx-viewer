@@ -1,0 +1,249 @@
+package zone.disinfo.wx.map.paint
+
+import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.print.Drawn
+
+/** The chip with one window and the map's picture, as [PaintLoop] needs it. Every call may throw [ChipRefused]. */
+internal interface PaintChip : AutoCloseable {
+    fun window(window: Any?, width: Int, height: Int)
+
+    /** Takes the newest picture of the map, if there is one, and gives the moment when it was handed over; 0 if none came. */
+    fun land(): Long
+
+    /** [anew] false: the last paint, moved to where [camera] is. */
+    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintTimeline?, over: Float): Drawn
+
+    /** Whether the last paint still fills the window for [camera]. */
+    fun fills(camera: PaintCamera): Boolean
+
+    /** Makes one part of the pictures that [scene] will need soon. True while there is more to make. */
+    fun ahead(scene: PaintScene): Boolean
+
+    /** The map draws elsewhere from now on. */
+    fun letGo()
+
+    fun spare()
+}
+
+/** When the map is painted, and what happens when something goes wrong: the part without Android in it. It lives on one thread. */
+internal class PaintLoop(
+    private val open: () -> PaintChip,
+    private val steps: PaintSteps,
+    private val pace: PaintPace = PaintPace(),
+    private val clock: () -> Long = System::nanoTime,
+    private val tell: (State) -> Unit,
+) {
+    sealed interface State {
+        data object Blank : State
+        data object Live : State
+        /** This phone cannot do it; today's radar must be shown. */
+        data class Refused(val why: String) : State
+    }
+
+    private var state: State = State.Blank
+        set(value) {
+            if (field == value) return
+            field = value
+            tell(value)
+        }
+    private var chip: PaintChip? = null
+    private var window: Any? = null
+    private var width = 0
+    private var height = 0
+    private var running = false
+    private var failures = 0
+    private var good = 0
+    /** What the paint was laid for, and the camera under which it was last shown. */
+    private var paintedScene: PaintScene? = null
+    private var paintedCamera: PaintCamera? = null
+    private var shownCamera: PaintCamera? = null
+    private var landCamera: PaintCamera? = null
+    /** A picture of the map waits to be shown. */
+    private var land = false
+    private var count = 0L
+    private var steady: PaintTimeline? = null
+    private var from: PaintTimeline? = null
+    private var since = 0L
+    /** The clock before which no further picture is shown, less a little. */
+    private var due = 0L
+
+    /** Whether a picture of the map has come on the present glass. */
+    @Volatile
+    var landed = false
+        private set
+
+    fun resume() {
+        running = true
+        paintedScene = null
+    }
+
+    fun pause() {
+        running = false
+        pace.rest()
+    }
+
+    fun window(window: Any?, width: Int, height: Int) {
+        this.window = window
+        this.width = width
+        this.height = height
+        paintedScene = null
+        if (window == null && state !is State.Refused) state = State.Blank
+        try {
+            chip?.window(window, width, height)
+        } catch (e: ChipRefused) {
+            failed(e.message.orEmpty())
+        }
+    }
+
+    /** The map has another glass now, one that is not ours. */
+    fun letGo() {
+        landCamera = null
+        land = false
+        chip?.letGo()
+    }
+
+    /** Nothing of the map can be shown here. */
+    fun refuse(why: String) {
+        close()
+        state = State.Refused(why)
+    }
+
+    fun trim(all: Boolean) {
+        if (all) close() else chip?.spare()
+    }
+
+    /**
+     * Draws if there is something new to see: a new picture of the map, another minute, other words. Without a picture of
+     * the map ([captures] false) the newest camera counts. Gives the milliseconds until it wants to be asked again, -1 for
+     * never: a map that rests costs nothing.
+     */
+    fun tick(scene: PaintScene?, captures: Boolean): Long {
+        if (state is State.Refused) return NEVER
+        try {
+            // Also unseen, the map's pictures are taken, or its thread would wait for us.
+            chip?.let(::take)
+            if (!running || window == null || scene == null) return NEVER
+            val chip = chip ?: open().also {
+                chip = it
+                it.window(window, width, height)
+            }
+            take(chip)
+            // Without a new picture of the map the weather may have changed under the one that is there.
+            return show(scene, (if (captures) landCamera else steps.last()) ?: return NEVER, chip)
+        } catch (e: ChipRefused) {
+            return failed(e.message.orEmpty())
+        }
+    }
+
+    /** Takes a new picture of the map, if one came, and the camera it was drawn with. */
+    private fun take(chip: PaintChip) {
+        val at = chip.land()
+        if (at == 0L) return
+        landCamera = steps.at(at)
+        land = true
+        landed = true
+    }
+
+    private fun show(scene: PaintScene, camera: PaintCamera, chip: PaintChip): Long {
+        val now = clock()
+        turn(scene, now)
+        // The last step of the way is drawn too, so that it ends where it should.
+        val arriving = from != null
+        var over = 1f
+        if (arriving) {
+            over = ((now - since) / LEAD).coerceIn(0f, 1f)
+            if (scene.still) over = 1f
+        }
+        val moved = camera != shownCamera
+        val flows = moved || arriving || scene.running
+        val stale = arriving || scene !== paintedScene || camera != paintedCamera
+        if (!moved && !land && !stale) return NEVER
+        // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
+        if (now < due - EARLY) return FRAME
+        val anew = stale && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
+        count++
+        // Every second picture is left out while it plays; there is nothing new to see then.
+        if (!anew && !moved && !land) {
+            due = maxOf(due, now - EARLY) + SIXTIETH
+            return FRAME
+        }
+        val seen = steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene
+        val soft = over * over * (3 - 2 * over)
+        return when (chip.draw(seen, camera, pace.density, anew, from.takeIf { over < 1f }, soft)) {
+            Drawn.Shown -> {
+                land = false
+                due = maxOf(due, now - EARLY) + SIXTIETH
+                if (flows) pace.shown(clock()) else pace.rest()
+                if (anew) {
+                    paintedScene = scene
+                    paintedCamera = camera
+                }
+                shownCamera = camera
+                if (over >= 1f) from = null
+                if (++good >= STEADY) failures = 0
+                state = State.Live
+                val more = scene.running && chip.ahead(seen)
+                when {
+                    from != null || steady !== scene.timeline || more -> FRAME
+                    // A picture that was only moved is not the last word: when the finger rests, it is painted anew.
+                    paintedCamera != camera -> SETTLE
+                    else -> NEVER
+                }
+            }
+            Drawn.NotReady -> FRAME
+            Drawn.NoWindow -> {
+                window = null
+                chip.window(null, 0, 0)
+                state = State.Blank
+                NEVER
+            }
+            Drawn.Lost -> failed("The chip loses its memory again and again")
+        }
+    }
+
+    /**
+     * Whether another list of scans tells something else of the minute on the glass. Then it flows in within a second, one
+     * after the other: a third one waits until the second has arrived. The very first is simply there.
+     */
+    private fun turn(scene: PaintScene, now: Long) {
+        if (scene.timeline === steady || from != null) return
+        val old = steady
+        steady = scene.timeline
+        if (old == null || old.scans.isEmpty() || scene.timeline.same(old, scene.time)) return
+        from = old
+        since = now
+    }
+
+    /** Once may be bad luck, so everything is made anew; twice without many good pictures in between is the phone. */
+    private fun failed(why: String): Long {
+        close()
+        if (++failures < 2) return RETRY
+        state = State.Refused(why)
+        return NEVER
+    }
+
+    fun close() {
+        val c = chip
+        chip = null
+        paintedScene = null
+        landCamera = null
+        land = false
+        landed = false
+        good = 0
+        if (state !is State.Refused) state = State.Blank
+        c?.close()
+    }
+
+    companion object {
+        const val NEVER = -1L
+        private const val RETRY = 200L
+        private const val STEADY = 120
+        private const val FRAME = 1L
+        private const val SETTLE = 60L
+        /** Nanoseconds in which a new scan flows in. */
+        private const val LEAD = 1_100_000_000f
+        private const val SIXTIETH = 16_666_667L
+        /** A picture may come so much before its time: no clock beats evenly. */
+        private const val EARLY = 4_000_000L
+    }
+}

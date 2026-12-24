@@ -107,6 +107,7 @@ object SettingsCodec {
                 )
                 put("locationEnabled", settings.locationEnabled)
                 put("backgroundLocationEnabled", settings.backgroundLocationEnabled)
+                settings.paintedMap?.let { put("paintedMap", it) }
                 put(
                     "alerts",
                     JSONObject().apply {
@@ -243,6 +244,7 @@ object SettingsCodec {
                         quietEndHour =
                             a.optInt("quietEndHour", defaults.quietEndHour).coerceIn(0, 23),
                     ),
+                paintedMap = root.opt("paintedMap") as? Boolean,
             )
         } catch (_: Exception) {
             AppSettings()

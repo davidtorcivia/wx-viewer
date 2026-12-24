@@ -8,6 +8,8 @@ on:
       - 'app/src/**/print/**'
       - 'app/src/**/city/**'
       - 'app/src/main/assets/cities/**'
+      - 'app/src/**/map/paint/**'
+      - 'app/src/main/assets/paint/**'
       - 'app/src/debug/assets/press/**'
       - 'app/src/debug/assets/river/**'
       # The screen that is tested is dragged with this, and its numbers are baked by those.

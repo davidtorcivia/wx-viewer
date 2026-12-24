@@ -10,15 +10,15 @@ adb install -r "$debug_apk"
 adb install -r -t "$tests_apk"
 adb logcat -c || true
 set +e
-timeout 1500 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest \
+timeout 1500 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest,zone.disinfo.wx.map.paint.PaintDeviceTest \
   -e additionalTestOutputDir "$remote" \
   zone.disinfo.wx.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$output/instrumentation.log"
 result=${PIPESTATUS[0]}
 set -e
 # The times are worth having whether or not the pictures agree.
-adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I AndroidRuntime:E > "$output/times.txt" || true
+adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I PaintDeviceTest:I paint:W AndroidRuntime:E > "$output/times.txt" || true
 cat "$output/times.txt"
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
-grep -qE '^OK \(5 tests\)' "$output/instrumentation.log" || result=1
+grep -qE '^OK \(8 tests\)' "$output/instrumentation.log" || result=1
 exit "$result"

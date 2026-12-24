@@ -119,6 +119,8 @@ class WeatherAppE2eTest {
                     else "https://wx-e2e.invalid",
                 currentPlace = Place("here", "Current location", 40.7128, -74.006, true, now),
                 locationEnabled = true,
+                // Its radar journeys are those of the radar in colors.
+                paintedMap = false,
             )
         store.save(fixtureSettings)
         val fixture = forecastFixture(instrumentation.context, now)
