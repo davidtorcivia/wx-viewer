@@ -25,5 +25,5 @@ if [ "$result" != 0 ]; then
 fi
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
-grep -qE '^OK \(13 tests\)' "$output/instrumentation.log" || result=1
+grep -qE '^OK \(14 tests\)' "$output/instrumentation.log" || result=1
 exit "$result"
