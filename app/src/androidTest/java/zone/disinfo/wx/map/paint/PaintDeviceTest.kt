@@ -173,6 +173,22 @@ class PaintDeviceTest {
         }
     }
 
+    /** For the log of a failure: what the map's thread holds and does, which no picture tells. */
+    private fun whereTheMapStands(page: Page): String {
+        fun of(what: Any?, from: Class<*>?, name: String): Any? = generateSequence(from) { it.superclass }
+            .firstNotNullOfOrNull { c -> runCatching { c.getDeclaredField(name).apply { isAccessible = true } }.getOrNull() }?.get(what)
+        val renderer = of(page.stage, page.stage.javaClass, "inner") as? Thread ?: return "no thread of the map"
+        val egl = of(renderer, renderer.javaClass, "eglHolder")
+        val given = of(page.stage, page.stage.javaClass, "given") as? android.graphics.SurfaceTexture
+        val face = page.map.renderView as android.view.TextureView
+        return listOf("surfaceTexture", "width", "height", "requestRender", "paused", "destroySurface", "destroyContext", "eventQueue")
+            .joinToString { "$it=${of(renderer, renderer.javaClass, it)}" } +
+            ", eglSurface=${of(egl, egl?.javaClass, "eglSurface")}, eglContext=${of(egl, egl?.javaClass, "eglContext")}" +
+            ", given=$given released=${given?.isReleased} time=${given?.timestamp}, face=${face.surfaceTexture} ${face.visibility} ${face.width} x ${face.height}" +
+            " accelerated=${face.isHardwareAccelerated} layer=${of(face, android.view.TextureView::class.java, "mLayer")}" +
+            ", thread ${renderer.state} at " + renderer.stackTrace.take(12).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+    }
+
     private fun await(what: String, seconds: Long = 40, test: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + seconds * 1000
         while (!test()) {
@@ -235,7 +251,7 @@ class PaintDeviceTest {
             await("never parted") { page.apart }
             // Beyond the time in which the second way must show something: it is not given up.
             Thread.sleep(6_000)
-            assertEquals(PaintLoop.State.Live, page.state)
+            assertEquals(whereTheMapStands(page), PaintLoop.State.Live, page.state)
             val b = copy(page)
             save(b, "apart")
             assertTrue("the paint is there without the land", light(b, .8f, .3f) > light(b, .2f, .3f) + 40)
@@ -244,7 +260,7 @@ class PaintDeviceTest {
             save(ink!!, "apart-land")
             val bar = light(ink, .8f, .5f)
             val solid = android.graphics.Color.alpha(ink.getPixel(ink.width / 2, ink.height / 2))
-            assertTrue("the land is not on its glass: lightness $bar, opacity $solid, ${ink.width} x ${ink.height}", bar < 60 && solid > 200)
+            assertTrue("the land is not on its glass: lightness $bar, opacity $solid, ${ink.width} x ${ink.height}; ${whereTheMapStands(page)}", bar < 60 && solid > 200)
             onMain { page.close() }
         }
     }
