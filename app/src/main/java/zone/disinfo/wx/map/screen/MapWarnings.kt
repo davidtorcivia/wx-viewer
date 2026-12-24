@@ -6,11 +6,16 @@ import org.json.JSONObject
 /** The warnings that touch the map, drawn as lines of the pen. */
 internal class MapWarnings private constructor(private val all: List<Warning>, val geoJson: String) {
     /** [rings]: longitude and latitude in turn; a point within an odd number of them lies in the warning. */
-    class Warning(val title: String, val expires: Long, val ink: String, val rings: List<DoubleArray>)
+    class Warning(val title: String, val expires: Long, val ink: String, val rings: List<DoubleArray>, val ground: JSONObject) {
+        fun holds(now: Long) = expires <= 0 || expires > now
+    }
 
-    /** The gravest warning whose ground holds this spot. */
-    fun at(lon: Double, lat: Double): Warning? =
-        all.filter { w -> w.rings.count { inside(it, lon, lat) } % 2 == 1 }.minByOrNull { ORDER.indexOf(it.ink) }
+    /** The same without those that have run out by [now]; this very one when none has. */
+    fun at(now: Long): MapWarnings = if (all.all { it.holds(now) }) this else of(all.filter { it.holds(now) })
+
+    /** The gravest warning whose ground holds this spot at [now] (seconds). */
+    fun at(lon: Double, lat: Double, now: Long): Warning? =
+        all.filter { w -> w.holds(now) && w.rings.count { inside(it, lon, lat) } % 2 == 1 }.minByOrNull { ORDER.indexOf(it.ink) }
 
     companion object {
         val NONE = MapWarnings(emptyList(), """{"type":"FeatureCollection","features":[]}""")
@@ -38,7 +43,6 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
         /** Without those that have run out or have no ground. [now] in seconds. */
         fun parse(json: JSONObject, now: Long): MapWarnings {
             val features = json.optJSONArray("features") ?: return NONE
-            val out = JSONArray()
             val all = ArrayList<Warning>()
             for (i in 0 until features.length()) {
                 val f = features.optJSONObject(i) ?: continue
@@ -50,18 +54,17 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
                 val ink = ink(title.lowercase(), p.optString("severity").lowercase())
                 val rings = rings(ground)
                 if (rings.isEmpty()) continue
-                all += Warning(title, expires, ink, rings)
-                out.put(
-                    JSONObject()
-                        .put("type", "Feature")
-                        .put("properties", JSONObject().put("ink", ink))
-                        .put("geometry", ground)
-                )
+                all += Warning(title, expires, ink, rings, ground)
             }
+            return of(all)
+        }
+
+        private fun of(all: List<Warning>): MapWarnings {
             // The gravest is drawn last and lies on top.
-            val sorted = (0 until out.length()).map(out::getJSONObject)
-                .sortedByDescending { ORDER.indexOf(it.getJSONObject("properties").getString("ink")) }
-            return MapWarnings(all, JSONObject().put("type", "FeatureCollection").put("features", JSONArray(sorted)).toString())
+            val lines = all.sortedByDescending { ORDER.indexOf(it.ink) }.map {
+                JSONObject().put("type", "Feature").put("properties", JSONObject().put("ink", it.ink)).put("geometry", it.ground)
+            }
+            return MapWarnings(all, JSONObject().put("type", "FeatureCollection").put("features", JSONArray(lines)).toString())
         }
 
         private fun rings(ground: JSONObject): List<DoubleArray> {

@@ -87,6 +87,7 @@ class WordsStage {
         wallMillis: Long,
         still: Boolean = false,
         headline: Box? = null,
+        calm: Float = 1f,
     ): WordsFrame {
         val dt = if (wall == 0L) 0f else (wallMillis - wall).coerceIn(0, 64) / 1000f
         wall = wallMillis
@@ -106,7 +107,7 @@ class WordsStage {
             val x = camera.screenX(l.timeX, l.timeY)
             val y = camera.screenY(l.timeX, l.timeY)
             val box = l.figure.box(x, y)
-            var a = ease(s.presence) * life(l, minute) * apart(l, camera)
+            var a = ease(s.presence) * life(l, minute) * apart(l, camera) * calm
             if (a <= 0f) continue
             a *= ease(box.inside(glass) / 8)
             for (f in around.furniture) a *= ease(f.gap(box) / 8)

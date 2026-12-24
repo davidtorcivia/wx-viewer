@@ -16,16 +16,19 @@ import zone.disinfo.wx.map.paint.PaintTimeline
  */
 internal class PaintedRain(
     timeline: PaintTimeline,
+    /** Another number for other news of [ice]. */
+    iceKey: Long = 0,
     private val ice: ((Double, Double, Long) -> PrecipKind?)? = null,
 ) : RainOverTime {
     private val reader = PaintReader(timeline)
     override val from = requireNotNull(timeline.first) { "no scan" } * 1000
     override val lastScan = requireNotNull(timeline.last) * 1000
-    override val until = lastScan + PaintTimeline.NOWCAST * 1000L
+    override val until = lastScan + if (timeline.moves) PaintTimeline.NOWCAST * 1000L else 0
     override val revision =
-        timeline.scans.fold(17L) { a, s -> a * 31 + s.id.hashCode() * 7L + s.time }
+        timeline.scans.fold(17L + iceKey) { a, s -> a * 31 + s.id.hashCode() * 7L + s.time }
 
     override fun strength(x: Double, y: Double, at: Long): Float {
+        if (at > until) return Float.NaN
         val lon = World.lon(x)
         val lat = World.lat(y)
         val r = reader.at(lon, lat, at / 1000.0) ?: return Float.NaN

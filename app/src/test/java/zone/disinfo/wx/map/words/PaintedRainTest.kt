@@ -70,6 +70,42 @@ class PaintedRainTest {
         }
     }
 
+    /** The front goes over the person's place: while it does, no line and no time may lie on the ring there. */
+    @Test
+    fun noLineCrossesTheMarkOfThePlace() {
+        val r = PaintedRain(PaintTimeline(listOf(scan("a", t0 - 120, -84.62), scan("b", t0, -84.60))))
+        val mark = LandBox(PLACE_X, PLACE_Y, -14f, -14f, 14f, 14f)
+        val around = Surroundings(names = listOf(mark))
+        val box = mark.on(CITY)
+        var near = 0
+        var plan = LinesPlan.NONE
+        val stage = WordsStage()
+        for (minute in 0..50 step 2) {
+            val shown = storm("8:20") + minute * 60_000L
+            plan = LinesPlanner().plan(LinesRequest(r, CITY, shown, PlaceClock(ATLANTA), around, JvmMeasure), plan)
+            stage.take(plan)
+            val f = stage.frame(CITY, shown, around, RainInks(), minute * 10_000L, true)
+            for (b in f.times) assertTrue("$b in minute $minute", b.right < box.left || b.left > box.right || b.bottom < box.top || b.top > box.bottom)
+            for (c in f.cuts) for (i in 0 until c.count * Cuts.CORNERS) {
+                val x = c.outline[2 * i]
+                val y = c.outline[2 * i + 1]
+                if (x in box.left - 30..box.right + 30) near++
+                // Two dp are the softness of the brush.
+                assertTrue("a line at $x, $y in minute $minute", x < box.left + 2 || x > box.right - 2 || y < box.top + 2 || y > box.bottom - 2)
+            }
+        }
+        assertTrue("lines did pass near it", near > 20)
+    }
+
+    @Test
+    fun withoutMotionNothingIsToldOfTheHourToCome() {
+        val s = scan("b", t0, -84.60)
+        val r = PaintedRain(PaintTimeline(listOf(PaintScan("b", t0, s.wide))))
+        assertEquals(r.lastScan, r.until)
+        assertTrue(r.strength(World.x(-84.7), World.y(33.785), r.lastScan) >= 4)
+        assertTrue(r.strength(World.x(-84.7), World.y(33.785), r.lastScan + 60_000).isNaN())
+    }
+
     @Test
     fun levelsAreTheServersRates() {
         for (n in 0..5) assertEquals(PaintLevels.rain[n].toDouble(), PaintedRain.dbz(n.toFloat()).coerceAtLeast(1.5), .01)

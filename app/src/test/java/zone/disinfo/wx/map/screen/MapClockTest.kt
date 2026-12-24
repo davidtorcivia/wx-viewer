@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.map.paint.PaintPlan
 
 class MapClockTest {
     private val now = 1_704_823_200.0
@@ -53,7 +54,7 @@ class MapClockTest {
             steps += c.shown - last
             last = c.shown
         }
-        steps.dropLast(1).forEach { assertEquals(MapClock.RATE / 60, it, 1e-6) }
+        steps.dropLast(1).forEach { assertEquals(PaintPlan.rate(MapClock.FAR) / 60, it, 1e-6) }
         // Three hours in about a quarter of a minute.
         assertEquals(13.3, steps.size / 60.0, .4)
         repeat(60) { c.tick(1 / 60.0, span) }
@@ -99,6 +100,88 @@ class MapClockTest {
             seen += c.shown
         }
         assertTrue("${seen.size}", seen.size in 25..33)
+    }
+
+    @Test
+    fun `close by it plays slowly around now, and from a chosen minute on`() {
+        val c = MapClock()
+        c.tick(0.0, span, zoom = 13.0)
+        c.play(span, 13.0)
+        val begin = c.shown
+        c.tick(0.0, span, zoom = 13.0)
+        assertTrue(c.shown > span.from + 3600 && c.shown < now)
+        var seconds = 0.0
+        var last = c.shown
+        while (seconds < 60) {
+            c.tick(1 / 60.0, span, zoom = 13.0)
+            if (c.shown <= last) break
+            assertTrue(c.shown - last <= PaintPlan.rate(13.0) / 60 + 1e-6)
+            last = c.shown
+            seconds += 1 / 60.0
+        }
+        assertEquals(MapClock.LONGEST, seconds, .2)
+        assertTrue("it tells some of the hour to come", last > now + 600)
+        assertTrue(begin >= span.from)
+        c.seek(now - 5000, span)
+        c.play(span, 13.0)
+        c.tick(1 / 60.0, span, zoom = 13.0)
+        assertEquals(now - 5000, c.shown, 5.0)
+    }
+
+    @Test
+    fun `whoever goes nearer while it plays is not thrown about`() {
+        val c = MapClock()
+        c.play(span)
+        repeat(300) { c.tick(1 / 60.0, span) }
+        var last = c.shown
+        var zoom = MapClock.FAR
+        repeat(120) {
+            zoom += .08
+            c.tick(1 / 60.0, span, zoom = zoom)
+            assertTrue(c.shown - last in 0.0..14.0)
+            last = c.shown
+        }
+    }
+
+    @Test
+    fun `when the radar grows old the map goes back to it and does not jump`() {
+        val c = MapClock()
+        c.tick(0.0, span)
+        val scan = span.scan!!
+        c.tick(.016, MapSpan(scan + 599, scan, span.loaded))
+        val late = MapSpan(scan + 601, scan, span.loaded)
+        assertFalse(late.fresh)
+        var last = c.shown
+        var pictures = 0
+        do {
+            c.tick(1 / 60.0, late)
+            assertTrue(last - c.shown in 0.0..60.0)
+            last = c.shown
+            pictures++
+        } while (c.leading && pictures < 1000)
+        assertEquals(scan, c.shown, 0.0)
+        assertTrue("$pictures", pictures in 30..150)
+        // A map that was away comes back at once.
+        val d = MapClock()
+        d.tick(0.0, late)
+        assertEquals(scan, d.shown, 0.0)
+    }
+
+    @Test
+    fun `with little motion the map stands at the newest scan`() {
+        val c = MapClock()
+        c.tick(0.0, span, still = true)
+        c.tick(5.0, span.copy(now = now + 60), still = true)
+        assertEquals(span.scan!!, c.shown, 0.0)
+    }
+
+    @Test
+    fun `without the motion of the newest scan there is no hour to come`() {
+        val s = span.copy(moves = false)
+        assertEquals(span.scan!!, s.until, 0.0)
+        assertFalse(s.tells)
+        assertTrue(s.fresh)
+        assertTrue(span.tells)
     }
 
     @Test

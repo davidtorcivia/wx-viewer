@@ -36,7 +36,16 @@ private data class RemovedPlace(
 )
 
 @Composable
-fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLocate: () -> Unit) {
+fun SettingsScreen(
+    state: WxState,
+    model: WxViewModel,
+    onClose: () -> Unit,
+    onLocate: () -> Unit,
+    /** The painted map was tried since the app started and this phone could not draw it. */
+    cannotPaint: Boolean = false,
+    /** The switch was used: try it again. */
+    onPaint: () -> Unit = {},
+) {
     val settings = state.settings
     val units = settings.displayUnits.asPreferences()
     var url by rememberSaveable(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
@@ -211,11 +220,16 @@ fun SettingsScreen(state: WxState, model: WxViewModel, onClose: () -> Unit, onLo
                 SectionHeading("Radar", rule = true)
                 SwitchRow(
                     "Painted map",
-                    "The Radar page as one map, with the rain in wet paint. The other layers stay behind its © mark.",
+                    "The Radar page as one map, with the rain in wet paint. The other layers stay behind its Places mark.",
                     paintedMapWanted(settings),
-                    { model.updateSettings(model.state.settings.copy(paintedMap = it)) },
+                    {
+                        onPaint()
+                        model.updateSettings(model.state.settings.copy(paintedMap = it))
+                    },
                     tag = "painted_map_switch",
                 )
+                if (cannotPaint && paintedMapWanted(settings))
+                    Note("This phone could not draw it, so the Radar page shows the plain radar. Switch it off and on to try again.")
             }
             Column {
                 SectionHeading("Advanced", rule = true)

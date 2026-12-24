@@ -3,6 +3,7 @@ package zone.disinfo.wx.map.screen
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import zone.disinfo.wx.data.AppSettings
 import zone.disinfo.wx.data.SettingsCodec
@@ -26,17 +27,28 @@ class MapWarningsTest {
     @Test
     fun `a tap finds the gravest warning, not its hole and not an old one`() {
         val w = MapWarnings.parse(json, 1000)
-        assertEquals("Tornado Warning", w.at(-84.0, 33.0)?.title)
-        assertEquals("Flood Watch", w.at(-84.5, 33.0)?.title)
-        assertEquals("Flood Watch", w.at(-90.0, 33.9)?.title)
-        assertNull(w.at(-84.6, 33.6))
-        assertNull(w.at(-85.5, 33.0))
-        assertNull(MapWarnings.NONE.at(-84.0, 33.0))
+        assertEquals("Tornado Warning", w.at(-84.0, 33.0, 1000)?.title)
+        assertEquals("Flood Watch", w.at(-84.5, 33.0, 1000)?.title)
+        assertEquals("Flood Watch", w.at(-90.0, 33.9, 1000)?.title)
+        assertNull(w.at(-84.6, 33.6, 1000))
+        assertNull(w.at(-85.5, 33.0, 1000))
+        assertNull(MapWarnings.NONE.at(-84.0, 33.0, 1000))
         val lines = JSONObject(w.geoJson).getJSONArray("features")
         assertEquals(2, lines.length())
         // The gravest is drawn last.
         assertEquals("#a3122a", lines.getJSONObject(1).getJSONObject("properties").getString("ink"))
         assertEquals("#1f6b3c", lines.getJSONObject(0).getJSONObject("properties").getString("ink"))
+    }
+
+    @Test
+    fun `a warning goes with its own minute, not with the next answer`() {
+        val w = MapWarnings.parse(json, 1000)
+        assertSame(w, w.at(1999))
+        assertEquals("Tornado Warning", w.at(-84.0, 33.0, 1999)?.title)
+        assertEquals("Flood Watch", w.at(-84.0, 33.0, 2000)?.title)
+        val later = w.at(2000)
+        assertEquals(1, JSONObject(later.geoJson).getJSONArray("features").length())
+        assertEquals(0, JSONObject(w.at(5000).geoJson).getJSONArray("features").length())
     }
 
     @Test

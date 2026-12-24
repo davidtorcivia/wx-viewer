@@ -66,6 +66,8 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
         occasion: Occasion,
         wallMillis: Long,
         coming: Boolean = false,
+        /** 0 while the map flies under the finger, see [Haste]. */
+        calm: Float = 1f,
     ): WordsFrame {
         if (moment == null) {
             headline = teller.tell(null, occasion, coming)
@@ -93,6 +95,7 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
                 wallMillis,
                 moment.still,
                 headlineBox,
+                calm,
             )
         if (f != frame) frame = f
         return f

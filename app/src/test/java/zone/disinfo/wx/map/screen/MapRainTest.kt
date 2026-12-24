@@ -16,6 +16,7 @@ import org.junit.Test
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarFrames
+import zone.disinfo.wx.ui.RadarImageHttpException
 import zone.disinfo.wx.ui.RadarPixels
 
 class MapRainTest {
@@ -52,15 +53,19 @@ class MapRainTest {
     fun `the ground fetched is wide enough for an hour of motion and stays for small moves`() {
         val area = RainPlan.area(atlanta, 9.4)!!
         assertEquals(1, area.crop.step)
-        assertTrue(area.near)
+        assertTrue(area.near!!.bounds.contains(atlanta))
+        assertTrue(area.crop.bounds.contains(area.near!!.bounds))
         assertTrue(area.crop.bounds.contains(RadarBounds(-85.65, 32.4, -83.1, 35.2)))
         val moved = RadarBounds(-84.4, 33.2, -83.85, 34.0)
         assertTrue(RainPlan.serves(area, moved, 9.6))
         assertTrue(RainPlan.serves(area, RadarBounds(-84.4, 33.79, -84.39, 33.81), 15.0))
         assertFalse(RainPlan.serves(area, RadarBounds(-83.2, 33.2, -82.6, 34.0), 9.4))
+        // From the city inwards the brush gets every cell the near radars see.
+        assertEquals(1, area.near!!.step)
+        assertEquals(1, RainPlan.area(RadarBounds(-84.4, 33.79, -84.39, 33.81), 15.0)!!.near!!.step)
         // Afar the picture is coarser and does without the near radars.
         val far = RainPlan.area(RadarBounds(-110.0, 25.0, -75.0, 50.0), 3.4)!!
-        assertTrue(far.crop.step >= 7 && !far.near)
+        assertTrue(far.crop.step >= 7 && far.near == null)
         assertFalse(RainPlan.serves(far, atlanta, 9.4))
         val hawaii = RainPlan.area(RadarBounds(-158.5, 21.0, -157.5, 21.8), 9.4)!!
         assertEquals(.005, hawaii.cell, 0.0)
@@ -79,7 +84,9 @@ class MapRainTest {
             assertTrue(side / (.01 * a.crop.step) <= 512.5)
             val local = RainPlan.local("https://x", a, ScanPlan(1, 2)) ?: continue
             val step = Regex("step=(\\d+)").find(local)!!.groupValues[1].toInt()
-            assertTrue(side / (.0025 * step) <= 640.5)
+            val n = a.near!!.bounds
+            assertTrue(n.contains(view))
+            assertTrue(maxOf(n.east - n.west, n.north - n.south) / (.0025 * step) <= 640.5)
         }
     }
 
@@ -110,7 +117,10 @@ class MapRainTest {
         }
 
         fun fail(part: String) =
-            asked.filter { part in it.key }.values.forEach { it.completeExceptionally(IOException("404")) }
+            asked.filter { part in it.key }.values.forEach { it.completeExceptionally(RadarImageHttpException(404)) }
+
+        /** The next question for [part] is a new one. */
+        fun forget(part: String) = asked.keys.removeAll { part in it }
     }
 
     private fun rain(s: Server, now: () -> Long = { this.now }) =
@@ -161,6 +171,52 @@ class MapRainTest {
         assertEquals(now - 120, newest.time)
         assertNull(newest.flow)
         assertNull(newest.local)
+        r.close()
+    }
+
+    @Test
+    fun `the motion of a young scan is asked for again, and until it comes there is no forecast`() = runBlocking {
+        val s = Server(frames(), sheet)
+        val r = rain(s)
+        r.refresh()
+        r.look(atlanta, 9.4)
+        repeat(100) {
+            s.fail("/flow")
+            s.answer { "/flow" !in it }
+        }
+        assertTrue(r.whole)
+        assertFalse(r.moves)
+        assertEquals(r.rain!!.lastScan, r.rain!!.until)
+        val scans = r.timeline.scans
+        assertTrue(scans.all { it.flow == null })
+        s.forget("/flow")
+        r.refresh()
+        // Only the scans of the last quarter of an hour are worth another question.
+        assertTrue("${s.asked.keys.filter { "/flow" in it }}", s.asked.keys.count { "/flow" in it && "mean" !in it } in 1..3)
+        s.answer()
+        assertTrue(r.moves)
+        assertEquals(r.rain!!.lastScan + 3_600_000, r.rain!!.until)
+        val after = r.timeline.scans
+        assertEquals(scans.map { it.time }, after.map { it.time })
+        assertTrue(scans.last() !== after.last())
+        assertSame(scans.last().wide, after.last().wide)
+        assertSame(scans.first(), after.first())
+        r.close()
+    }
+
+    @Test
+    fun `beyond the picture of the nation there is no radar, and that is said`() = runBlocking {
+        val s = Server(frames(), sheet)
+        val r = rain(s)
+        r.refresh()
+        r.look(RadarBounds(-150.2, 60.8, -149.5, 61.5), 9.4)
+        assertTrue(r.timeline.nobody)
+        assertNull(r.rain)
+        r.look(atlanta, 9.4)
+        s.answer()
+        assertFalse(r.timeline.nobody)
+        val scan = r.timeline.scans.last()
+        assertEquals(-130.0, scan.nation!!.west, 0.0)
         r.close()
     }
 

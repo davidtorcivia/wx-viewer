@@ -15,6 +15,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.map.paint.PaintScan
 import zone.disinfo.wx.map.paint.PaintTimeline
 import zone.disinfo.wx.map.words.PaintedRain
@@ -22,13 +23,17 @@ import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarCrop
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarFrames
+import zone.disinfo.wx.ui.RadarImageHttpException
 import zone.disinfo.wx.ui.RadarPixels
 
 /** One scan to fetch. [revision] names the picture of the near radars that belongs to it. */
 internal data class ScanPlan(val time: Long, val revision: Long?)
 
-/** The ground for which scans are fetched. [near]: with the finer picture of the near radars. */
-internal data class RainArea(val crop: RadarCrop, val near: Boolean, val cell: Double = .01)
+/**
+ * The ground for which scans are fetched. [near]: the smaller ground around the view for which the finer picture of the near
+ * radars comes too, null without it. [nation]: how far the server's picture reaches at all.
+ */
+internal data class RainArea(val crop: RadarCrop, val near: RadarCrop?, val nation: RadarBounds, val cell: Double = .01)
 
 /** What to fetch, without fetching. */
 internal object RainPlan {
@@ -78,13 +83,30 @@ internal object RainPlan {
         val step =
             maxOf(1, floor(360 / (512 * 2.0.pow(zoom)) / sheet.cell).toInt(), ceil(max(east - west, north - south) / sheet.cell / WIDE).toInt())
                 .coerceAtMost(64)
-        return RainArea(RadarCrop(RadarBounds(west, south, east, north), step), zoom >= NEAR && !thin, sheet.cell)
+        val near = if (zoom < NEAR || thin) null else near(view, RadarBounds(west, south, east, north))
+        return RainArea(RadarCrop(RadarBounds(west, south, east, north), step), near, sheet.bounds, sheet.cell)
+    }
+
+    /**
+     * The near radars see four times as fine as the national picture. In that fineness only the view and a little more is
+     * fetched, so that the brush gets every cell of it from the city inwards and the phone holds no more than before.
+     */
+    private fun near(view: RadarBounds, all: RadarBounds): RadarCrop? {
+        val more = if (view.north - view.south > 3) .5 else .25
+        val west = max(floor((view.west - more) / EIGHTH) * EIGHTH, all.west)
+        val east = min(ceil((view.east + more) / EIGHTH) * EIGHTH, all.east)
+        val south = max(floor((view.south - more) / EIGHTH) * EIGHTH, all.south)
+        val north = min(ceil((view.north + more) / EIGHTH) * EIGHTH, all.north)
+        if (west >= east || south >= north) return null
+        return RadarCrop(RadarBounds(west, south, east, north), ceil(max(east - west, north - south) / FINE / CLOSE - 1e-9).toInt().coerceIn(1, 64))
     }
 
     /** Whether what was fetched for [area] still serves this view. */
     fun serves(area: RainArea, view: RadarBounds, zoom: Double, thin: Boolean = false): Boolean {
         val wanted = area(view, zoom, thin) ?: return false
-        return area.crop.bounds.contains(view) && area.crop.step <= wanted.crop.step && area.near == wanted.near && area.cell == wanted.cell
+        if (area.crop.step > wanted.crop.step || area.cell != wanted.cell || !area.crop.bounds.contains(view)) return false
+        val near = wanted.near ?: return area.near == null
+        return area.near != null && area.near.step <= near.step && area.near.bounds.contains(view)
     }
 
     /** The newest first, as far as no more than [HOLE] seconds lie between two: over a longer hole nothing is made up. */
@@ -100,16 +122,15 @@ internal object RainPlan {
         "$base/api/radar/mrms/${scan.time}/flow.png?${area.crop.query}" + if (mean) "&mean=1" else ""
 
     fun local(base: String, area: RainArea, scan: ScanPlan): String? {
-        if (!area.near || scan.revision == null) return null
-        val b = area.crop.bounds
-        val step = ceil(max(b.east - b.west, b.north - b.south) / FINE / CLOSE).toInt().coerceIn(1, 64)
-        return "$base/api/radar/nexrad/${scan.time}/crop.png?${area.crop.copy(step = step).query}&r=${scan.revision}"
+        if (area.near == null || scan.revision == null) return null
+        return "$base/api/radar/nexrad/${scan.time}/crop.png?${area.near.query}&r=${scan.revision}"
     }
 
     private const val HOLE = 25 * 60
 
     /** The server's two national pictures, by their outer rims: the lower 48 and Hawaii, whose cells are half as large. */
     private class Sheet(val west: Double, val south: Double, val east: Double, val north: Double, val cell: Double) {
+        val bounds = RadarBounds(west, south, east, north)
         fun shared(w: Double, s: Double, e: Double, n: Double) = max(0.0, min(e, east) - max(w, west)) * max(0.0, min(n, north) - max(s, south))
     }
 
@@ -119,6 +140,7 @@ internal object RainPlan {
     private const val WIDE = 512
     private const val CLOSE = 640
     private const val NEAR = 6.0
+    private const val EIGHTH = .125
 }
 
 /**
@@ -149,6 +171,9 @@ internal class MapRain(
     var trouble = Trouble.NONE
         private set
 
+    /** The way of the rain in the newest scan is known, so that the coming hour can be told. */
+    val moves get() = timeline.moves
+
     /** When these pictures were saved, if they come from the phone and not from the server. */
     var savedAt: Long? = null
         private set
@@ -168,8 +193,24 @@ internal class MapRain(
     private var view: Pair<RadarBounds, Double>? = null
     private var here = HashMap<ScanPlan, PaintScan>()
     private var gone = HashSet<ScanPlan>()
+    /** What could not be had of a scan that is shown without it, and is worth asking for again. */
+    private val lacks = HashMap<ScanPlan, Set<Part>>()
+    private var asked = HashSet<ScanPlan>()
     private var job: Job? = null
     private var running: Pair<RainArea, List<ScanPlan>>? = null
+
+    private var ice: ((Double, Double, Long) -> PrecipKind?)? = null
+    private var iceKey = 0L
+
+    /** Who knows sleet and freezing rain better than the radar; [key] another number for other news. */
+    fun know(ice: ((Double, Double, Long) -> PrecipKind?)?, key: Long) {
+        val next = if (ice == null) 0 else key
+        this.ice = ice
+        if (next == iceKey) return
+        iceKey = next
+        if (rain != null) rain = PaintedRain(timeline, next, ice)
+        changed()
+    }
 
     /** The newest list of scans. True when the server answered. */
     suspend fun refresh(): Boolean {
@@ -205,6 +246,7 @@ internal class MapRain(
         }
         // What could not be had a minute ago is asked for once more.
         gone.clear()
+        asked.clear()
         load()
     }
 
@@ -214,10 +256,13 @@ internal class MapRain(
         val old = area
         if (old != null && RainPlan.serves(old, bounds, zoom, thin)) return
         val next = RainPlan.area(bounds, zoom, thin)
-        if (next == old) return
+        if (next == old && (next != null || timeline.nobody)) return
         area = next
+        // The scans of the old view stay on the glass until this one can show the same minute.
         here = HashMap()
         gone.clear()
+        lacks.clear()
+        asked.clear()
         load()
     }
 
@@ -240,26 +285,42 @@ internal class MapRain(
         if (area == null || plan.isEmpty()) {
             // No national picture reaches here: that is no radar, not dry weather.
             whole = true
-            timeline = PaintTimeline(emptyList())
+            timeline = PaintTimeline(emptyList(), nobody = area == null && view != null)
             rain = null
             changed()
             return
         }
         val wanted = plan.toSet()
         here.keys.retainAll(wanted)
+        lacks.keys.retainAll(wanted)
         val mine = here
         whole = false
-        if (plan.all { it in mine || it in gone }) return publish(plan, mine)
+        fun lacking(scan: ScanPlan, first: Boolean): Set<Part> {
+            val old = lacks[scan].orEmpty()
+            // The steady motion is only fetched for the newest scan; one that has become the newest again needs it as well.
+            val more = if (first && mine[scan]?.mean == null) old + Part.MEAN else old
+            return if (scan in asked) emptySet() else more
+        }
+        if (plan.withIndex().all { (i, it) -> it in gone || it in mine && lacking(it, i == 0).isEmpty() }) return publish(plan, mine)
         running = area to plan
         job = scope.launch {
             val turns = Semaphore(ATONCE)
             coroutineScope {
                 for ((i, scan) in plan.withIndex()) {
-                    if (scan in mine) continue
+                    if (scan in gone) continue
+                    val old = mine[scan]
+                    val parts = if (old == null) Part.entries.toSet() else lacking(scan, i == 0)
+                    if (parts.isEmpty()) continue
                     launch {
                         turns.withPermit {
-                            val got = scan(area, scan, i == 0)
-                            if (got == null) gone += scan else mine[scan] = got
+                            val got = scan(area, scan, i == 0, old, parts)
+                            asked += scan
+                            if (got == null) gone += scan
+                            else {
+                                // Only a scan that has gained something is another one, which then flows in.
+                                if (got.first != null) mine[scan] = got.first!!
+                                lacks[scan] = got.second
+                            }
                         }
                         publish(plan, mine)
                     }
@@ -276,7 +337,7 @@ internal class MapRain(
         if (ready) {
             if (row.reversed() != timeline.scans) {
                 timeline = PaintTimeline(row)
-                rain = PaintedRain(timeline)
+                rain = PaintedRain(timeline, iceKey, ice)
             }
         } else if (whole) {
             timeline = PaintTimeline(emptyList())
@@ -286,23 +347,48 @@ internal class MapRain(
         changed()
     }
 
-    /** Null when the national picture cannot be had. Motion and the near radars may be missing: 404 is an honest answer. */
-    private suspend fun scan(area: RainArea, scan: ScanPlan, newest: Boolean): PaintScan? =
+    /**
+     * Null when the national picture cannot be had. Else the scan with what [parts] of it came, or null if that is nothing new
+     * to [old], and what is still worth asking for: a scan of the last quarter of an hour may get its motion later, and an
+     * answer that got lost may come the next time. "Not found" of an older one is an honest answer.
+     */
+    private suspend fun scan(area: RainArea, scan: ScanPlan, newest: Boolean, old: PaintScan?, parts: Set<Part>): Pair<PaintScan?, Set<Part>>? =
         try {
             coroutineScope {
-                val flow = async { maybe(RainPlan.flow(base, area, scan, false)) }
-                val mean = async { if (newest) maybe(RainPlan.flow(base, area, scan, true)) else null }
-                val local = async { RainPlan.local(base, area, scan)?.let { maybe(it) } }
-                val wide = pixels(RainPlan.wide(base, area, scan))
-                PaintScan(
-                    String.format(Locale.US, "%d-%d-%s", scan.time, scan.revision ?: 0, area.crop.query),
-                    scan.time,
-                    wide,
-                    flow.await(),
-                    mean.await(),
-                    local.await()?.takeIf { it.channels >= 3 },
-                    area.cell,
-                )
+                val young = now() - scan.time < YOUNG
+                val again = HashSet<Part>()
+                suspend fun part(p: Part, url: String?): RadarPixels? {
+                    if (url == null || p !in parts) return null
+                    return try {
+                        pixels(url)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IOException) {
+                        if (young || (e as? RadarImageHttpException)?.status != 404) again += p
+                        null
+                    }
+                }
+                val flow = async { part(Part.FLOW, RainPlan.flow(base, area, scan, false)) }
+                val mean = async { if (newest) part(Part.MEAN, RainPlan.flow(base, area, scan, true)) else null }
+                val local = async { part(Part.LOCAL, RainPlan.local(base, area, scan))?.takeIf { it.channels >= 3 } }
+                val wide = old?.wide ?: pixels(RainPlan.wide(base, area, scan))
+                val f = flow.await()
+                val m = mean.await()
+                val l = local.await()
+                val made =
+                    if (old != null && f == null && m == null && l == null) null
+                    else
+                        PaintScan(
+                            String.format(Locale.US, "%d-%d-%s-%s", scan.time, scan.revision ?: 0, area.crop.query, area.near?.query.orEmpty()),
+                            scan.time,
+                            wide,
+                            f ?: old?.flow,
+                            m ?: old?.mean,
+                            l ?: old?.local,
+                            area.cell,
+                            area.nation,
+                        )
+                made to again
             }
         } catch (e: CancellationException) {
             throw e
@@ -310,17 +396,12 @@ internal class MapRain(
             null
         }
 
-    private suspend fun maybe(url: String): RadarPixels? =
-        try {
-            pixels(url)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: IOException) {
-            null
-        }
+    private enum class Part { FLOW, MEAN, LOCAL }
 
     private companion object {
         /** Scans at a time; the pictures themselves go over three connections. */
         const val ATONCE = 3
+        /** Seconds in which the server may still find the motion of a scan. */
+        const val YOUNG = 900
     }
 }

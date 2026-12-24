@@ -98,10 +98,18 @@ internal fun PaintedMapScreen(
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val server = remember(serverUrl) { normalizeServerUrl(serverUrl) }
-    val key = "$server|${place.id}|${place.lat},${place.lon}"
-    val seat = remember(key) { MapSeat(context, key, place) }
+    // The person's own position is one place wherever it is: a new fix must not make a new map.
+    val key = "$server|${if (place.isCurrent) "here" else place.id}"
+    val seat = remember(key) { MapSeat(context, server, place) }
     val clock = rememberSaveable(key, saver = ClockSaver) { MapClock(speed = seat.speed) }
     val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat) }
+    LaunchedEffect(host, place) { host.moved(place) }
+    // The spot a finger chose outlives a turned phone.
+    var chosen by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    LaunchedEffect(host) {
+        chosen?.split(',')?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 }?.let { host.choose(it[1], it[0]) }
+        snapshotFlow { host.said?.spot }.collect { s -> chosen = s?.let { "${it.first},${it.second}" } }
+    }
     val motion = skyMotionAllowed()
     val zone = remember(timeZone, units) {
         PlaceClock(
@@ -232,10 +240,10 @@ internal fun PaintedMapScreen(
                 Modifier.widthIn(max = 640.dp).padding(horizontal = 6.dp),
             ) {
                 MapWord(
-                    "\u00a9",
-                    "Sources, places and other maps",
+                    "Places\n\u00a9",
+                    "Places, other maps and sources",
                     Modifier.testTag("map_mark"),
-                    size = 21f,
+                    size = 16f,
                     onClick = { open = true },
                 )
             }
@@ -273,8 +281,12 @@ private fun notice(host: PaintedMapHost, offline: Boolean, zone: PlaceClock, uni
             "Offline. Saved ${radarClock(saved / 1000, zone.zone.id, units, weekday = true)}, only where the map was seen"
         offline -> "Offline. No radar has been saved here"
         host.trouble == MapRain.Trouble.OUT_OF_REACH -> "The radar cannot be reached"
-        host.trouble == MapRain.Trouble.OTHER_SOURCE -> "Only the plain radar can be had now. It is behind the mark \u00a9"
+        host.trouble == MapRain.Trouble.OTHER_SOURCE -> "Only the plain radar can be had now. It is behind Places"
         host.bare -> "The land could not be loaded"
+        host.span.fresh && !host.span.moves -> "The movement of the rain is not known yet, so there is no forecast"
+        host.warningsOld(System.currentTimeMillis()) ->
+            host.warnedAt?.let { "Warnings as of ${radarClock(it / 1000, zone.zone.id, units)}" } ?: "Warnings cannot be had now"
+        host.frost -> "Some of this may be sleet or freezing rain. The radar cannot tell them apart"
         else -> null
     }
 }

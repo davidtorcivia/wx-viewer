@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import zone.disinfo.wx.R
 import zone.disinfo.wx.map.words.PlaceClock
@@ -85,6 +86,8 @@ internal fun MapWord(
                     fontFamily = Survey.roman,
                     fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
                     fontSize = with(density) { (size * minOf(fontScale, 1.6f)).dp.toSp() },
+                    lineHeight = with(density) { (size * minOf(fontScale, 1.6f)).dp.toSp() } * 1.15f,
+                    textAlign = TextAlign.Center,
                 ),
         )
     }
@@ -128,14 +131,17 @@ private fun Line(clock: MapClock, span: MapSpan, at: PlaceClock, onSeek: (Double
     val minute by remember(clock) { derivedStateOf { Math.floorDiv(clock.shown.toLong(), 60L) * 60 } }
     val said =
         when {
-            clock.live -> "Now"
+            clock.live && span.fresh -> "Now"
+            clock.live && span.scan != null ->
+                "Radar at ${at.full(span.scan.toLong() * 1000)}, ${((span.now - span.scan) / 60).toInt()} minutes old"
+            clock.live -> "Now, no radar"
             span.scan != null && minute > span.scan -> "${at.full(minute * 1000)}, forecast"
             else -> "${at.full(minute * 1000)}, radar"
         }
     fun time(x: Float, width: Int, inset: Float) =
         now.from + ((x - inset) / (width - 2 * inset)).coerceIn(0f, 1f) * (now.end - now.from)
     Canvas(
-        modifier.height(maxOf(64.dp, with(density) { small.toDp() * 3.8f }))
+        modifier.height(maxOf(56.dp, with(density) { small.toDp() * 3.8f }))
             .testTag("map_time")
             .semantics {
                 contentDescription = "Time of the map"
@@ -193,9 +199,10 @@ private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, measu
     val wordX = nowX - word.size.width / 2f
     drawText(word, topLeft = Offset(wordX, y - 9.dp.toPx() - word.size.height))
     drawLine(Survey.ink, Offset(nowX, y - 7.dp.toPx()), Offset(nowX, y + 7.dp.toPx()), 1.3.dp.toPx())
-    if (span.fresh) {
+    if (span.tells) {
         val told = measurer.measure("forecast", style.copy(fontStyle = FontStyle.Italic))
-        val from = wordX + word.size.width + 6.dp.toPx()
+        // Over the middle of the dotted part, for that is what it names.
+        val from = ((x(seen) + x(span.until) - told.size.width) / 2).coerceIn(wordX + word.size.width + 6.dp.toPx(), maxOf(wordX + word.size.width + 6.dp.toPx(), size.width - told.size.width))
         if (from + told.size.width <= size.width) drawText(told, topLeft = Offset(from, y - 9.dp.toPx() - told.size.height))
     }
 

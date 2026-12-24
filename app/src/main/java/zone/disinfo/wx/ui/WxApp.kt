@@ -108,7 +108,9 @@ fun WxApp(
     var radarTime by rememberSaveable { mutableStateOf<Long?>(null) }
     // The radar as it was, asked for from the painted map or needed because this phone cannot paint.
     var plainRadar by rememberSaveable { mutableStateOf(false) }
-    var cannotPaint by rememberSaveable { mutableStateOf(false) }
+    // Remembered through a turn of the phone, but tried again with each new start of the app and each use of the switch.
+    var refusedIn by rememberSaveable { mutableIntStateOf(0) }
+    val cannotPaint = refusedIn == android.os.Process.myPid()
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWarnings by rememberSaveable { mutableStateOf(false) }
@@ -350,6 +352,8 @@ fun WxApp(
                                 model,
                                 onClose = { showSettings = false },
                                 onLocate = locate,
+                                cannotPaint = cannotPaint,
+                                onPaint = { refusedIn = 0 },
                             )
                         page == "Alerts" ->
                             AlertsScreen(
@@ -398,7 +402,7 @@ fun WxApp(
                                         },
                                     ),
                                 footInset = padding.calculateBottomPadding(),
-                                onRefused = { cannotPaint = true },
+                                onRefused = { refusedIn = android.os.Process.myPid() },
                                 status = {
                                     LocationStatus(
                                         state, MaterialTheme.colorScheme.onSurface, hideLocationProblem,
