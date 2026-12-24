@@ -15,37 +15,63 @@ import zone.disinfo.wx.city.CityPack
 class FirstLookTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val list = listOf("clear" to 0.0, "clear" to 12.0, "clear" to 21.5, "rain" to 2.0, "rain" to 19.0, "snowy" to 2.0, "fog" to 8.0).map { (w, c) -> CityPack.Mood(w, c, 12, 26) }
+    private val door = Golden.door
+    private val lights = CityLight(door.numbers)
+    private fun light(weather: Weather, clock: Double, amount: Double = .7) = lights.at(door.hours, 0.0, Wish(weather, clock, amount))
+    private fun plain(grey: Int) = Pixels(2, 3, IntArray(6) { 255 shl 24 or grey * 0x010101 })
 
-    /** Six dots of six moments, as the kit's own reader makes them of the same noise. */
+    private val some = listOf(Weather.Clear to 0.0, Weather.Clear to 12.0, Weather.Clear to 18.0, Weather.Rain to 12.0, Weather.Fog to 12.0, Weather.Snow to 0.0)
+    private val looks = FinishedLooks(some.indices.map { plain(it * 30) }, some.map { (w, c) -> light(w, c) })
+
     @Test
-    fun `noon in the colours of an hour is that of the kit`() {
-        var z = 17L
-        fun next() = (z * 16807 % 2147483647).let { z = it; (it and 255).toInt() }
-        fun noise(n: Int) = IntArray(n) { (255 shl 24) or (next() shl 16) or (next() shl 8) or next() }
-        val w = 30
-        val h = 65
-        val noon = noise(w * h)
-        val blots = noise(12 * 26 * list.size)
-        val want = listOf(
-            Triple(Weather.Clear, 23.0, "3e2ceb 2246d3 463e6d a1564f ffc68a 5c8d1a"), Triple(Weather.Drizzle, 10.0, "452057 211b94 89417f 773f23 ff877c f14346"),
-            Triple(Weather.Smoke, 3.0, "56377e 1e3e15 2a2092 c37e64 c7ff67 ffb059"), Triple(Weather.Overcast, 12.0, "0a4aeb 2f22ff 705e87 698b5c ff539a 447134"),
-            Triple(Weather.Ice, 1.0, "3f596a 1225ff 93038f 825d25 fff430 593c0a"), Triple(Weather.Wind, 17.0, "1934ea 3626ff 556888 a06b49 ff7196 238234"),
-        )
-        for ((weather, clock, dots) in want) {
-            val out = Moods.colour(noon, w, h, list, blots, weather, clock)
-            assertEquals("$weather at $clock", dots, listOf(0, 29, 333, 1000, 1500, 1949).joinToString(" ") { "%06x".format(out[it] and 0xffffff) })
+    fun `a light that has a finished picture gets that one and no other`() {
+        for ((i, it) in some.withIndex()) assertEquals("$it", i * 30, looks.at(light(it.first, it.second)).dots[0] and 255)
+    }
+
+    @Test
+    fun `between two pictures the nearest two are mixed and nothing jumps`() {
+        val dusk = looks.at(light(Weather.Clear, 18.6)).dots[0] and 255
+        assertTrue("$dusk", dusk in 1..59)
+        val grey = (1800..1930).map { looks.at(light(Weather.Clear, it / 100.0)).dots[0] and 255 }
+        assertTrue("$grey", grey.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) <= 4 })
+        assertEquals("less rain is still rain", 3, looks.nearest(light(Weather.Rain, 12.5, .5)).let { (i, j, t) -> if (t < .5) i else j })
+    }
+
+    @Test
+    fun `the pack brings a picture for whatever weather and hour comes`() {
+        val pack = CityPack.open(File("src/debug/assets/cities/door.pack").readBytes())
+        val names = ArrayList<String>()
+        pack.use { p -> p.pictures("looks") { about, _ -> names += about.name } }
+        assertEquals(35, names.size)
+        // By their light alone, for nothing here can unpack them. 25 is a tenth of all from black to white, over the sky.
+        val all = names.map { n -> light(Weather.entries.first { it.name.lowercase() == n.substringBefore('@') }, n.substringAfter('@').toDouble()) }
+        val looks = FinishedLooks(all.map { plain(9) }, all)
+        var worst = 0.0 to ""
+        for (w in Weather.entries) for (c in 0..47) {
+            val want = light(w, c / 2.0)
+            val (i, j, t) = looks.nearest(want)
+            var far = 0.0
+            for (row in 0 until Tone.ROWS) far = maxOf(far, kotlin.math.abs(all[i].tone.sky(row)[0] * (1 - t) + all[j].tone.sky(row)[0] * t - want.tone.sky(row)[0]))
+            if (far > worst.first) worst = far to "$w at ${c / 2.0}: ${names[i]} and ${names[j]}, $t"
         }
-        // Blots of another size: noon as it is.
-        assertArrayEquals(noon, Moods.colour(noon, w, h, list, IntArray(5), Weather.Clear, 3.0))
+        println("a finished picture's sky is at most ${worst.first} off in lightness, ${worst.second}")
+        assertTrue("$worst", worst.first < .10)
     }
 
     @Test
     fun `the small picture lies where the press prints the same place`() {
         val g = Golden.sample
-        assertEquals(listOf(0f, 0f, 412f, 892f), Moods.place(g.numbers.city, g.page(g.sizes[2]).look).toList())
+        val master = g.numbers.city.master.map { it.toFloat() }
+        assertEquals(master, FinishedLooks.place(g.numbers.city, g.page(g.sizes[2]).look).toList())
         val look = g.page(g.sizes[0]).look
-        assertEquals((-116.8).toFloat(), Moods.place(g.numbers.city, look)[1], .001f)
+        assertEquals(((master[1] - look.y0) * look.scale).toFloat(), FinishedLooks.place(g.numbers.city, look)[1], .001f)
+        // It is of the whole sheet, so it goes as far as the press goes, on any window.
+        for (g in Golden.both) for (z in g.sizes) g.page(z).let { p ->
+            val at = FinishedLooks.place(g.numbers.city, p.look)
+            val lay = p.page.lay
+            val dp = lay.dots / p.look.scale
+            assertTrue("${at.toList()}", at[0] <= .5 && at[1] <= 30 && at[2] >= lay.width / dp - .5 && at[3] >= lay.height / dp - 60)
+        }
     }
 
     private var clock = 10_000_000L

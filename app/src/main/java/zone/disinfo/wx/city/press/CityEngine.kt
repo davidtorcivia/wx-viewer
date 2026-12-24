@@ -3,7 +3,6 @@ package zone.disinfo.wx.city.press
 import android.graphics.Bitmap
 import android.util.Log
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
@@ -32,7 +31,7 @@ internal class CityEngine(
 }
 
 /**
- * One city from its pack: first its last print or its noon in the colours of the hour, then the press. It owns the pack.
+ * One city from its pack: first its last print or a small finished picture, then the press. It owns the pack.
  *
  * The number of a finished picture stands for all it depends on, the hour, the chosen weather and the lie of the page, so that whoever watches
  * it hears of a change. Reading and the press's own workers go on side by side.
@@ -55,6 +54,8 @@ internal class CitySource(
     private val last = root?.let { LastPrint(File(it, "last")) }
     private val pool = workers()
 
+    /** Holds for [closed], the view on the page, and who listens to it: a city that goes must not come back by a slow thread. */
+    private val door = Any()
     @Volatile private var closed = false
 
     /* ---------------------------------------------------------------- the lie of the page */
@@ -66,11 +67,13 @@ internal class CitySource(
     @Synchronized
     private fun placed(): Placed? {
         val measure = page.measure ?: return null
+        if (closed) return null
         if (measure !== measured) {
             val made = PageLayout.place(measure.window(numbers, forecast), scene)
+            val view = CityView(numbers, forecast, made, CityMind(numbers, hours, forecast.company))
             placed = made
             measured = measure
-            if (!closed) page.view = CityView(numbers, forecast, made, CityMind(numbers, hours, forecast.company))
+            synchronized(door) { if (!closed) page.view = view }
         }
         return placed
     }
@@ -84,36 +87,36 @@ internal class CitySource(
     /* ---------------------------------------------------------------- finished pictures */
 
     /** A chosen [weather] has a [clock] of its own; the hours have theirs. */
-    private data class Look(val measure: CityPage.Measure?, val hour: Int, val weather: Weather?, val clock: Int)
+    private data class Look(val measure: CityPage.Measure?, /** Quarters of an hour. */ val hour: Int, val weather: Weather?, val clock: Int, val amount: Double)
 
-    private val looks = ArrayList<Look>()
+    private val looks = ArrayDeque<Look>()
+    /** How many looks came before the first of [looks]. */
+    private var gone = 0
 
     override val fills get() = true
 
-    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, if (it == null) whole(hour.toDouble()).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock).toInt()) }.let { look ->
+    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, if (it == null) whole(hour * 4.0).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock * 4).toInt(), it?.amount ?: 0.0) }.let { look ->
         synchronized(looks) {
             // Only the newest is ever asked for; the older ones keep their numbers.
-            looks.lastIndexOf(look).takeIf { it >= 0 } ?: looks.size.also { looks += look }
+            val i = looks.lastIndexOf(look).takeIf { it >= 0 } ?: looks.size.also { looks += look }
+            (gone + i).also { while (looks.size > LOOKS) { looks.removeFirst(); gone++ } }
         }
     }
 
     override fun still(number: Int): Bitmap? {
-        val look = synchronized(looks) { looks[number] }
+        val look = synchronized(looks) { looks.getOrNull(number - gone) } ?: return null
         val placed = placed() ?: return null
-        val hour = look.hour.toDouble()
-        val weather = look.weather ?: hours.air(hour).weather
         val lately = if (look.hour == 0 && look.weather == null) last?.take(of(placed)) else null
         lately?.let(pictures::bitmap)?.let { return it.also { told("the last print") } }
-        val noon = noon ?: return null
-        val coloured = moods?.let { (list, blots) -> Moods.colour(noon.dots, noon.width, noon.height, list, blots, weather, if (look.weather == null) hours.clock(hour) else look.clock.toDouble()) } ?: noon.dots
-        val look2 = placed.look
-        val window = placed.page.lay.let { it.width / (it.dots / look2.scale) to it.height / (it.dots / look2.scale) }
-        return pictures.bitmap(FirstPicture.fill(Pixels(noon.width, noon.height, coloured), window.first, window.second, Moods.place(numbers.city, look2))).also { told("noon in the colours of the hour") }
+        val light = if (look.weather == null) lights.at(hours, look.hour / 4.0) else lights.at(hours, 0.0, Wish(look.weather, look.clock / 4.0, look.amount))
+        val picture = finished?.at(light) ?: return null
+        val lie = placed.look
+        val window = placed.page.lay.let { it.width / (it.dots / lie.scale) to it.height / (it.dots / lie.scale) }
+        return pictures.bitmap(FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers.city, lie))).also { told("a finished picture") }
     }
 
-    /** Only so often as it must be: it is a small picture. */
-    private val noon: Pixels? by lazy { pack.first()?.let(pictures::read) }
-    private val moods: Pair<List<CityPack.Mood>, IntArray>? by lazy { pack.moods()?.let { (list, file) -> pictures.read(file)?.let { list to it.dots } } }
+    private val lights = CityLight(numbers)
+    private val finished: FinishedLooks? by lazy { FinishedLooks.of(pack, numbers, pictures) }
 
     private var isTold = false
 
@@ -148,19 +151,47 @@ internal class CitySource(
                 throw ChipRefused("${numbers.city.name} was let go")
             }
         }
-        return Press(PressHand(CityMind(numbers, hours, forecast.company, weights = shelf.weights), shelf, stock, { w, h -> lay(checkNotNull(placed()), w, h) }, mine, wake = wake), mine, wake)
+        val hand = PressHand(CityMind(numbers, hours, forecast.company, weights = shelf.weights), shelf, stock, { w, h -> lay(placed() ?: throw ChipRefused("${numbers.city.name} was let go"), w, h) }, mine, wake = wake)
+        return Press(hand, wake)
     }
 
-    private inner class Press(private val hand: PressHand, private val worker: Executor, private val wake: () -> Unit) : ScenePress {
+    /** Something for later that no picture waits for. It may fail: then it is as if it had not been begun. */
+    private fun aside(what: () -> Unit) {
+        try {
+            pool.execute {
+                try {
+                    if (!closed) what()
+                } catch (e: Exception) {
+                    Log.w(PressHand.TAG, "Left undone for ${numbers.city.name}", e)
+                } catch (e: OutOfMemoryError) {
+                    Log.w(PressHand.TAG, "No memory to do more for ${numbers.city.name}", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            // It was let go meanwhile.
+        }
+    }
+
+    private inner class Press(private val hand: PressHand, private val wake: () -> Unit) : ScenePress {
         private var seen: CityPage.Measure? = null
         private var wish: Wish? = null
         /** Everything has been unpacked, so there is time to keep the picture of the present hour, once. */
         @Volatile private var mayKeep = false
         @Volatile private var isFilled = false
+        /** The picture to be kept, on its way back from the chip. */
+        private var reading: PressChip.Reading? = null
+        private var hour = Float.NaN
+        private var turned = System.nanoTime() - REST
 
         override fun open() {
-            page.listen(wake)
-            wakes += wake
+            // The chip may have lost everything, and the same press is opened again.
+            synchronized(door) {
+                if (closed) throw ChipRefused("${numbers.city.name} was let go")
+                if (wake !in wakes) {
+                    wakes += wake
+                    page.listen(wake)
+                }
+            }
             hand.open()
         }
 
@@ -171,6 +202,7 @@ internal class CitySource(
             // A picture in which nothing moves is not printed again by itself.
             val filled = isFilled
             if (filled) isFilled = false
+            read()
             return hand.work() or another or filled
         }
 
@@ -180,39 +212,64 @@ internal class CitySource(
             val placed = placed() ?: return false
             val first = !hand.hasPrinted
             if (!hand.print(PressMoment(hour.toDouble(), maxOf(step, 0.0), step >= 0, wish), lay(placed, width, height))) return false
-            if (first) worker.execute {
+            if (hour != this.hour) {
+                if (!this.hour.isNaN()) turned = System.nanoTime()
+                this.hour = hour
+            }
+            if (first) aside {
                 // For a quicker next time, when nobody waits any more.
                 shelf.fill { !closed }
                 mayKeep = true
                 isFilled = true
                 wake()
             }
-            if (mayKeep && hour == 0f && wish == null) keep(placed, width, height)
+            // Of the present hour, with everybody in it, and not while a finger is on the page: it takes the chip some time.
+            if (mayKeep && last != null && hour == 0f && wish == null && hand.isWhole && System.nanoTime() - turned >= REST) {
+                mayKeep = false
+                of = of(placed)
+                reading = hand.chip.read(width, height)
+                wake()
+            }
             return true
         }
 
-        /** The picture that is on the press now. */
-        private fun keep(placed: Placed, width: Int, height: Int) {
-            mayKeep = false
-            if (last == null) return
-            val bytes = hand.chip.read(width, height)
-            val of = of(placed)
-            worker.execute { last.keep(of, pictures.file(FirstPicture.upright(bytes, width, height))) }
+        private var of: LastPrint.Of? = null
+
+        /** The picture that was asked for, once it is there. */
+        private fun read() {
+            val asked = reading ?: return
+            if (!hand.chip.isThere(asked)) return wake()
+            reading = null
+            val of = of ?: return
+            val bytes = hand.chip.taken(asked) ?: return
+            aside { last?.keep(of, pictures.file(FirstPicture.upright(bytes, asked.width, asked.height))) }
         }
 
         override val moves: Moves get() = hand.moves
 
+        override val hurries: Boolean get() = hand.hurries
+
+        override val sort: Int get() = hand.sort
+
         override fun spare() = hand.spare()
     }
 
-    private val wakes = CopyOnWriteArrayList<() -> Unit>()
+    private val wakes = ArrayList<() -> Unit>()
 
     override fun close() {
-        if (closed) return
-        closed = true
-        wakes.forEach(page::leave)
-        if (page.view?.numbers === numbers) page.view = null
+        synchronized(door) {
+            if (closed) return
+            closed = true
+            wakes.forEach(page::leave)
+            if (page.view?.numbers === numbers) page.view = null
+        }
         pool.shutdown()
         shelf.close()
+    }
+
+    private companion object {
+        const val LOOKS = 8
+        /** Nanoseconds since the hour was last turned. */
+        const val REST = 1_000_000_000L
     }
 }

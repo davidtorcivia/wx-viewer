@@ -2,7 +2,11 @@ package zone.disinfo.wx.city.press
 
 import android.graphics.Bitmap
 import java.io.File
-import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,18 +40,22 @@ class CitySourceTest {
         override fun hairs(seed: Int) = empty(824, 1784)
     }
 
-    /** The first picture is grey, the blots of every moment lighter than the last. No picture of the system can be made here, so what is asked for is noted. */
+    /** Every finished picture is lighter than the last. No picture of the system can be made here, so what is asked for is noted. */
     private inner class Pictures : PictureCase {
         val made = ArrayList<Pixels>()
         val kept = ArrayList<Pixels>()
         val read = ArrayList<Int>()
-        override fun read(file: ByteArray) = if (read.isEmpty()) Pixels(206, 446, IntArray(206 * 446) { 0x808080 }).also { read += 0 } else Pixels(12 * MOODS, 26, IntArray(12 * MOODS * 26) { (it % (12 * MOODS) / 12 * 8 + 40) * 0x010101 })
+        override fun read(file: ByteArray) = Pixels(204, 312, IntArray(204 * 312) { (looks * 6 + 40) * 0x010101 }).also { looks++ }
+        private var looks = 0
         override fun bitmap(file: ByteArray): Bitmap? = null.also { read += file.size }
         override fun bitmap(picture: Pixels): Bitmap = noBitmap().also { made += picture }
-        override fun file(picture: Pixels) = ByteArray(77) { 7 }.also { kept += picture }
+        override fun file(picture: Pixels) = ByteArray(77) { 7 }.also { failing?.let { failed++; throw it }; kept += picture }
     }
 
     private val pictures = Pictures()
+    private var failing: Throwable? = null
+    @Volatile private var failed = 0
+    @Volatile private var uncaught = 0
     private val page = CityPage()
     private var woken = 0
     private val open = ArrayList<SceneSource>()
@@ -58,11 +66,18 @@ class CitySourceTest {
         paper.close()
     }
 
+    /** Two workers, who can be kept waiting at the [gate]. */
+    private fun workers(): ExecutorService = object : ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, LinkedBlockingQueue(), { Thread(it).apply { setUncaughtExceptionHandler { _, _ -> uncaught++ } } }) {
+        override fun beforeExecute(t: Thread, r: Runnable) = gate.await()
+    }.also { pool = it }
+    @Volatile private var gate = CountDownLatch(0)
+    private lateinit var pool: ThreadPoolExecutor
+
     private lateinit var pack: CityPack
 
     private fun scene(root: File? = temporary.root, forecast: (CityNumbers) -> CityForecast = { CityForecast(it.example(), Company.Story) }): SceneSource {
         pack = CityPack.open(file, CityStore.sha256(file))
-        return checkNotNull(CityEngine(page, root, stock, forecast, pictures, { Executors.newFixedThreadPool(2) }).scene(pack)).also { open += it }
+        return checkNotNull(CityEngine(page, root, stock, forecast, pictures, ::workers).scene(pack)).also { open += it }
     }
 
     private fun window(width: Double = 412.0, height: Double = 725.0, foot: Double = height - 120) = CityPage.Measure { _, _ -> PressWindow(width, height, 2.0, 172.0, 46.0, foot, 1.612, 78.88) }
@@ -101,8 +116,8 @@ class CitySourceTest {
         val first = s.still(0f)
         s.still(first)
         assertEquals("the shape of the window", 412.0 / 725, pictures.made.single().let { it.width.toDouble() / it.height }, .01)
-        assertEquals("another number only at the half hour", first, s.still(.4f))
-        assertNotEquals(first, s.still(.6f))
+        assertEquals("another number four times an hour", first, s.still(.1f))
+        assertNotEquals(first, s.still(.2f))
         val night = s.still(9f)
         s.still(night)
         fun Pixels.middle() = dots[height / 2 * width + width / 2] and 255
@@ -147,6 +162,11 @@ class CitySourceTest {
         assertTrue(woken > 0)
         assertTrue("there is something new to print", press.work())
         assertTrue("at once: the place stays laid", press.printBetween(0f, 2.5, 824, 1450))
+        assertTrue("the last weather is still there", press.hurries)
+        while (press.hurries) {
+            press.work()
+            assertTrue(press.printBetween(0f, 2.5, 824, 1450))
+        }
         assertEquals(Moves.Falls, press.moves)
         // Another glass: laid anew, and not a dot more of the old one stays.
         assertFalse(press.printBetween(0f, 2.5, 412, 725))
@@ -170,8 +190,24 @@ class CitySourceTest {
             Thread.sleep(5)
             check(System.nanoTime() < end) { "never unpacked" }
         }
-        press.print(5f, 0, 824, 1450)
-        assertEquals("not an hour that somebody has turned to", 0, pictures.kept.size)
+        // Now all is unpacked, so that it could be kept: but this is an hour that somebody has turned to, and then a weather that somebody has chosen.
+        repeat(5) {
+            press.work()
+            press.print(5f, 0, 824, 1450)
+        }
+        page.wish = Wish(Weather.Rain, 12.0, .7)
+        val rest = System.nanoTime() + 1_300_000_000
+        while (System.nanoTime() < rest) {
+            press.work()
+            press.print(0f, 0, 824, 1450)
+        }
+        assertEquals(0, pictures.kept.size)
+        assertEquals("nor is it asked for", 0, paper.reads)
+        page.wish = null
+        // With somebody missing a picture is not kept, nor within a second of a touch.
+        val touched = System.nanoTime()
+        press.work()
+        press.print(1f, 0, 824, 1450)
         // Hour 0 brings others, who may still be on their way.
         while (pictures.kept.isEmpty()) {
             press.work()
@@ -179,6 +215,8 @@ class CitySourceTest {
             Thread.sleep(5)
             check(System.nanoTime() < end) { "never kept" }
         }
+        assertTrue(System.nanoTime() - touched >= 1_000_000_000)
+        assertEquals("whole", listOf(true), paper.readWhole)
         repeat(3) { press.print(0f, it, 824, 1450) }
         s.close()
         assertEquals(1, pictures.kept.size)
@@ -190,6 +228,40 @@ class CitySourceTest {
         pictures.read.clear()
         again.still(again.still(1f))
         assertFalse(77 in pictures.read)
+    }
+
+    /** The next start would show the present hour without them, and nobody would come to put them in. */
+    @Test
+    fun aPictureInWhichSomebodyIsMissingIsNotKept() {
+        page.measure = window()
+        val press = scene().press({ it.run() }) { woken++ }
+        press.open()
+        press.whole(20f)
+        val end = System.nanoTime() + 60_000_000_000
+        var idle = 0
+        while (idle < 20) {
+            press.work()
+            press.print(20f, 0, 824, 1450)
+            idle = if (pool.activeCount == 0 && pool.queue.isEmpty()) idle + 1 else 0
+            Thread.sleep(5)
+            check(System.nanoTime() < end) { "never at rest" }
+        }
+        // Whoever belongs into the present hour is cut by workers who do not come.
+        gate = CountDownLatch(1)
+        val rest = System.nanoTime() + 1_500_000_000
+        while (System.nanoTime() < rest) {
+            press.work()
+            assertTrue("it is printed all the same", press.print(0f, 0, 824, 1450))
+            Thread.sleep(5)
+        }
+        assertEquals(0, paper.reads)
+        gate.countDown()
+        while (pictures.kept.isEmpty()) {
+            press.work()
+            press.print(0f, 0, 824, 1450)
+            Thread.sleep(5)
+            check(System.nanoTime() < end) { "never kept" }
+        }
     }
 
     @Test
@@ -211,6 +283,59 @@ class CitySourceTest {
     }
 
     @Test
+    fun aSlowThreadBringsNothingBackAndNobodyListensTwice() {
+        val s = scene()
+        // The city goes while the page is measured.
+        page.measure = CityPage.Measure { _, _ -> s.close(); PressWindow(412.0, 725.0, 2.0, 172.0, 46.0, 605.0, 1.612, 78.88) }
+        try {
+            assertNull(s.still(s.still(0f)))
+        } catch (e: PackRefused) {
+            assertEquals(Refusal.Closed, e.why)
+        }
+        assertNull("a city that has gone is on the page", page.view)
+        page.measure = window()
+        val next = scene()
+        val press = next.press({ it.run() }) { woken++ }
+        press.open()
+        press.open()
+        woken = 0
+        page.wish = Wish(Weather.Rain, 3.0)
+        assertEquals(1, woken)
+    }
+
+    @Test
+    fun anOldLookIsForgottenAndTheNewestIsThere() {
+        val s = scene()
+        page.measure = window()
+        val first = s.still(0f)
+        val all = (1..40).map { s.still(it / 1f) }
+        assertEquals("each its own number", 41, (all + first).toSet().size)
+        assertNull(s.still(first))
+        assertNotNull(s.still(all.last()))
+    }
+
+    @Test
+    fun whatFailsAsideEndsNothing() {
+        page.measure = window()
+        failing = OutOfMemoryError("a test")
+        val s = scene()
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        val end = System.nanoTime() + 60_000_000_000
+        while (failed == 0) {
+            press.work()
+            press.print(0f, 0, 824, 1450)
+            Thread.sleep(2)
+            check(System.nanoTime() < end) { "never tried" }
+        }
+        Thread.sleep(50)
+        press.work()
+        assertTrue(press.print(0f, 0, 824, 1450))
+        assertEquals("nobody saw it", 0, uncaught)
+    }
+
+    @Test
     fun theNextSceneOfTheSamePageIsNotTakenAwayByTheOldOne() {
         page.measure = window()
         val old = scene().also { it.still(it.still(0f)) }
@@ -223,8 +348,6 @@ class CitySourceTest {
     }
 
     private companion object {
-        const val MOODS = 25
-
         /** Android's own class is hollow here, and has no door that a test may use. */
         fun noBitmap(): Bitmap = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null).let {
             it.javaClass.getMethod("allocateInstance", Class::class.java).invoke(it, Bitmap::class.java) as Bitmap

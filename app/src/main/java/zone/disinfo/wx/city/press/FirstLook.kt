@@ -6,86 +6,116 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
-import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.min
 import zone.disinfo.wx.city.CityPack
 
 /*
- * What stands on the glass before the press has printed: the last living print of this city, or the small noon picture of the pack in the colours
- * of the hour. Pixels are ARGB whole numbers, as an Android Bitmap gives and takes them.
+ * What stands on the glass before the press has printed: the last living print of this city, or a small finished picture out of the pack. Pixels are ARGB whole numbers, as an Android Bitmap gives and takes them.
  */
 
 /**
- * The colours of an hour over the picture of noon. Of 25 moments the pack holds 12 x 26 blots of colour. Each dot is the blot of the
- * wanted moment, lighter or darker by as much as the dot of noon is lighter or darker than its own blot.
+ * The finished pictures of a city: small, of the whole sheet, with nobody in them, a few hours of each weather. For any other light the two that
+ * come nearest together are mixed. How near a picture is, its light says by the same rules by which the press prints.
  */
-internal object Moods {
-    /** Weathers without blots of their own, and which they borrow. */
-    private val SAME = mapOf("few" to "clear", "wind" to "clear", "heat" to "clear", "drizzle" to "rain", "ice" to "snowy", "frost" to "snowy", "smoke" to "fog", "pollen" to "clear")
-
-    /** The two moments of [list] round [clock], by place, and how far it is from the first to the second. */
-    fun between(list: List<CityPack.Mood>, weather: Weather, clock: Double): Triple<Int, Int, Double> {
-        val name = weather.name.lowercase()
-        fun of(name: String) = list.indices.filter { list[it].weather == name }
-        val some = of(name).ifEmpty { of(SAME[name] ?: "overcast") }.ifEmpty { list.indices.toList() }
-        fun far(from: Double, to: Double) = ((to - from) % 24 + 24) % 24
-        val a = some.minBy { far(list[it].clock, clock) }
-        val b = some.minBy { far(clock, list[it].clock) }
-        val s = far(list[a].clock, clock) + far(clock, list[b].clock)
-        return Triple(a, b, if (s != 0.0) far(list[a].clock, clock) / s else 0.0)
+internal class FinishedLooks(private val pictures: List<Pixels>, private val lights: List<Light>) {
+    init {
+        require(pictures.size == lights.size && pictures.isNotEmpty()) { "${pictures.size} pictures, ${lights.size} lights" }
+        require(pictures.all { it.width == pictures[0].width && it.height == pictures[0].height }) { "pictures of several sizes" }
     }
 
-    /** The picture [noon] of [w] x [h], with [blots] of all moments side by side in one row. */
-    fun colour(noon: IntArray, w: Int, h: Int, list: List<CityPack.Mood>, blots: IntArray, weather: Weather, clock: Double): IntArray {
-        require(noon.size == w * h && list.isNotEmpty())
-        val mw = list[0].width
-        val mh = list[0].height
-        val row = mw * list.size
-        // A picture without the right blots stays as it is.
-        if (blots.size != row * mh || w < mw || h < mh) return noon.copyOf()
-        val (a, b, t) = between(list, weather, clock)
-        val want = FloatArray(mw * mh * 3)
-        val mean = FloatArray(mw * mh * 3)
-        val count = IntArray(mw * mh)
-        for (y in 0 until h) for (x in 0 until w) {
-            val k = y * mh / h * mw + x * mw / w
-            count[k]++
-            for (j in 0..2) mean[k * 3 + j] += noon[y * w + x].channel(j)
-        }
-        for (y in 0 until mh) for (x in 0 until mw) for (j in 0..2) {
-            val k = (y * mw + x) * 3 + j
-            mean[k] = mean[k] / count[k / 3]
-            want[k] = mix(blots[y * row + a * mw + x].channel(j).toDouble(), blots[y * row + b * mw + x].channel(j).toDouble(), t).toFloat()
-        }
-        val out = IntArray(noon.size)
-        for (y in 0 until h) {
-            val fy = max(0.0, min(mh - 1.0, (y + .5) * mh / h - .5))
-            val y0 = floor(fy).toInt()
-            val y1 = min(mh - 1, y0 + 1)
-            for (x in 0 until w) {
-                val fx = max(0.0, min(mw - 1.0, (x + .5) * mw / w - .5))
-                val x0 = floor(fx).toInt()
-                val x1 = min(mw - 1, x0 + 1)
-                fun soft(v: FloatArray, j: Int): Double = mix(
-                    mix(v[(y0 * mw + x0) * 3 + j].toDouble(), v[(y0 * mw + x1) * 3 + j].toDouble(), fx - x0),
-                    mix(v[(y1 * mw + x0) * 3 + j].toDouble(), v[(y1 * mw + x1) * 3 + j].toDouble(), fx - x0), fy - y0,
-                )
-                var c = 255 shl 24
-                for (j in 0..2) {
-                    val v = soft(want, j) * max(.35, min(2.2, noon[y * w + x].channel(j) / max(8.0, soft(mean, j))))
-                    c = c or (Math.rint(clamp(v, 0.0, 255.0)).toInt() shl (16 - 8 * j))
-                }
-                out[y * w + x] = c
+    private val signs = lights.map(::signs)
+
+    /** Numbers of two pictures and the share of the second. */
+    fun nearest(light: Light): Triple<Int, Int, Double> {
+        val want = signs(light)
+        var best = Triple(0, 0, 0.0)
+        var least = Double.MAX_VALUE
+        for (i in signs.indices) for (j in i until signs.size) {
+            val a = signs[i]
+            val b = signs[j]
+            var along = 0.0
+            var long = 0.0
+            for (k in want.indices) {
+                along += (want[k] - a[k]) * (b[k] - a[k])
+                long += (b[k] - a[k]) * (b[k] - a[k])
+            }
+            val t = if (long < 1e-9) 0.0 else clamp(along / long)
+            var far = 0.0
+            for (k in want.indices) (a[k] + (b[k] - a[k]) * t - want[k]).let { far += it * it }
+            // Two weathers in one picture are two kinds of clouds: only if it helps.
+            if (lights[i].wish?.weather != lights[j].wish?.weather) far += MIXED * t * (1 - t)
+            if (far < least) {
+                least = far
+                best = Triple(i, j, t)
             }
         }
-        return out
+        return best
     }
 
-    private fun Int.channel(j: Int) = this shr (16 - 8 * j) and 255
+    fun at(light: Light): Pixels {
+        val (i, j, t) = nearest(light)
+        val a = pictures[i]
+        val b = pictures[j]
+        if (t < .004) return a
+        if (t > .996) return b
+        val part = (t * 256).toInt()
+        return Pixels(a.width, a.height, IntArray(a.dots.size) { k ->
+            var c = 255 shl 24
+            for (shift in 0..16 step 8) {
+                val x = a.dots[k] shr shift and 255
+                c = c or (x + (((b.dots[k] shr shift and 255) - x) * part + 128 shr 8) shl shift)
+            }
+            c
+        })
+    }
 
-    /** Where the small picture lies in a window, in dp: left, top, right, bottom. It is the old page of the city, so on a wide window it does not reach the edges. */
-    fun place(facts: CityFacts, look: PageCamera.Look): FloatArray = FloatArray(4) { ((facts.page[it] - if (it % 2 == 0) look.x0 else look.y0) * look.scale).toFloat() }
+    companion object {
+        private const val PART = "looks"
+        /** The amount of weather with which they are printed. */
+        private const val AMOUNT = .7
+        private const val MIXED = .004
+
+        /** Null if the pack has none. */
+        fun of(pack: CityPack, numbers: CityNumbers, case: PictureCase): FinishedLooks? {
+            if (pack.parts.none { it.id == PART }) return null
+            val by = CityLight(numbers)
+            val hours = numbers.example()
+            val pictures = ArrayList<Pixels>()
+            val lights = ArrayList<Light>()
+            pack.pictures(PART) { about, file ->
+                // `clear@12`: a weather and a clock.
+                val weather = Weather.entries.find { it.name.equals(about.name.substringBefore('@'), ignoreCase = true) }
+                val clock = about.name.substringAfter('@', "").toDoubleOrNull()?.takeIf { it in 0.0..24.0 }
+                val picture = if (weather == null || clock == null) null else case.read(file)
+                if (picture != null && (pictures.isEmpty() || picture.width == pictures[0].width && picture.height == pictures[0].height)) {
+                    pictures += picture
+                    lights += by.at(hours, 0.0, Wish(weather!!, clock!!, AMOUNT))
+                }
+            }
+            return if (pictures.isEmpty()) null else FinishedLooks(pictures, lights)
+        }
+
+        /** What tells one light from another on the glass, each as strong as it changes a picture. */
+        private fun signs(a: Light): DoubleArray {
+            val out = ArrayList<Double>(100)
+            for (row in 0 until Tone.ROWS) a.tone.sky(row).forEach { out += it * .15 }
+            for ((part, much) in PARTS) if (part.colour) a.tone.colour(part).forEach { out += it * much } else out += a.tone[part] * much
+            val w = a.air
+            out += w.fog * .35
+            out += w.lid * .15
+            out += w.lie * .35
+            out += maxOf(w.rain, w.drizzle * .7) * .06
+            out += w.ice * .08
+            out += a.house * .12
+            out += a.lamp * .08
+            out += (a.sun?.let { (it.left - it.right) * (1 - w.lid) } ?: 0.0) * .06
+            return out.toDoubleArray()
+        }
+
+        private val PARTS = listOf(Tone.Part.lo to .35, Tone.Part.hi to .45, Tone.Part.sat to .12, Tone.Part.ta to 1.0, Tone.Part.tb to 1.0, Tone.Part.cl to .2, Tone.Part.shade to .1)
+
+        /** Where they lie in a window, in dp: left, top, right, bottom. */
+        fun place(facts: CityFacts, look: PageCamera.Look): FloatArray = FloatArray(4) { ((facts.master[it] - if (it % 2 == 0) look.x0 else look.y0) * look.scale).toFloat() }
+    }
 }
 
 /**
