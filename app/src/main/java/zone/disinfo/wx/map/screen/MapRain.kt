@@ -178,6 +178,10 @@ internal class MapRain(
     var savedAt: Long? = null
         private set
 
+    /** How often in a row the server has not answered. */
+    var missed = 0
+        private set
+
     var thin = false
         set(value) {
             if (field == value) return
@@ -222,16 +226,19 @@ internal class MapRain(
                 throw e
             } catch (_: Exception) {}
         return try {
-            take(frames(false))
+            val list = frames(false)
+            missed = 0
+            take(list)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            missed++
             if (known == null) {
                 trouble = Trouble.OUT_OF_REACH
                 whole = true
-                changed()
             }
+            changed()
             false
         }
     }
