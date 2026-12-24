@@ -7,9 +7,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.data.ClockFormat
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.PlaceClock
 import zone.disinfo.wx.map.words.RainOverTime
+import zone.disinfo.wx.map.words.SpotWords
 import zone.disinfo.wx.map.words.World
 
 class MapSayingsTest {
@@ -31,7 +33,7 @@ class MapSayingsTest {
         assertEquals(old.scan!!, old.live, 0.0)
         assertEquals("8:21 AM, 10 min old", MapSayings.time(old.live, old, at))
         assertEquals("6:31 AM, 2 h old", MapSayings.time(span(120.0).live, span(120.0), at))
-        // Another minute of old scans is only that minute.
+        // Another minute of old scans is only that minute; a line above the scale tells the age then.
         assertEquals("7:31 AM", MapSayings.time(now - 3600, span(17.0), at))
     }
 
@@ -48,13 +50,22 @@ class MapSayingsTest {
 
     @Test
     fun `nothing is said while all is well, and one short line when something is not`() {
-        fun say(change: MapSayings.Trouble.() -> MapSayings.Trouble) = MapSayings.notice(MapSayings.Trouble(span = span(3.0)).change())
+        fun say(change: MapSayings.Trouble.() -> MapSayings.Trouble) = MapSayings.notice(MapSayings.Trouble(span = span(3.0)).change())?.text
         assertNull(say { this })
         // An old scan says so over the knob, and then there is no word of a forecast that nobody awaits.
         assertNull(say { copy(span = span(20.0, moves = false)) })
         val lines = listOf(
-            say { copy(offline = true, saved = "Tue 8:20 AM", empty = true, bare = true) } to "Offline, saved Tue 8:20 AM",
+            say { copy(offline = true, saved = "Tue 8:20 AM", bare = true) } to "Offline, saved Tue 8:20 AM",
+            // A list without a picture on the glass is no saved radar.
+            say { copy(offline = true, saved = "Tue 8:20 AM", empty = true) } to "Offline, no radar saved here",
             say { copy(offline = true, empty = true) } to "Offline, no radar saved here",
+            say { copy(offline = true, empty = true, waiting = true) } to "Offline",
+            // The connection goes while the map is open: its pictures are there and stay.
+            say { copy(offline = true) } to "Offline",
+            say { copy(offline = true, span = span(23.0)) } to "Offline",
+            say { copy(offline = true, span = span(23.0), aside = true, newest = "8:08 AM") } to "Offline, newest radar 8:08 AM",
+            say { copy(missed = true) } to "The radar cannot be reached",
+            say { copy(missed = true, span = span(23.0)) } to "The radar cannot be reached",
             say { copy(server = MapRain.Trouble.OUT_OF_REACH, empty = true) } to "The radar cannot be reached",
             say { copy(server = MapRain.Trouble.OTHER_SOURCE) } to "Only the plain radar can be had, under \u00a9",
             say { copy(empty = true, waiting = true) } to "The radar is on its way",
@@ -69,6 +80,36 @@ class MapSayingsTest {
         )
         for ((said, meant) in lines) assertEquals(meant, said)
         assertTrue(lines.all { it.second.length <= 44 })
+    }
+
+    @Test
+    fun `wherever the knob is, an old radar says so`() {
+        val span = span(40.0)
+        fun said(shown: Double): String {
+            val aside = kotlin.math.abs(shown - span.scan!!) >= 60
+            return MapSayings.time(shown, span, at) + "; " + MapSayings.notice(MapSayings.Trouble(span = span, aside = aside, newest = "7:51 AM"))?.text
+        }
+        assertEquals("7:51 AM, 40 min old; null", said(span.scan!!))
+        assertEquals("7:49 AM; Newest radar 7:51 AM, 40 min old", said(span.scan - 120))
+        assertEquals("7:21 AM; Newest radar 7:51 AM, 40 min old", said(span.scan - 1800))
+        // The ear is not told its age again with every minute.
+        fun heard(age: Double) = MapSayings.notice(MapSayings.Trouble(span = span(age), aside = true, newest = "7:51 AM"))!!.spoken
+        assertEquals("The newest radar is of 7:51 AM", heard(40.0))
+        assertEquals(heard(40.0), heard(41.0))
+        // A fresh one has nothing to say of itself.
+        assertNull(MapSayings.notice(MapSayings.Trouble(span = span(3.0), aside = true, newest = "8:28 AM")))
+    }
+
+    @Test
+    fun `a touched spot names its warning and until when it holds`() {
+        val today = (now * 1000).toLong()
+        val until = now.toLong() + 44 * 60
+        assertEquals("Flash Flood Warning until 9:15 AM", MapSayings.warning("Flash Flood Warning", until, today, at))
+        assertEquals("Flood Watch until Wed 9:15 AM", MapSayings.warning("Flood Watch", until + 86_400, today, at))
+        assertEquals("Flood Watch", MapSayings.warning("Flood Watch", 0, today, at))
+        assertEquals("Flood Watch until 09:15", MapSayings.warning("Flood Watch", until, today, PlaceClock(zone, ClockFormat.H24)))
+        val says = SpotWords("Rain", "Flash Flood Warning until 9:15 AM", 2, PrecipKind.RAIN)
+        assertEquals("At this spot: Rain. Flash Flood Warning until 9:15 AM.", MapSayings.reading(says))
     }
 
     @Test

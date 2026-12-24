@@ -23,7 +23,6 @@ data class RainMoment(
     val placeY: Double,
     val around: Surroundings,
     val inks: RainInks = RainInks(),
-    val ink: LandInk = LandInk.NONE,
     val largeType: Float = 1f,
     /** No finger is on the map or the time scale and the names have been read anew. */
     val settled: Boolean = true,
@@ -31,6 +30,10 @@ data class RainMoment(
     val still: Boolean = false,
     /** Where a finger asked what the weather is. */
     val touched: Touched? = null,
+    /** The last minute that may be told, as the time scale has it: an old scan says nothing of the time after it. */
+    val until: Long = Long.MAX_VALUE,
+    /** What the words of the page leave of the glass for arrival times and a reading, see [RainWordsState]. */
+    val room: Float = 1f,
 )
 
 /**
@@ -47,10 +50,6 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
     var told by mutableStateOf<Headline?>(null)
         private set
 
-    /** What the spot under the finger says. */
-    var reading by mutableStateOf<SpotWords?>(null)
-        private set
-
     /** Plans were made that [draw] has not shown yet: the map asks this to draw once more. */
     var onChanged: () -> Unit = {}
 
@@ -60,8 +59,10 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
     private var plan = LinesPlan.NONE
     private var story: Pair<Any, RainStory>? = null
     private var asked: List<Any?>? = null
-    private val waiting = AtomicReference<Pair<RainOverTime, RainMoment>?>(null)
+    private val waiting = AtomicReference<Request?>(null)
     private var working = false
+
+    private data class Request(val rain: RainOverTime, val moment: RainMoment, val share: Float)
 
     /** [wallMillis] from a clock that never jumps. [coming]: the first pictures are still on their way. */
     fun draw(
@@ -80,10 +81,15 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
         } else {
             // Until the story of a new scan is ready the old words stay.
             story?.takeIf { it.first == storyKey(moment) }?.let { told = teller.tell(it.second, moment.occasion) }
-            ask(moment, moment.rain)
         }
-        val says = moment.touched?.let { SpotWords.of(moment.rain, it, moment.occasion.shown) }
-        reading = says
+        val figure = moment.touched?.let {
+            val says = SpotWords.of(moment.rain, it, moment.occasion.shown)
+            says to says.figure(moment.largeType, moment.camera.width, moment.camera.height, measure)
+        }
+        if (moment.rain != null) {
+            val glass = moment.camera.width * moment.camera.height
+            ask(moment, moment.rain, share(moment.room, figure?.second, glass))
+        }
         val f =
             stage.frame(
                 moment.camera,
@@ -93,9 +99,9 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
                 wallMillis,
                 moment.still,
                 calm,
-                says?.let {
+                figure?.let { (it, words) ->
                     Reading(
-                        moment.touched.x, moment.touched.y, it.figure(moment.largeType, moment.camera.width, moment.camera.height, measure),
+                        moment.touched.x, moment.touched.y, words,
                         if (it.step == 0) moment.inks.plain else moment.inks.of(it.step, it.kind),
                     )
                 },
@@ -106,7 +112,7 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
 
     private fun storyKey(m: RainMoment): Any = listOf(m.rain?.revision, m.placeX, m.placeY)
 
-    private fun ask(m: RainMoment, rain: RainOverTime) {
+    private fun ask(m: RainMoment, rain: RainOverTime, share: Float) {
         // Lines belong to the land and the hour; a plan holds while neither has really changed.
         val key =
             listOf(
@@ -117,16 +123,20 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
                 m.around,
                 m.settled,
                 m.largeType,
+                share,
+                // Lines stand while they are true: a scan that turns old takes back what it told.
+                minOf(m.until, rain.until),
+                after(m)?.div(15_000),
             )
         if (key == asked) return
         asked = key
-        waiting.set(rain to m)
+        waiting.set(Request(rain, m, share))
         if (working) return
         working = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 while (true) {
-                    val (rainNow, now) = waiting.getAndSet(null) ?: break
+                    val (rainNow, now, room) = waiting.getAndSet(null) ?: break
                     val before = plan
                     val oldStory = story
                     val storyKey = storyKey(now)
@@ -143,8 +153,10 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
                                     now.occasion.clock,
                                     now.around,
                                     measure,
-                                    now.ink,
                                     now.largeType,
+                                    minOf(now.until, rainNow.until),
+                                    after(now) ?: Long.MIN_VALUE,
+                                    room,
                                     now.settled,
                                 ),
                                 before,
@@ -174,8 +186,15 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
         )
     }
 
-    private companion object {
-        val thread =
+    /** A map that follows the clock but stands at its newest scan does not announce what has come since. */
+    private fun after(m: RainMoment): Long? = m.occasion.now.takeIf { m.occasion.live }
+
+    internal companion object {
+        /** Of the glass for the arrival times: what the page and the reading leave, in steps that no eye sees. */
+        fun share(room: Float, reading: Figure?, glass: Float): Float =
+            ((room - (reading?.box(0f, 0f)?.area ?: 0f) / glass) * 200).toInt().coerceAtLeast(0).div(200f).coerceAtMost(LinesPlanner.SHARE)
+
+        private val thread =
             Executors.newSingleThreadExecutor {
                     Thread(it, "wx-rain-words").apply {
                         isDaemon = true

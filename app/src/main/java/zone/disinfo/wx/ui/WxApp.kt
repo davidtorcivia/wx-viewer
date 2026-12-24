@@ -52,6 +52,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -572,16 +573,16 @@ private val destinations =
 
 /** The largest type, up to [size], in which each of the four words fits its cell. */
 @Composable
-private fun BoxWithConstraintsScope.tabSize(size: Float): TextUnit {
+private fun BoxWithConstraintsScope.tabSize(size: TextUnit): TextUnit {
     val metrics = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val room = (maxWidth - 8.dp * (destinations.size - 1)) / destinations.size - 5.dp
     return remember(room, metrics, size) {
-        val style = webTextStyle(size, STRONG_WEIGHT)
+        val style = webTextStyle(size.value, STRONG_WEIGHT)
         val widest = with(metrics) {
             destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
         }
-        with(metrics) { (size.sp.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
+        with(metrics) { (size.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
     }
 }
 
@@ -589,7 +590,13 @@ private fun BoxWithConstraintsScope.tabSize(size: Float): TextUnit {
 @Composable
 private fun MapTabs(page: String, onSelect: (String) -> Unit) {
     BoxWithConstraints(Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
-        val size = tabSize(MapFrame.TAB)
+        // They grow as all words of the map do, and are never larger than the time above them.
+        val window = LocalWindowInfo.current.containerSize
+        val density = LocalDensity.current
+        val size = with(density) {
+            val type = MapFrame.grown(window.width.toDp().value, window.height.toDp().value, fontScale)
+            tabSize((MapFrame.TAB * type).dp.toSp())
+        }
         Row(
             Modifier.fillMaxWidth().height(MapFrame.TABS.dp).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -622,7 +629,7 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
     val index = destinations.indexOfFirst { it.first == page }.coerceAtLeast(0)
     val position by animateFloatAsState(index + .5f, tween(260), label = "tab sun")
     BoxWithConstraints {
-        val labelSize = tabSize(TAB_SIZE)
+        val labelSize = tabSize(TAB_SIZE.sp)
         NavigationBar(containerColor = colors.paper, tonalElevation = 0.dp) {
             destinations.forEach { (title, icon) ->
                 val selected = page == title

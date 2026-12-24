@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -124,7 +125,6 @@ internal fun PaintedMapScreen(
     }
     SideEffect {
         host.zone = zone
-        host.units = units
         host.nowcast = nowcast
         host.still = !motion
     }
@@ -188,16 +188,25 @@ internal fun PaintedMapScreen(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(modifier.fillMaxSize().background(Survey.paper).testTag("painted_map")) {
             val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-            val frame = with(density) {
+            val whole = with(density) {
                 MapFrame(
                     maxWidth.value, maxHeight.value, bars.getTop(this).toDp().value, WindowInsets.navigationBars.getBottom(this).toDp().value,
                     bars.getLeft(this, LayoutDirection.Ltr).toDp().value, bars.getRight(this, LayoutDirection.Ltr).toDp().value, fontScale,
                 )
             }
-            val notice = MapSayings.notice(host.troubles(offline, zone, units)).takeIf { late || !host.waiting }
+            val notice = MapSayings.notice(host.troubles(offline, zone)).takeIf { late || !host.waiting }
+            val measurer = rememberTextMeasurer()
+            // Where the line does not fit in the size the person reads, it is broken in two.
+            val frame = remember(whole, notice?.text, density) {
+                with(density) {
+                    val wide = notice?.let { measurer.measure(it.text, mapType(whole.noticeSize, 560), softWrap = false).size.width.toDp().value } ?: 0f
+                    if (wide > whole.notice.right - whole.notice.left) whole.copy(noticeLines = 2) else whole
+                }
+            }
             SideEffect {
                 host.frame = frame
                 host.noticed = notice != null
+                host.naming = !credited
             }
             androidx.compose.runtime.key(host) {
                 AndroidView(
@@ -220,17 +229,25 @@ internal fun PaintedMapScreen(
                     contentDescription = spoken
                     heading()
                     // While it plays or is dragged TalkBack is not talked over.
-                    if (clock.live || host.touched != null) liveRegion = LiveRegionMode.Polite
+                    if (clock.live) liveRegion = LiveRegionMode.Polite
                 }
             )
+            Heard(host, frame)
             MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
             MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
             if (host.strayed)
-                MapSign(Signs.home, radarRecenterLabel(place), frame.home, Modifier.testTag("map_home"), middle = CREDIT, onClick = host::home)
+                MapSign(Signs.home, radarRecenterLabel(place), frame.home, Modifier.testTag("map_home"), middle = MapFrame.LOW, onClick = host::home)
             Credit(frame, whole = !credited) { open = true }
             if (notice != null)
                 Box(Modifier.at(frame.notice), Alignment.CenterStart) {
-                    Fitted(notice, frame.noticeSize, frame.notice.right - frame.notice.left)
+                    val said = notice.spoken
+                    Fitted(
+                        notice.text, frame.noticeSize, frame.notice.right - frame.notice.left, frame.noticeLines, 560,
+                        Modifier.testTag("map_notice").clearAndSetSemantics {
+                            contentDescription = said
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
                 }
             TimeScale(clock, host.span, zone, frame, onPlay = host::play, onSeek = host::seek)
             if (locating != null) Locating(locating, frame)
@@ -260,32 +277,53 @@ internal fun PaintedMapScreen(
         )
 }
 
-/** One line, as large as the person reads and as the glass is wide. */
+/** What a touched spot says, in a node of its own: it is told once when it comes, and nothing when it goes. */
 @Composable
-private fun Fitted(text: String, size: Float, width: Float) {
+private fun Heard(host: PaintedMapHost, frame: MapFrame) {
+    val touched = host.touched ?: return
+    val room = host.words.frame.reading ?: frame.spoken
+    Box(
+        Modifier.at(room).testTag("map_reading").semantics {
+            contentDescription = touched.heard
+            liveRegion = LiveRegionMode.Polite
+        }
+    )
+}
+
+/** Words as large as the person reads, in [lines]; smaller only where even so they are wider than the glass. */
+@Composable
+private fun Fitted(text: String, size: Float, width: Float, lines: Int, weight: Int, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val style = remember(text, size, width, density) {
+    val style = remember(text, size, width, lines, density) {
         with(density) {
-            val wide = measurer.measure(text, mapType(size, 560), softWrap = false).size.width.toDp().value
-            mapType(if (wide <= width) size else size * width / wide, 560)
+            var s = size
+            while (s > size / 2) {
+                val laid = measurer.measure(
+                    text, mapType(s, weight), softWrap = lines > 1, constraints = if (lines > 1) Constraints(maxWidth = width.dp.roundToPx()) else Constraints(),
+                )
+                if (laid.lineCount <= lines && laid.size.width <= width.dp.toPx() + 1) break
+                s *= .96f
+            }
+            mapType(s, weight)
         }
     }
-    HaloText(text, style, Modifier.testTag("map_notice").semantics { liveRegion = LiveRegionMode.Polite })
+    HaloText(text, style, modifier, maxLines = lines)
 }
 
 /** Whose land this is: in full while the map opens, then the sign that leads to it. */
 @Composable
 private fun Credit(frame: MapFrame, whole: Boolean, onOpen: () -> Unit) {
-    val density = LocalDensity.current
     val room = frame.credit
     if (whole) {
-        val style = with(density) { mapType(11.5f, 460) }
-        Box(Modifier.at(room.copy(left = frame.home.right)), Alignment.CenterEnd) {
-            HaloText(OWNERS, style, Modifier.absoluteOffset(x = (-6).dp, y = (CREDIT - 24).dp))
-        }
+        val each = frame.owners.let { (it.bottom - it.top) / frame.ownersLines }
+        val names = if (frame.ownersLines == 1) listOf(OWNERS.joinToString("  ")) else OWNERS
+        for ((i, name) in names.withIndex())
+            Box(Modifier.at(frame.owners.copy(top = frame.owners.top + i * each, bottom = frame.owners.top + (i + 1) * each)), Alignment.CenterEnd) {
+                Fitted(name, frame.ownersSize, frame.owners.right - frame.owners.left, 1, 460)
+            }
     }
-    val style = with(density) { mapType(17f * frame.type.coerceAtMost(1.3f), 460) }
+    val style = with(LocalDensity.current) { mapType(17f * frame.type.coerceAtMost(1.3f), 460) }
     Box(
         Modifier.at(room)
             .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onOpen)
@@ -293,7 +331,7 @@ private fun Credit(frame: MapFrame, whole: Boolean, onOpen: () -> Unit) {
             .semantics { contentDescription = "Sources, other maps, speed of the rain and your location" },
         Alignment.Center,
     ) {
-        if (!whole) HaloText("\u00a9", style, Modifier.absoluteOffset(y = (CREDIT - 24).dp).clearAndSetSemantics {})
+        if (!whole) HaloText("\u00a9", style, Modifier.absoluteOffset(y = (MapFrame.LOW - 24).dp).clearAndSetSemantics {})
     }
 }
 
@@ -315,11 +353,8 @@ private fun BoxWithConstraintsScope.Locating(state: MapSearchState, frame: MapFr
     }
 }
 
-/** The signs near the foot stand low in their rooms, dp from the top of these. */
-private const val CREDIT = 32f
-
 /** As OpenFreeMap words it. */
-private const val OWNERS = "OpenFreeMap \u00a9 OpenMapTiles  Data from OpenStreetMap"
+private val OWNERS = listOf("OpenFreeMap \u00a9 OpenMapTiles", "Data from OpenStreetMap")
 
 private val ClockSaver =
     listSaver<MapClock, Any>(save = { it.saved() }, restore = { MapClock.restored(it) })

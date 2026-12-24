@@ -150,7 +150,7 @@ private val credits: AnnotatedString = buildAnnotatedString {
         withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline)))) { append(text) }
     append("Rain and snow: NOAA MRMS and NEXRAD. Up to the newest scan the map shows what the radar saw, filled in between scans. ")
     append("The dotted hour after it is a forecast from the movement of the rain. Ruled ground has no radar; it may be wet there.\n")
-    append("Warnings: National Weather Service. Weather at a spot: NOAA RTMA.\n")
+    append("Warnings: National Weather Service. Air near freezing, for the word on sleet: NOAA RTMA.\n")
     append("Land: ")
     link("© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright")
     append(", ")

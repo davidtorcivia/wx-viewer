@@ -8,6 +8,7 @@ import zone.disinfo.wx.map.words.Halo
 /**
  * Where the few words and signs of the page lie on the map, dp on the glass. The map itself fills all of it, also behind
  * the system's bars, whose heights are [top] and [bottom]. [largeType]: how much larger than usual the person reads.
+ * [noticeLines]: on a narrow glass, or in large type, the line that says what is wrong is broken in two.
  */
 internal data class MapFrame(
     val width: Float,
@@ -17,13 +18,10 @@ internal data class MapFrame(
     val left: Float = 0f,
     val right: Float = 0f,
     val largeType: Float = 1f,
+    val noticeLines: Int = 1,
 ) {
-    /** Words grow with the person's type, as far as the map stays the page. */
-    val type: Float = run {
-        var t = largeType.coerceIn(1f, LARGEST)
-        while (t > 1f && covered(t) > SHARE) t = maxOf(1f, t - .05f)
-        t
-    }
+    /** How far all words of the page grow with the person's type, the page words too. */
+    val type: Float = grown(width, height, largeType)
     private val floor = height - bottom
     /** Across a wide glass the scale stays as long as a hand is wide. */
     private val margin = maxOf(0f, (width - left - right - WIDEST) / 2)
@@ -43,12 +41,12 @@ internal data class MapFrame(
 
     /** Top of all that stands at the foot while nothing is wrong. */
     val footTop = timeBase - timeSize * CAPITAL - 1.5f
-    private val noticeTop = footTop - 5 - noticeSize * 1.2f
+    private val noticeTop = footTop - 5 - noticeLines * noticeSize * LINE
 
     /** For the finger both reach a little up into the map, where nothing of them is seen. */
     val play = Box(west + 4, floor - TABS - 48, west + 52, floor - TABS)
     val scale = Box(west + 52, floor - TABS - 48, east, floor - TABS)
-    val notice = Box(west + 22, noticeTop, east - 22, noticeTop + noticeSize * 1.2f)
+    val notice = Box(west + 22, noticeTop, east - 22, noticeTop + noticeLines * noticeSize * LINE)
 
     private val signs = minOf(scale.top, noticeTop + 6)
     val credit = Box(east - 52, signs - 48, east - 4, signs)
@@ -58,29 +56,36 @@ internal data class MapFrame(
     /** Where TalkBack finds what the rain does; nothing is seen there. */
     val spoken = Box(left + 6, top, search.left - 6, top + 48)
 
-    /** What no name of the land and no arrival time may lie on. */
-    fun taken(noticed: Boolean, strayed: Boolean): List<Box> = buildList {
+    /** Whose land this is, in full, while the map opens: beside the way back, in as many lines as the glass needs. */
+    val ownersSize = OWNERS * type
+    val ownersLines = if (OWNERS_WIDE * ownersSize <= credit.right - home.right - 12) 1 else 2
+    val owners: Box = run {
+        val foot = credit.top + LOW + ownersSize * LINE / 2
+        val wide = (if (ownersLines == 1) OWNERS_WIDE else OWNERS_HALF) * ownersSize
+        Box(credit.right - 6 - wide, foot - ownersLines * ownersSize * LINE, credit.right - 6, foot)
+    }
+
+    /** What no name of the land and no arrival time may lie on. [naming]: [owners] stands there. */
+    fun taken(noticed: Boolean, strayed: Boolean, naming: Boolean = false): List<Box> = buildList {
         add(Box(0f, (if (noticed) noticeTop else footTop) - 3, width, height))
         add(search.ink())
         add(settings.ink())
-        add(credit.ink())
-        if (strayed) add(home.ink())
+        add(credit.ink(LOW))
+        if (naming) add(Box(owners.left - 3, owners.top - 3, owners.right + 3, owners.bottom + 3))
+        if (strayed) add(home.ink(LOW))
         // The land runs on behind the system's clock, but no word stands under it.
         if (top > 0) add(Box(0f, 0f, width, top))
     }
 
-    /** The sign that is seen within its room for the finger. */
-    private fun Box.ink() = Box(left + 10, top + 10, right - 10, bottom - 10)
+    /** The sign that is seen within its room for the finger, its rim included. [middle]: where it is drawn, from the top. */
+    private fun Box.ink(middle: Float = (bottom - top) / 2) =
+        Box((left + right) / 2 - INK, top + middle - INK, (left + right) / 2 + INK, top + middle + INK)
 
-    /** The share of the glass that lies under words and signs, with their rims of paper. The arrival times have their own. */
-    fun covered(at: Float = type): Float {
-        val rim = 2 * Halo.reach
-        fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
-        val across = (width - left - right).coerceAtMost(WIDEST)
-        val tabs = TAB_WORDS.sumOf { words(it.length, TAB * at).toDouble() }.toFloat()
-        val notice = (across - 44) * (NOTICE * at + rim)
-        return (tabs + words(18, TIME * at) + notice + (across - 87) * 9 + 5 * 26 * 26) / (width * height)
-    }
+    /** The share of the glass that lies under words and signs, with their rims of paper. */
+    fun covered(noticed: Boolean): Float = covered(width - left - right, height, width, type, if (noticed) noticeLines else 0)
+
+    /** What is left of the fifth for the arrival times: whatever the words of the page and a reading of [reading] leave. */
+    fun left(noticed: Boolean, reading: Float = 0f): Float = (FIFTH - covered(noticed) - reading).coerceAtLeast(0f)
 
     /** Whether the place of the map has left the part of the glass on which it can be seen. */
     fun lost(camera: Camera, x: Double, y: Double): Boolean {
@@ -98,13 +103,43 @@ internal data class MapFrame(
         const val TIME = 15.5f
         const val NOTICE = 14.5f
         const val KNOB = 5f
+        /** The signs near the foot stand low in their rooms, dp from the top of these. */
+        const val LOW = 32f
+        /** Half a sign with its rim. */
+        const val INK = 14f
+        /** From line to line, in parts of the type's size. */
+        const val LINE = 1.2f
         val TAB_WORDS = listOf("Weather", "Radar", "Plumes", "Alerts")
+        const val OWNERS = 11.5f
+        /** Width of the credit and of its longer half, in parts of its size: measured, and a little more. */
+        const val OWNERS_WIDE = 27.2f
+        const val OWNERS_HALF = 14.6f
         private const val LARGEST = 1.6f
-        /** Together with the arrival times and a reading, which have their own shares, no more than a fifth. */
-        private const val SHARE = .10f
+        /** Whoever asks for large type gets at least so much of it, on every glass; the arrival times make room. */
+        private const val LEAST = 1.3f
+        /** Of the glass for the words of the page; beyond it type grows no further than [LEAST]. */
+        private const val SHARE = .114f
+        /** All words, signs and arrival times together leave four fifths of the map to be seen. */
+        const val FIFTH = .2f
         private const val WIDEST = 640f
         /** Height of a capital and mean width of a letter of Texturina, in parts of its size. */
         private const val CAPITAL = .7f
         private const val LETTER = .56f
+
+        /** The one rule by which the words of the map page grow. */
+        fun grown(width: Float, height: Float, largeType: Float): Float {
+            var t = largeType.coerceIn(1f, LARGEST)
+            while (t > LEAST && covered(width, height, width, t, 1) > SHARE) t = maxOf(LEAST, t - .05f)
+            return t
+        }
+
+        private fun covered(across: Float, height: Float, width: Float, type: Float, notice: Int): Float {
+            val rim = 2 * Halo.reach
+            fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
+            val wide = across.coerceAtMost(WIDEST)
+            val tabs = TAB_WORDS.sumOf { words(it.length, TAB * type).toDouble() }.toFloat()
+            val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
+            return (tabs + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)
+        }
     }
 }

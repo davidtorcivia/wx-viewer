@@ -103,53 +103,6 @@ data class Surroundings(
     val names: List<LandBox> = emptyList(),
 )
 
-/** How much of the land's drawing lies under a box: 0 bare paper, 1 black. */
-fun interface LandInk {
-    fun under(box: Box): Float
-
-    companion object {
-        val NONE = LandInk { 0f }
-    }
-}
-
-/**
- * Ink counted on a small picture of the map ([perDp] pixels to a dp), by summed areas. [luma] is
- * 0 black to 255 white, row by row.
- */
-class PictureInk(
-    private val width: Int,
-    private val height: Int,
-    private val perDp: Float,
-    luma: ByteArray,
-    paper: Int = 235,
-) : LandInk {
-    private val sum = FloatArray((width + 1) * (height + 1))
-
-    init {
-        require(luma.size >= width * height)
-        for (y in 0 until height) {
-            var row = 0f
-            for (x in 0 until width) {
-                val dark = 1f - (luma[y * width + x].toInt() and 255) / paper.toFloat()
-                row += if (dark > 0) dark * kotlin.math.sqrt(dark) else 0f
-                sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + row
-            }
-        }
-    }
-
-    override fun under(box: Box): Float {
-        fun at(v: Float, end: Int) = Math.round(v * perDp).coerceIn(0, end)
-        val x0 = at(box.left, width)
-        val x1 = at(box.right, width)
-        val y0 = at(box.top, height)
-        val y1 = at(box.bottom, height)
-        val n = (x1 - x0) * (y1 - y0)
-        if (n <= 0) return 0f
-        val w = width + 1
-        return (sum[y1 * w + x1] - sum[y0 * w + x1] - sum[y1 * w + x0] + sum[y0 * w + x0]) / n
-    }
-}
-
 internal fun ease(v: Float): Float {
     val u = v.coerceIn(0f, 1f)
     return u * u * (3 - 2 * u)

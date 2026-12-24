@@ -111,6 +111,8 @@ class WordsStage {
         val names = around.names.map { it.on(camera) }
         val told = reading?.let { beside(it, camera, glass, names, around.furniture, minute) }
         val point = told?.let { Dot(camera.screenX(reading.x, reading.y), camera.screenY(reading.x, reading.y), reading.color, calm) }
+            // Among the words of the page it would be one more sign.
+            ?.takeIf { p -> around.furniture.none { it.holds(p.x, p.y, 5f) } }
         val mine = listOfNotNull(told, point?.let { Box.around(it.x, it.y, 5f, 5f, 5f) })
         val taken = ArrayList<Box>()
         val drawn = ArrayList<Triple<ArrivalLine, Box, Float>>()
@@ -179,7 +181,7 @@ class WordsStage {
             return b.shifted((8 - b.left).coerceAtLeast(0f) - (b.right - glass.right + 8).coerceAtLeast(0f), 0f)
         }
         fun cost(b: Box) =
-            (if (b.inside(glass) < 0) 1000 else 0) + (if (furniture.any { it.gap(b) < 0 }) 100 else 0) +
+            (if (b.inside(glass) < 0) 1000 else 0) + (if (furniture.any { it.gap(b) < 0 }) 200 else if (furniture.any { it.gap(b) < 8 }) 100 else 0) +
                 (if (times.any { it.gap(b) < 8 }) 10 else 0) +
                 if (names.any { it.gap(b) < 0 }) 1 else 0
         val spot = r.x to r.y

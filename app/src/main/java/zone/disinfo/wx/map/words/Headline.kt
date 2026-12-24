@@ -1,27 +1,20 @@
 package zone.disinfo.wx.map.words
 
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNowcast
 
 /**
- * The words at the head of the map. [first] and [second] stand on two lines, broken after the
- * comma; [dateline] is the small line above them; [spoken] is the sentence for TalkBack, without the
- * dateline, so that it changes only when the weather does.
+ * What the rain does at a place, for those who cannot see the map; it is written nowhere. [spoken] holds no minute of the
+ * clock and no age, so that it changes only when the weather does: TalkBack says it again each time it is another one.
  */
 data class Headline(
-    val dateline: String,
-    val first: String,
-    val second: String?,
+    val place: String,
     val spoken: String,
     /** The next change at the place, for the lines on the map to agree with. */
     val change: Change? = null,
 ) {
-    val text: String
-        get() = if (second == null) first else "$first, $second"
-
     data class Change(val at: Long, val from: Int, val to: Int, val kind: PrecipKind)
 }
 
@@ -53,53 +46,33 @@ class HeadlineTeller {
     fun tell(story: RainStory?, o: Occasion, coming: Boolean = false): Headline {
         if (o.place != place) told = null
         place = o.place
-        val dateline = dateline(story, o)
+        fun say(words: String, change: Headline.Change? = null) = Headline(o.place, words, change)
         if (story == null || story.spells.isEmpty() || story.spells.all { it.step < 0 }) {
             told = null
-            val none =
-                if (story != null) "No radar here"
-                else if (coming) "The radar is on its way" else "No radar picture"
-            return Headline(dateline, none, null, "$none.")
+            return say(if (story != null) "No radar here." else if (coming) "The radar is on its way." else "No radar picture.")
         }
-        val age = o.now - story.lastScan
-        if (o.live && age > RainNowcast.MAX_SCAN_AGE_MILLIS) return old(story, o, dateline, age)
+        if (o.live && old(story, o)) return say(newest(story, o))
         val i = story.at(o.shown)
         val here = story.spells.getOrNull(i)
         if (here == null || here.step < 0) {
             told = null
-            val none = if (here == null) "No radar picture" else "No radar here"
-            return Headline(dateline, none, null, "$none.")
+            return say(if (here == null) "No radar picture." else "No radar here.")
         }
         val now = name(here.step, here.kind)
-        val (change, words) = next(story, i, o) ?: return still(story, i, o, dateline, now)
-        val forecast = change.at > story.lastScan
-        val spoken =
-            "$now${if (words.joined) "" else ","} ${words.spoken}." +
-                if (forecast) " Forecast from the movement of the rain." else ""
-        val oneLine = words.joined
-        return Headline(
-            dateline,
-            if (oneLine) "$now ${words.short}" else now,
-            if (oneLine) words.tail else words.short,
-            spoken,
-            change,
-        )
+        val (change, words) = next(story, i, o) ?: return say(still(story, i, o, now))
+        val forecast = if (change.at > story.lastScan) " Forecast from the movement of the rain." else ""
+        return say("$now$words.$forecast", change)
     }
 
-    /** [joined] words follow the first ones without a comma; [tail] then has the second line. */
-    private data class Words(
-        val short: String,
-        val spoken: String,
-        val joined: Boolean = false,
-        val tail: String? = null,
-    )
+    /** A scan ten minutes old says nothing of the time after it. */
+    private fun old(story: RainStory, o: Occasion) = o.now - story.lastScan > RainNowcast.MAX_SCAN_AGE_MILLIS
 
-    private fun next(story: RainStory, i: Int, o: Occasion): Pair<Headline.Change, Words>? {
+    private fun next(story: RainStory, i: Int, o: Occasion): Pair<Headline.Change, String>? {
         val here = story.spells[i]
-        var small: Pair<Headline.Change, Words>? = null
+        var small: Pair<Headline.Change, String>? = null
         for (j in i + 1 until story.spells.size) {
             val s = story.spells[j]
-            if (s.step < 0 || s.from - o.shown > HOUR) break
+            if (s.step < 0 || s.from - o.shown > HOUR || s.from > story.lastScan && old(story, o)) break
             val lead = (s.from - story.lastScan) / PlaceClock.MINUTE
             // Rain at all can be promised for the hour, its heavy heart only for a part of it.
             val trusted =
@@ -200,42 +173,33 @@ class HeadlineTeller {
         return abs(at - c.at) > CLOSE
     }
 
+    /** Follows the name of what falls now. */
     private fun words(
         here: RainStory.Spell,
         c: Headline.Change,
         then: RainStory.Spell?,
         story: RainStory,
         o: Occasion,
-    ): Words {
+    ): String {
         val doubt = doubtful(c, story, o)
         val at = if (doubt) maxOf(o.clock.floor(c.at + 150_000, 5), o.clock.ceil(o.shown + 1, 5)) else c.at
-        val time = (if (doubt) "about " else "") + o.clock.short(at)
-        val full = (if (doubt) "about " else "") + o.clock.full(at)
-        fun w(before: String, joined: Boolean = false) =
-            Words("$before $time", "$before $full", joined)
+        val time = (if (doubt) "about " else "") + o.clock.full(at)
         val what = name(then?.step ?: c.to, c.kind).lowercase(Locale.US)
         return when {
-            here.step == 0 && doubt -> w("${c.kind.label} possible from")
+            here.step == 0 && doubt -> ", ${c.kind.label} possible from $time"
             here.step == 0 &&
                 (then != null || c.to >= RainSteps.HEAVY || c.kind != PrecipKind.RAIN) ->
-                Words("until $time", "until $full, then $what", true, "then $what")
-            here.step == 0 -> w("until", true)
-            c.to == 0 -> w("until", true)
-            c.kind != here.kind -> w("turning to ${c.kind.label} by")
-            c.to < c.from -> w("easing by")
-            c.to == RainSteps.VERY_HEAVY -> w("very heavy from")
-            c.to == RainSteps.HEAVY -> w("heavy from")
-            else -> w("harder from")
+                " until $time, then $what"
+            here.step == 0 || c.to == 0 -> " until $time"
+            c.kind != here.kind -> ", turning to ${c.kind.label} by $time"
+            c.to < c.from -> ", easing by $time"
+            c.to == RainSteps.VERY_HEAVY -> ", very heavy from $time"
+            c.to == RainSteps.HEAVY -> ", heavy from $time"
+            else -> ", harder from $time"
         }
     }
 
-    private fun still(
-        story: RainStory,
-        i: Int,
-        o: Occasion,
-        dateline: String,
-        now: String,
-    ): Headline {
+    private fun still(story: RainStory, i: Int, o: Occasion, now: String): String {
         told = null
         val here = story.spells[i]
         val server = served(o)
@@ -244,69 +208,28 @@ class HeadlineTeller {
         // The alert speaks of rain the map does not carry here: say so, with its uncertainty.
         if (here.step == 0 && start != null && start > o.shown && start - o.shown <= HOUR) {
             val at = maxOf(o.clock.floor(start + 150_000, 5), o.clock.ceil(o.shown + 1, 5))
-            val kind = (event.kind ?: PrecipKind.RAIN).takeIf { it != PrecipKind.UNKNOWN }
-            val what = "${(kind ?: PrecipKind.RAIN).label} possible from about"
-            return Headline(
-                dateline,
-                now,
-                "$what ${o.clock.short(at)}",
-                "$now, $what ${o.clock.full(at)}.",
-            )
+            val kind = (event.kind ?: PrecipKind.RAIN).takeIf { it != PrecipKind.UNKNOWN } ?: PrecipKind.RAIN
+            return "$now, ${kind.label} possible from about ${o.clock.full(at)}."
         }
+        val known = if (old(story, o)) minOf(here.until, story.lastScan) else here.until
+        // While the map follows the clock the words may not come and go with the age of the scan.
         val sure =
-            here.until - o.shown >= HOUR - 5 * PlaceClock.MINUTE &&
-                (here.step < RainSteps.HEAVY || here.until <= story.lastScan)
-        return if (sure) {
-            val words = "$now for the next hour"
-            if (now.length > 12) Headline(dateline, now, "for the next hour", "$words.")
-            else Headline(dateline, words, null, "$words.")
-        } else Headline(dateline, now, null, "$now.")
+            known - o.shown >= HOUR - (if (o.live) 10 else 5) * PlaceClock.MINUTE &&
+                (here.step < RainSteps.HEAVY || known <= story.lastScan)
+        return if (sure) "$now for the next hour." else "$now."
     }
 
-    private fun old(story: RainStory, o: Occasion, dateline: String, age: Long): Headline {
+    /** How old it is, the time scale says. */
+    private fun newest(story: RainStory, o: Occasion): String {
         told = null
-        val i = story.at(story.lastScan - PlaceClock.MINUTE)
-        val then = story.spells.getOrNull(i)?.takeIf { it.step >= 0 }
-        val span = span(age)
-        if (then == null) return Headline(dateline, "Radar $span old", null, "The radar is $span old.")
-        val was = "${name(then.step, then.kind)} at ${o.clock.short(story.lastScan)}"
-        return Headline(
-            dateline,
-            was,
-            "radar $span old",
-            "The radar is $span old. At ${o.clock.full(story.lastScan)}: " +
-                "${name(then.step, then.kind).lowercase(Locale.US)}.",
-        )
-    }
-
-    private fun span(ms: Long): String {
-        // In fives, or the sentence would change every minute.
-        val minutes = ms / PlaceClock.MINUTE / 5 * 5
-        return when {
-            minutes < 90 -> "$minutes minutes"
-            minutes < 48 * 60 -> "${(minutes + 30) / 60} hours"
-            else -> "${(minutes + 720) / 1440} days"
-        }
-    }
-
-    private fun dateline(story: RainStory?, o: Occasion): String {
-        val t = o.clock.at(o.shown)
-        val today = o.clock.at(o.now)
-        val clock = o.clock.full(o.shown)
-        if (o.live) return "${o.place}, ${o.clock.full(o.now)}"
-        return when {
-            t.toLocalDate() != today.toLocalDate() && abs(o.now - o.shown) > 12 * HOUR ->
-                "${o.place}, ${t.format(if (t.year == today.year) DAY else DAY_YEAR)}, $clock"
-            story != null && o.shown > story.lastScan -> "${o.place}, forecast for $clock"
-            else -> "${o.place}, radar at $clock"
-        }
+        val then = story.spells.getOrNull(story.at(story.lastScan - PlaceClock.MINUTE))?.takeIf { it.step >= 0 }
+        val was = then?.let { ": ${name(it.step, it.kind).lowercase(Locale.US)}" }.orEmpty()
+        return "The newest radar is of ${o.clock.full(story.lastScan)}$was."
     }
 
     companion object {
         const val HOUR = 3_600_000L
         const val CLOSE = 5 * PlaceClock.MINUTE
-        private val DAY = DateTimeFormatter.ofPattern("MMMM d", Locale.US)
-        private val DAY_YEAR = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US)
 
         /** Dry, Light rain, Rain, Heavy rain, Very heavy rain, and the same of snow and ice. */
         fun name(step: Int, kind: PrecipKind): String {

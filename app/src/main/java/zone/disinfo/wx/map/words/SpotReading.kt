@@ -3,13 +3,12 @@ package zone.disinfo.wx.map.words
 import zone.disinfo.wx.data.PrecipKind
 
 /**
- * A spot that a finger touched, web mercator 0..1, and what the server knows of it: [temperature] as it is lettered,
- * [warning] the name of the gravest one that lies there. What falls is read from the paint itself.
+ * A spot that a finger touched, web mercator 0..1, and [warning], the gravest one that lies there, with the time until which
+ * it holds. What falls is read from the paint itself.
  */
 data class Touched(
     val x: Double,
     val y: Double,
-    val temperature: String? = null,
     val warning: String? = null,
 )
 
@@ -17,13 +16,18 @@ data class Touched(
 data class SpotWords(val first: String, val second: String?, val step: Int, val kind: PrecipKind) {
     val spoken get() = listOfNotNull(first, second).joinToString(". ")
 
-    /** Lettered like an arrival time, a little smaller, never wider than the glass and never more than [SHARE] of it. */
+    /**
+     * Lettered like an arrival time, a little smaller, never wider than the glass. More than [SHARE] of it is covered only
+     * where that takes the size the person needs; then the arrival times make room.
+     */
     fun figure(large: Float, width: Float, height: Float, measure: Measure): Figure {
         var size = large * SIZE
+        val least = minOf(large, LEAST) * SIZE
         while (true) {
             val f = Figure.of(first, second, size, measure)
-            if (2 * f.halfWidth <= width - 32 && f.box(0f, 0f).area <= SHARE * width * height || size < .4f) return f
-            size *= .97f
+            val fits = 2 * f.halfWidth <= width - 32
+            if (fits && (f.box(0f, 0f).area <= SHARE * width * height || size <= least) || size < .4f) return f
+            size = if (size > least) maxOf(least, size * .97f) else size * .97f
         }
     }
 
@@ -31,6 +35,8 @@ data class SpotWords(val first: String, val second: String?, val step: Int, val 
         const val SIZE = .9f
         /** The largest part of the glass that it covers. */
         const val SHARE = .045f
+        /** So much larger it is at least, for whoever asks for large type. */
+        private const val LEAST = 1.3f
         private const val TRACE = .6f
 
         /** [rain] null: there is no radar picture at all. */
@@ -46,7 +52,7 @@ data class SpotWords(val first: String, val second: String?, val step: Int, val 
                 rain != null && !rain.asked(spot.x, spot.y, at) -> "Radar on its way"
                 else -> "No radar"
             }
-            return SpotWords(listOfNotNull(falls, spot.temperature).joinToString(", "), spot.warning, maxOf(step, 0), kind)
+            return SpotWords(falls, spot.warning, maxOf(step, 0), kind)
         }
     }
 }
