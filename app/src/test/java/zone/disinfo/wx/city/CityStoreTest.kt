@@ -26,7 +26,7 @@ class CityStoreTest {
         val b = ByteArray(size) { (it + city.hashCode() + version).toByte() }
         val e = entry(b, city, version)
         store.Writer(e).use { it.begin(0); it.write(b, b.size) }
-        assertTrue(store.finish(e))
+        assertEquals(Finished.Right, store.finish(e))
         return e
     }
 
@@ -106,7 +106,7 @@ class CityStoreTest {
         store.Writer(e).use { it.begin(0); it.write(ByteArray(300), 299) }
         assertTrue(store.of("a").isEmpty())
         assertFalse(store.has(e))
-        assertFalse(store.finish(e))
+        assertEquals(Finished.Short, store.finish(e))
         assertEquals("and does not stay", 0, store.begun(e))
     }
 
@@ -130,6 +130,24 @@ class CityStoreTest {
         assertEquals("the shown one keeps both", 2, store.of("b").size)
         store.clear()
         assertEquals(listOf(CityStore.ALLOWANCE), folder.list()!!.toList())
+    }
+
+    @Test
+    fun onlyAFileOfFullLengthCanBeTheWrongOne() {
+        val e = entry(ByteArray(300), "a", 1)
+        assertEquals("nothing there", Finished.Short, store.finish(e))
+        store.Writer(e).use { it.begin(0); it.write(ByteArray(300) { 1 }, 300) }
+        assertEquals(Finished.Wrong, store.finish(e))
+        assertEquals(0, store.begun(e))
+    }
+
+    @Test
+    fun aFolderThatIsNotThereYetHasTheRoomOfTheDiskItWillBeOn() {
+        // With the free space as the app asks for it, not a made-up one. A build needs far more than this itself.
+        val missing = File(temporary.newFolder("files"), "a/cities")
+        assertTrue(CityStore(missing).makeRoom(1_000_000, null, emptySet(), true))
+        assertFalse(CityStore(missing, limit = Long.MAX_VALUE).makeRoom(Long.MAX_VALUE / 4, null, emptySet(), true))
+        assertFalse(missing.exists())
     }
 
     @Test

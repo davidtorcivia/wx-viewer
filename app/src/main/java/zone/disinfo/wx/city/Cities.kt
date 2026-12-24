@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,13 +55,17 @@ internal class Cities(
 
     private val news = MutableStateFlow(0)
 
-    /** Goes up when a pack has come. Whoever shows a place may then [open] it again. */
+    /** Goes up when a pack has come, and when one has turned out to be broken. Whoever shows a place must then [open] it again. */
     val arrived: StateFlow<Int> = news.asStateFlow()
 
     private class Wish(val shown: Place?, val saved: List<Place>)
 
     private val wish = AtomicReference<Wish?>(null)
     private val turn = Mutex()
+    /** Held while the store is emptied; nobody begins to fetch meanwhile. */
+    private val clearing = Mutex()
+    /** The checksums of packs that broke while they were read. What is built in would come again and again otherwise. */
+    private val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The app's own catalogue and the host's as one. */
     private fun catalogue(): CityCatalogue = fetcher?.catalogue()?.let(own::with) ?: own
@@ -69,11 +76,15 @@ internal class Cities(
      */
     fun look(shown: Place?, saved: List<Place>) {
         if (fetcher == null) return
-        wish.set(Wish(shown, saved))
-        scope.launch {
-            turn.withLock {
-                // Only the last wish counts: the places before it have gone from the screen.
-                while (true) fetch(fetcher, wish.get() ?: return@withLock)
+        // Together, so that whoever clears finds either both or neither.
+        synchronized(wish) {
+            wish.set(Wish(shown, saved))
+            scope.launch {
+                clearing.withLock { }
+                turn.withLock {
+                    // Only the last wish counts: the places before it have gone from the screen.
+                    while (true) fetch(fetcher, wish.get() ?: return@withLock)
+                }
             }
         }
     }
@@ -88,7 +99,7 @@ internal class Cities(
         store.tidy(catalogue, shown?.city)
         for (entry in (listOfNotNull(shown) + saved).distinct()) {
             if (changed()) return
-            if (!entry.readable || entry.version <= builtIn(entry.city) || store.has(entry)) continue
+            if (!entry.readable || entry.version <= builtIn(entry.city) || entry.sha256 in broken || store.has(entry)) continue
             if (fetcher.fetch(entry, use, forShown = entry == shown) == Fetched.Here) news.update { it + 1 }
         }
         wish.compareAndSet(wished, null)
@@ -115,35 +126,65 @@ internal class Cities(
     /** The newest sound pack of [city], wherever it lies. A spoilt one is thrown away and the next older one is taken. */
     fun open(city: String): CityPack? {
         val ours = own[city]?.takeIf { it.readable }
-        val fetched = if (fetcher == null) emptyList() else store.of(city)
+        val fetched = if (fetcher == null) emptyList() else store.of(city).filter { it.sha256 !in broken }
         for (pack in fetched) {
             if (ours != null && pack.version <= ours.version) break
             val bytes = store.read(pack) ?: continue
-            opened(bytes, city, pack.version)?.let { return it }
+            opened(bytes, city, pack.version, pack.sha256)?.let { return it }
             store.condemn(city, pack.version, pack.sha256)
             store.drop(pack)
         }
         if (ours != null) builtIn(ours)?.let { return it }
         // The own one is broken or left out. An older one from the host is better than none.
-        return fetched.filter { ours != null && it.version <= ours.version }.firstNotNullOfOrNull { p -> store.read(p)?.let { opened(it, city, p.version) } }
+        return fetched.filter { ours != null && it.version <= ours.version }.firstNotNullOfOrNull { p -> store.read(p)?.let { opened(it, city, p.version, p.sha256) } }
     }
 
-    private fun builtIn(entry: CityEntry): CityPack? = try {
+    /**
+     * Says that [pack], opened here, was refused while it was read, and [why]. True if that is the pack's own fault: then it is
+     * thrown away if it was fetched, and not opened again, and [arrived] goes up, so that the next best one is opened. False if
+     * another time may go better, because memory was short, or if it had only been let go. From any thread.
+     */
+    fun refuse(pack: CityPack, why: Refusal): Boolean {
+        if (why == Refusal.Big || why == Refusal.Closed) return false
+        if (!broken.add(pack.sha256)) return true
+        news.update { it + 1 }
+        if (fetcher != null) scope.launch {
+            for (p in store.of(pack.city)) if (p.sha256 == pack.sha256) {
+                store.condemn(p.city, p.version, p.sha256)
+                store.drop(p)
+            }
+        }
+        return true
+    }
+
+    private fun builtIn(entry: CityEntry): CityPack? = if (entry.sha256 in broken) null else try {
         // One byte more than is told, to see whether there is more.
         val bytes = built("${entry.city}.pack").use { it.upTo(entry.bytes + 1) }
-        if (bytes.size == entry.bytes && CityStore.sha256(bytes) == entry.sha256) opened(bytes, entry.city, entry.version) else null
+        if (bytes.size == entry.bytes && CityStore.sha256(bytes) == entry.sha256) opened(bytes, entry.city, entry.version, entry.sha256) else null
     } catch (_: IOException) {
         null
     }
 
-    private fun opened(bytes: ByteArray, city: String, version: Int): CityPack? = try {
-        CityPack.open(bytes).takeIf { it.city == city && it.version == version }
+    private fun opened(bytes: ByteArray, city: String, version: Int, sha256: String): CityPack? = try {
+        CityPack.open(bytes, sha256).takeIf { it.city == city && it.version == version }
     } catch (_: PackRefused) {
         null
     }
 
-    /** Forgets every fetched pack. Those built in stay. */
-    suspend fun clear() = withContext(Dispatchers.IO) { store.clear() }
+    /**
+     * Forgets every fetched pack. Those built in stay. Whatever is being fetched is broken off first and not taken up again
+     * before somebody says once more what he wants to see: it would go on into a file that is no longer there.
+     */
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        clearing.withLock {
+            val going = synchronized(wish) {
+                wish.set(null)
+                scope.coroutineContext.job.children.toList().onEach { it.cancel() }
+            }
+            going.joinAll()
+            store.clear()
+        }
+    }
 
     companion object {
         private const val FOLDER = "cities"

@@ -300,6 +300,19 @@ class CityFetcherTest {
     }
 
     @Test
+    fun aFileThatIsTakenAwayMeanwhileSaysNothingAboutThePack() {
+        val b = bytes(300_000)
+        val e = host(b)
+        // The rest goes into a file that has no name any more, and no write fails.
+        server.meanwhile = { while (store.begun(e) == 0) Thread.sleep(1); store.clear() }
+        assertEquals(Fetched.Interrupted, fetch(e))
+        assertEquals("no mark either", emptySet<String>(), names())
+        server.meanwhile = {}
+        assertEquals("a new start gets it", Fetched.Here, fetch(e, by = fetcher(store())))
+        assertArrayEquals(b, store.read(store.of("la").single()))
+    }
+
+    @Test
     fun aLateWriterIsLockedOut() {
         val e = entry(bytes(100))
         val writer = store.Writer(e)

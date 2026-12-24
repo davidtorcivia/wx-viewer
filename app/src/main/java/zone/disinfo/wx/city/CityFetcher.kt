@@ -87,7 +87,12 @@ internal class CityFetcher(
                 }
                 begun = if (resumed) begun else 0
             }
-            if (store.finish(entry)) return Fetched.Here
+            when (store.finish(entry)) {
+                Finished.Right -> return Fetched.Here
+                // All of it came, and then it was not there: somebody took the file away. The pack is not to blame.
+                Finished.Short -> return Fetched.Interrupted
+                Finished.Wrong -> Unit
+            }
             // Perhaps only the beginning from an earlier time was spoilt. A pack that came in one piece was not.
             if (begun == 0 || ++tries >= TRIES) {
                 store.condemn(entry.city, entry.version, entry.sha256)

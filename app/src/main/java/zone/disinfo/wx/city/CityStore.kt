@@ -9,6 +9,15 @@ import java.security.MessageDigest
 /** The phone's storage cannot take it. Another one than an [IOException] of the network, after which one would try again. */
 internal class StorageRefused(cause: Throwable? = null) : IOException("The storage cannot take it", cause)
 
+/** What [CityStore.finish] found. */
+internal enum class Finished {
+    Right,
+    /** All of it is there, and it is something else. */
+    Wrong,
+    /** It is not all there, or gone: that says nothing about the pack. */
+    Short,
+}
+
 /**
  * The fetched packs in [folder], at most [limit] bytes together. A pack lies here under the name of its whole checksum, and
  * only after that has been found right, so a file that is half there is never taken for a pack. Not for the main thread.
@@ -17,7 +26,7 @@ internal class CityStore(
     private val folder: File,
     private val limit: Long = MAX_BYTES,
     private val now: () -> Long = System::currentTimeMillis,
-    private val free: () -> Long = { folder.usableSpace },
+    private val free: () -> Long = { roomAt(folder) },
     private val write: (File, Boolean) -> OutputStream = ::FileOutputStream,
 ) {
     class Stored(val file: File, val city: String, val version: Int, val sha256: String)
@@ -180,23 +189,24 @@ internal class CityStore(
 
     /** Takes the finished beginning in as a pack if it is one; otherwise it is thrown away. */
     @Synchronized
-    fun finish(entry: CityEntry): Boolean {
+    fun finish(entry: CityEntry): Finished {
         val part = part(entry)
         try {
-            val right = part.length() == entry.bytes.toLong() && sha256(part.readBytes()) == entry.sha256
-            if (right) {
-                // The name must not be on the disk before the bytes are.
-                FileOutputStream(part, true).use { it.fd.sync() }
-                part.setLastModified(now())
-                if (part.renameTo(file(entry))) return true
-                throw StorageRefused()
+            val found = when {
+                part.length() != entry.bytes.toLong() -> Finished.Short
+                sha256(part.readBytes()) != entry.sha256 -> Finished.Wrong
+                else -> Finished.Right
             }
+            if (found != Finished.Right) return found.also { part.delete() }
+            // The name must not be on the disk before the bytes are.
+            FileOutputStream(part, true).use { it.fd.sync() }
+            part.setLastModified(now())
+            if (!part.renameTo(file(entry))) throw StorageRefused()
+            return Finished.Right
         } catch (e: IOException) {
             part.delete()
             throw e as? StorageRefused ?: StorageRefused(e)
         }
-        part.delete()
-        return false
     }
 
     /** A small text that lies beside the packs. It is there whole or not at all. */
@@ -231,6 +241,9 @@ internal class CityStore(
         private const val BAD = ".bad"
         private const val TEMPORARY = ".tmp"
         private val NAME = Regex("([a-z0-9_-]{1,32})\\.(\\d{1,9})\\.([0-9a-f]{64})\\.pack")
+
+        /** The free bytes where [folder] is or will be: of a folder that is not there yet, the system says 0. */
+        private fun roomAt(folder: File): Long = generateSequence(folder.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0
 
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }

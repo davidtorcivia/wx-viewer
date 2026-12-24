@@ -20,7 +20,13 @@ internal class PackRefused(val why: Refusal, message: String) : IOException("$wh
  * Reading takes seconds and tens of megabytes, so it belongs on a worker. [close] may come from any thread: it lets go of
  * the file, and a reading that is under way ends at its next rows.
  */
-internal class CityPack private constructor(bytes: ByteArray, private val body: Int, table: Table) : AutoCloseable {
+internal class CityPack private constructor(
+    bytes: ByteArray,
+    private val body: Int,
+    table: Table,
+    /** Of the whole file, for whoever has to say which one it was; empty if nobody told it. */
+    val sha256: String,
+) : AutoCloseable {
     val city: String = table.city
     val name: String = table.name
     /** Which of the engine's presses prints it. */
@@ -238,7 +244,7 @@ internal class CityPack private constructor(bytes: ByteArray, private val body: 
         private fun no(why: Refusal, message: String): Nothing = throw PackRefused(why, message)
 
         /** Opens the file whose bytes these are; they are not copied and must not change. */
-        fun open(bytes: ByteArray): CityPack {
+        fun open(bytes: ByteArray, sha256: String = ""): CityPack {
             if (bytes.size < HEAD) no(Refusal.Short, "no head")
             if (MAGIC.indices.any { bytes[it] != MAGIC[it] }) no(Refusal.Magic, "no city pack")
             val head = ByteBuffer.wrap(bytes, 0, HEAD).order(ByteOrder.LITTLE_ENDIAN)
@@ -261,7 +267,7 @@ internal class CityPack private constructor(bytes: ByteArray, private val body: 
             }
             val table = PlainJson.read(text) ?: no(Refusal.Head, "table makes no sense")
             val body = HEAD + packed.toInt()
-            return CityPack(bytes, body, table(table, bytes.size - body))
+            return CityPack(bytes, body, table(table, bytes.size - body), sha256)
         }
 
         private fun table(o: JSONObject, bytes: Int): Table {

@@ -4,15 +4,19 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -292,5 +296,90 @@ class CitiesTest {
         settle()
         cities.clear()
         assertEquals("west 1 old", cities.open(inTheWest).says())
+    }
+
+    @Test
+    fun clearingWhileAPackComesBreaksItOffAndBlamesNobody() = runBlocking {
+        val b = toy("west", text = String(CharArray(60_000) { 'a' + (it * it / 7) % 26 }))
+        val east = toy("east")
+        hosts("catalogue.json" to catalogue(line(b, "west", 1, west), line(east, "east", 1, this@CitiesTest.east)), "west.1.#.pack" to b, "east.1.#.pack" to east)
+        val cities = cities(hosted = true)
+        val coming = CountDownLatch(1)
+        val on = CountDownLatch(1)
+        server.meanwhile = {
+            if (server.asked.last().path.startsWith("/west")) {
+                while (folder.list().orEmpty().none { it.endsWith(".part") }) Thread.sleep(1)
+                coming.countDown()
+                on.await()
+            }
+        }
+        cities.look(inTheWest, listOf(inTheEast))
+        coming.await()
+        // As above: the server must go on, for Java's own client lets nobody close what it is reading from.
+        thread { Thread.sleep(100); on.countDown() }
+        cities.clear()
+        settle()
+        Thread.sleep(200)
+        assertEquals("nothing stays, no beginning and no mark", emptyList<String>(), folder.list().orEmpty().toList())
+        assertEquals("and nothing more is asked for", listOf("/catalogue.json", "/west"), server.asked.map { it.path.substringBefore(".1.") })
+        assertEquals(0, cities.arrived.value)
+        server.meanwhile = {}
+        cities.look(inTheWest, emptyList())
+        settle()
+        assertTrue("the same app gets it when somebody looks again", cities.open(inTheWest).says()!!.startsWith("west 1 "))
+    }
+
+    @Test
+    fun looksAndClearingsInAnyOrderLeaveNoHalfPacks() = runBlocking {
+        hosts("catalogue.json" to catalogue(line(toy("west"), "west", 1, west)), "west.1.#.pack" to toy("west"))
+        val cities = cities(hosted = true)
+        List(40) { launch(Dispatchers.Default) { if (it % 4 == 3) cities.clear() else cities.look(inTheWest, emptyList()) } }.joinAll()
+        settle()
+        assertTrue("${folder.list()?.toList()}", folder.list().orEmpty().none { it.endsWith(".part") || it.endsWith(".bad") })
+        cities.look(inTheWest, emptyList())
+        settle()
+        assertEquals("west 1 hello", cities.open(inTheWest).says())
+    }
+
+    /* Packs that open and break later */
+
+    @Test
+    fun aFetchedPackThatBreaksWhileItIsReadGivesWayToTheBuiltInOne() = runBlocking {
+        val old = toy("west", 1, "old")
+        val new = toy("west", 2, "new")
+        built["catalogue.json"] = catalogue(line(old, "west", 1, west))
+        built["west.pack"] = old
+        hosts("catalogue.json" to catalogue(line(new, "west", 2, west)), "west.2.#.pack" to new)
+        val cities = cities(hosted = true)
+        cities.look(inTheWest, emptyList())
+        settle()
+        val pack = cities.open(inTheWest)!!
+        assertFalse("memory was short", cities.refuse(pack, Refusal.Big))
+        assertFalse("it was let go", cities.refuse(pack, Refusal.Closed))
+        assertEquals("neither says anything about the pack", 1, cities.arrived.value)
+        assertEquals("west 2 new", cities.open(inTheWest).says())
+        assertTrue(cities.refuse(pack, Refusal.Damaged))
+        assertTrue(cities.refuse(pack, Refusal.Damaged))
+        assertEquals("said once", 2, cities.arrived.value)
+        assertEquals("at once, before the disk is asked", "west 1 old", cities.open(inTheWest).says())
+        settle()
+        assertTrue(store.of("west").isEmpty())
+        val asked = server.asked.size
+        cities.look(inTheWest, emptyList())
+        settle()
+        // Nor after a new start, today.
+        cities(hosted = true).look(inTheWest, emptyList())
+        settle()
+        assertEquals(asked, server.asked.size)
+    }
+
+    @Test
+    fun aBuiltInPackThatBreaksIsNotOpenedAgainAndAskedOfNobody() = runBlocking {
+        built["catalogue.json"] = catalogue(line(toy("west"), "west", 1, west))
+        built["west.pack"] = toy("west")
+        val cities = cities(hosted = false)
+        assertTrue(cities.refuse(cities.open(inTheWest)!!, Refusal.Missing))
+        assertNull(cities.open(inTheWest))
+        assertFalse(folder.exists())
     }
 }
