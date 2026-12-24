@@ -10,6 +10,9 @@ Two sizes count, both in decimal megabytes:
 * installed: the app file as it lies on the phone, and a second copy of all libraries and code that are
   packed in it, for Android must write those out before it can run them. The machine code Android
   makes from the busiest part of the code comes on top; it cannot be measured without a phone.
+
+The scenes of the cities, assets/cities/*.pack, are counted for themselves: both sizes are those of the app without them, and
+they have limits of their own. They are packed already, so a ZIP takes off hardly anything.
 """
 import argparse
 import re
@@ -21,9 +24,12 @@ from pathlib import Path
 # docs/app-size.md. Raise a limit only when the owner of the app says so.
 DOWNLOAD_LIMIT = 8_000_000
 INSTALLED_LIMIT = 16_000_000
+CITY_LIMIT = 1_000_000
+CITIES_LIMIT = 5_000_000
 
 LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")
+CITY = re.compile(r"assets/cities/([^/]+)\.pack$")
 
 
 def kind(name):
@@ -33,6 +39,8 @@ def kind(name):
         return "code"
     if name.startswith("res/") or name == "resources.arsc":
         return "resources"
+    if CITY.match(name):
+        return "cities"
     if name.startswith("assets/"):
         return "assets"
     return "other"
@@ -49,11 +57,15 @@ def packed(path):
 
 def measure(path):
     path = Path(path)
-    parts, types, written_out = {}, set(), 0
+    parts, types, written_out, cities, sent = {}, set(), 0, {}, 0
     with zipfile.ZipFile(path) as app:
         for entry in app.infolist():
             part = kind(entry.filename)
             parts[part] = parts.get(part, 0) + entry.compress_size
+            city = CITY.match(entry.filename)
+            if city:
+                cities[city[1]] = entry.compress_size
+                sent += len(zlib.compress(app.read(entry), 9))
             library = LIBRARY.match(entry.filename)
             if library:
                 types.add(library[1])
@@ -62,7 +74,8 @@ def measure(path):
     size = path.stat().st_size
     parts["file list, alignment, signature"] = size - sum(parts.values())
     return {"name": path.name, "types": sorted(types), "parts": parts, "file": size,
-            "download": packed(path), "installed": size + written_out}
+            "cities": cities, "cities_download": sent, "download": packed(path) - sent,
+            "installed": size + written_out - sum(cities.values())}
 
 
 def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
@@ -71,8 +84,19 @@ def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
         out.append(f"{app['name']}: expected libraries for one processor type, found {app['types'] or 'none'}")
     for what, limit in (("download", download_limit), ("installed", installed_limit)):
         if app[what] > limit:
-            out.append(f"{app['name']}: {what} {app[what]:,} bytes is over the limit of {limit:,}")
+            out.append(f"{app['name']}: {what} {app[what]:,} bytes without cities is over the limit of {limit:,}")
+    for city, size in app["cities"].items():
+        if size > CITY_LIMIT:
+            out.append(f"{app['name']}: the city {city}, {size:,} bytes, is over the limit of {CITY_LIMIT:,}")
+    if sum(app["cities"].values()) > CITIES_LIMIT:
+        out.append(f"{app['name']}: all cities, {sum(app['cities'].values()):,} bytes, are over the limit of {CITIES_LIMIT:,}; "
+                   f"{heaviest(app)} is the heaviest")
     return out
+
+
+def heaviest(app):
+    city = max(app["cities"], key=app["cities"].get)
+    return f"{city} ({app['cities'][city]:,} bytes)"
 
 
 def table(apps):
@@ -80,8 +104,13 @@ def table(apps):
     names = list(dict.fromkeys(part for app in apps for part in app["parts"]))
     rows = [["MB", *(app["name"] for app in apps)], ["---", *("---:" for _ in apps)]]
     rows += [[part, *(mb(app["parts"].get(part, 0)) for app in apps)] for part in names]
-    rows.append([f"**download** (limit {mb(DOWNLOAD_LIMIT)})", *(mb(app["download"]) for app in apps)])
-    rows.append([f"**installed** (limit {mb(INSTALLED_LIMIT)})", *(mb(app["installed"]) for app in apps)])
+    cities = [sum(app["cities"].values()) for app in apps]
+    rows.append([f"**download without cities** (limit {mb(DOWNLOAD_LIMIT)})", *(mb(app["download"]) for app in apps)])
+    rows.append([f"**installed without cities** (limit {mb(INSTALLED_LIMIT)})", *(mb(app["installed"]) for app in apps)])
+    rows.append([f"**cities** (limit {mb(CITIES_LIMIT)})", *(mb(size) for size in cities)])
+    rows.append([f"heaviest city (limit {mb(CITY_LIMIT)})", *(heaviest(app) if app["cities"] else "none" for app in apps)])
+    rows.append(["download with cities", *(mb(app["download"] + app["cities_download"]) for app in apps)])
+    rows.append(["installed with cities", *(mb(app["installed"] + size) for app, size in zip(apps, cities))])
     return "\n".join(f"| {' | '.join(row)} |" for row in rows)
 
 

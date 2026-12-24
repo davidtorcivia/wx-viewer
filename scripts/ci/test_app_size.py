@@ -18,7 +18,7 @@ class AppSizeTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def app(self, library, packed=False, types=("arm64-v8a",)):
+    def app(self, library, packed=False, types=("arm64-v8a",), cities=()):
         path = self.folder / "app.apk"
         with zipfile.ZipFile(path, "w") as out:
             for kind in types:
@@ -26,6 +26,8 @@ class AppSizeTest(unittest.TestCase):
                              zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED)
             out.writestr("classes.dex", b"dex" * 100, zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED)
             out.writestr("assets/land.json", b"{}")
+            for name, weight in cities:
+                out.writestr(f"assets/cities/{name}.pack", os.urandom(weight), zipfile.ZIP_STORED)
         return path
 
     def gate(self, path):
@@ -56,6 +58,25 @@ class AppSizeTest(unittest.TestCase):
     def test_more_or_less_than_one_processor_type_fails(self):
         self.assertEqual(self.gate(self.app(b"so", types=("arm64-v8a", "x86_64"))), 1)
         self.assertEqual(self.gate(self.app(b"so", types=())), 1)
+
+    def test_cities_have_limits_of_their_own_and_do_not_count_as_app(self):
+        five = [(name, 1_000_000) for name in "abcde"]
+        path = self.app(os.urandom(7_900_000), cities=five)
+        app = size.measure(path)
+        self.assertEqual(app["installed"], path.stat().st_size - 5_000_000)
+        self.assertAlmostEqual(app["download"], 7_900_000, delta=20_000)
+        self.assertEqual(app["parts"]["cities"], 5_000_000)
+        self.assertEqual(self.gate(path), 0)
+
+    def test_one_city_over_its_limit_fails(self):
+        path = self.app(b"so", cities=[("small", 10), ("great", 1_000_001)])
+        self.assertEqual(self.gate(path), 1)
+        self.assertIn("great", " ".join(size.faults(size.measure(path))))
+
+    def test_all_cities_over_their_limit_fail_and_the_heaviest_is_named(self):
+        path = self.app(b"so", cities=[(name, 900_000) for name in "abcde"] + [("heavy", 950_000)])
+        self.assertEqual(self.gate(path), 1)
+        self.assertIn("heavy (950,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
 
 
 if __name__ == "__main__":
