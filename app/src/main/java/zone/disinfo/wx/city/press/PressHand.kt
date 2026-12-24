@@ -1,0 +1,489 @@
+package zone.disinfo.wx.city.press
+
+import android.opengl.GLES30
+import android.util.Log
+import java.io.IOException
+import java.util.concurrent.Executor
+import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.print.ScenePress
+
+/**
+ * The hand of the city press: prints any city that is made of numbers, with the programs in [PressPrograms]. What is printed, the
+ * [mind] says; the wood comes from [planes], what all cities share from [stock].
+ *
+ * The flats are laid one on another once for a page, with their grain, and then a picture is one draw over the whole glass. Laying goes in small
+ * pieces, for which [work] is called: workers read, a few things at once, and call [wake] when something is there. While
+ * the wood of a new page is laid nothing is printed, so the old sheets go before the new ones come. People come and go
+ * with the hours ([PressBench]) and never hold up a picture but the first.
+ *
+ * A city without a sheet for some weather is printed without it. Everything else that cannot be read comes out of the next [work], as it was thrown.
+ *
+ * One object belongs to one thread and to the context that is current there. Losing the context takes everything with it.
+ */
+internal class PressHand(
+    private val mind: PressMind,
+    private val planes: PressPlanes,
+    private val stock: PressStock,
+    private val page: (width: Int, height: Int) -> PressPage,
+    private val worker: Executor,
+    private val nanos: () -> Long = System::nanoTime,
+    private val wake: () -> Unit,
+) : ScenePress {
+    val chip = PressChip()
+    private val city = mind.city
+
+    /** Something that a worker reads. */
+    private inner class Ask<T>(private val read: () -> T) {
+        @Volatile private var got: Result<T>? = null
+        val isThere: Boolean get() = got != null
+
+        init {
+            worker.execute {
+                got = try {
+                    Result.success(read())
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } catch (e: OutOfMemoryError) {
+                    Result.failure(e)
+                }
+                wake()
+            }
+        }
+
+        fun take(): T = checkNotNull(got).getOrElse { throw if (it is IOException) it else ChipRefused("The wood cannot be read: $it") }
+    }
+
+    /** The plane of a sheet on the chip and the place of its cut. */
+    private class Cut(val texture: PressChip.Texture, val at: FloatArray)
+
+    private class Block(val width: Float, val height: Float, val cuts: Map<PlaneName, Cut>)
+
+    /** The seven sheets of a page. */
+    private class Laid(val lay: PressLay) {
+        val sheets = ArrayList<PressChip.Texture>(7)
+        val at = floatArrayOf(lay.x0, lay.y0, lay.dots, 0f)
+        val a get() = sheets[0]
+        val b get() = sheets[1]
+        val i get() = sheets[2]
+        val j get() = sheets[3]
+        val paper get() = sheets[4]
+        val folk get() = sheets[5]
+        val folkInks get() = sheets[6]
+    }
+
+    /** What a piece of the laying says: go on at once, or somebody is still reading. */
+    private enum class Pace { More, Wait }
+
+    private lateinit var loads: PressChip.Program
+    private lateinit var numbers: PressChip.Program
+    private lateinit var grain: PressChip.Program
+    private lateinit var paper: PressChip.Program
+    private lateinit var figure: PressChip.Program
+    private lateinit var frame: PressChip.Program
+    private lateinit var nothing: PressChip.Texture
+    private lateinit var palette: PressChip.Texture
+    private var sky: Ask<Map<String, Grey>>? = null
+    private lateinit var clouds: Map<String, PressChip.Texture>
+    /** The one tile that every picture needs. */
+    private lateinit var fleck: PressChip.Texture
+
+    private var opening: Iterator<Pace>? = null
+    private var wanted: PressLay? = null
+    private var laying: Iterator<Pace>? = null
+    private var laid: Laid? = null
+    /** Flats that are being read, from the back on: the first [flatsAsked]. */
+    private val flats = ArrayDeque<Ask<PressBlock>>()
+    private var flatsAsked = 0
+    /** Everything that lies on the chip only until the page is laid. */
+    private val passing = ArrayList<PressChip.Texture>()
+
+    private val folk = arrayOfNulls<Block>(city.figures.size)
+    private val bench = PressBench(city.figures.size) { i -> release(folk[i]).also { folk[i] = null } }
+    private val coming = ArrayDeque<Pair<Int, Ask<PressBlock?>>>()
+    private var arriving: Iterator<Pace>? = null
+
+    private val inks = PressChip.floats(FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4))
+    private var turn = Int.MIN_VALUE
+    /** Who stands in the laid sheets now. */
+    private var standing: List<FigureAt>? = null
+    private var hasPrinted = false
+    /** Somebody lies on the chip now who belongs into the last picture and was not there. */
+    private var isNew = false
+    /** For the log: when this began, and what took how long. */
+    private var begun = 0L
+
+    /* ---------------------------------------------------------------- the making */
+
+    override fun open() {
+        begun = nanos()
+        chip.open()
+        opening = opening()
+        // The reading and the chip's own compilers may begin while the window is still coming.
+        flatsAhead()
+        sky = Ask { stock.clouds() }
+        for (i in 0..PROGRAMS) opening?.next()
+    }
+
+    private fun opening() = iterator<Pace> {
+        loads = chip.program("LOADS", PressPrograms.FLAT, PressPrograms.LOADS)
+        yield(Pace.More)
+        numbers = chip.program("NUMBERS", PressPrograms.FLAT, PressPrograms.NUMBERS)
+        yield(Pace.More)
+        grain = chip.program("GRAIN", PressPrograms.WHOLE, PressPrograms.GRAIN)
+        yield(Pace.More)
+        paper = chip.program("PAPER", PressPrograms.WHOLE, PressPrograms.PAPER)
+        yield(Pace.More)
+        figure = chip.program("FIGURE", PressPrograms.FOLK, PressPrograms.FIGURE)
+        yield(Pace.More)
+        frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.FRAME)
+        nothing = chip.grey(1, 1, ByteArray(1), false)
+        palette = chip.numbers(PressFrame.PALETTE_WIDTH, PressFrame.PALETTE_HEIGHT, FloatArray(inks.capacity()))
+        yield(Pace.More)
+        for (p in listOf(loads, numbers, grain, paper, figure, frame)) {
+            chip.finish(p)
+            yield(Pace.More)
+        }
+        told("programs")
+    }
+
+    private suspend fun <T> SequenceScope<Pace>.got(ask: Ask<T>): T {
+        while (!ask.isThere) yield(Pace.Wait)
+        return ask.take()
+    }
+
+    /** One is read while one is laid: the bytes of all together are more than a phone gives an app. */
+    private fun flatsAhead() {
+        while (flatsAsked < city.flats.size && flats.size < AHEAD) city.flats[flatsAsked++].number.let { n -> flats += Ask { planes.flat(n) } }
+    }
+
+    private suspend fun SequenceScope<Pace>.lie(block: PressBlock, names: List<PlaneName>, cuts: MutableMap<PlaneName, Cut>) {
+        for (name in names) if (name !in cuts) cut(block, name, name !in NAMES)?.let {
+            cuts[name] = it
+            passing += it.texture
+            yield(Pace.More)
+        }
+    }
+
+    /** Lays the place for this page, from back to front. */
+    private fun laying(on: Laid) = iterator<Pace> {
+        val begun = nanos()
+        val lay = on.lay
+        val w = lay.width
+        val h = lay.height
+        fun forNow(t: PressChip.Texture) = t.also { passing += it }
+        fun done(vararg t: PressChip.Texture) = t.forEach { chip.free(it); passing -= it }
+        val tiles = Ask { stock.grain() }
+        val hairs = Ask { stock.hairs(city.seed) }
+
+        val a = List(3) { forNow(chip.sheet(w, h)) }
+        val ids = List(2) { forNow(chip.sheet(w, h)) }
+        val over = forNow(chip.sheet(w, h, true))
+        val which = forNow(chip.sheet(w, h, true))
+        chip.aim(*a.toTypedArray()); chip.empty(3)
+        chip.aim(*ids.toTypedArray()); chip.empty(2)
+        chip.aim(over); chip.empty()
+        chip.aim(which); chip.empty()
+        yield(Pace.More)
+
+        for (flat in city.flats) {
+            flatsAhead()
+            val block = got(flats.first())
+            flats.removeFirst()
+            flatsAhead()
+            val cuts = HashMap<PlaneName, Cut>()
+            fun gone(names: Collection<PlaneName>) = names.forEach { name -> cuts.remove(name)?.let { done(it.texture) } }
+            fun put(p: PressChip.Program, names: List<PlaneName>) {
+                chip.use(p)
+                p.four("box", flat.box); p.four("cam", on.at); p.two("size", w.toFloat(), h.toFloat())
+                p.two("dv", flat.slideX * lay.slide, flat.slideY * lay.slide); p.two("sheet", block.width.toFloat(), block.height.toFloat())
+                cutsOf(p, "at", names) { cuts[it] }
+            }
+            lie(block, LOADS, cuts)
+            chip.aim(*a.toTypedArray())
+            put(loads, LOADS)
+            chip.blend(true)
+            chip.draw()
+            chip.blend(false)
+            gone(LOADS - NUMBERS.toSet())
+            lie(block, NUMBERS, cuts)
+            put(numbers, NUMBERS)
+            numbers.numbers("lut", flat.inks)
+            numbers.one("flat_", flat.number)
+            for (mode in 0..2) {
+                when (mode) { 0 -> chip.aim(*ids.toTypedArray()); 1 -> chip.aim(which); else -> chip.aim(over) }
+                numbers.one("mode", mode)
+                chip.draw()
+            }
+            gone(PlaneName.entries)
+            chip.flush()
+            yield(Pace.More)
+        }
+        told("${city.flats.size} flats", begun)
+
+        val wood = HashMap<String, PressChip.Texture>()
+        for ((name, it) in got(tiles)) {
+            if (name == FLECK) {
+                if (!::fleck.isInitialized) fleck = repeating(it)
+                wood[name] = fleck
+            } else wood[name] = forNow(repeating(it))
+            yield(Pace.More)
+        }
+        wood["tab"] = forNow(chip.numbers(4, PressCity.GRAIN_ROWS, city.grain))
+        fun set(p: PressChip.Program, sheets: Map<String, PressChip.Texture>, vararg to: PressChip.Texture) {
+            chip.aim(*to)
+            chip.use(p)
+            for (sampler in p.units) chip.bind(p, sampler, sheets[sampler] ?: wood[sampler] ?: nothing)
+            p.four("cam", on.at)
+        }
+        val names = mapOf("i" to ids[0], "j" to ids[1], "k" to over, "f" to which)
+        fun sheets(count: Int) = repeat(count) { on.sheets += chip.sheet(w, h) }
+        sheets(2)
+        set(grain, names + mapOf("a" to a[0], "b" to a[1], "c" to a[2]), on.a, on.b)
+        grain.one("part", 0)
+        chip.drawInBands(w, h, BANDS)
+        done(*a.toTypedArray())
+        yield(Pace.More)
+        sheets(2)
+        set(grain, names, on.i, on.j)
+        grain.one("part", 1)
+        chip.drawInBands(w, h, BANDS)
+        done(*ids.toTypedArray(), over, which)
+        yield(Pace.More)
+        wood["hr"] = got(hairs).let { forNow(repeating(it)) }
+        sheets(1)
+        set(paper, emptyMap(), on.paper)
+        paper.three("tint", city.tint)
+        chip.drawInBands(w, h, 2)
+        done(*passing.toTypedArray())
+        sky?.let { ask -> clouds = got(ask).mapValues { (_, it) -> repeating(it) } }
+        sky = null
+        chip.rest()
+        sheets(2)
+        standing = null
+        told("$w x $h laid", begun)
+    }
+
+    private fun repeating(it: Grey) = chip.grey(it.width, it.height, it.bytes, true, GLES30.GL_REPEAT)
+
+    private fun told(what: String, since: Long = begun) = Log.i(TAG, "$what after ${(nanos() - since) / 1_000_000} ms, ${chip.bytes / 1_000_000} MB on the chip, at most ${chip.most / 1_000_000}")
+
+    private fun cut(block: PressBlock, name: PlaneName, smooth: Boolean): Cut? = block[name]?.let {
+        Cut(chip.grey(it.width, it.height, it.bytes, smooth), floatArrayOf(it.x.toFloat(), it.y.toFloat(), it.width.toFloat(), it.height.toFloat()))
+    }
+
+    /** Binds the planes [names], which a program calls by the same names in small letters, and tells it in [at] where they are cut. */
+    private fun cutsOf(p: PressChip.Program, at: String, names: List<PlaneName>, of: (PlaneName) -> Cut?) {
+        val places = FloatArray(names.size * 4)
+        names.forEachIndexed { i, name ->
+            val cut = of(name)
+            chip.bind(p, name.name.lowercase(), cut?.texture ?: nothing)
+            (cut?.at ?: NO_CUT).copyInto(places, i * 4)
+        }
+        p.four(at, places, names.size)
+    }
+
+    private fun release(block: Block?) = block?.cuts?.values?.forEach { chip.free(it.texture) } ?: Unit
+
+    /** Puts somebody who has been read on the chip, plane by plane. */
+    private fun arriving(i: Int, block: PressBlock) = iterator<Pace> {
+        val cuts = HashMap<PlaneName, Cut>()
+        for (name in FIGURE) cut(block, name, name !in FIGURE_NAMES)?.let {
+            cuts[name] = it
+            yield(Pace.More)
+        }
+        val made = Block(block.width.toFloat(), block.height.toFloat(), cuts)
+        // The hours may have gone on meanwhile.
+        if (bench.isHere(i)) folk[i] = made else release(made)
+        if (bench.isShown(i)) isNew = true
+        standing = null
+    }
+
+    /** Somebody lies on the chip, or the pack has not got him. */
+    fun shows(figure: Int) = folk[figure] != null || bench.isMissing(figure)
+
+    override fun work(): Boolean {
+        val end = nanos() + if (hasPrinted && laying == null) SHORT else LONG
+        var busy: Boolean
+        var made = false
+        // One piece at least, however late it is: else a phone that is held up all the time would never get anywhere.
+        do {
+            // People come onto the chip while the laying waits for the next flat.
+            busy = place() || people()
+            made = made || busy
+        } while (busy && nanos() < end)
+        if (made) chip.check("making")
+        // More could be done at once, but the hand and the glass come first.
+        if (busy) wake()
+        return isNew.also { isNew = false }
+    }
+
+    /** One piece of the programs and the laying. False if there is nothing to do, or somebody is still reading. */
+    private fun place(): Boolean {
+        val making = opening ?: laying ?: return false
+        if (making.hasNext()) return making.next() == Pace.More
+        if (opening != null) opening = null else {
+            laying = null
+            isNew = true
+        }
+        return true
+    }
+
+    /** One piece of what is to be done for people. False if there is nothing to do now. */
+    private fun people(): Boolean {
+        arriving?.let {
+            if (it.hasNext()) it.next() else arriving = null
+            return true
+        }
+        val there = coming.firstOrNull { it.second.isThere }
+        if (there != null) {
+            coming.remove(there)
+            val (i, ask) = there
+            val block = ask.take()
+            if (bench.arrived(i, block?.bytes)) arriving = arriving(i, checkNotNull(block)) else if (bench.isShown(i)) isNew = true
+        }
+        fetch()
+        return there != null
+    }
+
+    private fun fetch() {
+        while (coming.size < AHEAD) {
+            val i = bench.next() ?: break
+            coming += i to Ask { planes.figure(i) }
+        }
+    }
+
+    /* ---------------------------------------------------------------- every picture */
+
+    override fun print(hour: Float, step: Int, width: Int, height: Int): Boolean =
+        print(PressMoment(hour.toDouble(), maxOf(step, 0).toDouble(), step >= 0), page(width, height))
+
+    /** Prints [moment] into the frame buffer [target], 0 for the glass. False if the wood for this [page] is not laid yet: then nothing is drawn. */
+    fun print(moment: PressMoment, page: PressPage, target: Int = 0): Boolean {
+        bench.turnTo(mind.needs(moment))
+        if (!page.lay.same(wanted)) begin(page.lay)
+        val on = laid
+        if (laying != null || opening != null || on == null) return false
+        fetch()
+        // The first picture comes in over a finished one: nobody may be missing in it. Later ones do not wait.
+        if (!hasPrinted && !bench.isWhole) return false
+        val p = mind.frame(moment, page)
+        if (p.paletteTurn != turn) {
+            inks.clear()
+            inks.put(p.palette).flip()
+            chip.refill(palette, inks)
+            turn = p.paletteTurn
+        }
+        stand(on, p.figures)
+        frame(on, p, target)
+        if (!hasPrinted) told("the first picture")
+        hasPrinted = true
+        return true
+    }
+
+    private fun begin(lay: PressLay) {
+        wanted = lay
+        // The picture stands on the glass meanwhile: the old sheets go before the new ones come, never both at once.
+        laid?.sheets?.forEach(chip::free)
+        passing.forEach(chip::free)
+        passing.clear()
+        // Some were laid already on a page that nobody wants any more, so begin again from the back.
+        if (flatsAsked > flats.size) {
+            flats.clear()
+            flatsAsked = 0
+        }
+        val on = Laid(lay)
+        laid = on
+        laying = laying(on)
+        flatsAhead()
+        wake()
+    }
+
+    /** Prints everybody into two sheets of their own, if somebody has moved. */
+    private fun stand(on: Laid, who: List<FigureAt>) {
+        if (standing?.let { same(it, who) } == true) return
+        chip.aim(on.folk); chip.empty()
+        chip.aim(on.folkInks); chip.empty()
+        val p = figure
+        chip.use(p)
+        p.four("cam", on.at); p.two("size", on.lay.width.toFloat(), on.lay.height.toFloat())
+        chip.bind(p, "J2", on.j)
+        // The names of the inks: first the soft rims of all, then all bodies, so that a rim never renames the tree behind it.
+        for (mode in 0..2) {
+            if (mode == 0) chip.aim(on.folk) else chip.aim(on.folkInks)
+            chip.blend(mode == 0)
+            p.one("mode", mode)
+            for (it in who) {
+                val wood = folk[it.figure] ?: continue
+                val f = city.figures[it.figure]
+                p.four("at", it.x, it.y, 0f, 0f); p.four("box", f.box)
+                p.four("cel", (it.pose % f.columns).toFloat(), (it.pose / f.columns).toFloat(), 1f / f.columns, 1f / f.rows)
+                p.one("bend", it.bend); p.one("flip", if (it.flip) 1f else 0f); p.one("flat_", it.flat)
+                p.numbers("lut", f.inks); p.two("sheet", wood.width, wood.height)
+                cutsOf(p, "cut", FIGURE) { name -> wood.cuts[name] }
+                chip.draw(34)
+            }
+        }
+        chip.blend(false)
+        standing = who.toList()
+    }
+
+    private fun same(a: List<FigureAt>, b: List<FigureAt>) = a.size == b.size && a.indices.all { k ->
+        val x = a[k]
+        val y = b[k]
+        x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend
+    }
+
+    private fun frame(on: Laid, f: PressFrame, target: Int) {
+        val p = frame
+        chip.aim(target, on.lay.width, on.lay.height)
+        chip.use(p)
+        chip.bind(p, "A2", on.a); chip.bind(p, "B2", on.b); chip.bind(p, "I2", on.i); chip.bind(p, "J2", on.j)
+        chip.bind(p, "FA", on.folk); chip.bind(p, "FB", on.folkInks); chip.bind(p, "pap", on.paper); chip.bind(p, "pal", palette)
+        chip.bind(p, "cu", clouds.getValue("cu")); chip.bind(p, "dk", clouds.getValue("dk")); chip.bind(p, FLECK, fleck)
+        p.two("size", on.lay.width.toFloat(), on.lay.height.toFloat())
+        p.four("cam", on.at); p.four("sky_", f.sky); p.four("band", f.band)
+        p.four("wx1", f.wx1); p.four("wx2", f.wx2); p.four("wx3", f.wx3)
+        p.four("sunp", f.sunp); p.four("moonp", f.moonp)
+        p.four("qb1", f.qb1); p.four("qb2", f.qb2); p.four("qb3", f.qb3); p.three("foot", f.foot)
+        p.one("nc", f.nc)
+        if (f.nc > 0) { p.four("cw", f.cw, f.nc); p.four("ci", f.ci, f.nc) }
+        p.four("fd", f.fd, 17)
+        p.one("nl", f.nl)
+        if (f.nl > 0) { p.four("lp", f.lp, f.nl); p.four("lq", f.lq, f.nl); p.three("lc", f.lc, f.nl) }
+        p.one("nz", f.nz)
+        if (f.nz > 0) p.three("bz", f.bz, f.nz)
+        p.three("paper", f.paper); p.three("Kband", f.kBand); p.three("Kcl", f.kCl); p.three("Kcs", f.kCs); p.three("Ksun", f.kSun)
+        p.three("Kmoon", f.kMoon); p.three("Kfog", f.kFog); p.three("Kline", f.kLine); p.three("Ksnow", f.kSnow); p.three("Kwarm", f.kWarm)
+        p.three("Kflake", f.kFlake)
+        chip.draw()
+    }
+
+    /** Memory is short: from now on only those lie here who are in the picture. */
+    override fun spare() {
+        bench.spare()
+        chip.rest()
+        // Nothing may be printed for a long time, and what is not sent to the chip frees nothing.
+        chip.flush()
+    }
+
+    companion object {
+        const val TAG = "CityPress"
+        /** Flats, and people, that are read at a time, or have been read and are not on the chip yet. */
+        private const val AHEAD = 2
+        private const val PROGRAMS = 5
+        private const val FLECK = "tK"
+        /** The grain is reckoned for every dot of the page; in so many pieces that none of them holds up the screen. */
+        private const val BANDS = 8
+        /** Nanoseconds that one call of [work] takes, but for its last piece: while the hand turns the hours, and while there is no picture. */
+        private const val SHORT = 3_000_000L
+        private const val LONG = 10_000_000L
+        /** A plane that is not there: one dot of nought. */
+        private val NO_CUT = floatArrayOf(0f, 0f, 1f, 1f)
+        private val LOADS = listOf(PlaneName.A0, PlaneName.A1, PlaneName.A2, PlaneName.B0, PlaneName.B1, PlaneName.B2, PlaneName.C0, PlaneName.C1)
+        private val NUMBERS = listOf(PlaneName.A0, PlaneName.C0, PlaneName.C1, PlaneName.I0, PlaneName.I1, PlaneName.I2, PlaneName.J0, PlaneName.J1, PlaneName.J2)
+        private val FIGURE = listOf(PlaneName.A0, PlaneName.A1, PlaneName.A2, PlaneName.I0, PlaneName.I1, PlaneName.I2)
+        /** Planes of numbers: read from the nearest dot. The I2 of a figure is a mask. */
+        private val NAMES = setOf(PlaneName.I0, PlaneName.I1, PlaneName.I2, PlaneName.J0, PlaneName.J1, PlaneName.J2)
+        private val FIGURE_NAMES = setOf(PlaneName.I0, PlaneName.I1)
+    }
+}
