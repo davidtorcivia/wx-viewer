@@ -125,6 +125,24 @@ press as before; `river.pack` waits for the shared engine, as the cities do.
 - The part `told` holds small programs. The app never runs them; the engine must have them as numbers.
 - The words in `Cities.txt` (licences) must be shown to people once cities are.
 
+## The hand of the press, and how it is proved
+
+`city/press/PressHand.kt` prints a city with OpenGL ES 3 (`PressPrograms.kt`, the kit's shaders). It is a `ScenePress`; the mind says what, `PlaneShelf`
+gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. **It is not in `SceneEngine.here` yet**, and those five
+pictures (235,158 bytes) and Boston's pack lie in the *debug* assets, `press/`: whoever puts a city on a page moves the pictures to `main`.
+
+No phone and no emulator is needed to see whether it prints right. The app's own press runs in a JVM test on a chip of paper (`PaperChip`), which counts
+textures, refuses what a chip would print wrong, and writes every call down; Chromium then does the same calls with WebGL 2, which is OpenGL ES 3.0:
+
+```sh
+node scripts/cities/proof.js begin <folder> <prints of the web press>
+PRESS_PROOF=<folder> bash ./gradlew :app:testDebugUnitTest --tests '*PressProofTest.boston*' --rerun
+node scripts/cities/proof.js end <folder> <prints of the web press> <where to put the app's prints>
+```
+
+This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
+`CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
+
 ## A new or changed city
 
 ```sh
