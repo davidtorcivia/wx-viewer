@@ -412,4 +412,13 @@ class LiveLoopTest {
         bench.turnTo(16.6f)
         assertEquals(listOf("drop 1"), news)
     }
+
+    @Test
+    fun theWindowHasTheUsualColours() {
+        fun bits(vararg b: Int) = b
+        val ten = bits(10, 10, 10, 2)
+        assertEquals("the chip lists the finest first", 3, LiveStage.usual(listOf(ten, bits(10, 10, 10, 0), bits(8, 8, 8, 0), bits(8, 8, 8, 8))))
+        assertEquals(1, LiveStage.usual(listOf(ten, bits(8, 8, 8, 0))))
+        assertEquals("better than none", 0, LiveStage.usual(listOf(ten, ten)))
+    }
 }

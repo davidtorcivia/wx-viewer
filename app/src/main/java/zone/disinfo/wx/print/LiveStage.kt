@@ -83,6 +83,33 @@ internal class LiveStage private constructor(
             EGL14.eglReleaseThread()
         }
 
+        private fun config(display: EGLDisplay): EGLConfig? {
+            val wanted = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_NONE,
+            )
+            val found = IntArray(1)
+            if (!EGL14.eglChooseConfig(display, wanted, 0, null, 0, 0, found, 0) || found[0] < 1) return null
+            val all = arrayOfNulls<EGLConfig>(found[0])
+            if (!EGL14.eglChooseConfig(display, wanted, 0, all, 0, all.size, found, 0) || found[0] < 1) return null
+            val bits = List(found[0]) { i ->
+                IntArray(COLOURS.size) { c -> IntArray(1).also { EGL14.eglGetConfigAttrib(display, all[i], COLOURS[c], it, 0) }[0] }
+            }
+            return all[usual(bits)]
+        }
+
+        private val COLOURS = intArrayOf(EGL14.EGL_RED_SIZE, EGL14.EGL_GREEN_SIZE, EGL14.EGL_BLUE_SIZE, EGL14.EGL_ALPHA_SIZE)
+
+        /**
+         * The number of the config with 8 bits for each colour, best with 8 for alpha, which is what windows and pictures
+         * have. The chip lists those with more bits first, and not everybody who takes a window's pictures can read them.
+         * Each of [bits] is red, green, blue and alpha.
+         */
+        fun usual(bits: List<IntArray>): Int {
+            fun first(alpha: Int?) = bits.indexOfFirst { it[0] == 8 && it[1] == 8 && it[2] == 8 && (alpha == null || it[3] == alpha) }
+            return first(8).takeIf { it >= 0 } ?: first(null).coerceAtLeast(0)
+        }
+
         /** Throws [ChipRefused] when this phone lacks what the press needs. [press] is made once the context is there. */
         fun open(press: () -> LivePress): LiveStage {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -91,14 +118,7 @@ internal class LiveStage private constructor(
             try {
                 val version = IntArray(2)
                 if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) throw ChipRefused("No display")
-                val configs = arrayOfNulls<EGLConfig>(1)
-                val found = IntArray(1)
-                val wanted = intArrayOf(
-                    EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_NONE,
-                )
-                if (!EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, found, 0) || found[0] < 1) throw ChipRefused("No OpenGL ES 3")
-                val config = checkNotNull(configs[0])
+                val config = config(display) ?: throw ChipRefused("No OpenGL ES 3")
                 context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
                 if (context == EGL14.EGL_NO_CONTEXT) throw ChipRefused("No context")
                 dot = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
