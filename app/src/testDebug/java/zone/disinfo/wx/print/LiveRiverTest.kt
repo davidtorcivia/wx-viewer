@@ -29,7 +29,7 @@ class LiveRiverTest {
     @Test
     fun theFilesAreMadeFromTheScriptsThatLieInTheRepository() {
         val sha = MessageDigest.getInstance("SHA-256")
-        for (name in listOf("lights.js", "press.js", "scene.json")) sha.update(File("../scripts/river/$name").readBytes())
+        for (name in listOf("lights.js", "press.js", "scene.json", "bake.js")) sha.update(File("../scripts/river/$name").readBytes())
         val now = sha.digest().joinToString("") { "%02x".format(it) }
         assertEquals("Run scripts/river/bake.js", listOf(now), river.words("source"))
         assertEquals("Run scripts/river/bake.js", listOf(now), golden.words("source"))

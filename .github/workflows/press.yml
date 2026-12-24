@@ -8,6 +8,9 @@ on:
       - 'app/src/**/print/**'
       - 'app/src/debug/assets/press/**'
       - 'app/src/debug/assets/river/**'
+      # The screen that is tested is dragged with this, and its numbers are baked by those.
+      - 'app/src/main/java/zone/disinfo/wx/ui/land/**'
+      - 'scripts/river/**'
       - 'scripts/run-press-device.sh'
       - '.github/workflows/press.yml'
   workflow_dispatch:

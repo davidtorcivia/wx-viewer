@@ -44,7 +44,7 @@ function save(file, all) {
   fs.writeFileSync(file, Buffer.concat(b));
 }
 const hash = crypto.createHash('sha256');
-for (const f of ['lights.js', 'press.js', 'scene.json']) hash.update(read(f));
+for (const f of ['lights.js', 'press.js', 'scene.json', 'bake.js']) hash.update(read(f));
 const source256 = hash.digest('hex');
 put('source', [source256]);
 put('swap', [SWAP]);
