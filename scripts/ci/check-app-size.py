@@ -10,6 +10,9 @@ Two sizes count, both in decimal megabytes:
 * installed: the app file as it lies on the phone, and a second copy of all libraries and code that are
   packed in it, for Android must write those out before it can run them. The machine code Android
   makes from the busiest part of the code comes on top; it cannot be measured without a phone.
+  This is so from Android 9 on. Android 8, the oldest that the app runs on, writes the code out even if it is
+  not packed. That size has a line of its own and a warning when it is over the limit, but it does not fail:
+  whether the limit is meant for Android 8 too, the owner of the app has not said yet.
 
 The scenes of the cities, assets/cities/*.pack, are counted for themselves: both sizes are those of the app without them, and
 they have limits of their own. They are packed already, so a ZIP takes off hardly anything.
@@ -57,7 +60,7 @@ def packed(path):
 
 def measure(path):
     path = Path(path)
-    parts, types, written_out, cities, sent = {}, set(), 0, {}, 0
+    parts, types, written_out, written_out_8, cities, sent = {}, set(), 0, 0, {}, 0
     with zipfile.ZipFile(path) as app:
         for entry in app.infolist():
             part = kind(entry.filename)
@@ -69,13 +72,18 @@ def measure(path):
             library = LIBRARY.match(entry.filename)
             if library:
                 types.add(library[1])
-            if (library or CODE.match(entry.filename)) and entry.compress_type != zipfile.ZIP_STORED:
+            code = CODE.match(entry.filename)
+            is_packed = entry.compress_type != zipfile.ZIP_STORED
+            if (library or code) and is_packed:
                 written_out += entry.file_size
+            if code or library and is_packed:
+                written_out_8 += entry.file_size
     size = path.stat().st_size
     parts["file list, alignment, signature"] = size - sum(parts.values())
     return {"name": path.name, "types": sorted(types), "parts": parts, "file": size,
             "cities": cities, "cities_download": sent, "download": packed(path) - sent,
-            "installed": size + written_out - sum(cities.values())}
+            "installed": size + written_out - sum(cities.values()),
+            "installed_8": size + written_out_8 - sum(cities.values())}
 
 
 def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
@@ -94,6 +102,13 @@ def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
     return out
 
 
+def warnings(app, installed_limit=INSTALLED_LIMIT):
+    if app["installed_8"] <= installed_limit:
+        return []
+    return [f"{app['name']}: installed on Android 8 {app['installed_8']:,} bytes without cities is over {installed_limit:,}. "
+            "This does not fail: the owner has to say whether the limit holds there"]
+
+
 def heaviest(app):
     city = max(app["cities"], key=app["cities"].get)
     return f"{city} ({app['cities'][city]:,} bytes)"
@@ -107,6 +122,7 @@ def table(apps):
     cities = [sum(app["cities"].values()) for app in apps]
     rows.append([f"**download without cities** (limit {mb(DOWNLOAD_LIMIT)})", *(mb(app["download"]) for app in apps)])
     rows.append([f"**installed without cities** (limit {mb(INSTALLED_LIMIT)})", *(mb(app["installed"]) for app in apps)])
+    rows.append(["installed without cities on Android 8 (warns only)", *(mb(app["installed_8"]) for app in apps)])
     rows.append([f"**cities** (limit {mb(CITIES_LIMIT)})", *(mb(size) for size in cities)])
     rows.append([f"heaviest city (limit {mb(CITY_LIMIT)})", *(heaviest(app) if app["cities"] else "none" for app in apps)])
     rows.append(["download with cities", *(mb(app["download"] + app["cities_download"]) for app in apps)])
@@ -119,6 +135,8 @@ def main(argv=None):
     parser.add_argument("apk", nargs="+", type=Path)
     apps = [measure(path) for path in parser.parse_args(argv).apk]
     print(table(apps))
+    for warning in (warning for app in apps for warning in warnings(app)):
+        print(f"\nWarning: {warning}")
     found = [fault for app in apps for fault in faults(app)]
     for fault in found:
         print(fault, file=sys.stderr)

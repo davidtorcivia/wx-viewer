@@ -24,6 +24,9 @@ The reader of the packs is not in it yet, because nothing calls it before the sh
 | `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 15.95, 15.91 | 5.97, 6.03 | the same |
 | `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.20 | 16.57 | 47.20 |
 
+"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.85 MB more**, for it writes the code out in any case:
+arm64 19.56, armv7 16.46. Both are over the limit of 16 MB (see [the gate](#the-gate)).
+
 Before, only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
 
 From CI: open the run, download the artifact `wx-viewer-phone-arm64-ci-key`. It is a ZIP of about 10 MB; open it on the phone
@@ -70,12 +73,13 @@ Not packed, it runs from the app file itself, and nothing has to be unpacked at 
 | code packed, library not (as before) | 13.74 | 5.83 | 17.58 |
 | both packed | 5.98 | 5.98 | 21.19 |
 
-The limits are 8 MB to download and 16 MB on the phone. Only the first row keeps both, and it costs nothing on the way, because
-CI hands out a ZIP anyway and a store packs what it sends. It costs 9.7 MB only when somebody sends the bare app file by
-another way. So never send the bare file: the delivery script makes `wx-viewer-phone-arm64.zip` for this.
+The limits are 8 MB to download and 16 MB on the phone. On Android 9 and later only the first row keeps both. **On Android 8 no row does**:
+19.53, 17.58 and 21.19 MB. The first row costs nothing on the way, because CI hands out a ZIP anyway and a store packs what it sends. It
+costs 9.7 MB only when somebody sends the bare app file by another way. So never send the bare file: the delivery script makes
+`wx-viewer-phone-arm64.zip` for this.
 
 - "On the phone" is the app file plus what must be written out. Android 9 and later write out packed code only; Android 8 always
-  writes out the code, so there it is 3.84 MB more.
+  writes out the code, so there the first row is 3.84 MB more. This is how we know Android to work; it is computed, not seen on a phone.
 - Android also makes machine code from the parts of the app that are used most, and the app keeps up to about 100 MB of weather and maps.
   Settings on the phone will show these too.
 - That it starts faster follows from what Android need not do. It has not been measured.
@@ -102,6 +106,13 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
 over 16 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
 together are over 5 MB, and names the heaviest. CI runs it on both ARM files after each build.
+
+**Open question for the owner: does the limit of 16 MB on the phone hold for Android 8 too?** There the app without cities is over it:
+19.56 MB (arm64) and 16.46 MB (armv7). It was over it before the files were split, too. The gate shows this in a line of its own and warns, but
+does not fail, and the limit has not been changed. Two ways out, both computed and not built:
+
+- armv7, the file for just these old phones: with its code packed it would be about 14.5 MB on every Android, instead of 12.6 and 16.5.
+- arm64: packed code gives 17.58 MB on every Android, still too much. Only leaving MapLibre out brings it under the limit.
 
 ```sh
 bash gradlew :app:assemblePreview

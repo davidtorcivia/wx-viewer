@@ -18,13 +18,13 @@ class AppSizeTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def app(self, library, packed=False, types=("arm64-v8a",), cities=()):
+    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), code=300):
         path = self.folder / "app.apk"
         with zipfile.ZipFile(path, "w") as out:
             for kind in types:
                 out.writestr(f"lib/{kind}/libmap.so", library,
                              zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED)
-            out.writestr("classes.dex", b"dex" * 100, zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED)
+            out.writestr("classes.dex", b"dex" * (code // 3), zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED)
             out.writestr("assets/land.json", b"{}")
             for name, weight in cities:
                 out.writestr(f"assets/cities/{name}.pack", os.urandom(weight), zipfile.ZIP_STORED)
@@ -47,6 +47,19 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(size.measure(path)["installed"], path.stat().st_size + 15_900_000 + 300)
         self.assertEqual(self.gate(path), 0)
         self.assertEqual(self.gate(self.app(bytes(16_000_000), packed=True)), 1)
+
+    def test_android_8_writes_the_code_out_and_is_named_but_does_not_fail(self):
+        path = self.app(bytes(15_800_000), code=90_000)
+        app = size.measure(path)
+        self.assertEqual(app["installed"], path.stat().st_size)
+        self.assertEqual(app["installed_8"], path.stat().st_size + 90_000)
+        self.assertEqual(size.warnings(app), [])
+        path = self.app(bytes(15_800_000), code=120_000)
+        self.assertIn("Android 8", " ".join(size.warnings(size.measure(path))))
+        self.assertIn("installed without cities on Android 8", size.table([size.measure(path)]))
+        self.assertEqual(self.gate(path), 0)
+        packed = size.measure(self.app(bytes(1000), packed=True))
+        self.assertEqual(packed["installed_8"], packed["installed"])
 
     def test_download_over_the_limit_fails(self):
         self.assertEqual(self.gate(self.app(os.urandom(7_900_000))), 0)
