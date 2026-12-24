@@ -10,13 +10,6 @@ adb install -r "$debug_apk"
 adb install -r -t "$tests_apk"
 adb logcat -c || true
 set +e
-# For now: the parting of map and paint fails in every second run or so. Until its cause is known it is tried apart as well.
-for i in 1 2 3 4 5; do
-  timeout 200 adb shell am instrument -w -r -e press true \
-    -e class zone.disinfo.wx.map.paint.PaintDeviceTest#aGlassThatStaysEmptyIsPartedAndTheMapIsStillThere \
-    zone.disinfo.wx.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | grep -E "stack=|^OK|^Tests run" | sed "s/^/PARTING $i: /"
-done
-adb logcat -d -v time | grep -E "/(paint|Mbgl[^(]*|libEGL|EGL_emulation|OpenGLRenderer|HWUI|SurfaceTexture|BufferQueue[A-Za-z]*|TestRunner) *\(" | sed 's/^/PARTING /' | tail -300
 timeout 1800 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest,zone.disinfo.wx.map.paint.PaintDeviceTest,zone.disinfo.wx.map.screen.PaintedMapDeviceTest \
   -e additionalTestOutputDir "$remote" \
   zone.disinfo.wx.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$output/instrumentation.log"
