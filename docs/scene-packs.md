@@ -4,9 +4,10 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and one sma
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. **No screen shows a city yet**: the shared engine
-that prints packs is not here, so every place would show the river, and today only the debug app shows the river at all. Nothing is
-downloaded. No phone and no emulator has opened a pack.
+**State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. The press for cities of the kit is
+here, behind `SceneEngine.here`, but **no page of the app shows a city yet**. The five are drawn for an older press and have no kit numbers: the
+engine says so and their places keep the river. The first city that can be printed is Boston. It lies in the *debug* build alone, on a debug screen of
+its own ([Boston](#boston-in-the-debug-app)). Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
 
 ## What is in a pack
 
@@ -87,11 +88,13 @@ stay. Fetching begins again when a place is next shown, refreshed or added.
 
 ## On the screen
 
-`LivingPlace` shows the river at once. When the city's pack is there, its first picture comes in over the river, under it the window changes to the
-city, and when the city prints the picture goes. So there is never more than one scene on the graphics chip. When a scene leaves the
+`LivingPlace` gets a place and an engine. At the start it shows nothing until it knows whether the place has a city that can be printed: then the
+city's first picture is there at once, and the river is never begun. If there is none, the river comes. Later, when another place is chosen, the next first
+picture comes in softly over the old scene, under it the window changes, and when the city prints the picture goes. So there is never more than one scene on the graphics chip. When a scene leaves the
 screen, it is closed: the pack lets go of its bytes and a reading that is under way stops at its next rows.
 
-The picture that comes in lies in the same box as the scene under it (`SheetBox`): a wide window shows the whole sheet in its middle, a tall one is filled.
+The picture that comes in lies in the same box as the scene under it (`SceneBox`). The river is a sheet: a wide window shows
+all of it in its middle, a tall one is filled. A city fills whatever window it gets, at two dots a dp or fewer.
 
 What goes wrong on the way ends in the river or in a still picture, never in a crash:
 
@@ -104,10 +107,26 @@ What goes wrong on the way ends in the river or in a still picture, never in a c
 | the chip cannot print (`ChipRefused`) | the finished picture of the city |
 
 The river now goes through the same door: `RiverSource` is a `SceneSource`, `LivePress` a `ScenePress`. It has its own files and its own
-press as before; `river.pack` waits for the shared engine, as the cities do.
+press as before; `river.pack` is one of the five that the press of the kit does not take.
 
-**For whoever brings the engine:** implement `SceneEngine` and put it into `SceneEngine.here`. It is called on a worker and gets a `CityPack`:
-`text("numbers")`, `sheets(ids) { ... }` one block after the other, `pictures(id)`, `first()`, `moods()`. It must close it with the scene. Things to know:
+### The engine
+
+`SceneEngine.here(context, page, hours)` gives `CityEngine`, and that a `CitySource` for a pack of the kind `kit`. For any other kind it says null after the pack's
+table, before a single part is read.
+
+- `hours` turns the pack's numbers into the forecast that is printed: `CityForecast(Hours, Company)`. **The press does not know an example from a forecast**;
+  the two days of Boston are named in one line of the debug screen. Another forecast is another engine, and its scene comes in like another city.
+- `CityPage` is what page and city tell each other. In: `measure`, which gives the window, the words, the foot and the number in dp, and `wish`, a chosen
+  weather. Out: `view`, with the place of the number and the inks. Whoever changes the foot or the type gives another `measure`; the page is then laid anew.
+- **The first picture** is the last living print of the present hour, if it is of the same pack, place and weather and under an hour old, else noon in the colours
+  of the hour (`moods()`), laid where the print will lie. Beside the old page of the city, on wide windows, its colours go on softly. When the press prints, it goes in .35 s.
+- **Rain and snow never stand** while the page is seen. Until the press prints, and where the chip refuses, thin strokes fall over the finished picture, in the box `air`
+  of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 15 ms, else 7 or fewer, always at the same pace. A slow chip first gets
+  a coarser glass (down to .8 dots a dp) and is asked again later. All else that moves goes in seven steps a second, and a picture in which nothing moves is printed once.
+- With "remove animations" everything stands, strokes too, and a swipe shows whole hours only.
+- Two or three threads read the planes. When the first print is there, the rest is unpacked into the cache (`cacheDir/city`), and then the last print is kept.
+
+What an engine must keep to:
 
 - Let `PackRefused` come out of whatever call it happens in: the app catches it in `PackScene`. What goes wrong on the press's worker must
   come out of the next `work()`. But a broken part that is `late` (snow, storm) must not come out: go on without that sheet.
@@ -115,21 +134,20 @@ press as before; `river.pack` waits for the shared engine, as the cities do.
 - Put each sheet on the chip and forget it. All planes of New York together are 189 MB. Each plane's plan tells the `box` that holds anything
   at all: room on the chip is needed for no more than that.
 - `moods()` are the colours of 25 hours and weathers, 12 x 26 blots each, to be laid over the first picture so that it is not always a sunny
-  noon. The app reads and checks them, but **nothing lays them over yet**: that belongs to the city's `still`.
+  noon (`Moods.colour`).
 - Reading needs memory of its own, reckoned from the tables: at most 63 MB for a part that Atlanta cannot do without (its people), 66 for one of
   New York's; for late parts up to 106 MB (New York's winter). A phone that gives the app 256 MB has room for the first, and may refuse the last:
   then New York has no snow on the ground.
 - Reading is one thread after the other today. On this busy computer (Java, no phone) all parts of a city took 5 to 12 s, some of them read twice. The first
-  opening therefore needs the first picture and a worker, and later openings a cache of the unpacked planes. **There is no such cache yet**,
-  because its form depends on what the engine wants.
+  opening therefore needs the first picture and workers, and later openings the cache of the unpacked planes (`PlaneShelf`).
 - The part `told` holds small programs. The app never runs them; the engine must have them as numbers.
 - The words in `Cities.txt` (licences) must be shown to people once cities are.
 
 ## The hand of the press, and how it is proved
 
 `city/press/PressHand.kt` prints a city with OpenGL ES 3 (`PressPrograms.kt`, the kit's shaders). It is a `ScenePress`; the mind says what, `PlaneShelf`
-gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. **It is not in `SceneEngine.here` yet**, and those five
-pictures (235,158 bytes) and Boston's pack lie in the *debug* assets, `press/`: whoever puts a city on a page moves the pictures to `main`.
+gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. Those five pictures (235,158 bytes) lie in the *debug* assets, `press/`: whoever puts a city on a page
+moves them to `main`.
 
 No phone and no emulator is needed to see whether it prints right. The app's own press runs in a JVM test on a chip of paper (`PaperChip`), which counts
 textures, refuses what a chip would print wrong, and writes every call down; Chromium then does the same calls with WebGL 2, which is OpenGL ES 3.0:
@@ -142,6 +160,15 @@ node scripts/cities/proof.js end <folder> <prints of the web press> <where to pu
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
+
+## Boston in the debug app
+
+Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
+all thirteen weathers. Date, headline, line and number stand where the page will have them, in the press's inks; the screen is a proof, not a page.
+
+The pack is `app/src/debug/assets/cities/door.pack` (version 4, 521,034 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
+entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
+preview files carry neither the pack nor its entry. It stays so for now because all six cities together would be 5.18 MB, over the limit of 5 MB.
 
 ## A new or changed city
 
@@ -169,8 +196,11 @@ Limits: 1.0 MB a city, 5 MB together. The [size gate](app-size.md) holds them.
 Tested on a computer, with `CityPackTest`, `CityStoreTest`, `CityFetcherTest`, `CitiesTest`, `CitySceneTest` and `SceneChangeTest`: all planes and words of all five packs
 are those the kit's reader finds, part by part by SHA-256; broken, cut, foreign, newer and hostile files; interrupted, resumed, cancelled, cleared, wrong and
 endless downloads; packs that break only when they are read; a full disk; two and fifty asking at once; what is thrown out; the order of the change on the screen.
+`CityEngineTest` spoils everything behind the table of each of the five older packs and still gets a plain null, and the river stays at their places; `CitySourceTest` takes Boston from
+its pack through the first picture, print, chosen weather, coarser glass and kept print to its end, on the chip of paper; `LiveLoopTest` and `HourSwipeTest` hold paces and swipe.
 
-`LivingPlaceDeviceTest` looks at a city coming in in a wide window, in the press lane. **It compiles, but has not run yet.**
+`LivingPlaceDeviceTest` looks at a city coming in in a wide window, `CityScreenDeviceTest` opens the Boston screen, swipes, chooses every weather and watches the rain move
+and, without animations, stand; both in the press lane. **They compile, but have not run yet.**
 
 Not shown by anything: time, memory and heat on a phone, that Android's own HTTP client answers `Range` as Java's does, how the fade looks,
 and that `isActiveNetworkMetered` says the right thing on every phone.
