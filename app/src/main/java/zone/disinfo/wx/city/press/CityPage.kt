@@ -49,7 +49,14 @@ internal class CityPage {
 }
 
 /** A city as the page sees it. For the main thread. */
-internal class CityView(val numbers: CityNumbers, val forecast: CityForecast, val placed: Placed, private val mind: CityMind) {
+internal class CityView(
+    val numbers: CityNumbers,
+    val forecast: CityForecast,
+    val placed: Placed,
+    private val mind: CityMind,
+    /** The strip of hours of this city, for this forecast. For a worker. */
+    val strip: StripPainter,
+) {
     fun light(hour: Float, wish: Wish?): Light = mind.light(PressMoment(hour.toDouble(), wish = wish))
 
     /** Of headline, date and number. */

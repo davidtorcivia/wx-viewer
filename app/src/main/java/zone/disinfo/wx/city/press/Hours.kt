@@ -117,18 +117,26 @@ internal class MoonNight(val age: Double, val from: Double, val to: Double)
  * The hours the press prints, however they were found: this and the moment are all that it is told about weather. [start] is the clock of
  * hour 0. [days] and [nights] begin with the day on which hour 0 lies; the last one goes on. No nights: the moon of the city's
  * own drawing. [temperatures], hour and degrees Fahrenheit, change nothing in the picture; they are for the number over it.
+ * [gone] is how much of hour 0 is over, 0 to 1: people keep to whole hours, but a sky at five minutes to six must not be that of five.
  */
-internal class Hours(val start: Double, spells: List<Spell>, val days: List<DayLight>, val nights: List<MoonNight> = emptyList(), val temperatures: List<Pair<Double, Double>> = emptyList()) {
+internal class Hours(
+    val start: Double, spells: List<Spell>, val days: List<DayLight>, val nights: List<MoonNight> = emptyList(), val temperatures: List<Pair<Double, Double>> = emptyList(),
+    val gone: Double = 0.0,
+) {
     val spells: List<Spell> = spells.sortedBy { it.from }
 
     init {
         require(start.isFinite() && start >= 0 && start < 24) { "clock $start" }
         require(spells.isNotEmpty() && spells.all { it.from.isFinite() }) { "no weather" }
         require(days.isNotEmpty()) { "no day" }
+        require(gone in 0.0..1.0) { "$gone of an hour" }
         require(temperatures.zipWithNext().all { (a, b) -> a.first < b.first }) { "temperatures go back" }
     }
 
     fun clock(hour: Double): Double = ((hour + start) % 24 + 24) % 24
+
+    /** The clock that sun and moon keep: at hour 0 that of the present minute, from hour 1 on the same as [clock]. */
+    fun skyClock(hour: Double): Double = clock(hour + gone * clamp(1 - hour))
 
     private fun day(hour: Double): Int = Math.floor((hour + start) / 24).toInt()
 
@@ -149,7 +157,7 @@ internal class Hours(val start: Double, spells: List<Spell>, val days: List<DayL
 
     companion object {
         /** From one entry an hour; hours of the same weather become one. */
-        fun of(start: Double, hours: List<HourSky>, days: List<DayLight>, nights: List<MoonNight> = emptyList()): Hours {
+        fun of(start: Double, hours: List<HourSky>, days: List<DayLight>, nights: List<MoonNight> = emptyList(), gone: Double = 0.0): Hours {
             val spells = ArrayList<Spell>()
             var last: HourSky? = null
             hours.forEachIndexed { i, h ->
@@ -157,7 +165,7 @@ internal class Hours(val start: Double, spells: List<Spell>, val days: List<DayL
                 if (l == null || l.weather != h.weather || l.amount != h.amount || l.wind != h.wind) spells += Spell(i.toDouble(), h.weather, h.amount, h.wind)
                 last = h
             }
-            return Hours(start, spells, days, nights, hours.mapIndexedNotNull { i, h -> h.temperature?.let { i.toDouble() to it } })
+            return Hours(start, spells, days, nights, hours.mapIndexedNotNull { i, h -> h.temperature?.let { i.toDouble() to it } }, gone)
         }
 
         /** The weather of a name; an unknown one is a grey sky, for that says least. */

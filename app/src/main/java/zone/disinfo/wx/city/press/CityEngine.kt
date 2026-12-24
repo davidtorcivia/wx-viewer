@@ -50,6 +50,7 @@ internal class CitySource(
     private val forecast = forecast(numbers)
     private val hours = this.forecast.hours
     private val scene = CameraScene.of(numbers, hours, this.forecast.company)
+    private val strip = StripPainter(numbers, hours, StripLand.of(pack))
     private val shelf = PlaneShelf(pack, numbers, root?.let { File(it, "planes") })
     private val last = root?.let { LastPrint(File(it, "last")) }
     private val pool = workers()
@@ -70,7 +71,7 @@ internal class CitySource(
         if (closed) return null
         if (measure !== measured) {
             val made = PageLayout.place(measure.window(numbers, forecast), scene)
-            val view = CityView(numbers, forecast, made, CityMind(numbers, hours, forecast.company))
+            val view = CityView(numbers, forecast, made, CityMind(numbers, hours, forecast.company), strip)
             placed = made
             measured = measure
             synchronized(door) { if (!closed) page.view = view }

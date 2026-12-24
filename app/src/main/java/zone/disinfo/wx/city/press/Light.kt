@@ -203,7 +203,7 @@ internal class CityLight(private val numbers: CityNumbers) {
     private val own = numbers.lights
 
     fun at(hours: Hours, hour: Double, wish: Wish? = null): Light {
-        val c = wish?.clock ?: hours.clock(hour)
+        val c = wish?.clock ?: hours.skyClock(hour)
         val air = wish?.let { Air.of(it.weather, it.amount, it.wind) } ?: hours.air(hour)
         val sunlight = hours.light(hour)
         val d = daylight(c, sunlight)
@@ -248,7 +248,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         tone = OwnLight.over(mine, tone)
         val top = tone.sky(0)
         return Light(
-            hour, c, name, tone, air, d, sun(c, sunlight), soft(.25, .7, tone[Tone.Part.lamp]),
+            hour, wish?.clock ?: hours.clock(hour), name, tone, air, d, sun(c, sunlight), soft(.25, .7, tone[Tone.Part.lamp]),
             numbers.story.lamps?.let { lampsBy(it, c) } ?: soft(.25, .7, tone[Tone.Part.lamp]),
             moonUp, clamp((up - night.from) / (night.to - night.from)), night.age,
             wish?.let { Beacon.of(it.weather) } ?: Beacon.ahead(hours.spells, hour),
