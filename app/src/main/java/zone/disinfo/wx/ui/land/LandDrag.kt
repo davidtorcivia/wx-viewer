@@ -109,12 +109,15 @@ internal class LandDrag(private val state: WeatherTimeState, land: LandForecast,
 
     private fun rest(): Double = axis?.let { it.x(chosen(it)) } ?: 0.0
 
-    /** A new forecast or a later hour keeps the moment, not the place. */
+    /** A new forecast or a later hour keeps the moment, not the place; also under a hand and on the way to a stop. */
     fun update(land: LandForecast, now: Long) {
         if (land === this.land && now == this.now) return
+        val before = axis
         this.land = land
         this.now = now
-        if (!moving) place = rest()
+        val axis = axis ?: return
+        if (!moving || before == null) place = rest()
+        else if (axis !== before) move(axis.x(before.time(place)), pick = false)
     }
 
     private fun move(x: Double, pick: Boolean) {
@@ -146,10 +149,10 @@ internal class LandDrag(private val state: WeatherTimeState, land: LandForecast,
         val axis = axis ?: return@mutate
         val v = (-speed * unitsPerPixel).coerceIn(-FASTEST, FASTEST)
         val to = axis.settle(axis.time(if (still) place else place + v / FRICTION))
-        glide(axis.x(to), v, pick = true)
-        pick(axis, to)
+        glide(to, v, pick = true)
+        this.axis?.let { pick(it, it.settle(to)) }
         // An hour that is over and that nobody measured cannot be chosen.
-        if (chosen(axis) != to) glide(rest(), 0.0, pick = false)
+        arrive()
     }
 
     /** To the stop with this number, as a screen reader asks for it. It is chosen at once, so that two calls are two stops. */
@@ -166,19 +169,33 @@ internal class LandDrag(private val state: WeatherTimeState, land: LandForecast,
         lieDown()
     }
 
-    private suspend fun lieDown() = touch.mutate { glide(rest(), 0.0, pick = false) }
+    private suspend fun lieDown() = touch.mutate { arrive() }
 
-    private suspend fun glide(to: Double, speed: Double, pick: Boolean) {
+    /** Glides to the chosen stop, and on if another one is chosen when it gets there: a new hour may have begun. */
+    private suspend fun arrive() {
+        while (true) {
+            val axis = axis ?: return
+            val to = chosen(axis)
+            if (place == axis.x(to)) return
+            glide(to, 0.0, pick = false)
+        }
+    }
+
+    /** Aims at a time: a new forecast on the way may bring an axis on which it lies elsewhere. */
+    private suspend fun glide(to: Long, speed: Double, pick: Boolean) {
+        val from = axis ?: return
         if (!still) inMotion {
-            val glide = LandGlide(place, to, speed)
+            val glide = LandGlide(place, from.x(to), speed)
             val start = withFrameNanos { it }
             var t = 0.0
             while (!glide.rests(t)) {
                 t = (withFrameNanos { it } - start) / 1e9
-                move(glide.at(t), pick)
+                val x = glide.at(t)
+                val axis = axis ?: return
+                move(if (axis === from) x else axis.x(from.time(x)), pick)
             }
         }
-        place = to
+        axis?.let { place = it.x(to) }
     }
 }
 

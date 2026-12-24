@@ -20,12 +20,12 @@ private const val HOUR = 3_600_000L
 private const val ORIGIN = 1_790_000_000_000L / HOUR * HOUR
 
 class LandDragTest {
-    private fun land(hours: Int = 49, past: Int = 0) = LandForecast(
-        origin = ORIGIN,
+    private fun land(hours: Int = 49, past: Int = 0, origin: Long = ORIGIN) = LandForecast(
+        origin = origin,
         stepMillis = HOUR,
         zone = ZoneId.of("UTC"),
         hours = List(past + hours) {
-            val start = ORIGIN + (it - past) * HOUR
+            val start = origin + (it - past) * HOUR
             // Of the hours that are over only the first has a reading.
             val known = it == 0 || it >= past
             LandHour(start, start + HOUR, tempF = if (known) LandValue(60.0, if (it < past) LandSource.Station else LandSource.Hourly) else LandValue.Unknown)
@@ -39,13 +39,14 @@ class LandDragTest {
 
     private fun LandDrag.hours() = (time - ORIGIN) / HOUR.toDouble()
 
-    /** Runs [work] with frames of 1/60 s and gives the hour that was seen in each. */
-    private fun frames(drag: LandDrag, work: suspend () -> Unit): List<Double> = runBlocking {
+    /** Runs [work] with frames of 1/60 s and gives the hour that was seen in each; [between] comes before the frame of this number. */
+    private fun frames(drag: LandDrag, between: (Int) -> Unit = {}, work: suspend () -> Unit): List<Double> = runBlocking {
         val clock = BroadcastFrameClock()
         val seen = mutableListOf<Double>()
         val job = CoroutineScope(coroutineContext + Job() + clock + Dispatchers.Unconfined).launch { work() }
         var t = 0L
         while (job.isActive) {
+            between(seen.size)
             clock.sendFrame(t.also { t += 16_666_667 })
             yield()
             seen += drag.hours()
@@ -81,6 +82,7 @@ class LandDragTest {
         assertEquals(ORIGIN + 5 * HOUR, state.picked)
         assertTrue("never swings past", seen.all { it >= 5 - 1e-6 })
         assertTrue("within a second: ${seen.size}", seen.size < 75)
+        assertTrue("and then it is done", seen.count { abs(it - 5) < 1e-9 } <= 2)
         assertFalse(drag.moving)
     }
 
@@ -172,6 +174,60 @@ class LandDragTest {
         assertEquals(7.0, drag.hours(), 1e-6)
         assertEquals(10, drag.stop)
         assertEquals(ORIGIN + 7 * HOUR, state.picked)
+    }
+
+    /** The hour that runs now is over while the land moves: the new forecast begins one hour later. */
+    private fun LandDrag.nextHour() = update(land(past = 1, origin = ORIGIN + HOUR), ORIGIN + HOUR + 1000)
+
+    @Test
+    fun aNewForecastOnTheWayDoesNotMoveTheStop() {
+        for (at in listOf(1, 10, 30)) {
+            val drag = drag()
+            val seen = frames(drag, { if (it == at) drag.nextHour() }) { drag.go(10) }
+            assertEquals("forecast at $at", 10.0, seen.last(), 1e-6)
+            assertEquals(ORIGIN + 10 * HOUR, state.picked)
+            assertEquals(ORIGIN + 10 * HOUR, drag.timeOf(drag.stop))
+            assertTrue("no jump", seen.zipWithNext { a, b -> b - a }.all { it in -1e-6..1.0 })
+            state.followNow()
+        }
+    }
+
+    @Test
+    fun aNewForecastDuringAThrowDoesNotMoveTheStop() {
+        val thrown = drag().let { d -> frames(d) { d.release(-420f) }.last() }
+        state.followNow()
+        val drag = drag()
+        val seen = frames(drag, { if (it == 12) drag.nextHour() }) { drag.release(-420f) }
+        assertEquals(thrown, seen.last(), 1e-6)
+        assertEquals(ORIGIN + (thrown * HOUR).toLong(), state.picked)
+        assertTrue("no jump", seen.zipWithNext { a, b -> b - a }.all { it in -1e-6..1.0 })
+    }
+
+    @Test
+    fun aNewForecastLeavesTheLandUnderTheHand() {
+        val drag = drag()
+        frames(drag) {
+            drag.drag(androidx.compose.foundation.MutatePriority.UserInput) {
+                dragBy(-28 * 5.3f)
+                drag.nextHour()
+                assertEquals(5.3, drag.hours(), 1e-3)
+                dragBy(-28f)
+                assertEquals("and it goes on from there", 6.3, drag.hours(), 1e-3)
+            }
+            drag.release(0f)
+        }
+        assertEquals(6.0, drag.hours(), 1e-6)
+        assertEquals(ORIGIN + 6 * HOUR, state.picked)
+    }
+
+    @Test
+    fun aGlideToNowEndsAtTheHourThatRunsThen() {
+        val drag = drag()
+        frames(drag) { drag.go(6) }
+        val seen = frames(drag, { if (it == 10) drag.nextHour() }) { drag.go(0) }
+        assertEquals(1.0, seen.last(), 1e-6)
+        assertNull(state.picked)
+        assertTrue("no jump", seen.zipWithNext { a, b -> abs(b - a) }.all { it < 1 })
     }
 
     @Test
