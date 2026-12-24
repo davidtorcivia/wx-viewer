@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,8 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.DisplayUnits
@@ -264,7 +267,11 @@ internal class PaintedMapHost(
         if (closed) return
         style = null
         bare = false
-        ready.setStyle(Style.Builder().fromJson(if (apart) LandStyle.onPaper(sheet) else sheet)) {
+        // The new land knows nothing yet of the rooms that were kept free on the old one.
+        roomsFor = null
+        ringed = place
+        val land = LandStyle.round(sheet, place.lon, place.lat)
+        ready.setStyle(Style.Builder().fromJson(if (apart) LandStyle.onPaper(land) else land)) {
             if (closed) return@setStyle
             style = it
             put(LandStyle.WARNINGS, warnings.geoJson)
@@ -278,8 +285,19 @@ internal class PaintedMapHost(
         style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(json)
     }
 
-    /** The ring of the place. */
-    private fun spots() = put(LandStyle.SPOTS, LandStyle.spots(listOf(place.lon to place.lat)))
+    /** The ring of the place, and which names may step aside for it. */
+    private fun spots() {
+        put(LandStyle.SPOTS, LandStyle.spots(listOf(place.lon to place.lat)))
+        val now = style ?: return
+        val old = ringed
+        if (old != null && hypot(place.lat - old.lat, (place.lon - old.lon) * cos(Math.toRadians(place.lat))) * 111_200 < STEP) return
+        ringed = place
+        for ((layer, filter) in LandStyle.filters(LandStyle.round(sheet, place.lon, place.lat)))
+            now.getLayerAs<SymbolLayer>(layer)?.setFilter(Expression.raw(filter))
+    }
+
+    /** The place for which the names of the land were last sorted. */
+    private var ringed: Place? = null
 
     private fun wall() = System.currentTimeMillis() / 1000.0
 
@@ -483,7 +501,7 @@ internal class PaintedMapHost(
         val ready = libre ?: return
         if (closed || style == null) return
         rooms(true)
-        val found = runCatching { MapNames.read(ready, layers, map.width, map.height, type) }.getOrDefault(names)
+        val found = runCatching { MapNames.read(ready, layers, map.width, map.height, app.resources.displayMetrics.density, type) }.getOrDefault(names)
         if (found == names && settled) return
         names = found
         settled = true
@@ -686,6 +704,8 @@ internal class PaintedMapHost(
     }
 
     private companion object {
+        /** Metres the ring may move before the names round it are sorted anew. */
+        const val STEP = 60.0
         /** Degrees within the rim of the fetched ground: beyond, the rain has nowhere to come from. */
         const val RIM = .15
         /** dp on each side of a mark of the map that belong to it. */

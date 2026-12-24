@@ -6,6 +6,7 @@ import org.json.JSONObject
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.NameLayer
+import zone.disinfo.wx.map.words.Side
 import zone.disinfo.wx.map.words.World
 
 /**
@@ -27,6 +28,22 @@ internal object LandStyle {
     fun read(context: Context): String =
         context.assets.open(ASSET).use { it.readBytes().decodeToString() }
 
+    /** Where the style looks for the ring of the place until it is told. */
+    private const val NOWHERE = "\"coordinates\":[0,-90]"
+
+    /**
+     * The land with the ring at [lon], [lat]. The layers called `-near` hold the names within a name's length of the ring;
+     * there, and only there, a name on which the ring would stand is set above, below or beside its point.
+     */
+    fun round(style: String, lon: Double, lat: Double): String = style.replace(NOWHERE, "\"coordinates\":[$lon,$lat]")
+
+    /** The filters in which the ring stands, by layer. */
+    fun filters(style: String): List<Pair<String, String>> {
+        val layers = JSONObject(style).getJSONArray("layers")
+        return (0 until layers.length()).map(layers::getJSONObject).filter { "[\"distance\"," in it.optString("filter") }
+            .map { it.getString("id") to it.getJSONArray("filter").toString() }
+    }
+
     /** For the map that stands before the paint as a picture of its own: there white would be white. */
     fun onPaper(style: String): String = style.replace("\"#ffffff\"", PAPER).replace("\"$RIM\"", PAPER)
 
@@ -45,6 +62,7 @@ internal object LandStyle {
         if (o.optString("symbol-placement") == "line") return emptyList()
         val shift = o.optJSONArray("text-offset")
         val anchor = o.optString("text-anchor", "center")
+        val choice = o.optJSONArray("text-variable-anchor")?.let { a -> (0 until a.length()).map { SIDES.getValue(a.getString(it)) } }
         fun of(great: Boolean, ranks: IntRange?) =
             NameLayer(
                 id = layer.getString("id"),
@@ -58,6 +76,8 @@ internal object LandStyle {
                 dy = (shift?.optDouble(1)?.toFloat() ?: 0f) + if (anchor == "top") .6f else 0f,
                 left = anchor == "left",
                 ranks = ranks,
+                sides = choice ?: listOf(if (anchor == "left") Side.RIGHT else Side.MIDDLE),
+                reach = stops(o.opt("text-radial-offset") ?: 0, great),
             )
         // The one question the style asks of a town: is its rank among the first four?
         return if ("[\"case\",$GREAT" in o.toString()) listOf(of(true, 0..4), of(false, 5..Int.MAX_VALUE))
@@ -69,7 +89,8 @@ internal object LandStyle {
             v.get(if (great) 2 else 3)
         else v
 
-    private fun stops(v: Any, great: Boolean): (Double) -> Float {
+    private fun stops(value: Any, great: Boolean): (Double) -> Float {
+        val v = pick(value, great)
         if (v is Number) return { v.toFloat() }
         val a = v as JSONArray
         val steps =
@@ -90,6 +111,8 @@ internal object LandStyle {
 
     private fun Any.number() = (this as Number).toFloat()
 
+    /** The end of the words that is held at the point, and so where they stand. */
+    private val SIDES = mapOf("center" to Side.MIDDLE, "top" to Side.BELOW, "bottom" to Side.ABOVE, "left" to Side.RIGHT, "right" to Side.LEFT)
     private const val GREAT = "[\"<=\",[\"get\",\"rank\"],4]"
     /** The sign `room` is so large, dp. */
     private const val ROOM = 24f

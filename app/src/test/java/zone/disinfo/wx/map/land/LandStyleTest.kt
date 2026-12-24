@@ -7,10 +7,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.geojson.Point
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.JvmMeasure
+import zone.disinfo.wx.map.words.Side
 import zone.disinfo.wx.map.words.World
+import zone.disinfo.wx.map.words.nameBox
 
 /** The land's one style, held against the very classes of MapLibre Native that will draw it. */
 class LandStyleTest {
@@ -67,7 +72,7 @@ class LandStyleTest {
     fun `expressions use only words that the native map understands`() {
         val words = setOf(
             "!", "!=", "<", "<=", "==", ">=", "all", "any", "case", "coalesce", "get", "has", "in", "interpolate",
-            "linear", "exponential", "literal", "match", "step", "upcase", "zoom", "geometry-type",
+            "linear", "exponential", "literal", "match", "step", "upcase", "zoom", "geometry-type", "distance",
         )
         fun walk(id: String, e: Any?) {
             if (e !is JSONArray) return
@@ -86,11 +91,11 @@ class LandStyleTest {
             }
         }
         // These hold plain lists.
-        val lists = setOf("text-font", "text-offset", "line-dasharray", "fill-translate")
+        val lists = setOf("text-font", "text-offset", "text-variable-anchor", "line-dasharray", "fill-translate")
         // And these may ask for the zoom but not for the feature.
         val flat = setOf(
             "line-dasharray", "fill-translate", "line-cap", "line-join", "symbol-placement", "symbol-spacing", "text-padding",
-            "icon-padding", "text-max-angle", "icon-allow-overlap", "icon-ignore-placement", "fill-antialias",
+            "icon-padding", "text-max-angle", "text-variable-anchor", "icon-optional", "icon-allow-overlap", "icon-ignore-placement", "fill-antialias",
         )
         for (l in layers) {
             val id = l.getString("id")
@@ -130,7 +135,7 @@ class LandStyleTest {
     fun `boxes of names are taken from the style`() {
         val names = LandStyle.names(text)
         // Streets and creeks follow their lines and have no box.
-        assertTrue(names.none { it.id in listOf("name-street", "name-creek", "room") })
+        assertTrue(names.none { it.id in listOf("name-street", "name-creek", "room", "ring-room") })
         val (great, small) = names.filter { it.id == "name-city" }
         assertEquals(21f, great.size(9.4), .01f)
         assertEquals(16f, small.size(9.4), .01f)
@@ -143,6 +148,94 @@ class LandStyleTest {
         assertTrue(names.first { it.id == "name-far" }.left)
         assertTrue(names.single { it.id == "name-lake" }.italic)
         assertTrue(names.single { it.id == "name-quarter" }.capitals)
+    }
+
+    private val near = LandStyle.names(text).filter { it.id.endsWith("-near") }
+
+    @Test
+    fun `the ring of the place stands on no name`() {
+        // The ring's own room is taken before any name is set, always just where the ring is, so that a name yields to it.
+        val room = layers[layers.size - 2]
+        assertEquals("ring-room", room.getString("id"))
+        assertEquals(LandStyle.SPOTS, room.getString("source"))
+        val sign = room.getJSONObject("layout")
+        assertTrue(sign.getBoolean("icon-allow-overlap") && !sign.getBoolean("icon-ignore-placement"))
+        val half = (24 * sign.getDouble("icon-size") / 2).toFloat()
+        val ring = layers.single { it.getString("id") == "spot" }.getJSONObject("paint")
+        assertTrue("$half", half >= ring.getDouble("circle-radius") + ring.getDouble("circle-stroke-width") - .1)
+        // And a name has where to go: wherever the ring lies on it, one of its places is clear.
+        val zooms = mapOf("name-far-near" to 3.0..7.6, "name-lake-near" to 8.0..16.0, "name-village-near" to 9.6..15.0)
+        for (layer in near) {
+            val words = if (layer.id == "name-lake-near") listOf("West Point Lake", "Lake Lanier") else listOf("New York", "Des Moines", "Atlanta", "Salt Lake City")
+            for (name in words) for (zoom in listOf(3.0, 4.7, 7.0, 7.7, 9.4, 11.0, 12.9, 14.0)) {
+                if (zoom !in (zooms[layer.id] ?: 7.8..14.5)) continue
+                for (dx in -80..80 step 2) for (dy in -40..40 step 2) {
+                    val at = Box(dx - half, dy - half, dx + half, dy + half)
+                    val boxes = layer.sides.map { nameBox(0.0, 0.0, name, layer, zoom, JvmMeasure, it) }.map { Box(it.left, it.top, it.right, it.bottom) }
+                    assertTrue("$name of ${layer.id} at $zoom, ring $dx $dy", boxes.any { it.gap(at) >= 0 })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `where the ring stood on a name of the board that name steps aside`() {
+        fun names(id: String) = LandStyle.names(text).filter { it.id == id }
+        // The rings of the board; the towns as OpenStreetMap has them.
+        val rings = listOf(
+            Triple("New York", -73.99 to 40.72, -74.0060 to 40.7127), Triple("Des Moines", -93.62 to 41.6, -93.6091 to 41.5911),
+        )
+        for ((name, place, town) in rings) {
+            val z = if (name == "New York") 9.4 else 9.0
+            val camera = Camera(World.x(place.first), World.y(place.second), z, 412f, 725f, 20.0)
+            fun box(id: String, side: Side) =
+                nameBox(town.first, town.second, name, names(id).first(), z, JvmMeasure, side).let {
+                    val x = camera.screenX(it.x, it.y)
+                    val y = camera.screenY(it.x, it.y)
+                    Box(x + it.left, y + it.top, x + it.right, y + it.bottom)
+                }
+            val ring = Box(206f - 8, 362.5f - 8, 206f + 8, 362.5f + 8)
+            assertTrue(name, box("name-city", Side.MIDDLE).gap(ring) < 0)
+            assertTrue(name, listOf(Side.BELOW, Side.ABOVE).any { box("name-city-near", it).gap(ring) >= 2 })
+        }
+    }
+
+    @Test
+    fun `each name is asked for once, near the ring or away from it`() {
+        val at = "\"coordinates\":[-84.37,33.8]"
+        val round = LandStyle.round(text, -84.37, 33.8)
+        assertFalse("[0,-90]" in round)
+        val filters = LandStyle.filters(round).toMap()
+        assertEquals(10, filters.size)
+        assertEquals(near.map { it.id }.toSet(), filters.keys.filter { it.endsWith("-near") }.toSet())
+        for (id in near.map { it.id }.distinct()) {
+            val there = filters.getValue(id)
+            assertEquals(there, filters.getValue(id.removeSuffix("-near")).replace("[\">=\",[\"distance\"", "[\"<\",[\"distance\""))
+            assertTrue(at in there)
+            // As the running map takes a filter: nothing of it is lost on the way.
+            assertEquals(plain(JSONArray(there)), plain(Expression.raw(there).toArray()))
+            val part = JSONArray(there).let { it.getJSONArray(it.length() - 1) }.getJSONArray(1).toString()
+            assertEquals(plain(Expression.distance(Point.fromLngLat(-84.37, 33.8)).toArray()), plain(Expression.raw(part).toArray()))
+            // Within reach is every name that could touch the ring: half as long as the longest of the board.
+            val metres = JSONArray(there).let { it.getJSONArray(it.length() - 1) }.getJSONArray(2)
+            val first = layers.single { it.getString("id") == id }.getDouble("minzoom").toInt()
+            for (lat in listOf(25.0, 33.8, 48.0)) for (i in 2 until metres.length() step 2) {
+                val zoom = if (i == 2) first else metres.getInt(i - 1)
+                val dp = metres.getDouble(i) / (78271.5 * Math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom.toDouble()))
+                assertTrue("$id $zoom: $dp", dp >= if (id == "name-city-near") 95 else 60)
+            }
+        }
+    }
+
+    /** Both ways to hold an expression, made alike. */
+    private fun plain(v: Any?): Any? = when (v) {
+        is JSONArray -> (0 until v.length()).map { plain(v.get(it)) }
+        is JSONObject -> v.keys().asSequence().associateWith { plain(v.get(it)) }
+        is Array<*> -> v.map(::plain)
+        // The map hands GeoJSON over to its engine as one text.
+        is Map<*, *> -> if (v.keys == setOf("json")) plain(JSONObject(v["json"].toString())) else v.entries.associate { it.key.toString() to plain(it.value) }
+        is Number -> v.toDouble().let { Math.round(it * 1e4) / 1e4 }
+        else -> v
     }
 
     @Test
@@ -187,7 +280,8 @@ class LandStyleTest {
                 }
             }
         }
-        assertEquals(13, names)
+        // Thirteen kinds of names, and five of them once more round the ring.
+        assertEquals(18, names)
         // Nor does a warning, whose colour comes with it.
         for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText()))
             assertEquals(c.value, 0, rim(c.value))
