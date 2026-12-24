@@ -57,7 +57,7 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     val words = PageWords(all.take(last + 1), units, zone)
     return PageStory(
         pageName(place),
-        Hours.of(clock, all.map { it.sky }, suns, gone = (now - origin).toDouble() / HOUR),
+        Hours.of(clock, all.map { it.sky }, suns, gone = (now - origin).toDouble() / HOUR, day = start.dayOfYear),
         all.take(last + 1).map { h ->
             val at = Instant.ofEpochMilli(h.time).atZone(zone)
             val name = at.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)
