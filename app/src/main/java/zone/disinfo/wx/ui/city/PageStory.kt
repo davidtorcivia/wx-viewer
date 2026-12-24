@@ -44,11 +44,13 @@ internal class PageHour(
 internal class PageDay(
     override val at: Int,
     val day: LocalDate,
-    /** "Today", "Saturday", and "Sat" on the strip. */
+    /** "Today", "Saturday", "Next Wednesday" from the seventh day on, and "Sat" on the strip. */
     val name: String,
     val short: String,
     val high: Int?,
     val low: Int?,
+    /** For Ten days: "Rain from 8 PM", "Sun all day", "Rain, 80%". The headline is that of a page of its own, with the name of the day. */
+    val says: String?,
     override val headline: List<String>,
     override val line: String?,
     override val title: String,

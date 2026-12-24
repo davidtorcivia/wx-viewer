@@ -1,24 +1,65 @@
 package zone.disinfo.wx.ui.city
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.WeatherDay
+import zone.disinfo.wx.ui.PrecipPeriod
+import zone.disinfo.wx.ui.feelsLike
+import zone.disinfo.wx.ui.wetHour
 
-/** The lines of Details. What the forecast does not tell has no line. */
+/** The lines of Details. What the forecast does not tell has no line, and snow has one only where snow is told. */
 internal object PageFacts {
-    fun hour(h: StoryHour, units: DisplayUnits): List<PageFact> = h.told?.let { t ->
-        listOfNotNull(
-            t.windMph?.let { PageFact("Wind", "${wind(it, units)}${t.gustMph?.let { g -> ", gusts ${units.toWind(g).roundToInt()}" }.orEmpty()}") },
-            t.precipIn?.takeIf { it >= .01 && t.snowy != true }?.let { PageFact("How hard", "${units.precip(it)} in the hour") },
-            t.cloud?.let { PageFact("Sky", if (it < 12) "Clear" else "${it.roundToInt()}% cloud") },
+    /** [chance] is that of the half day in which the hour lies; [next] the weather that comes after this one, and when; [sun] the next sunrise or sunset. */
+    fun hour(h: StoryHour, chance: PrecipPeriod?, next: Pair<StoryHour, String>?, sun: Pair<SunTurn, String>?, units: DisplayUnits): List<PageFact> {
+        val t = h.told ?: return emptyList()
+        val falls = wetHour(t)
+        val snows = h.sky.weather == Weather.Snow
+        val feels = feelsLike(t.tempF, t.dewpointF, t.windMph)?.takeIf { abs(it - t.tempF!!) >= 3 }
+        return listOfNotNull(
+            feels?.let { PageFact("Feels like", "${units.toTemp(it).roundToInt()}°") },
+            t.windMph?.let { PageFact("Wind", "${wind(it, units)}${t.gustMph?.takeIf { g -> g > it }?.let { g -> ", gusts ${units.toWind(g).roundToInt()}" }.orEmpty()}") },
+            t.precipIn?.takeIf { falls && it >= .01 && !snows }?.let { PageFact("How hard", "${units.precip(it).inches()} in the hour") },
+            t.snowIn?.takeIf { falls && it >= .1 && snows }?.let { PageFact("Snow this hour", units.precip(it, snow = true).inches()) },
+            // While it falls nobody asks how likely it is.
+            chance?.chance?.takeIf { !falls }?.let { PageFact(if (chance.kind.isSnow) "Chance of snow" else "Chance of rain", "${it.roundToInt()}% ${if (chance.night) "overnight" else "by day"}") },
+            t.thunder?.takeIf { it >= 15 }?.let { PageFact("Chance of thunder", "${it.roundToInt()}%") },
+            t.cloud?.let { PageFact("Sky", if (h.sky.weather == Weather.Fog) "Fog" else if (it < 12 && h.sky.weather == Weather.Clear || it < 1) "Clear" else "${it.roundToInt()}% cloud") },
+            next?.let { (then, at) -> PageFact("Next", "${name(then)}, $at") },
+            sun?.let { (turn, at) -> PageFact(if (turn.rises) "Sunrise" else "Sunset", at) },
         )
-    }.orEmpty()
+    }
 
-    fun day(d: WeatherDay, units: DisplayUnits): List<PageFact> = listOfNotNull(
-        if (d.lowF != null && d.highF != null) PageFact("Temperature", "${units.toTemp(d.lowF).roundToInt()}° to ${units.toTemp(d.highF).roundToInt()}°") else null,
-        d.pop?.let { PageFact("Chance of rain", "${it.roundToInt()}%") },
-        d.windMph?.let { PageFact("Wind", wind(it, units)) },
-    )
+    fun day(d: WeatherDay, says: String?, tonight: PrecipPeriod?, units: DisplayUnits): List<PageFact> {
+        val snow = SkyRule.snow(d)
+        return listOfNotNull(
+            if (d.lowF != null && d.highF != null) PageFact("Temperature", "${units.toTemp(d.lowF).roundToInt()}° to ${units.toTemp(d.highF).roundToInt()}°") else null,
+            says?.let { PageFact("Sky", it.replace(CHANCE, "")) },
+            listOfNotNull(d.pop?.let { "${it.roundToInt()}%" }, tonight?.chance?.let { "at night ${it.roundToInt()}%" }).joinToString(", ").ifEmpty { null }
+                ?.let { PageFact(if (snow) "Chance of snow" else "Chance of rain", it) },
+            // Of a day that is most likely dry no amount is told: a hundredth here and there is the mean of many forecasts.
+            d.precipIn?.takeIf { (d.pop ?: 0.0) >= 30 && it >= .01 && !snow }?.let { PageFact("Rain that day", units.precip(it).inches()) },
+            d.snowIn?.takeIf { snow && (d.pop ?: 0.0) >= 30 && it >= .1 }?.let { PageFact("Snow that day", units.precip(it, snow = true).inches()) },
+            d.thunder?.takeIf { it >= 15 }?.let { PageFact("Chance of thunder", "${it.roundToInt()}%") },
+            d.windMph?.let { PageFact("Wind", "${wind(it, units)}${d.gustMph?.takeIf { g -> g > it }?.let { g -> ", gusts ${units.toWind(g).roundToInt()}" }.orEmpty()}") },
+        )
+    }
+
+    private val CHANCE = Regex(", \\d+%$")
+
+    private fun String.inches() = replace('"', '″')
 
     private fun wind(mph: Double, units: DisplayUnits) = "${units.toWind(mph).roundToInt()} ${units.windLabel}"
+
+    private fun name(h: StoryHour): String = when (h.sky.weather) {
+        Weather.Clear, Weather.Snowy -> if (h.night) "Clear" else "Sun"
+        Weather.Few -> "Some cloud"
+        Weather.Overcast -> "Gray sky"
+        Weather.Thunder -> "Storms"
+        Weather.Ice -> if (h.told?.text == "sleet") "Sleet" else "Freezing rain"
+        Weather.Wind -> "Wind"
+        Weather.Heat -> "Very hot"
+        else -> h.sky.weather.name
+    }
 }
