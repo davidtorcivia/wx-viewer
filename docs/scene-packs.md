@@ -4,9 +4,15 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and one sma
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 24 December 2026.** Five packs are built into the app and read by it. **No screen shows a city yet**: the shared engine
+**State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. **No screen shows a city yet**: the shared engine
 that prints packs is not here, so every place would show the river, and today only the debug app shows the river at all. Nothing is
 downloaded. No phone and no emulator has opened a pack.
+
+## What is in a pack
+
+The kit's `PACK.md` is the word on the format. The app reads: `first` (a small noon picture), `moods` (colours of other hours for it), `text`
+(numbers, words), `sheets` (blocks: loads and numbers, a byte a dot), `webp` (clouds). A text named `dots/<x>` belongs to `sheets/<x>`: single
+dots that are laid in after the numbers have been grown by two dots. `CityPack.sheets` does that by itself.
 
 ## The parts
 
@@ -51,7 +57,7 @@ All JSON, the table of a pack as well as a catalogue, must be written exactly as
 behind the end. `PlainJson` walks through it before the phone's own parser sees it, because that one takes much more and calls itself for
 every bracket, and in single quotes or comments a bracket can hide from whoever only counts.
 
-Limits: file 4 MB, table 96 KB packed and 1 MB open, brackets 16 deep, 64 parts, 400 sheets, side 4096, 96 million dots, text 2 MB. Before a
+Limits: file 4 MB, table 96 KB packed and 1 MB open, brackets 16 deep, 64 parts, 400 sheets, side 4096, 96 million dots, text 2 MB, 64 moods. Before a
 part is read, the app reckons how much memory that needs at its worst moment, and refuses with `Big` if it is more than half of what it may
 still take. A picture's own size is read from its first lines before a decoder sees it.
 
@@ -91,29 +97,32 @@ What goes wrong on the way ends in the river or in a still picture, never in a c
 
 | what | then |
 | --- | --- |
-| the engine or the first picture finds a broken part (`PackRefused`) | the pack is closed and refused for good; the next best one, or the river |
+| the engine or the first picture finds a broken part (`PackRefused`) | the pack is closed and refused, a fetched one for a day, a built-in one until the app starts again; the next best one, or the river |
 | the press finds one later | the same; until the change is there, a finished picture |
 | too little memory (`Big`), or the storage cannot be read, at the start | the river, and another try when the place is next shown or a pack comes |
 | the same later, under the press | the finished picture of the city |
 | the chip cannot print (`ChipRefused`) | the finished picture of the city |
 
 The river now goes through the same door: `RiverSource` is a `SceneSource`, `LivePress` a `ScenePress`. It has its own files and its own
-press as before; `river.pack` differs from them by up to .19 of 255 on average, so it is not used for it.
+press as before; `river.pack` waits for the shared engine, as the cities do.
 
 **For whoever brings the engine:** implement `SceneEngine` and put it into `SceneEngine.here`. It is called on a worker and gets a `CityPack`:
-`text("numbers")`, `sheets(ids) { ... }` one block after the other, `pictures(id)`, `first()`. It must close it with the scene. Things to know:
+`text("numbers")`, `sheets(ids) { ... }` one block after the other, `pictures(id)`, `first()`, `moods()`. It must close it with the scene. Things to know:
 
 - Let `PackRefused` come out of whatever call it happens in: the app catches it in `PackScene`. What goes wrong on the press's worker must
   come out of the next `work()`. But a broken part that is `late` (snow, storm) must not come out: go on without that sheet.
 - Read the pack's numbers with `PlainJson`, not with the phone's parser alone.
-- Put each sheet on the chip and forget it. All planes of New York together are 186 MB.
+- Put each sheet on the chip and forget it. All planes of New York together are 189 MB. Each plane's plan tells the `box` that holds anything
+  at all: room on the chip is needed for no more than that.
+- `moods()` are the colours of 25 hours and weathers, 12 x 26 blots each, to be laid over the first picture so that it is not always a sunny
+  noon. The app reads and checks them, but **nothing lays them over yet**: that belongs to the city's `still`.
 - Reading needs memory of its own, reckoned from the tables: at most 63 MB for a part that Atlanta cannot do without (its people), 66 for one of
   New York's; for late parts up to 106 MB (New York's winter). A phone that gives the app 256 MB has room for the first, and may refuse the last:
   then New York has no snow on the ground.
-- Reading is one thread after the other today. On this busy computer (Java, no phone) all parts of a city took 5 to 13 s, some of them read twice. The first
+- Reading is one thread after the other today. On this busy computer (Java, no phone) all parts of a city took 5 to 12 s, some of them read twice. The first
   opening therefore needs the first picture and a worker, and later openings a cache of the unpacked planes. **There is no such cache yet**,
   because its form depends on what the engine wants.
-- The `told/` parts are small programs. The app never runs them; the engine must have them as numbers.
+- The part `told` holds small programs. The app never runs them; the engine must have them as numbers.
 - The words in `Cities.txt` (licences) must be shown to people once cities are.
 
 ## A new or changed city

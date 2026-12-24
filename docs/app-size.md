@@ -3,15 +3,17 @@
 All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files built on 24 December 2026 (version 0.2.7-preview,
 `preview` build). Nothing on this page was measured on a phone.
 
-**The app and its cities are counted apart.** Five scene packs are built in for now, 4.16 MB, until it is decided where they are hosted
+**The app and its cities are counted apart.** Five scene packs are built in for now, 4.66 MB, until it is decided where they are hosted
 ([scene packs](scene-packs.md)). The tables below are the app without them.
 
 | arm64 file | packed, as sent | on the phone |
 | --- | ---: | ---: |
 | before the packs and the code for them | 5.83 | 15.69 |
 | the app without cities | 5.84 | 15.71 |
-| cities: Atlanta 0.94, Los Angeles 0.89, Augusta 0.85, New York 0.77, the river 0.70 | 4.14 | 4.16 |
-| **together** | **9.98** | **19.86** |
+| cities: Atlanta 1.00, Los Angeles 0.99, New York 0.94, the river 0.89, Augusta 0.84 | 4.64 | 4.66 |
+| **together** | **10.48** | **20.37** |
+
+**Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
 The reader of the packs is not in it yet, because nothing calls it before the shared engine is here; it will add about 0.06 MB.
 
