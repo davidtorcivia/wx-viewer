@@ -72,27 +72,48 @@ internal class MapClock(mode: Mode = Mode.LIVE, held: Double = 0.0, speed: Int =
     private var rest = 0.0
     /** The even time behind [shown], which steps when motion is unwelcome. */
     private var runs = held
-    /** The minute around which it plays; null: around now. */
-    private var pivot: Double? = null
+    /** The minute at which the short stretch begins. */
+    private var start = held
+    /** Everything is played and no short stretch, and the zoom of the picture before. */
+    private var whole = true
+    private var seen = FAR
     /** Something has been shown while it followed the clock, from which it may not jump. */
     private var followed = false
 
-    fun play(span: MapSpan, zoom: Double = FAR) {
+    /** [drift]: how many dp the rain goes over the glass in one second of weather, see [PaintPlan.pace]. */
+    fun play(span: MapSpan, zoom: Double = FAR, drift: Double = 0.0) {
         // Around now, unless a finger has chosen another place to begin.
-        pivot = shown.takeIf { !live && it < span.until - 1 }
-        runs = pivot ?: stretch(span, zoom).start
+        val long = long(zoom, drift)
+        start = if (!live && shown < span.until - 1) shown else maxOf(span.live - long / 3, span.from)
+        whole = whole(span, long)
+        runs = if (whole && live) span.from else start
+        seen = zoom
         rest = 0.0
         mode = Mode.PLAYING
     }
 
+    /** Seconds of weather in one run: as much as takes [LONGEST] seconds, but not less than the rain needs to change at all. */
+    private fun long(zoom: Double, drift: Double) = maxOf(LONGEST * PaintPlan.pace(zoom, drift), LEAST)
+
+    /** From afar everything is played, from the first scan on. */
+    private fun whole(span: MapSpan, long: Double) = long >= span.until - span.from
+
     /**
-     * What is played: from afar all of it, close by, where the rain goes slowly, as much around now (or from the chosen minute on)
-     * as takes [LONGEST] seconds. A third of it before now, the rest after.
+     * What is played. Close by, where the rain goes slowly, a short stretch that begins again and again where it [start]ed: a third of it
+     * before now and the rest after, or from the chosen minute on.
      */
-    private fun stretch(span: MapSpan, zoom: Double): ClosedFloatingPointRange<Double> {
-        val long = LONGEST * PaintPlan.rate(zoom)
-        if (long >= span.until - span.from) return span.from..span.until
-        val from = (pivot ?: (span.live - long / 3)).coerceIn(span.from, (span.until - long / 3).coerceAtLeast(span.from))
+    private fun stretch(span: MapSpan, zoom: Double, drift: Double): ClosedFloatingPointRange<Double> {
+        val long = long(zoom, drift)
+        val all = whole(span, long)
+        // Whoever goes nearer while it plays sees on from there, and then again what lies around that minute.
+        val moved = whole != all || abs(zoom - seen) > .02
+        if (moved) {
+            if (!all) start = maxOf(if (whole) span.from else start, runs - long / 3)
+            whole = all
+            seen = zoom
+        }
+        if (all) return span.from..span.until
+        val from = start.coerceIn(span.from, maxOf(span.from, span.until - long / 3))
         return from..minOf(from + long, span.until)
     }
 
@@ -127,9 +148,9 @@ internal class MapClock(mode: Mode = Mode.LIVE, held: Double = 0.0, speed: Int =
 
     /**
      * [seconds] have passed on the wall since the last picture. [still]: no motion, playing goes
-     * from scan to scan, and the map that follows the clock stands at the newest one.
+     * from scan to scan, and the map that follows the clock stands at the newest one. [drift]: see [play].
      */
-    fun tick(seconds: Double, span: MapSpan, still: Boolean = false, zoom: Double = FAR) {
+    fun tick(seconds: Double, span: MapSpan, still: Boolean = false, zoom: Double = FAR, drift: Double = 0.0) {
         if (mode != Mode.LIVE) {
             followed = false
             leading = false
@@ -157,7 +178,7 @@ internal class MapClock(mode: Mode = Mode.LIVE, held: Double = 0.0, speed: Int =
                     shown = span.live
                 } else shown = shown.coerceAtMost(span.until)
             Mode.PLAYING -> {
-                val all = stretch(span, zoom)
+                val all = stretch(span, zoom, drift)
                 val begin = maxOf(span.first, all.start).coerceAtMost(span.until)
                 val finish = maxOf(all.endInclusive, begin)
                 if (rest > 0) {
@@ -167,7 +188,7 @@ internal class MapClock(mode: Mode = Mode.LIVE, held: Double = 0.0, speed: Int =
                     // The scans of the beginning are still on their way: wait for them, as long as any will come.
                     if (runs < span.first) {
                         if (span.whole) runs = begin
-                    } else runs += seconds.coerceIn(0.0, .1) * PaintPlan.rate(zoom) / (1 shl speed)
+                    } else runs += seconds.coerceIn(0.0, .1) * PaintPlan.pace(zoom, drift) / (1 shl speed)
                     if (runs >= finish) {
                         // Whoever goes nearer while it plays has perhaps already passed the end: it stops where it is.
                         runs = minOf(runs, span.until)
@@ -187,6 +208,8 @@ internal class MapClock(mode: Mode = Mode.LIVE, held: Double = 0.0, speed: Int =
         const val FAR = 5.0
         /** Seconds that one run of the weather takes at full speed, at most. */
         const val LONGEST = 24.0
+        /** Seconds of weather that one run shows at least. */
+        const val LEAST = 120.0
         const val REST = 1.5
         /** Seconds of weather that are no jump: what passes between two pictures of a map at rest, and a new minute. */
         private const val CREEP = 75.0

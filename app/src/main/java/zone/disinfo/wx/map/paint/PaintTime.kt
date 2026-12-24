@@ -1,8 +1,10 @@
 package zone.disinfo.wx.map.paint
 
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
@@ -142,9 +144,7 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         val w = f * f * (3 - 2 * f)
         val va = way(a.flow, a.cell, lon, lat)
         val vb = way(b.flow, b.cell, lon, lat)
-        var gap = (m.gap + va[2] - vb[2]).coerceIn(0.0, 2.0 * m.gap)
-        val quarrel = hypot(va[0] - vb[0], va[1] - vb[1]) / (hypot(va[0], va[1]) + hypot(vb[0], vb[1]) + a.cell / 960 * 4)
-        gap *= 1 - PaintTimeline.smooth(.55f, .9f, quarrel.toFloat())
+        val gap = gap(m, va, vb)
         var ax = lon
         var ay = lat
         var bx = lon
@@ -164,6 +164,53 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         val wa = (1 - w) * ra.covered + 1e-5f
         val wb = w * rb.covered + 1e-5f * w
         return Reading((ra.level * wa + rb.level * wb) / (wa + wb), (ra.snow * wa + rb.snow * wb) / (wa + wb), ra.covered * (1 - w) + rb.covered * w, if (w < .5f) ra.known else rb.known)
+    }
+
+    /**
+     * How fast the painted rain runs over the glass of [camera] at [time]: dp in a second of weather. It is the speed in the middle, or that of
+     * the whole sight where the middle has none or less, for a dry middle says nothing of the storm beside it.
+     */
+    fun drift(camera: PaintCamera, time: Double): Double {
+        val m = timeline.at(time) ?: return 0.0
+        fun at(x: Double, y: Double): DoubleArray {
+            val lat = PaintCamera.lat(y.coerceIn(.01, .99))
+            val v = speed(m, x * 360 - 180, lat)
+            return doubleArrayOf(v[0] * camera.scale / 360, v[1] * camera.scale / 360 / cos(Math.toRadians(lat)))
+        }
+        val middle = at(camera.x, camera.y)
+        var east = 0.0
+        var south = 0.0
+        var n = 0
+        for (i in -2..2) for (j in -2..2) {
+            val v = at(camera.x + i / 5.0 * camera.width / camera.scale, camera.y + j / 5.0 * camera.height / camera.scale)
+            if (v[0] == 0.0 && v[1] == 0.0) continue
+            east += v[0]
+            south += v[1]
+            n++
+        }
+        return max(hypot(middle[0], middle[1]), if (n == 0) 0.0 else hypot(east, south) / n)
+    }
+
+    /** Degrees a second, east and south, with which the picture itself goes on at [m], as [read] carries it. */
+    private fun speed(m: PaintMoment, lon: Double, lat: Double): DoubleArray {
+        val a = way(m.a.flow, m.a.cell, lon, lat)
+        val b = m.b
+        if (b == null || m.gap <= 0f) {
+            if (m.lead <= 0) return a
+            val s = way(m.a.mean ?: m.a.flow, m.a.cell, lon, lat)
+            val w = PaintTimeline.smooth(0f, 1200f, m.lead)
+            return doubleArrayOf(a[0] * (1 - w) + s[0] * w, a[1] * (1 - w) + s[1] * w)
+        }
+        val v = way(b.flow, b.cell, lon, lat)
+        val f = (m.go / m.gap).coerceIn(0f, 1f)
+        val k = gap(m, a, v) / m.gap
+        return doubleArrayOf((a[0] + (v[0] - a[0]) * f) * k, (a[1] + (v[1] - a[1]) * f) * k)
+    }
+
+    /** Seconds for which the rain is carried from one scan to the next: by the age of the data, and none where the two speeds quarrel. */
+    private fun gap(m: PaintMoment, va: DoubleArray, vb: DoubleArray): Double {
+        val quarrel = hypot(va[0] - vb[0], va[1] - vb[1]) / (hypot(va[0], va[1]) + hypot(vb[0], vb[1]) + m.a.cell / 960 * 4)
+        return (m.gap + va[2] - vb[2]).coerceIn(0.0, 2.0 * m.gap) * (1 - PaintTimeline.smooth(.55f, .9f, quarrel.toFloat()))
     }
 
     /** Degrees a second, east and south, and the age of the data in seconds. */

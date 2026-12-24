@@ -99,6 +99,38 @@ class PaintTimeTest {
         assertEquals(1f, line.at(1200.0)!!.told, 0f)
     }
 
+    /** The pace of playing is set by this number, so it must be the way that the painted storm really goes. */
+    @Test
+    fun theSpeedOverTheGlassIsThatOfThePaintedStorm() {
+        val line = PaintTimeline(listOf(0, 6, 12, 18, 24).map { scan(it) })
+        val r = PaintReader(line)
+        for (zoom in listOf(5.0, 9.4, 12.0, 14.6)) for (t in listOf(200.0, 540.0, 900.0, 1500.0, 1800.0)) {
+            val a = place(line.at(t - 30)!!, r)
+            val b = place(line.at(t + 30)!!, r)
+            fun x(p: Pair<Double, Double>) = at.west + (p.first + .5) * .01
+            fun y(p: Pair<Double, Double>) = at.north - (p.second + .5) * .01
+            val from = PaintCamera.at(y(a), x(a), zoom, 412f, 892f)
+            val to = PaintCamera.at(y(b), x(b), zoom, 412f, 892f)
+            val seen = hypot(to.x - from.x, to.y - from.y) * from.scale / 60
+            assertEquals("zoom $zoom, second $t", seen, r.drift(from, t), .12 * seen)
+        }
+    }
+
+    @Test
+    fun whatStandsStillHasNoSpeedAndADryMiddleTakesThatOfTheSight() {
+        val camera = PaintCamera.at(33.28, -84.72, 9.4, 412f, 892f)
+        assertEquals(0.0, PaintReader(PaintTimeline(listOf(scan(0), scan(6, age = 6)))).drift(camera, 180.0), 1e-9)
+        assertEquals(0.0, PaintReader(PaintTimeline(emptyList())).drift(camera, 0.0), 0.0)
+        val s = scan(0)
+        val still = s.flow!!.pixels.copyOf().also { p ->
+            for (j in 14..17) for (i in 14..17) for (c in 0..1) p[(j * 32 + i) * 3 + c] = 128.toByte()
+        }
+        val hole = PaintTimeline(listOf(PaintScan("a", 0, s.wide, RadarPixels(32, 32, 3, still, at))))
+        val all = PaintReader(PaintTimeline(listOf(s))).drift(camera, 0.0)
+        assertTrue(all > 0)
+        assertEquals(all, PaintReader(hole).drift(camera, 0.0), .25 * all)
+    }
+
     @Test
     fun anOldPictureThatComesAgainStandsStill() {
         // The server's radar at minute 6 is six minutes old, so it is the one of minute 0 again.
