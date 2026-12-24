@@ -1,5 +1,6 @@
 package zone.disinfo.wx.map.screen
 
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -126,6 +127,198 @@ class MapClockTest {
         c.play(span, 13.0)
         c.tick(1 / 60.0, span, zoom = 13.0)
         assertEquals(now - 5000, c.shown, 5.0)
+    }
+
+    /** dp in a second of weather for a storm of 25 m/s over Atlanta. */
+    private fun drift(zoom: Double) = 25 / (40_075_017 * .831 / (512 * Math.pow(2.0, zoom)))
+
+    @Test
+    fun `no storm runs over the glass faster than 42 dp a second`() {
+        for (zoom in listOf(4.0, 7.0, 9.4, 10.3, 11.8, 13.2, 14.6, 17.0)) {
+            val c = MapClock()
+            c.tick(0.0, span, zoom = zoom)
+            c.play(span, zoom, drift(zoom))
+            c.tick(0.0, span, zoom = zoom, drift = drift(zoom))
+            var last = c.shown
+            var way = 0.0
+            repeat(600) {
+                c.tick(1 / 60.0, span, zoom = zoom, drift = drift(zoom))
+                val gone = (c.shown - last) * drift(zoom)
+                assertTrue("zoom $zoom: ${gone * 60} dp a second", gone <= 42.0 / 60 + 1e-6)
+                way += gone
+                last = c.shown
+            }
+            // Close by it goes just as fast as it may: ten seconds across a phone.
+            if (zoom > 9) assertEquals("$zoom", 420.0, way, 2.0)
+        }
+    }
+
+    /** As the page makes it for each picture: the wall's clock goes on, and the oldest scan is older than the scale. */
+    private fun going(seconds: Double, whole: Boolean = true) = MapSpan(now + seconds, now - 60, now - 60 - 21 * 360, whole)
+
+    @Test
+    fun `from afar it plays on while the clock goes, whole and again and again`() {
+        for (zoom in listOf(3.0, 5.0, 7.0, 8.4)) for (chosen in listOf(null, now - 1800)) for (still in listOf(false, true)) {
+            val c = MapClock()
+            val go = if (still) 0.0 else drift(zoom) * .6
+            c.tick(0.0, going(0.0), still, zoom, go)
+            if (chosen != null) c.seek(chosen, going(0.0))
+            c.play(going(0.0), zoom, go)
+            var last = c.shown
+            var moved = 0.0
+            var begun = 0
+            val firsts = ArrayList<Double>()
+            for (k in 1..60 * 80) {
+                val span = going(k / 60.0)
+                c.tick(1 / 60.0, span, still, zoom, go)
+                if (c.shown < last - 1) {
+                    begun++
+                    firsts += c.shown - span.now
+                } else moved += c.shown - last
+                last = c.shown
+            }
+            val what = "zoom $zoom, chosen ${chosen != null}, still $still"
+            assertTrue("$what: begun $begun times", begun in 2..6)
+            assertTrue("$what: $moved", moved > 2 * 10_800)
+            // Always the same beginning.
+            for (f in firsts) assertEquals(what, -7200.0, f, if (still) MapClock.STEP else 20.0)
+        }
+    }
+
+    @Test
+    fun `while a list of scans is asked for anew it does not stand still at its beginning`() {
+        val c = MapClock()
+        c.tick(0.0, going(0.0), zoom = 6.0)
+        c.play(going(0.0), 6.0)
+        repeat(60) { c.tick(1 / 60.0, going(it / 60.0, whole = false), zoom = 6.0) }
+        assertTrue(c.shown > now - 7200 + 700)
+    }
+
+    @Test
+    fun `another speed of the storm neither ends a run nor makes the pace leap`() {
+        for (zoom in listOf(9.4, 11.8, 14.6)) {
+            val c = MapClock()
+            c.tick(0.0, going(0.0), zoom = zoom)
+            c.seek(now - 3000, going(0.0))
+            c.play(going(0.0), zoom, drift(zoom))
+            var last = c.shown
+            var pace = 0.0
+            var seconds = 0.0
+            while (seconds < 60) {
+                // For four seconds nobody knows the speed, then the storm runs three times as fast.
+                val go = if (seconds < 5) drift(zoom) else if (seconds < 9) 0.0 else 3 * drift(zoom)
+                c.tick(1 / 60.0, going(seconds), zoom = zoom, drift = go)
+                val step = c.shown - last
+                if (step <= 0) break
+                if (pace > 0) assertTrue("zoom $zoom, $seconds s: $pace to $step", step / pace in .6..1.7)
+                pace = step
+                last = c.shown
+                seconds += 1 / 60.0
+            }
+            assertTrue("zoom $zoom: $seconds", seconds >= MapClock.LONGEST - .1)
+            assertEquals(42.0, pace * 60 * 3 * drift(zoom), 1.0)
+        }
+    }
+
+    @Test
+    fun `the first run begins where all others do`() {
+        for (zoom in listOf(8.0, 8.4, 8.7, 9.4)) {
+            val c = MapClock()
+            c.tick(0.0, going(0.0), zoom = zoom)
+            // The storm of an hour ago was slower than the one of now.
+            fun go() = drift(zoom) * if (c.shown < now - 3000) .5 else .8
+            c.play(going(0.0), zoom, go())
+            c.tick(0.0, going(0.0), zoom = zoom, drift = go())
+            val first = c.shown - now
+            var last = c.shown
+            var runs = 0
+            for (k in 1..60 * 100) {
+                c.tick(1 / 60.0, going(k / 60.0), zoom = zoom, drift = go())
+                if (c.shown < last - 1) {
+                    runs++
+                    assertEquals("zoom $zoom, run $runs", first, c.shown - now, 110.0)
+                }
+                last = c.shown
+            }
+            assertTrue(runs >= 2)
+        }
+    }
+
+    @Test
+    fun `what was to be played whole becomes a short stretch where the storm is far too fast for it`() {
+        val c = MapClock()
+        c.tick(0.0, going(0.0), zoom = 9.0)
+        c.play(going(0.0), 7.0, 0.0)
+        val go = 42 / 60.0
+        var last = c.shown
+        var stood = 0.0
+        val runs = ArrayList<Double>()
+        for (k in 1..60 * 150) {
+            c.tick(1 / 60.0, going(k / 60.0), zoom = 7.0, drift = go)
+            stood += 1 / 60.0
+            if (abs(c.shown - last) > 100) {
+                runs += stood
+                stood = 0.0
+            }
+            last = c.shown
+        }
+        // First from now to the beginning.
+        assertTrue("$runs", runs.size >= 4 && runs[1] < 51 && runs.drop(2).all { it < 27 })
+    }
+
+    @Test
+    fun `at half speed the storm goes half as fast over the glass`() {
+        val c = MapClock(speed = 1)
+        c.seek(now - 5000, span)
+        c.play(span, 12.0, drift(12.0))
+        c.tick(.1, span, zoom = 12.0, drift = drift(12.0))
+        assertEquals(2.1, (c.shown - now + 5000) * drift(12.0), 1e-3)
+    }
+
+    @Test
+    fun `close by the short stretch begins again where it started`() {
+        for (zoom in listOf(11.8, 14.6)) for (chosen in listOf(null, now - 5000)) {
+            val c = MapClock()
+            c.tick(0.0, span, zoom = zoom)
+            if (chosen != null) c.seek(chosen, span)
+            c.play(span, zoom, drift(zoom))
+            c.tick(0.0, span, zoom = zoom, drift = drift(zoom))
+            val first = c.shown
+            if (chosen != null) assertEquals(chosen, first, 1e-6) else assertTrue(first > now - 900 && first < now)
+            repeat(3) {
+                var seconds = 0.0
+                var last = c.shown
+                do {
+                    last = c.shown
+                    c.tick(1 / 60.0, span, zoom = zoom, drift = drift(zoom))
+                    seconds += 1 / 60.0
+                } while (c.shown >= last && seconds < 60)
+                // Two minutes of weather at least, else some twenty seconds before the eye, and the rest.
+                assertTrue("$seconds", seconds in 24.0..60.0)
+                assertTrue("zoom $zoom: ${last - first}", last - first in 119.0..1200.0)
+                assertEquals("zoom $zoom", first, c.shown, 1.0)
+            }
+        }
+    }
+
+    @Test
+    fun `whoever has gone nearer sees again what lies around that minute, and not the first scan`() {
+        val c = MapClock()
+        c.play(span, 7.0, drift(7.0))
+        repeat(240) { c.tick(1 / 60.0, span, zoom = 7.0, drift = drift(7.0)) }
+        val at = c.shown
+        var zoom = 7.0
+        repeat(60) {
+            zoom += .1
+            c.tick(1 / 60.0, span, zoom = zoom, drift = drift(zoom))
+        }
+        val last = c.shown
+        assertTrue(last > at)
+        repeat(60 * 60) {
+            c.tick(1 / 60.0, span, zoom = zoom, drift = drift(zoom))
+            assertTrue(c.shown > at - 600 && c.shown < last + 700)
+        }
+        assertTrue(at > span.from + 1000)
     }
 
     @Test

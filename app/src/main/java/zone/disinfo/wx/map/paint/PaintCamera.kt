@@ -55,6 +55,7 @@ internal class PaintPlan(val camera: PaintCamera) {
     /** Units to one whole width of the world. */
     val world = PaintCamera.TILE * 2.0.pow(whole)
     val near = near(camera.zoom)
+    val calm = calm(camera.zoom)
     /** dp over which steepness is measured. */
     val reach = 5 + 19 * near
     private val turn = Math.toRadians(camera.bearing)
@@ -138,19 +139,27 @@ internal class PaintPlan(val camera: PaintCamera) {
         private const val BRUSH = 3.0
         private const val EARTH = 40_075_016.686
 
+        /** dp a second: faster no storm runs over the glass while it plays. So it takes some ten seconds to cross a phone, at every zoom. */
+        const val GLASS = 42.0
+
         /**
-         * Seconds of weather in one second while it plays. From afar three hours in a quarter of a minute, as the old radar ran;
-         * the closer, the slower, or the rain would cross the glass in a blink and the paint would boil.
+         * Seconds of weather in one second while it plays, at most. From afar three hours in a quarter of a minute, as the old radar ran;
+         * the closer, the slower. What the eye sees is the way over the glass, and that sets the real [pace].
          */
         fun rate(zoom: Double) = (340 * 2.0.pow(-.62 * (zoom - 9.4))).coerceIn(48.0, 800.0)
 
-        /**
-         * Minutes of weather in which a cloud of pigment or a stroke of the pen comes and goes, for a whole zoom: so long
-         * that it lasts [ROUNDS] seconds before the eye while the weather plays.
-         */
-        fun round(whole: Int) = ROUNDS * rate(whole.toDouble()) / 60
+        /** Seconds of weather in one second while it plays, where the rain goes [drift] dp in a second of weather. */
+        fun pace(zoom: Double, drift: Double): Double = rate(zoom).let { if (drift * it > GLASS) GLASS / drift else it }
 
-        private const val ROUNDS = 1.8
+        /**
+         * Minutes of weather in which a cloud of pigment or a stroke of the pen comes and goes, for a whole zoom: so long that it
+         * lasts [ROUNDS] seconds before the eye while a usual storm plays. The wind of the hour may not count, or all marks would jump with it.
+         */
+        fun round(whole: Int) = ROUNDS * pace(whole.toDouble(), USUAL * PaintCamera.TILE * 2.0.pow(whole) / (EARTH * .79)) / 60
+
+        private const val ROUNDS = 2.2
+        /** Metres a second. */
+        private const val USUAL = 25.0
 
         /** 0 the country and the city, 1 the street: what is painted broader and quieter close by. Without a step. */
         fun near(zoom: Double): Float = when {
@@ -158,6 +167,25 @@ internal class PaintPlan(val camera: PaintCamera) {
             zoom < 12.2 -> .45 * (zoom - 9.4) / 2.8
             else -> min(1.0, .45 + .55 * (zoom - 12.2) / 3.2)
         }.toFloat()
+
+        /**
+         * How calm the paint is. Close by there is one clear shore with a dark rim, flat washes and few steps; the paper's grain, clouds of pigment
+         * and marks of the pen stay weaker than the step from one wash to the next, or they would look like noise over the rain.
+         */
+        fun calm(zoom: Double) = ((zoom - 9.6) / 1.8).coerceIn(0.0, 1.0).toFloat()
+
+        /** How thick all paint lies: thicker from afar, where the eye has only small patches of it. */
+        fun gain(zoom: Double) = line(zoom, 2.0, 1.55, 5.3, 1.5, 7.0, 1.42, 9.4, 1.25, 12.0, 1.2, 15.4, 1.28)
+
+        /** How much of that snow and ice get: they cover far more ground than heavy rain. */
+        fun cool(zoom: Double) = line(zoom, 5.3, .80, 7.0, .86, 9.4, 1.0)
+
+        /** Straight lines through the points x, y, x, y ... */
+        private fun line(x: Double, vararg p: Double): Float {
+            var i = 0
+            while (i < p.size - 4 && x > p[i + 2]) i += 2
+            return (p[i + 1] + (p[i + 3] - p[i + 1]) * ((x - p[i]) / (p[i + 2] - p[i])).coerceIn(0.0, 1.0)).toFloat()
+        }
 
         /**
          * A picture painted for [from] stands in for one of [to]: window (0 to 1, y up) -> picture (0 to 1, y up), as 2 x 2 and

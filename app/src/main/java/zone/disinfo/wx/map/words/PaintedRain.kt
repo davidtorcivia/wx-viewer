@@ -4,6 +4,7 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sqrt
 import zone.disinfo.wx.data.PrecipKind
+import zone.disinfo.wx.map.paint.PaintCamera
 import zone.disinfo.wx.map.paint.PaintLevels
 import zone.disinfo.wx.map.paint.PaintReader
 import zone.disinfo.wx.map.paint.PaintTimeline
@@ -25,6 +26,9 @@ internal class PaintedRain(
     override val until = lastScan + if (timeline.moves) PaintTimeline.NOWCAST * 1000L else 0
     override val revision =
         timeline.scans.fold(17L + iceKey) { a, s -> a * 31 + s.id.hashCode() * 7L + s.time }
+
+    /** See [PaintReader.drift]; [at] in seconds. */
+    fun drift(camera: PaintCamera, at: Double) = reader.drift(camera, at)
 
     override fun strength(x: Double, y: Double, at: Long): Float {
         if (at > until) return Float.NaN

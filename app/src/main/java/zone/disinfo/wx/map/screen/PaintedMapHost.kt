@@ -41,6 +41,7 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
+import zone.disinfo.wx.map.paint.PaintCamera
 import zone.disinfo.wx.map.paint.PaintGap
 import zone.disinfo.wx.map.paint.PaintLoop
 import zone.disinfo.wx.map.paint.PaintScene
@@ -366,7 +367,7 @@ internal class PaintedMapHost(
         before = nanos
         val line = rain.timeline
         val now = MapSpan(wall(), line.last?.toDouble(), line.first?.toDouble(), rain.whole, rain.moves)
-        clock.tick(passed, now, still, c.zoom)
+        clock.tick(passed, now, still, c.zoom, if (clock.playing) drift(c, now) else 0.0)
         rain.shown = clock.shown
         // The scale is drawn anew only when it differs to the eye.
         if (abs(now.now - span.now) > 10 || now.scan != span.scan || now.loaded != span.loaded || now.whole != span.whole || now.moves != span.moves) span = now
@@ -645,10 +646,19 @@ internal class PaintedMapHost(
     }
 
     fun play() {
-        if (clock.playing) clock.pause() else if (span.scan != null) clock.play(span, libre?.cameraPosition?.zoom ?: MapClock.FAR)
+        if (clock.playing) clock.pause() else if (span.scan != null) startPlaying()
         before = 0
         ask()
     }
+
+    private fun startPlaying() {
+        val c = stage.camera()
+        clock.play(span, c?.zoom ?: libre?.cameraPosition?.zoom ?: MapClock.FAR, c?.let { drift(it, span) } ?: 0.0)
+    }
+
+    /** dp that the rain goes over the glass in a second of weather. With little motion pictures only follow each other, and nothing runs. */
+    private fun drift(c: PaintCamera, span: MapSpan) =
+        if (still) 0.0 else rain.rain?.drift(c, clock.shown.coerceIn(span.first, span.until)) ?: 0.0
 
     /** [first]: the finger has just come down. Then the mark of now is as wide as a fingertip, afterwards a few dp. */
     fun seek(time: Double, first: Boolean) {

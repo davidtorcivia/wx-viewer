@@ -48,9 +48,16 @@ once, from a node of its own (`map_reading`), and nothing is said when it goes.
   while there is no picture at all), an old radar, the server out of reach (also when a refresh fails while pictures stand:
   the second in a row, or the first once the scan is old), no land, no radar here (most of the glass unseen by any radar), no movement known and
   so no forecast, old warnings, possible sleet. It is gone when all is well.
-- **Playing** is slower the nearer the map is, or the rain would boil: 800 seconds of weather a second from afar, 340 at a
-  city, 111 at zoom 12, 48 among streets (`PaintPlan.rate`). One run takes at most 24 seconds, so close by it shows a
-  stretch around now, a third of it before and the rest after, or begins at the minute a finger has chosen.
+- **Playing** moves a storm by about 42 dp a second over the glass at most, at any zoom, so that it takes some ten seconds to
+  cross a phone (`PaintPlan.GLASS`). What counts is the speed below which 85 percent of the rain in sight goes, heavy rain weighing more
+  (`PaintReader.drift`); so a few cells may be faster (see Measured). A scan whose motion is not known borrows that of the nearest one
+  that has it, and a change of the pace comes over about half a second, never at once. From afar, where that is slow enough, it plays 800
+  seconds of weather in a second, 340 at most at a city (`PaintPlan.rate`).
+  From afar a run goes through all scans, up to 48 seconds. Otherwise it takes about 24 seconds, but shows at least two minutes of
+  weather: that is longer from about zoom 14.5 on, 40 to 55 seconds at 14.6 to 16 and nearly three minutes at 17.5.
+  So close by it shows a short stretch around now, a third of it before and the rest after, or from the minute a finger
+  has chosen, and begins again where that stretch began, not with the first scan. The step back is led over in .6 seconds (`PaintLoop`).
+  Whoever goes nearer while it plays sees what lies around the minute on the glass.
 - **No forecast without motion:** while the server has not worked out the motion of the newest scan (or never does), the
   scale ends at that scan and a line says why. Motion that is missing for a scan of the last 15 minutes is asked for again
   each minute.
@@ -116,13 +123,31 @@ What the tiles do not have: heights, streams below about zoom 12, small towns be
 | --- | --- | --- |
 | Study (`wet_k`) | about 80 to 100 | - |
 | Brush | 6, and 2 more while the ring of the place is in sight | - |
-| Field | - | 2 scans of 16 (close) or 4 (afar), and 14 of the motion |
+| Field | - | 2 scans of 21 (close) or 4 (afar), and 14 of the motion |
 | Lay | - | 65 |
 | Print | 2 for a dot of the window | - |
 
 A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 reads a dot. Textures, for 412 x 892 dp: paint
 6.6 MB, net about 8 MB, paper 1.8 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
+
+## Calm close by
+
+From afar the paint may be lively; close by the eye asks where the rain ends, and grain and blooms there look like noise. So
+from zoom 9.6 on, and fully from 11.4 (`PaintPlan.calm`, `u_law`), there is one clear shore with a darker tide mark, flat washes
+in few steps, and weaker grain, blooms and marks of the pen. The washes themselves lie thicker (`calmCoats`), so that the step
+from one to the next is always more than anything inside them. A step has a shore only where the rain really changes, by .018 to .05 of
+a level a km over more than two cells of the national radar (`hill` in `field.frag`): in even rain near a step the radar's own trembling
+would draw islands with dark rims, and there the step is a broad passage without a rim. Snow and ice below the first step keep a
+thin even wash, for flecks and ticks fall there too, and the touched spot says "Almost dry". Red has one clear edge of its own. All
+steps are without a jump. The laws, and the colours, are those
+of the web page of this map: `gain` and `cool` say how thick the paint lies at each zoom, ochre begins at level 2.9 and red at
+3.76, and red is as deep as there.
+
+Two things differ from the web page on purpose. The blue of ice is a little redder than there: for eyes without green, snow and
+ice are then 1.8 apart in the light wash and 3.6 in the moderate one, instead of 1.4 and 2.7 (OKLab x 100). And a forecast has
+a softer shore than what the radar has seen, also close by. The grain of the paper is another picture, so the small bays of a
+shore lie elsewhere.
 
 ## The paint belongs to the place
 
@@ -208,19 +233,30 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
 - **At a scan's minute** the picture is that scan, to 0.004 of a level.
 - **Edges:** at zoom 5 to 14 at most 0.006 percent of the dots of steps 1, 2 and 4 lie on the wrong side of the true
   line, further away than allowed.
-- **Panning** by whole dots at zoom 8 to 18 gives the same picture, to 0.08 of 255 on average.
-- **Zooming** by a thousandth changes the picture by 0.9 of 255; across a whole zoom by 1.2 to 1.4.
-- **Playing** at the speeds above changes the picture between two of sixty by 1.9 of 255 at zoom 8, 1.2 at 9.4, 0.5 at 12 and
-  0.3 at 15 and 16. At one speed for all zooms it was 3.7 at 9.4 and 7 close by. What is left at 9.4 (1.3 beyond the
-  rain's own way) is above the 0.6 that would be calm: heavy rain that crosses a city in seconds.
+- **Panning** by whole dots at zoom 8 to 18 gives the same picture, to 0.03 of 255 on average.
+- **Zooming** by a thousandth changes the picture by 0.3 to 1.0 of 255; across a whole zoom by up to 1.3.
+- **Pace:** this storm went at 20 m/s over Atlanta at 8:46. On the glass that was 69 dp a second at zoom 9.4, 87 at 10.3, 130 at
+  11.8, 188 at 13.2 and 358 at 14.6, before the law of 42 dp. Between two of sixty pictures playing now changes the picture by
+  1.5 of 255 at zoom 8, 0.9 at 9.4 (1.3 before), 0.6 at 10.3, 0.3 at 12 and 0.2 from 15 on.
+  Counted again as a play of these scans, with the pace of `PaintReader.drift`: the fastest heavy rain over Atlanta goes 55 dp a second
+  at zoom 7 to 8.4, 48 at 9.4, 45 at 10.3 and 42 to 43 nearer; elsewhere in this storm up to 58, and 56 in a made-up hurricane that turns
+  over the place. From one picture to the next the pace changes by 2 percent at most.
+- **Even rain** at a step, made up with the radar's half dBZ: the lightness of the wash spreads (OKLab x 100, standard deviation) by 4.1
+  at zoom 9.4, where it is meant to be lively, 1.5 at 11, .8 at 12.6 and 1.0 at 14.6; before 6.5, 8.1 and 2.9 for the last three.
+- **Close by**, beside the web page at the same minute and place: a flat moderate wash is the same colour to 7 of 255 at zoom 9.4 and
+  10.3 and to 2 at 11.8 and nearer; before it was paler by 20 to 39 in red. The grain inside it (standard deviation) went from 2.8 to
+  2.0 at 11.8, 3.0 to 1.5 at 13.2 and 2.4 to 1.0 at 14.6; the web page has 1.5, 1.3 and 1.1. At 9.4 and 10.3 the app is still grainier
+  than the web page: 6.3 and 4.4 against 3.9 and 2.4.
 - **No wallpaper:** even rain over 1800 dp is like itself, moved by 60 to 900 dp, by 0.18 to 0.23 at most (0.5 to 0.99
   before, at 315 dp).
-- **Colours** (OKLab x 100, light and moderate): rain and snow 5.9 to 8.8 apart, rain and ice 9.9 and more, snow and ice 5.3 to
-  7.2, and only 3.5 to 3.9 for eyes without green. Flecks and ticks tell those apart.
+- **Colours** (OKLab x 100, light wash and moderate): at a city rain and snow are 2.9 and 6.0 apart, rain and ice 4.5 and 8.9, snow
+  and ice 2.9 and 5.8; close by 4.1 and 7.9, 6.3 and 11.4, 4.1 and 7.3. For eyes without green snow and ice are only 1.3 and 2.7
+  apart at a city, 1.8 and 3.6 close by. The washes are as thin as on the web page, and less far apart than they were. Flecks and
+  ticks tell snow and ice apart, fewer of them close by.
 
 - **Words on the map**, on twelve pictures of this storm at 412 x 725 dp, against what lies within 1 dp of their strokes (the
-  worst tenth of the dots): arrival times 7.5 and more, the words of the page 14.9, its signs 8.2 and more. Names of the land in
-  the darkest rain and snow: 8.6 against the darkest fifth of the dots around them; without their rim black on that red is
+  worst tenth of the dots): arrival times 7.7 and more, the words of the page 14.9, its signs 7.5 and more. Names of the land in
+  the darkest rain and snow: 6.9 against the darkest fifth of the dots around them; without their rim black on that red is
   about 4. Words, signs and arrival times cover at most 10.8 percent of the glass, with
   a line above the scale and a touched warning; 8.0 with type twice as large and neither.
   The pictures were put together by a script from these shaders, this style and `MapFrame`,
@@ -231,7 +267,12 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
 `map/**` in the JVM tests: motion against a storm with a known way, loop and pace, `PaintWay`, uniforms and reads of the
 shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, seats, land.
 `PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the background and back,
-and forces the second way. It runs in the press lane (`scripts/run-press-device.sh`), which must pass there.
+and forces the second way. `PaintedMapDeviceTest` opens the page itself with a storm and a land made up in the test
+(`InventedWorld.kt`; tiles and radar are answered inside the process, no network), touches it, plays it at a city and from afar, where the
+run must begin again and go on, taps nearer, sets large type and turns the phone. It takes the whole screen as the system shows it, looks for rain in the west, dry paper in the east
+and the blue ink of the waters on both. Close by it holds all the weather that went by in half a minute against the pace above, and asks for one clear edge
+between flat paper and the wash. It fails where land and paint do not come in one picture, and the log says it for every page. Its pictures are `map-*.png`. Both run in the
+press lane (`scripts/run-press-device.sh`), which must pass there.
 
 ## Limits
 

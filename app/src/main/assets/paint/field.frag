@@ -13,7 +13,7 @@ uniform vec4 u_flow;                    // degrees a second for one step of the 
 uniform vec4 u_nation, u_aOpen, u_bOpen;   // the ground of the server's whole picture, as above; west, north, east, south rim of a scan: 1 where more ground was only not fetched
 uniform float u_cell, u_coarse, u_far, u_ages, u_hasKinds;
 layout(location = 0) out vec4 o_rain;   // level, snow, ice, covered
-layout(location = 1) out vec4 o_way;    // units of the ground a minute, east and south; 1 where the radar was asked, 0 where it was not
+layout(location = 1) out vec4 o_way;    // units of the ground a minute, east and south; 1 where the radar was asked, 0 where it was not; levels a km
 const float DEG = 57.29577951308232;
 
 vec2 degrees_(vec2 u) {
@@ -46,6 +46,17 @@ vec4 scan(sampler2D s, vec4 at, vec4 open, vec2 p) {
     l = max(l, mix(l, top, .8 * u_far * smoothstep(3.9, 4.4, top)));
     return vec4(l, r.b / max(r.g, 1e-3), r.g, known);
 }
+// How much the rain changes about here, levels a km, over more than two cells of the national radar: the half dBZ in which it speaks, or one
+// trembling cell, are no slope. A ridge between two slopes counts half, so that it is not called level ground. Only close by, where the brush
+// asks for it.
+float level(sampler2D s, vec2 uv, float lod) { vec2 t = textureLod(s, uv, lod).rg; return t.r / max(t.g, 1e-3) * 5.; }
+float hill(sampler2D s, vec4 at, vec2 p) {
+    if (u_coarse > 0.) return 1.;
+    vec2 e = vec2(.0108 * u_flow.w / u_flow.z, .0108) * at.zw, uv = at.xy + p * at.zw;
+    float lod = max(0., log2(.018 * at.w * float(textureSize(s, 0).y)));
+    vec2 a = vec2(level(s, uv + vec2(e.x, 0), lod), level(s, uv + vec2(0, e.y), lod)), b = vec2(level(s, uv - vec2(e.x, 0), lod), level(s, uv - vec2(0, e.y), lod));
+    return length(vec4(a - b, .7 * (a + b - 2. * level(s, uv, lod)))) * .5 / 1.2;
+}
 // degrees a second, east and south; what cannot be true counts as unknown
 vec3 way(sampler2D f, vec4 at, float unit, vec2 p) {
     vec3 t = texture(f, at.xy + p * at.zw).rgb * vec3(255., 255., 2550.) - vec3(128., 128., 0.);
@@ -53,6 +64,7 @@ vec3 way(sampler2D f, vec4 at, float unit, vec2 p) {
 }
 void main() {
     vec2 u = (gl_FragCoord.xy - u_middle) * u_cell, p = degrees_(u), v;
+    float slant;
     vec4 r;
     if (u_time.z > 0.) {
         // The way back to the last scan in four steps, first with the speed of the moment, then more and more with the steady one.
@@ -60,9 +72,11 @@ void main() {
         for (int i = 3; i >= 0; i--) { float t = (float(i) + .5) * n; q -= n * mix(way(u_fa, u_faAt, u_flow.x, q).xy, way(u_fb, u_fbAt, u_flow.y, q).xy, smoothstep(0., 1200., t)); }
         v = mix(way(u_fa, u_faAt, u_flow.x, p).xy, way(u_fb, u_fbAt, u_flow.y, p).xy, smoothstep(0., 1200., u_time.z));
         r = scan(u_a, u_aAt, u_aOpen, q);
+        slant = hill(u_a, u_aAt, q);
     } else if (u_time.y <= 0.) {
         v = way(u_fa, u_faAt, u_flow.x, p).xy;
         r = scan(u_a, u_aAt, u_aOpen, p);
+        slant = hill(u_a, u_aAt, p);
     } else {
         float f = clamp(u_time.x / u_time.y, 0., 1.), w = f * f * (3. - 2. * f);
         vec3 a = way(u_fa, u_faAt, u_flow.x, p), b = way(u_fb, u_fbAt, u_flow.y, p);
@@ -79,9 +93,10 @@ void main() {
         vec4 ra = scan(u_a, u_aAt, u_aOpen, qa), rb = scan(u_b, u_bAt, u_bOpen, qb);
         float wa = (1. - w) * ra.z + 1e-5, wb = w * rb.z + 1e-5 * w;
         r = vec4((ra.x * wa + rb.x * wb) / (wa + wb), (ra.y * wa + rb.y * wb) / (wa + wb), mix(ra.z, rb.z, w), mix(ra.w, rb.w, w));
+        slant = mix(hill(u_a, u_aAt, qa), hill(u_b, u_bAt, qb), w);
     }
     vec2 kinds = u_hasKinds > 0. ? texture(u_kinds, u_kindsAt.xy + p * u_kindsAt.zw).rg : vec2(0);
     float ice = kinds.g, snow = max(r.y, kinds.r) * (1. - ice);
     o_rain = vec4(r.x, snow, ice, r.z);
-    o_way = vec4(v * u_flow.zw * 60., r.w, 1.);
+    o_way = vec4(v * u_flow.zw * 60., r.w, slant);
 }

@@ -99,6 +99,95 @@ class PaintTimeTest {
         assertEquals(1f, line.at(1200.0)!!.told, 0f)
     }
 
+    /** The pace of playing is set by this number, so it must be the way that the painted storm really goes. */
+    @Test
+    fun theSpeedOverTheGlassIsThatOfThePaintedStorm() {
+        val line = PaintTimeline(listOf(0, 6, 12, 18, 24).map { scan(it) })
+        val r = PaintReader(line)
+        for (zoom in listOf(5.0, 9.4, 12.0, 14.6)) for (t in listOf(200.0, 540.0, 900.0, 1500.0, 1800.0)) {
+            val a = place(line.at(t - 30)!!, r)
+            val b = place(line.at(t + 30)!!, r)
+            fun x(p: Pair<Double, Double>) = at.west + (p.first + .5) * .01
+            fun y(p: Pair<Double, Double>) = at.north - (p.second + .5) * .01
+            val from = PaintCamera.at(y(a), x(a), zoom, 412f, 892f)
+            val to = PaintCamera.at(y(b), x(b), zoom, 412f, 892f)
+            val seen = hypot(to.x - from.x, to.y - from.y) * from.scale / 60
+            assertEquals("zoom $zoom, second $t", seen, r.drift(from, t), .12 * seen)
+        }
+    }
+
+    @Test
+    fun whatStandsStillHasNoSpeedAndADryMiddleTakesThatOfTheSight() {
+        val camera = PaintCamera.at(33.28, -84.72, 9.4, 412f, 892f)
+        assertEquals(0.0, PaintReader(PaintTimeline(listOf(scan(0), scan(6, age = 6)))).drift(camera, 180.0), 1e-9)
+        assertEquals(0.0, PaintReader(PaintTimeline(emptyList())).drift(camera, 0.0), 0.0)
+        val s = scan(0)
+        val still = s.flow!!.pixels.copyOf().also { p ->
+            for (j in 14..17) for (i in 14..17) for (c in 0..1) p[(j * 32 + i) * 3 + c] = 128.toByte()
+        }
+        val hole = PaintTimeline(listOf(PaintScan("a", 0, s.wide, RadarPixels(32, 32, 3, still, at))))
+        val all = PaintReader(PaintTimeline(listOf(s))).drift(camera, 0.0)
+        assertTrue(all > 0)
+        assertEquals(all, PaintReader(hole).drift(camera, 0.0), .25 * all)
+    }
+
+    /** Rain everywhere, and arrows that [turn] (degrees a second, east and south) tells for degrees east and north of the middle. */
+    private fun turning(time: Long, turn: ((Double, Double) -> Pair<Double, Double>)?): PaintScan {
+        val b = RadarBounds(-83.0, 31.0, -79.0, 35.0)
+        val wet = ByteArray(400 * 400 * 3).also { for (i in 0 until 160_000) it[i * 3] = 144.toByte() }
+        val n = 80
+        val flow = turn?.let { t ->
+            ByteArray(n * n * 3).also { f ->
+                for (j in 0 until n) for (i in 0 until n) {
+                    val (u, v) = t((i + .5) / 20 - 2, 2 - (j + .5) / 20)
+                    f[(j * n + i) * 3] = (128 + u / (.01 / 960)).roundToInt().toByte()
+                    f[(j * n + i) * 3 + 1] = (128 + v / (.01 / 960)).roundToInt().toByte()
+                }
+            }
+        }
+        return PaintScan("$time", time, RadarPixels(400, 400, 3, wet, b), flow?.let { RadarPixels(n, n, 3, it, b) })
+    }
+
+    @Test
+    fun aTurningStormSeenFromItsEyeGoesAsFastAsItsWind() {
+        // 25 m/s all round the middle, whose mean is nothing.
+        val wind = 25 / 111_195.0
+        val east = wind / cosine(33.0)
+        val round = { x: Double, y: Double -> hypot(x * cosine(33.0), y).coerceAtLeast(1e-6).let { r -> -y / r * east to -x * cosine(33.0) / r * wind } }
+        val r = PaintReader(PaintTimeline(listOf(turning(0, round), turning(360, round))))
+        for (zoom in listOf(8.4, 9.4, 11.0)) for (bearing in listOf(0.0, 50.0)) {
+            val camera = PaintCamera.at(33.0, -81.0, zoom, 412f, 892f, bearing)
+            val real = wind * camera.scale / 360 / cosine(33.0)
+            assertEquals("zoom $zoom", real, r.drift(camera, 200.0), .08 * real)
+            assertTrue(PaintPlan.pace(zoom, r.drift(camera, 200.0)) * real < 1.09 * PaintPlan.GLASS)
+        }
+    }
+
+    @Test
+    fun aRunnerAmongManyThatStandSetsThePace() {
+        // A quarter of the sight runs, the rest hardly moves.
+        val field = { x: Double, _: Double -> (if (x > .2) .0002 else .00002) to 0.0 }
+        val r = PaintReader(PaintTimeline(listOf(turning(0, field))))
+        val camera = PaintCamera.at(33.0, -81.0, 8.4, 412f, 892f)
+        assertEquals(.0002 * camera.scale / 360, r.drift(camera, 0.0), .1 * .0002 * camera.scale / 360)
+    }
+
+    @Test
+    fun aScanWithoutMotionDoesNotMakeThePaceLeap() {
+        val field = { _: Double, _: Double -> .0002 to .00005 }
+        val turned = { _: Double, _: Double -> -.0002 to .00005 }
+        val camera = PaintCamera.at(33.0, -81.0, 12.0, 412f, 892f)
+        val whole = PaintReader(PaintTimeline(listOf(0L, 360L, 720L, 1080L).map { turning(it, field) }))
+        val gap = PaintReader(PaintTimeline(listOf(turning(0, field), turning(360, field), turning(720, null), turning(1080, field))))
+        for (t in 0..1080 step 40) assertEquals("$t", whole.drift(camera, t.toDouble()), gap.drift(camera, t.toDouble()), 1e-6)
+        assertTrue(whole.drift(camera, 0.0) > 0)
+        // Nor does it leap to the full rate where the motions of two scans quarrel, except for the moment in which one turns into the other.
+        val quarrel = PaintReader(PaintTimeline(listOf(turning(0, field), turning(360, turned))))
+        assertTrue(quarrel.drift(camera, 40.0) > .7 * whole.drift(camera, 0.0) && quarrel.drift(camera, 320.0) > .7 * whole.drift(camera, 0.0))
+    }
+
+    private fun cosine(lat: Double) = kotlin.math.cos(Math.toRadians(lat))
+
     @Test
     fun anOldPictureThatComesAgainStandsStill() {
         // The server's radar at minute 6 is six minutes old, so it is the one of minute 0 again.

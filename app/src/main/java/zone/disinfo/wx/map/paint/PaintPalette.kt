@@ -11,14 +11,16 @@ class PaintPalette(
     val ice: FloatArray = floatArrayOf(.88f, 1.38f, .70f),
     /** The thin ochre that leads from heavy to very heavy rain. */
     val warm: FloatArray = floatArrayOf(.16f, .56f, 1.55f),
-    val worst: FloatArray = floatArrayOf(.2208f, 1.1776f, .9384f),
+    val worst: FloatArray = floatArrayOf(.276f, 1.1776f, .9384f),
     val noRadar: FloatArray = floatArrayOf(.8f, .9f, 1.1f),
     /** Light, moderate, heavy: each lies over the one before. */
-    val coats: FloatArray = floatArrayOf(.055f, .09f, .15f),
+    val coats: FloatArray = floatArrayOf(.075f, .09f, .15f),
+    /** The same close by, where the washes are flat and the step from one to the next must be seen at once. */
+    val calmCoats: FloatArray = floatArrayOf(.115f, .125f, .17f),
     /** Levels between which the ochre comes, and between which the red comes. */
-    val warmLevels: FloatArray = floatArrayOf(3.16f, 3.86f, 3.60f, 4.30f),
+    val warmLevels: FloatArray = floatArrayOf(2.90f, 3.36f, 3.76f, 4.26f),
     /** How thick: ochre, red, the last step of snow and ice, clouds of pigment. */
-    val thick: FloatArray = floatArrayOf(.36f, .6832f, .56f, .6f),
+    val thick: FloatArray = floatArrayOf(.36f, 1.06f, .30f, .6f),
     val pen: FloatArray = floatArrayOf(.06f, .20f, .17f),
     val penWorst: FloatArray = floatArrayOf(.50f, .05f, .06f),
     val penIce: FloatArray = floatArrayOf(.30f, .12f, .36f),

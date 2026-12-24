@@ -8,7 +8,9 @@ on:
       - 'app/src/**/print/**'
       - 'app/src/**/city/**'
       - 'app/src/main/assets/cities/**'
-      - 'app/src/**/map/paint/**'
+      # The painted map: its paint, its words and its page, which is opened as a whole.
+      - 'app/src/**/map/**'
+      - 'app/src/main/assets/land/**'
       - 'app/src/main/assets/paint/**'
       - 'app/src/debug/assets/press/**'
       - 'app/src/debug/assets/river/**'

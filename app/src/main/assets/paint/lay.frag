@@ -8,7 +8,7 @@ uniform vec4 u_net;                     // net cell -> the paper's own units: xy
 uniform float u_mix, u_near, u_reach, u_least;   // between the two sizes; 0 city to 1 street; dp over which steepness is measured; least steepness
 uniform vec4 u_drift;                   // how far along the pigment is (0 to 1) for the two sizes, and the minutes of a round of each
 layout(location = 0) out vec4 o_rain;   // level, steepness (levels a dp), snow, ice
-layout(location = 1) out vec4 o_was;    // dp inside the heavy shore of three earlier moments, covered
+layout(location = 1) out vec4 o_was;    // dp inside the heavy shore of three earlier moments; 0 to 1 covered, and above 1, where it is, ten times the levels a km
 layout(location = 2) out vec4 o_wave;   // lobes, how wet the paper was, how the paper leads the water (dp)
 layout(location = 3) out vec4 o_wash;   // clouds of pigment, where it gathers, whether the radar was asked here, islands of colour
 // One reading of the paper repeats every 256 steps. Which part of the sheet is read changes from place to place, so that no pattern ever
@@ -32,17 +32,16 @@ float shore(sampler2D s, vec2 uv, vec2 e) { return clamp((texture(s, uv).r - 3.)
 void main() {
     vec2 size = vec2(textureSize(u_rain, 0)), uv = gl_FragCoord.xy / size, e = u_reach / (u_net.z * u_net.w) / size;
     vec2 p = u_net.xy + gl_FragCoord.xy * u_net.z;
-    vec4 r = texture(u_rain, uv);
+    vec4 r = texture(u_rain, uv), way = texture(u_way, uv);
     k1 = part(p * .5); k2 = part(p);
     o_rain = vec4(r.r, slope(u_rain, uv, e, u_reach), r.gb);
-    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a);
+    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a + smoothstep(.8, .95, r.a) * min(way.a * 10., 4.));
     vec4 a = w(p, .625, 9.), b = w(p, 1.125, 77.);
     vec2 lead = 18. * (a.rg * .70 + b.ba * .30);
     vec2 q = p + lead / u_net.w;
     vec4 far = w(q, .875, 0.), close = w(q, .5, 0.), fine = w(q, 2., 17.);
     o_wave = vec4(mix(far.r, close.r, u_near) * .72 + fine.g * .26, w(p, .375, 120.).r + .5, lead);
     // The pigment goes with the rain: two pictures of it, each fading before it starts again.
-    vec4 way = texture(u_way, uv);
     vec2 v = way.xy * u_drift.z, v2 = way.xy * u_drift.w * 2.;
     v *= min(1., 60. / max(length(v) * u_net.w, 1e-3)); v2 *= min(1., 120. / max(length(v2) * u_net.w, 1e-3));
     vec2 t = fract(vec2(u_drift.x, u_drift.x + .5)), k = 1. - abs(2. * t - 1.);

@@ -119,10 +119,39 @@ class PaintCameraTest {
     }
 
     @Test
+    fun closeByThePaintIsCalm() {
+        assertEquals(0f, PaintPlan.calm(9.4), 0f)
+        assertEquals(0f, PaintPlan.calm(9.6), 0f)
+        assertEquals(.5f, PaintPlan.calm(10.5), 1e-6f)
+        for (z in listOf(11.4, 13.0, 18.0)) assertEquals(1f, PaintPlan.calm(z), 1e-6f)
+        assertEquals(1.25f, PaintPlan.gain(9.4), 1e-6f)
+        assertEquals(1.28f, PaintPlan.gain(18.0), 1e-6f)
+        assertEquals(.8f, PaintPlan.cool(3.0), 1e-6f)
+        assertEquals(1f, PaintPlan.cool(12.0), 1e-6f)
+    }
+
+    @Test
+    fun noStormRunsFasterOverTheGlassThanTheEyeFollows() {
+        for (z in 30..180) for (metres in listOf(0.0, .1, 3.0, 15.0, 25.0, 45.0)) {
+            val zoom = z / 10.0
+            val drift = metres / PaintPlan(PaintCamera.at(33.8, -84.4, zoom, 412f, 892f)).metres
+            val pace = PaintPlan.pace(zoom, drift)
+            assertTrue("$zoom $metres", pace > 0 && pace <= PaintPlan.rate(zoom) && pace * drift <= PaintPlan.GLASS + 1e-9)
+            // Nor slower than it must.
+            assertTrue("$zoom $metres", pace == PaintPlan.rate(zoom) || pace * drift > PaintPlan.GLASS - 1e-9)
+        }
+        // A mark of the pen is seen for some seconds and never flickers.
+        for (whole in 3..17) assertTrue(PaintPlan.round(whole) * 60 / PaintPlan.pace(whole.toDouble(), 25 / PaintPlan(PaintCamera.at(38.0, -90.0, whole.toDouble(), 412f, 892f)).metres) in 2.1..2.3)
+    }
+
+    @Test
     fun nothingJumpsWhenZooming() {
         var z = 3.0
         while (z < 18) {
             assertTrue(abs(PaintPlan.near(z) - PaintPlan.near(z + .01)) < .003)
+            assertTrue(abs(PaintPlan.calm(z) - PaintPlan.calm(z + .01)) < .006)
+            assertTrue(abs(PaintPlan.gain(z) - PaintPlan.gain(z + .01)) < .002)
+            assertTrue(abs(PaintPlan.cool(z) - PaintPlan.cool(z + .01)) < .002)
             z += .01
         }
     }

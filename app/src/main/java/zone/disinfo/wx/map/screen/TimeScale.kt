@@ -62,7 +62,7 @@ internal fun TimeScale(
         now.from + ((x + place.scale.left - place.lineFrom) / (place.lineTo - place.lineFrom)).coerceIn(0f, 1f) * (now.end - now.from)
     MapSign(
         if (clock.playing) Signs.pause else Signs.play,
-        if (clock.playing) "Pause the rain" else "Play the rain from two hours ago to an hour ahead",
+        if (clock.playing) "Pause the rain" else "Play the rain",
         frame.play,
         Modifier.testTag("map_play"),
         middle = frame.line - frame.play.top,

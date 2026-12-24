@@ -1,8 +1,10 @@
 package zone.disinfo.wx.map.paint
 
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.sin
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
@@ -142,9 +144,7 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         val w = f * f * (3 - 2 * f)
         val va = way(a.flow, a.cell, lon, lat)
         val vb = way(b.flow, b.cell, lon, lat)
-        var gap = (m.gap + va[2] - vb[2]).coerceIn(0.0, 2.0 * m.gap)
-        val quarrel = hypot(va[0] - vb[0], va[1] - vb[1]) / (hypot(va[0], va[1]) + hypot(vb[0], vb[1]) + a.cell / 960 * 4)
-        gap *= 1 - PaintTimeline.smooth(.55f, .9f, quarrel.toFloat())
+        val gap = gap(m, va, vb)
         var ax = lon
         var ay = lat
         var bx = lon
@@ -164,6 +164,70 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         val wa = (1 - w) * ra.covered + 1e-5f
         val wb = w * rb.covered + 1e-5f * w
         return Reading((ra.level * wa + rb.level * wb) / (wa + wb), (ra.snow * wa + rb.snow * wb) / (wa + wb), ra.covered * (1 - w) + rb.covered * w, if (w < .5f) ra.known else rb.known)
+    }
+
+    /**
+     * How fast the painted rain runs over the glass of [camera] at [time]: dp in a second of weather. Of all that falls in sight this is nearly
+     * the fastest ([SHARE] of it is slower), the heavier rain counting more: arrows that point different ways, as in a turning storm, must not
+     * cancel, and one that runs is not to hide among many that stand. Dry ground only counts where little falls.
+     */
+    fun drift(camera: PaintCamera, time: Double): Double {
+        val m = timeline.at(time) ?: return 0.0
+        val a = moving(m.a)
+        val b = m.b?.let(::moving)
+        val cos = cos(Math.toRadians(camera.bearing)) / camera.scale
+        val sin = sin(Math.toRadians(camera.bearing)) / camera.scale
+        val fast = ArrayList<Pair<Double, Double>>(ACROSS * DOWN)
+        for (i in 0 until ACROSS) for (j in 0 until DOWN) {
+            val dx = ((i + .5) / ACROSS - .5) * camera.width
+            val dy = ((j + .5) / DOWN - .5) * camera.height
+            val lon = (camera.x + dx * cos - dy * sin) * 360 - 180
+            val lat = PaintCamera.lat((camera.y + dx * sin + dy * cos).coerceIn(.01, .99))
+            val v = speed(m, a, b, lon, lat)
+            val length = hypot(v[0], v[1] / cos(Math.toRadians(lat))) * camera.scale / 360
+            val level = read(m, lon, lat).level
+            if (level >= .25f) fast += length to level.toDouble().coerceIn(1.0, 4.0) else if (length > 0) fast += length to DRY
+        }
+        fast.sortBy { it.first }
+        val all = fast.sumOf { it.second }
+        var sum = 0.0
+        for ((length, weight) in fast) {
+            sum += weight
+            if (sum >= SHARE * all) return length
+        }
+        return 0.0
+    }
+
+    /** The scan whose motion counts for [s] when a pace is wanted: the nearest one, where the server has none for this. */
+    private fun moving(s: PaintScan): PaintScan =
+        if (s.flow != null) s else timeline.scans.filter { it.flow != null }.minByOrNull { abs(it.time - s.time) } ?: s
+
+    /**
+     * Degrees a second, east and south, with which the storm goes on at [m]. [read] carries it so too, except where one scan has no motion or
+     * two of them quarrel: there the picture only fades from one to the next, but the pace must not leap for these minutes and back again.
+     */
+    private fun speed(m: PaintMoment, a: PaintScan, b: PaintScan?, lon: Double, lat: Double): DoubleArray {
+        val va = way(a.flow ?: a.mean, a.cell, lon, lat)
+        if (b == null || m.gap <= 0f) {
+            if (m.lead <= 0) return va
+            val s = way(m.a.mean ?: a.flow, a.cell, lon, lat)
+            val w = PaintTimeline.smooth(0f, 1200f, m.lead)
+            return doubleArrayOf(va[0] * (1 - w) + s[0] * w, va[1] * (1 - w) + s[1] * w)
+        }
+        val vb = way(b.flow, b.cell, lon, lat)
+        val f = (m.go / m.gap).coerceIn(0f, 1f)
+        // A radar that sent the same old picture twice stands still.
+        val k = if (a === m.a && b === m.b) aged(m, va, vb) / m.gap else 1.0
+        return doubleArrayOf((va[0] + (vb[0] - va[0]) * f) * k, (va[1] + (vb[1] - va[1]) * f) * k)
+    }
+
+    /** Seconds between two scans, by the age of the data in them. */
+    private fun aged(m: PaintMoment, va: DoubleArray, vb: DoubleArray) = (m.gap + va[2] - vb[2]).coerceIn(0.0, 2.0 * m.gap)
+
+    /** Seconds for which the rain is carried from one scan to the next: by the age of the data, and none where the two speeds quarrel. */
+    private fun gap(m: PaintMoment, va: DoubleArray, vb: DoubleArray): Double {
+        val quarrel = hypot(va[0] - vb[0], va[1] - vb[1]) / (hypot(va[0], va[1]) + hypot(vb[0], vb[1]) + m.a.cell / 960 * 4)
+        return aged(m, va, vb) * (1 - PaintTimeline.smooth(.55f, .9f, quarrel.toFloat()))
     }
 
     /** Degrees a second, east and south, and the age of the data in seconds. */
@@ -188,6 +252,13 @@ internal class PaintReader(private val timeline: PaintTimeline) {
     private companion object {
         /** Degrees over which the near picture fades into the national one. */
         const val RIM = .06f
+        /** Spots of the glass at which the speed is read. */
+        const val ACROSS = 7
+        const val DOWN = 11
+        /** So much of what falls in sight goes slower than the speed that sets the pace. */
+        const val SHARE = .85
+        /** What a dry spot counts beside a wet one. */
+        const val DRY = .02
     }
 
     private fun scan(s: PaintScan, lon: Double, lat: Double): Reading {

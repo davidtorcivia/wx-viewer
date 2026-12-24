@@ -10,8 +10,8 @@ internal interface PaintChip : AutoCloseable {
     /** Takes the newest picture of the map, if there is one, and gives the moment when it was handed over; 0 if none came. */
     fun land(): Long
 
-    /** [anew] false: the last paint, moved to where [camera] is. */
-    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintTimeline?, over: Float): Drawn
+    /** [anew] false: the last paint, moved to where [camera] is. [from]: what was shown, on the way to [scene], [over] of the way. */
+    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn
 
     /** Whether the last paint still fills the window for [camera]. */
     fun fills(camera: PaintCamera): Boolean
@@ -62,8 +62,12 @@ internal class PaintLoop(
     private var land = false
     private var count = 0L
     private var steady: PaintTimeline? = null
-    private var from: PaintTimeline? = null
+    /** What the picture is led over from: another list of scans, or, when the running weather begins [again], another minute. */
+    private var from: PaintScene? = null
+    private var again = false
     private var since = 0L
+    /** The scene of the picture before. */
+    private var last: PaintScene? = null
     /** The clock before which no further picture is shown, less a little. */
     private var due = 0L
 
@@ -75,6 +79,7 @@ internal class PaintLoop(
     fun resume() {
         running = true
         paintedScene = null
+        last = null
     }
 
     fun pause() {
@@ -151,7 +156,7 @@ internal class PaintLoop(
         val arriving = from != null
         var over = 1f
         if (arriving) {
-            over = ((now - since) / LEAD).coerceIn(0f, 1f)
+            over = ((now - since) / (if (again) SEAM else LEAD)).coerceIn(0f, 1f)
             if (scene.still) over = 1f
         }
         val moved = camera != shownCamera
@@ -169,7 +174,8 @@ internal class PaintLoop(
         }
         val seen = steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene
         val soft = over * over * (3 - 2 * over)
-        return when (chip.draw(seen, camera, pace.density, anew, from.takeIf { over < 1f }, soft)) {
+        val old = from?.takeIf { over < 1f }?.let { if (again) it else seen.of(it.timeline) }
+        return when (chip.draw(seen, camera, pace.density, anew, old, soft)) {
             Drawn.Shown -> {
                 land = false
                 due = maxOf(due, now - EARLY) + SIXTIETH
@@ -203,14 +209,25 @@ internal class PaintLoop(
 
     /**
      * Whether another list of scans tells something else of the minute on the glass. Then it flows in within a second, one
-     * after the other: a third one waits until the second has arrived. The very first is simply there.
+     * after the other: a third one waits until the second has arrived. The very first is simply there. The same where weather that runs begins
+     * at another minute: the storm does not leap over the glass, one picture of it goes and the other comes.
      */
     private fun turn(scene: PaintScene, now: Long) {
+        val before = last
+        last = scene
+        if (before != null && scene.running && scene.time - before.time !in -BACK..ON && before.timeline.scans.isNotEmpty()) {
+            from = before
+            again = true
+            since = now
+            steady = scene.timeline
+            return
+        }
         if (scene.timeline === steady || from != null) return
         val old = steady
         steady = scene.timeline
         if (old == null || old.scans.isEmpty() || scene.timeline.same(old, scene.time)) return
-        from = old
+        from = scene.of(old)
+        again = false
         since = now
     }
 
@@ -226,6 +243,7 @@ internal class PaintLoop(
         val c = chip
         chip = null
         paintedScene = null
+        last = null
         landCamera = null
         land = false
         landed = false
@@ -242,6 +260,12 @@ internal class PaintLoop(
         private const val SETTLE = 60L
         /** Nanoseconds in which a new scan flows in. */
         private const val LEAD = 1_100_000_000f
+        /** The same where running weather begins anew. */
+        private const val SEAM = 600_000_000f
+        /** Seconds of weather that nothing but a new beginning goes back. */
+        private const val BACK = 30.0
+        /** Nor on, also on a slow phone. */
+        private const val ON = 600.0
         private const val SIXTIETH = 16_666_667L
         /** A picture may come so much before its time: no clock beats evenly. */
         private const val EARLY = 4_000_000L

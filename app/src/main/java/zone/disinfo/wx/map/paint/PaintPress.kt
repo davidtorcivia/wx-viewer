@@ -4,6 +4,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
@@ -402,17 +403,25 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     /**
-     * Paints [scene] for [camera] at [density] dots a dp. While [from] is given, the picture is on its way from what that
-     * timeline said to what the scene's says, [over] of the way: so a new scan flows in and does not jump.
+     * Paints [scene] for [camera] at [density] dots a dp. While [from] is given, the picture is on its way from what fell there to what falls
+     * here, [over] of the way: so a new scan flows in and does not jump, and neither does weather that begins anew. Of two minutes the marks of
+     * the pen, clouds and earlier shores belong to the nearer one, and the marks are gone in the middle.
      */
-    fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintTimeline? = null, over: Float = 1f) {
+    fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f) {
         val p = PaintPlan(camera)
         val old = net
         val n = net(p)
         if (old !== n || netPlan?.sameNet(p) != true) n.keys.fill(null)
         netPlan = p
         val now = scene.timeline.at(scene.time)
-        val before = if (from != null && over < 1f) from.at(scene.time) else null
+        val before = if (from != null && over < 1f) from.timeline.at(from.time) else null
+        val other = from != null && over < 1f && from.time != scene.time
+        val seen = if (from != null && other && over < .5f) from else scene
+        val stands = if (other) abs(2 * over - 1) else 1f
+        fun between(what: (PaintMoment) -> Float): Float {
+            val b = now?.let(what) ?: 0f
+            return if (before == null) b else what(before) * (1 - over) + b * over
+        }
         needed = setOfNotNull(now?.a, now?.b, before?.a, before?.b)
         val made = scene.kinds?.let { k ->
             kinds?.takeIf { it.first === k }?.second ?: kinds(k)
@@ -425,12 +434,12 @@ internal class PaintPress(private val text: (String) -> String) {
         } else {
             field(p, now, both, made, kindsAt, 1f, scene.timeline.nobody)
         }
-        val tides = PaintTides.at(scene.time, camera.zoom)
+        val tides = PaintTides.at(seen.time, camera.zoom)
         val ages = FloatArray(3)
         tides.forEachIndexed { i, t ->
             if (t.strength <= .004f) return@forEachIndexed
-            val m = scene.timeline.at(t.time) ?: return@forEachIndexed
-            ages[i] = t.strength
+            val m = seen.timeline.at(t.time) ?: return@forEachIndexed
+            ages[i] = t.strength * stands
             // An earlier shore changes only when the net moves or the scans around it do.
             val key = listOf(t.time, m.a, m.b, scene.kinds)
             if (n.keys[t.slot] != key) {
@@ -439,7 +448,8 @@ internal class PaintPress(private val text: (String) -> String) {
             }
         }
         val least = LEAST_FAR + (LEAST_NEAR - LEAST_FAR) * p.near
-        val minutes = scene.time / 60
+        val minutes = seen.time / 60
+        val ahead = between { it.ahead }
         val round = PaintPlan.round(p.whole)
         val finer = PaintPlan.round(p.whole + 1)
         use(lay).run {
@@ -483,9 +493,10 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_net", p.paperX, p.paperY, netX, netY)
             put("u_mix", p.between)
             put("u_near", p.near)
+            put("u_law", p.calm, PaintPlan.gain(camera.zoom), PaintPlan.cool(camera.zoom))
             put("u_least", least)
-            put("u_stray", .92f * p.stray, 1.3f * p.stray + 1, NO_NEWS, now?.told ?: 0f)
-            put("u_ages", ages[0], ages[1], ages[2], now?.ahead ?: 0f)
+            put("u_stray", .92f * p.stray, 1.3f * p.stray + 1, NO_NEWS, between { it.told })
+            put("u_ages", ages[0], ages[1], ages[2], ahead)
             put("u_paper", *pal.paper)
             put("u_rainInk", *pal.rain)
             put("u_snowInk", *pal.snow)
@@ -494,6 +505,7 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_worstInk", *pal.worst)
             put("u_noRadarInk", *pal.noRadar)
             put("u_coats", *pal.coats)
+            put("u_calmCoats", *pal.calmCoats)
             put("u_warm", *pal.warmLevels)
             put("u_thick", *pal.thick)
             row("u_snowAt", PaintLevels.snowAt)
@@ -504,7 +516,7 @@ internal class PaintPress(private val text: (String) -> String) {
         aim(listOf(out))
         forget(1)
         sheet()
-        marks(p, n, pal, gaps.size, where, netX, netY, minutes, now?.ahead ?: 0f)
+        marks(p, n, pal, gaps.size, where, netX, netY, minutes, ahead, stands)
         this.camera = camera
     }
 
@@ -515,7 +527,7 @@ internal class PaintPress(private val text: (String) -> String) {
         return t
     }
 
-    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float) {
+    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float, stands: Float) {
         GLES30.glEnable(GLES30.GL_BLEND)
         // The picture stays without a hole; the pen only touches its colours.
         GLES30.glColorMask(true, true, true, false)
@@ -524,7 +536,8 @@ internal class PaintPress(private val text: (String) -> String) {
         m.texture("u_rain", n.lay[0].id)
         m.texture("u_way", n.way.id)
         m.put("u_turn", *p.turned)
-        m.put("u_net", ahead, 0f, netX, netY)
+        m.put("u_calm", p.calm)
+        m.put("u_net", ahead, stands, netX, netY)
         m.put("u_view", p.width / 2, p.height / 2, 0f, 0f)
         m.whole("u_gaps", gaps)
         m.fours("u_gap", where)
