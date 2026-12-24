@@ -1,9 +1,12 @@
 package zone.disinfo.wx.city
 
+import java.io.File
 import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -178,6 +181,40 @@ class CityPackTest {
         for (text in listOf("", "null", "7", "[]", "\u0000", "{\"city\"")) refused(text, PackKit.file(text, ByteArray(0)), Refusal.Head)
         assertNull(PlainJson.read("{\"a\":" + "[".repeat(16) + "]".repeat(16) + "}"))
         assertEquals("brackets in words are none", 40, PlainJson.read("{\"a\":\"" + "[".repeat(39) + "\\\"\"}")!!.getString("a").length)
+    }
+
+    @Test
+    fun noBracketHidesFromTheCount() {
+        // 17 are few enough for the parser of these tests: it takes them all, so whoever says no here is the walk before it.
+        val sixteen = "[".repeat(16) + "]".repeat(16)
+        val fifteen = "[".repeat(15) + "]".repeat(15)
+        assertNotNull(PlainJson.read("{\"a\":$fifteen}"))
+        for (text in listOf("{\"a\":$sixteen}", "{'\"':$sixteen}", "{\"a\":['\"',$fifteen]}", "{\"a\":'\"',\"b\":$sixteen}")) {
+            assertTrue("the parser alone reads $text", runCatching { JSONObject(text).length() }.getOrDefault(0) > 0)
+            assertNull(text, PlainJson.read(text))
+            assertFalse(text, PlainJson.isStrict(text))
+        }
+        // Android's own parser also passes over comments and takes words without quotes; that of these tests does not.
+        for (text in listOf("{/*\"*/\"a\":$sixteen}", "//\"\n{\"a\":$sixteen}", "{\"a\"#\"\n:$sixteen}", "/*'*/{\"a\":$sixteen}", "{b\":$sixteen}", "{\"a\":[b\",$fifteen]}"))
+            assertFalse(text, PlainJson.isStrict(text))
+        val many = "[".repeat(400) + "]".repeat(400)
+        for (text in listOf("{'\"':$many}", "{\"a\":$many}", "{b\":$many}", "{#\"\n\"a\":$many}")) assertFalse(PlainJson.isStrict(text))
+        refused("a table that hides them", PackKit.file("{'\"':$many}", ByteArray(0)), Refusal.Head)
+        assertNull("nor in a catalogue", CityCatalogue.read("{\"format\":1,\"cities\":[],'\"':$many}"))
+    }
+
+    @Test
+    fun onlyStrictJsonIsRead() {
+        for (text in listOf(
+            "{}", " { } ", "[ ]", "{\"a\":[1,-2.5e-3,0,0.5,1E+9],\"b\":{\"c\":null,\"d\":true,\"e\":false}}\n", "\"\\u00e9\\n\\\\\\\"\"", "{\"a\":\"/#'\"}", "{\"\u00e9\":\"\u2028\"}",
+        )) assertTrue(text, PlainJson.isStrict(text))
+        for (text in listOf(
+            "", " ", "{", "}", "[1,]", "[,1]", "[1 2]", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{a:1}", "{'a':1}", "{\"a\":'b'}", "{\"a\"=1}", "{\"a\"=>1}", "{\"a\":1;\"b\":2}", "[1]]", "{} {}", "{}x",
+            "[01]", "[+1]", "[.5]", "[1.]", "[1e]", "[-]", "[0x10]", "[NaN]", "[Infinity]", "[True]", "[nul]", "[tru e]", "\"a", "\"a\\\"", "\"\\x\"", "\"\\u12g4\"", "\"\\u12", "\"a\nb\"", "\uFEFF{}", "{\u0000}", "/**/{}",
+        )) assertFalse(text, PlainJson.isStrict(text))
+        val catalogue = File(PackKit.assets, "catalogue.json").readText().trimEnd()
+        assertTrue(PlainJson.isStrict(catalogue))
+        for (n in catalogue.indices step 7) assertFalse("$n", PlainJson.isStrict(catalogue.take(n)))
     }
 
     @Test
