@@ -1,5 +1,7 @@
 package zone.disinfo.wx.print
 
+import androidx.compose.runtime.withFrameNanos
+
 /** What came of one attempt to put a picture on the screen. */
 internal enum class Drawn {
     Shown,
@@ -80,7 +82,16 @@ internal class LiveBeat(private val clock: Clock, private val tick: Tick) {
  * on one thread. Nothing is printed that would look like the picture on the screen, so a river nobody touches costs
  * only the few steps a second of reeds and water, or nothing at all.
  */
-internal class LiveLoop(private val open: () -> LiveChip, private val tell: (State) -> Unit, private val meter: LiveMeter? = null) {
+internal class LiveLoop(
+    private val open: () -> LiveChip,
+    private val tell: (State) -> Unit,
+    private val meter: LiveMeter? = null,
+    private val watch: Watch = Watch(System::nanoTime),
+) {
+    fun interface Watch {
+        fun nanos(): Long
+    }
+
     sealed interface State {
         /** Nothing on the screen yet, or no longer. */
         data object Blank : State
@@ -150,14 +161,11 @@ internal class LiveLoop(private val open: () -> LiveChip, private val tell: (Sta
             if (chip.work()) shownHour = Float.NaN
             val step = if (moving) (nanos / STEP % STEPS).toInt() else -1
             val rest = if (moving) (STEP - nanos % STEP) / 1_000_000 + 1 else NEVER
-            if (hour == shownHour && step == shownStep) {
-                meter?.rest()
-                return rest
-            }
+            if (hour == shownHour && step == shownStep) return rest
             when (chip.draw(hour, step)) {
                 Drawn.Shown -> {
-                    // Only a hand or a glide asks for picture after picture.
-                    if (hour == lastHour) meter?.rest() else meter?.shown(System.nanoTime())
+                    // A step of the reeds is no new picture. Nor does it say that the hour rests: the page may just be stuck.
+                    if (hour != lastHour) meter?.shown(watch.nanos())
                     lastHour = hour
                     shownHour = hour
                     shownStep = step
@@ -210,16 +218,49 @@ internal class LiveLoop(private val open: () -> LiveChip, private val tell: (Sta
     }
 }
 
-/** How many pictures a second really reach the screen while something moves. Written by one thread, read by others. */
+/**
+ * How many pictures a second really reach the screen while something moves. Written by two threads, read by others: the
+ * river's says when a picture is there, the page's whether one is due at all. Only the page can know that. When the river
+ * gets no new hour, either the hand rests or the page hangs, and a page that hangs must not look like a hand that rests.
+ */
 internal class LiveMeter {
     private val gaps = LongArray(ALL)
     private var count = 0
     private var last = 0L
+    private var counting = false
     private var following = false
 
-    /** A picture has been handed over at [nanos]. */
+    /** Counts while this runs. With [resting] an [hour] that stays from one picture of the page to the next is a pause. */
+    suspend fun count(hour: () -> Float, resting: Boolean): Nothing {
+        begin()
+        try {
+            var before = Float.NaN
+            while (true) {
+                withFrameNanos { }
+                val now = hour()
+                if (resting && now == before) rest()
+                before = now
+            }
+        } finally {
+            end()
+        }
+    }
+
+    @Synchronized
+    fun begin() {
+        counting = true
+        following = false
+    }
+
+    @Synchronized
+    fun end() {
+        counting = false
+    }
+
+    /** A picture of another hour has been handed over at [nanos]. */
     @Synchronized
     fun shown(nanos: Long) {
+        if (!counting) return
         if (following) gaps[count++ % ALL] = nanos - last
         last = nanos
         following = true

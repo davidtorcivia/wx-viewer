@@ -105,6 +105,8 @@ private val twoDays = LandForecast(
     daysBuilding = false,
 )
 
+private enum class Measured { Run, Drag }
+
 @Composable
 private fun River(source: RiverSource, runNow: Boolean, say: (String) -> Unit) {
     val script = remember { LightScript(source.file) }
@@ -148,6 +150,9 @@ private fun River(source: RiverSource, runNow: Boolean, say: (String) -> Unit) {
     }
 
     LaunchedEffect(Unit) { if (runNow) goThrough() }
+    // A run never rests: from its first picture to its last every moment counts, whatever a hand does. Under a hand it may.
+    val measured = if (run != null) Measured.Run else if (drag.moving) Measured.Drag else null
+    LaunchedEffect(measured) { if (measured != null) meter.count(hour, resting = measured == Measured.Drag) }
     Box(Modifier.fillMaxSize().background(Color(0xff15130f))) {
         LivingRiver(source, hour, Modifier.fillMaxSize(), motion, meter) { state = it }
         BoxWithConstraints(

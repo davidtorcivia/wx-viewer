@@ -1,5 +1,13 @@
 package zone.disinfo.wx.print
 
+import androidx.compose.runtime.BroadcastFrameClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,7 +51,8 @@ class LiveLoopTest {
     private var next: () -> FakeChip = { FakeChip() }
     private val told = mutableListOf<LiveLoop.State>()
     private val meter = LiveMeter()
-    private val loop = LiveLoop({ next().also(chips::add) }, told::add, meter)
+    private var clock = 0L
+    private val loop = LiveLoop({ next().also(chips::add) }, told::add, meter, { clock })
     private val window = Any()
 
     private fun begin() {
@@ -258,6 +267,7 @@ class LiveLoopTest {
     @Test
     fun theMeterCountsPicturesOnlyWhileTheyFollowEachOther() {
         assertNull(meter.read())
+        meter.begin()
         var t = 0L
         repeat(100) { meter.shown(t.also { t += 16_666_667 }) }
         meter.rest()
@@ -274,12 +284,53 @@ class LiveLoopTest {
         assertNull(meter.read())
     }
 
-    @Test
-    fun aRestingHourIsNotASlowPicture() {
+    /**
+     * Runs the page and the river side by side, in steps of a sixtieth of a second. The page sets [hour] in each of its
+     * pictures, but not while it [hangs]; the river goes on by itself all the time.
+     */
+    private fun page(pictures: Int, resting: Boolean, hangs: (Int) -> Boolean = { false }, hour: (Int) -> Float) = runBlocking {
         begin()
-        for (i in 0 until 40) loop.tick(i * 200_000_000L, 3f, true)
-        assertNull("only reeds moved", meter.read())
-        for (i in 0 until 40) loop.tick(i * 200_000_000L, 3 + i / 10f, true)
-        assertTrue(checkNotNull(meter.read()).pictures in 38..40)
+        meter.reset()
+        val frames = BroadcastFrameClock()
+        var now = hour(0)
+        val job = CoroutineScope(coroutineContext + Job() + frames + Dispatchers.Unconfined).launch { meter.count({ now }, resting) }
+        for (i in 0 until pictures) {
+            if (!hangs(i)) {
+                now = hour(i)
+                frames.sendFrame(clock)
+                yield()
+            }
+            loop.tick(clock, now, true)
+            clock += 16_666_667
+        }
+        job.cancelAndJoin()
+        meter.read(LiveMeter.ALL)
+    }
+
+    @Test
+    fun aRestingHandIsNotASlowPicture() {
+        assertNull("only reeds moved", page(400, resting = true) { 3f })
+        // Moves for a third of a second, rests for two, and moves on.
+        val r = checkNotNull(page(420, resting = true) { i -> i / 140 + minOf(i % 140, 20) / 100f })
+        assertEquals(60.0, r.perSecond, .01)
+        assertEquals(16.7, r.slowest, .1)
+        assertTrue("${r.pictures}", r.pictures in 55..63)
+    }
+
+    @Test
+    fun aPageThatHangsShowsInTheNumbers() {
+        // 60 new hours, then nothing for 24 pictures, which is 0.4 s, while the river takes its steps. Three times.
+        for (resting in listOf(true, false)) {
+            val r = checkNotNull(page(84 * 3, resting, { it % 84 >= 60 }) { it / 100f })
+            assertEquals("resting $resting", 1000.0 * 25 / 60, r.slowest, .1)
+            assertEquals("resting $resting", 60.0 * 179 / (179 + 2 * 24), r.perSecond, .01)
+        }
+    }
+
+    @Test
+    fun nothingCountsUnlessThePageAsksForIt() {
+        begin()
+        for (i in 0 until 40) loop.tick(i * 16_666_667L, i / 10f, true)
+        assertNull(meter.read())
     }
 }
