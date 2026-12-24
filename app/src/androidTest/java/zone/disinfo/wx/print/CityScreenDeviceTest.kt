@@ -67,7 +67,17 @@ class CityScreenDeviceTest {
         work(activity)
     }
 
-    private fun screen(name: String?): Bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false).also { b ->
+    /** A busy phone now and then gives no picture of its screen. */
+    private fun glass(): Bitmap {
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (true) {
+            instrumentation.uiAutomation.takeScreenshot()?.let { return it }
+            assertTrue("no picture of the screen", SystemClock.uptimeMillis() < end)
+            Thread.sleep(200)
+        }
+    }
+
+    private fun screen(name: String?): Bitmap = glass().copy(Bitmap.Config.ARGB_8888, false).also { b ->
         if (name != null) File(deviceArtifactDirectory(context), "screen-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
