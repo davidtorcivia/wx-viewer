@@ -7,25 +7,44 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 ## The page
 
 The map runs from edge to edge, behind the system's bars. On it stand only the headline, the names and times of the map,
-and at the foot the word Play, one time scale and the mark ©. The brush leaves those places bare. The page is always light
+and at the foot the word Play, one time scale and the word Places with ©. The brush leaves the words bare; towards the foot
+the paint runs out over 72 dp and is gone where the scale begins. The page is always light
 paper, also in the dark theme.
 
 - **Switch:** Settings, Radar, "Painted map" (`AppSettings.paintedMap`). Until somebody chooses, it is on in debug builds
-  and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking.
+  and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
+  so; the switch, or the next start of the app, tries again.
 - **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
   (`MapSpan`). `MapClock` is live, playing or held.
-  Live creeps on with the motion, at most four times a second and only as often as the picture changes; with reduced motion
-  or battery saver it stands still between scans. Playing takes about 13 seconds for the whole span. The line is firm
-  where scans are loaded, faint where they are not, and dotted for the forecast. A tap on now leads back to live.
+  Live creeps on with the motion, at most four times a second and only as often as the picture changes. When the last
+  scan is ten minutes old the map goes back to it within a second or two, and TalkBack says how old it is. With reduced
+  motion it stands at the newest scan, playing goes in steps of five minutes, and a new scan is simply there. The line is
+  firm where scans are loaded, faint where they are not, and dotted for the forecast. A tap on now leads back to live.
+- **Playing** is slower the nearer the map is, or the rain would boil: 800 seconds of weather a second from afar, 340 at a
+  city, 111 at zoom 12, 48 among streets (`PaintPlan.rate`). One run takes at most 24 seconds, so close by it shows a
+  stretch around now, a third of it before and the rest after, or begins at the minute a finger has chosen.
+- **No forecast without motion:** while the server has not worked out the motion of the newest scan (or never does), the
+  scale ends at that scan and a line says why. Motion that is missing for a scan of the last 15 minutes is asked for again
+  each minute.
 - **A tap on the map** moves the headline there, names a warning, and reads the temperature analysis. The headline speaks
   for that mark, for the place, or for the middle of the map when neither lies on the ground that was fetched.
-- **Behind ©** are the places, search, location, Settings, the speed, the sources, and all layers of the plain radar.
+- **Behind Places** are the places, search, location, Settings, the speed, the sources, and all layers of the plain radar.
   Back from the plain radar leads to the painted map. Links from Plumes open the plain radar as before.
 
 `MapRain` asks for one scan every six minutes (every twelve with Data Saver or little memory, then without near radars),
-the newest first, for the ground in sight and some more around it, once a minute and not in the background. A hole of more
+the newest first, for the ground in sight and some more around it, once a minute and not in the background. The near radars
+come for a smaller box, the view and a quarter of a degree, so that from the city inwards every one of their cells of 250 m
+is used. A hole of more
 than 25 minutes ends the row: nothing is made up over it. The scans go through the same cache as those of the plain radar
 ([radar-offline.md](radar-offline.md)); offline the page shows what is saved there and says so.
+
+The person's own position is one place wherever it is: a new fix moves the ring, and the map only if it stood there and the
+position is really another. `MapSeat` remembers the views of the last twelve places, and no coordinates for a map that was
+left at home.
+
+Warnings leave the map in the minute they run out (`MapWarnings.at`). When they are older than ten minutes or cannot be had,
+the page says so. Where snow falls and the server's temperatures are near freezing, it says that some of it may be sleet or
+freezing rain, for the radar cannot tell (`MapFrost`).
 
 ## The land
 
@@ -33,6 +52,9 @@ One MapLibre style for the vector tiles of OpenFreeMap. All of it is ink: there 
 paint shows. When map and paint are two stacked views, `LandStyle.onPaper` turns that white into paper. Our own sources in
 the style are `warnings`, `spots` and `rooms`. `rooms` are unseen marks under the headline and the foot, placed before all
 others, so that no name of the land comes to stand there.
+
+A road begins, at the zoom where the tiles first hold it, as the thin line it was from afar, and opens into a pair: the paper
+between grows from nothing. The ink of all roads together changes by at most 20 percent in a tenth of a zoom (83 before).
 
 The letters are Old Standard (SIL OFL), as signed distance pictures for the ranges we have. MapLibre draws no name of a
 tile while one range is missing, so Gradle's `blankGlyphs` adds an empty file for each of the others. Names are written in
@@ -59,18 +81,19 @@ What the tiles do not have: heights, streams below about zoom 12, small towns be
 | Study (`wet_k`) | about 80 to 100 | - |
 | Brush | 6, and 2 more while words are shown | - |
 | Field | - | 2 scans of 16 (close) or 4 (afar), and 14 of the motion |
-| Lay | - | 39 |
+| Lay | - | 65 |
 | Print | 2 for a dot of the window | - |
 
-A cell of the net stands for 16 to 64 dots of paint, so the net adds 1 to 5 reads a dot. Textures, for 412 x 892 dp: paint
+A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 reads a dot. Textures, for 412 x 892 dp: paint
 6.6 MB, net about 8 MB, paper 1.8 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
 
 ## The paint belongs to the place
 
 All noise is counted in units of the ground: 1 unit is 1 dp at the last whole zoom. Two sizes are mixed by the zoom, so at
-a whole zoom the finer one has quietly become the coarser one. Large numbers stay in doubles on the processor
-(`PaintPlan`); the chip only gets distances from the corner of the net, and places in the paper after whole rounds of 4096
+a whole zoom the finer one has quietly become the coarser one. The sheet of noise is 256 dots wide; which part of it is read
+changes from place to place (`part` and `hills` in `lay.frag`), so that no pattern comes back to the eye. Large numbers stay in doubles on the processor
+(`PaintPlan`); the chip only gets distances from the corner of the net, and places in the paper after whole rounds of 32768
 units are gone.
 
 An edge may stray from the truth by 1 km or 14 dp, whichever is less. Where the rain is so even that half a dBZ moves the
@@ -88,7 +111,11 @@ a scan's own minute exactly that scan is shown.
 - After the last scan the motion goes on, first with the speed of that scan, within 20 minutes with the steady one
   (`mean=1`), for at most an hour. A forecast has no firm shore and no tide marks. After the hour nothing is painted but the
   ruling that also marks places without radar. That is not the same as dry.
-- A new scan flows in within 1.1 seconds, on the net, in levels.
+- What is only told looks told: a drier brush, broken strokes, no rims, more so with every minute from 4 to 30.
+- A new scan flows in within 1.1 seconds, on the net, in levels, and only if it says something new of the minute shown. If
+  another comes meanwhile it waits.
+- **Three kinds of ground:** seen and dry is bare, unseen by any radar is ruled, and not fetched yet is plain paper
+  (`PaintScan.nation` says how far the server's picture reaches).
 
 `PaintReader` is the same mathematics for the processor, so that words can say what is painted.
 
@@ -105,17 +132,21 @@ turn later), and notes the camera with `MapView.queueEvent` on the map's own thr
 The picture carries the time when it was handed over (`SurfaceTexture.getTimestamp`); its camera is the last one noted
 before.
 
+While a finger throws the map, lines and times fade and come back a quarter of a second after it slows down (`Haste`): they
+are drawn by the screen and would swim on their paper by one picture.
+
+At most sixty pictures a second are shown, also where the glass could do more. While the weather runs, the next two scans are
+brought to the chip ahead, a piece for each picture.
+
 When something is missing:
 
-1. The map does not draw on our glass within 4 seconds: it shows itself, clear, above the paint, and the paint follows
-   its camera. They may be one picture apart.
-2. The chip is too slow: 2, 1.5, then 1.25 dots a dp, then every second picture is the last one moved along.
-3. No OpenGL ES 3, no half floats, no external textures, or two failures: `PaintLoop.State.Refused`. The host then shows
-   today's radar.
-
-**Not tried on a phone.** The shaders were proven in Chromium from these very files. The steps between the threads were read
-from MapLibre's classes and are tested only as mathematics. Speed on a phone is unknown. Lending the `SurfaceTexture`
-must be looked at on several phones first.
+1. No picture of the map arrives on our glass within 4 seconds in front: the map gets a glass of its own again and shows
+   itself, clear, above the paint, which follows its camera. They may be one picture apart. What counts is the picture that
+   arrived, not what the phone promised (`PaintWay`).
+2. Nothing arrives that way either, no OpenGL ES 3, no half floats, no external textures, or two failures:
+   `PaintLoop.State.Refused`. The host then shows today's radar.
+3. The chip is too slow, at rest, dragged or playing: 2, 1.5, then 1.25 dots a dp, then every second picture is the last one
+   moved along.
 
 ## Measured
 
@@ -139,7 +170,31 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
   percent (east) of the storm's speed within the minute around a scan, not more than elsewhere (4.5 and 8.4). At the last
   scan, where the nowcast begins: 1.8 and 3.9 percent.
 - **At a scan's minute** the picture is that scan, to 0.004 of a level.
-- **Edges:** at zoom 5 to 14 at most 0.003 percent of the dots of steps 1, 2 and 4 lie on the wrong side of the true
+- **Edges:** at zoom 5 to 14 at most 0.006 percent of the dots of steps 1, 2 and 4 lie on the wrong side of the true
   line, further away than allowed.
-- **Panning** by whole dots at zoom 8 to 18 gives the same picture, to 0.05 of 255 on average.
-- **Zooming** over a whole zoom changes no more than about 0.8 of 255 beyond what any zoom step of that size does.
+- **Panning** by whole dots at zoom 8 to 18 gives the same picture, to 0.08 of 255 on average.
+- **Zooming** by a thousandth changes the picture by 0.9 of 255; across a whole zoom by 1.2 to 1.4.
+- **Playing** at the speeds above changes the picture between two of sixty by 1.9 of 255 at zoom 8, 1.2 at 9.4, 0.5 at 12 and
+  0.3 at 15 and 16. At one speed for all zooms it was 3.7 at 9.4 and 7 close by. What is left at 9.4 (1.3 beyond the
+  rain's own way) is above the 0.6 that would be calm: heavy rain that crosses a city in seconds.
+- **No wallpaper:** even rain over 1800 dp is like itself, moved by 60 to 900 dp, by 0.18 to 0.23 at most (0.5 to 0.99
+  before, at 315 dp).
+- **Colours** (OKLab x 100, light and moderate): rain and snow 5.9 to 8.8 apart, rain and ice 9.9 and more, snow and ice 5.3 to
+  7.2, and only 3.5 to 3.9 for eyes without green. Flecks and ticks tell those apart.
+
+## Tests
+
+`map/**` in the JVM tests: motion against a storm with a known way, loop and pace, `PaintWay`, uniforms and reads of the
+shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, seats, land.
+`PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the background and back,
+and forces the second way. It runs in the press lane (`scripts/run-press-device.sh`), which must pass there.
+
+## Limits
+
+- **No phone has shown this yet.** Speed, heat, battery and memory are unknown, and so is whether MapLibre draws on a borrowed
+  glass on every phone. The device tests compile and have not run. The steps between the threads were read from MapLibre's
+  classes.
+- The numbers come from one day of weather, 9 January 2024.
+- Sleet and freezing rain are painted as rain or snow. Only words speak of them.
+- While another view loads, its ground is paper; there is no coarser picture beneath.
+- A ring at the very middle of a town stands on the town's name.
