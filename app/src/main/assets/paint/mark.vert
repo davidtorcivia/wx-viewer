@@ -16,7 +16,6 @@ uniform vec4 u_view;                    // half width and height of the picture,
 uniform float u_at[6];                  // where the levels of this kind lie on the scale of rain
 uniform int u_gaps;
 uniform vec4 u_gap[12];
-uniform float u_soft[12];
 out vec4 v_at;                          // along and across, dp; length, half width
 out vec4 v_ink;                         // how red, how strong, how broken
 flat out int v_kind;
@@ -73,7 +72,7 @@ void main() {
     // dp of the picture, y down
     vec2 e = (g - u_turn.zw), s = vec2(e.x * u_turn.x + e.y * u_turn.y, e.y * u_turn.x - e.x * u_turn.y) * dp * dp;
     float bare = 0.;
-    for (int i = 0; i < u_gaps; i++) { vec2 b = abs(s - u_gap[i].xy) - u_gap[i].zw; bare = max(bare, (1. - smoothstep(-2., 6. + u_soft[i], max(b.x, b.y)))); }
+    for (int i = 0; i < u_gaps; i++) { vec2 b = abs(s - u_gap[i].xy) - u_gap[i].zw; bare = max(bare, (1. - smoothstep(-2., 10., max(b.x, b.y)))); }
     on *= 1. - bare;
     vec2 k = vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID & 2) - 1), size = vec2(len * .5 + (u_kind == 1 ? 2. : 1.), u_kind == 2 ? len * .5 + 1. : half_ + (u_kind == 1 ? 2. : 1.));
     v_at = vec4(k * size, len, half_);

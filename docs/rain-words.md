@@ -1,6 +1,7 @@
 # What the rain says
 
-One sentence, and lines on the map where the front stands at round times. The code is in `map/words`. All of it but
+Lines on the map where the front stands at round times, a small reading at a spot that a finger touches, and one sentence
+for TalkBack, which is not written on the map. The code is in `map/words`. All of it but
 `RainWordsState`, `RainWordsLayer` and `MapNames` is plain Kotlin, tested on the JVM.
 
 ## One source
@@ -11,7 +12,8 @@ motion, with the server's laws from dBZ to mm/h. The paint's first coat begins l
 where the words still say dry.
 
 The sentence takes the server's minute when it lies within 5 minutes of the map's. When they differ more, it says "possible"
-and "about". It never says dry where there is no radar, and says how old the radar is when it is older than 10 minutes.
+and "about". It never says dry where there is no radar, and when the radar is older than 10 minutes it
+says of when it is, and nothing of the time after it.
 
 ## Reach
 
@@ -25,13 +27,19 @@ In the storm of 9 January 2024, moved along by its own motion, this share of the
 
 One storm only; the numbers should be checked again with others.
 
+## The lines speak of the map
+
+They are of the heaviest rain that still comes to the glass, whatever it does at the person's place. The times together never
+cover more than a twentieth of the glass, less in large type and beside a reading; when they would, the lines get fewer times.
+They end where the time scale ends (`LinesRequest.until`): at the newest scan once it is ten minutes old.
+
 ## Putting it on the map
 
-1. `val state = RainWordsState(scope, SurveyType(context))`. For each picture call `state.draw(moment, occasion, wall)` on the
-   main thread, and give `frame.paper.gaps(camera)` to `PaintScene.gaps` of the same picture. `state.onChanged` asks for one more.
-2. `RainWordsLayer(state, type)` over the map, `RainHeadline(state)` beside it in the same box. TalkBack reads the sentence only.
-3. When the map rests, `MapNames.read` gives the boxes of the names; pass them, with the time scale, as `Surroundings`.
-   Names that would lie under the sentence must be hidden by the map's style; this code does not do that.
+1. `val state = RainWordsState(scope, SurveyType(context))`. For each picture call `state.draw(moment, wall)` on the main
+   thread. `state.onChanged` asks for one more. `state.told` is the sentence for TalkBack.
+2. `RainWordsLayer(state, type)` over the map. Letters and the dot bring their own rim of paper (`Halo`).
+3. When the map rests, `MapNames.read` gives the boxes of the names; pass them, with the words and signs of the page, as
+   `Surroundings`. A reading lies on names, so the page hides those under it (`LandStyle.rooms`).
 
 A time is shown only while its box is free: of other times, of names, of the furniture and of the glass's edge. When the
 finger brings two together, they fade before they touch.

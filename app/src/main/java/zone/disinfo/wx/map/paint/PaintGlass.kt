@@ -111,7 +111,7 @@ internal class PaintGlass private constructor(
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
         // Never finer than the window itself.
         if (anew || press.camera == null) press.paint(scene, camera, minOf(density, width / camera.width), from, over)
-        press.show(camera, width, height, if (there) landId else 0, matrix, scene.palette)
+        press.show(camera, width, height, if (there) landId else 0, matrix, scene.palette, scene.bar)
         if (unchecked > 0) {
             // Asking makes some chips wait, so only the first pictures are asked.
             val e = GLES30.glGetError()

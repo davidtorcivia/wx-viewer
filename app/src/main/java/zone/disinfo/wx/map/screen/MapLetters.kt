@@ -1,0 +1,167 @@
+package zone.disinfo.wx.map.screen
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import zone.disinfo.wx.map.words.Box as GlassBox
+import zone.disinfo.wx.map.words.Halo
+import zone.disinfo.wx.ui.webTextStyle
+
+internal object Survey {
+    val ink = Color(0xff1b1a18)
+    val soft = Color(0xff4a423a)
+    val red = Color(0xffa3122a)
+    val paper = Color(Halo.PAPER)
+}
+
+/** The app's own letters, Texturina, [size] in dp: how far they grow with the person's type is decided by [MapFrame]. */
+internal fun Density.mapType(size: Float, weight: Int): TextStyle {
+    val sp = size.dp.toSp()
+    return webTextStyle(size, weight).copy(color = Survey.ink, fontSize = sp, lineHeight = sp * 1.2f)
+}
+
+/** A place on the glass, dp. */
+internal fun Modifier.at(b: GlassBox) = absoluteOffset(b.left.dp, b.top.dp).size((b.right - b.left).dp, (b.bottom - b.top).dp)
+
+/** Words on the bare map: first their own thin rim of paper, then the ink. */
+internal fun DrawScope.haloed(text: TextLayoutResult, at: Offset = Offset.Zero, ink: Boolean = true) {
+    for ((wide, thick) in Halo.rims)
+        drawText(text, Survey.paper, at, thick, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    if (ink) drawText(text, topLeft = at)
+}
+
+/** A sign drawn with the pen, and its rim. [thick] 0: filled. */
+internal fun DrawScope.haloed(sign: Path, thick: Float, color: Color = Survey.ink) {
+    for ((wide, dense) in Halo.rims)
+        drawPath(sign, Survey.paper, dense, Stroke((thick + wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(sign, color, style = if (thick == 0f) Fill else Stroke(thick.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+@Composable
+internal fun HaloText(text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = 1) {
+    var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        modifier.drawBehind { laid?.let { haloed(it, ink = false) } },
+        style = style,
+        maxLines = maxLines,
+        softWrap = maxLines > 1,
+        overflow = TextOverflow.Visible,
+        onTextLayout = { laid = it },
+    )
+}
+
+/** The signs of the page, drawn about their own middle, dp. */
+internal object Signs {
+    private fun DrawScope.path(build: Path.(Float) -> Unit) = Path().apply { build(1.dp.toPx()) }
+
+    private fun Path.ring(x: Float, y: Float, r: Float) = addOval(Rect(x - r, y - r, x + r, y + r))
+
+    private fun Path.way(vararg p: Float) {
+        moveTo(p[0], p[1])
+        for (i in 2 until p.size step 2) lineTo(p[i], p[i + 1])
+    }
+
+    val search: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            ring(-1.6f * d, -1.6f * d, 6.9f * d)
+            way(3.6f * d, 3.6f * d, 9.3f * d, 9.3f * d)
+        }, 1.8f)
+    }
+
+    val settings: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            way(-9.8f * d, -4.4f * d, 1.7f * d, -4.4f * d)
+            ring(5f * d, -4.4f * d, 3.1f * d)
+            way(8.3f * d, -4.4f * d, 9.8f * d, -4.4f * d)
+            way(-9.8f * d, 4.4f * d, -8.3f * d, 4.4f * d)
+            ring(-5f * d, 4.4f * d, 3.1f * d)
+            way(-1.7f * d, 4.4f * d, 9.8f * d, 4.4f * d)
+        }, 1.8f)
+    }
+
+    /** The ring that marks the place, in the cross of a sight. */
+    val home: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            ring(0f, 0f, 5.6f * d)
+            for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) way(x * 5.6f * d, y * 5.6f * d, x * 9.4f * d, y * 9.4f * d)
+        }, 1.8f)
+        drawCircle(Survey.ink, 2.dp.toPx(), Offset.Zero)
+    }
+
+    val play: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            way(-5f * d, -7.2f * d, 7f * d, 0f, -5f * d, 7.2f * d)
+            close()
+        }, 0f)
+    }
+
+    val pause: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            for (x in listOf(-5.4f, 1.6f)) {
+                way(x * d, -7f * d, (x + 3.8f) * d, -7f * d, (x + 3.8f) * d, 7f * d, x * d, 7f * d)
+                close()
+            }
+        }, 0f)
+    }
+}
+
+/** A sign that does something. [middle]: where in its room for the finger it is drawn, dp from the top. */
+@Composable
+internal fun MapSign(
+    sign: DrawScope.() -> Unit,
+    says: String,
+    room: GlassBox,
+    modifier: Modifier = Modifier,
+    middle: Float = (room.bottom - room.top) / 2,
+    onClick: () -> Unit,
+) {
+    Canvas(
+        modifier.at(room)
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = says }
+    ) {
+        translate(size.width / 2, middle.dp.toPx()) { sign() }
+    }
+}
+
+/** A word that does something, in a room for the finger. */
+@Composable
+internal fun MapWord(text: String, modifier: Modifier = Modifier, says: String = text, size: Float = 15f, onClick: () -> Unit) {
+    val style = with(LocalDensity.current) { mapType(size, 600) }
+    Box(
+        modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { if (says != text) contentDescription = says }
+    ) { HaloText(text, style) }
+}

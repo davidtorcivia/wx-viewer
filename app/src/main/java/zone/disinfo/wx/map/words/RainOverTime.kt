@@ -24,6 +24,9 @@ interface RainOverTime {
     fun strength(x: Double, y: Double, at: Long): Float
 
     fun kind(x: Double, y: Double, at: Long): PrecipKind = PrecipKind.RAIN
+
+    /** False: this ground was not fetched yet, which is neither dry nor without radar. */
+    fun asked(x: Double, y: Double, at: Long): Boolean = true
 }
 
 /**

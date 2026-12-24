@@ -38,10 +38,13 @@ data class LinesRequest(
     val clock: PlaceClock,
     val around: Surroundings,
     val measure: Measure,
-    /** The headline's next change, when it is told for a spot on this map. */
-    val change: Headline.Change? = null,
-    val ink: LandInk = LandInk.NONE,
     val largeType: Float = 1f,
+    /** The last minute that may be told, as the time scale has it: an old scan says nothing of the time after it. */
+    val until: Long = rain.until,
+    /** What lies before this minute has come already, whatever is shown. */
+    val after: Long = Long.MIN_VALUE,
+    /** Of the glass, for all times together: large type and a reading leave less. */
+    val share: Float = LinesPlanner.SHARE,
     /** While a finger moves the map or the hour, times that still fit stay where they are. */
     val settled: Boolean = true,
 )
@@ -71,9 +74,10 @@ class LinesPlanner {
         }
 
     fun plan(q: LinesRequest, before: LinesPlan = LinesPlan.NONE): LinesPlan {
+        if (q.until <= maxOf(q.shown, q.after)) return LinesPlan(emptyList(), 0, 0, q.camera, q.rain.revision)
         val region = Region.of(q.camera)
-        val wanted = steps(q)
-        for (step in wanted) {
+        // The heaviest that is coming somewhere on the glass; rain at all where nothing heavier does.
+        for (step in STEPS) {
             val first = pace(q, region, step, before.takeIf { it.step == step }) ?: continue
             val lines = lines(q, region, step, first, before)
             // The heavier step takes over from the lighter one only when it is there to stay.
@@ -85,15 +89,6 @@ class LinesPlanner {
                 return LinesPlan(lines, step, first, q.camera, q.rain.revision)
         }
         return LinesPlan(emptyList(), 0, 0, q.camera, q.rain.revision)
-    }
-
-    /** The heaviest that is coming; rain at all where the next change is that it begins. */
-    private fun steps(q: LinesRequest): List<Int> {
-        val onset = q.change?.let { it.from == 0 && it.to > 0 } == true
-        val heavy = listOf(RainSteps.VERY_HEAVY, RainSteps.HEAVY)
-        return if (onset) listOf(RainSteps.LIGHT) + heavy
-        else if (q.change == null) heavy + RainSteps.LIGHT
-        else heavy
     }
 
     private fun sheet(q: LinesRequest, region: Region, at: Long): Sheet =
@@ -143,9 +138,10 @@ class LinesPlanner {
         val glass = Box(0f, 0f, q.camera.width, q.camera.height)
         val names = q.around.names.map { it.on(q.camera) }
         val placed = ArrayList<Box>()
-        var at = q.clock.ceil(q.shown + 1, every)
+        var at = q.clock.ceil(maxOf(q.shown, q.after) + 1, every)
+        val end = minOf(q.until, last(q.rain, step))
         // One line more than can be seen, so that it is ready when it fades up.
-        while (at <= q.shown + LIVES * pace + pace / 2 && at <= last(q.rain, step)) {
+        while (at <= q.shown + LIVES * pace + pace / 2 && at <= end) {
             val here = front(q, region, at, step)
             if (here != null && here.walks.isNotEmpty() && out.size < MOST) {
                 // Kept clear of the lines before it wherever these run, seen or not: so a line
@@ -181,6 +177,8 @@ class LinesPlanner {
                             q.camera.screenX(spot.first, spot.second),
                             q.camera.screenY(spot.first, spot.second),
                         )
+                    // However large the type: the times leave the map to be seen.
+                    if (placed.sumOf { it.area.toDouble() } + box.area > q.share * glass.area) continue
                     // A time without a line to belong to says nothing.
                     if (inView(w, region, q.camera, names + box) < SEEN * .6f) continue
                     placed += box
@@ -270,7 +268,7 @@ class LinesPlanner {
             return false
         }
 
-        /** Where the land is emptiest, level with its neighbour if that costs little. */
+        /** Near the middle of the glass, or level with its neighbour, where the line can be followed to either side. */
         fun find(neighbour: Box?): Pair<Double, Double>? {
             val end = 8 // points of line left on either side
             var best = -1
@@ -278,7 +276,7 @@ class LinesPlanner {
             for (i in end until x.size - end) {
                 val b = figure.box(sx[i], sy[i])
                 if (!fits(b)) continue
-                var c = q.ink.under(b) * 9
+                var c = 0f
                 if (neighbour == null)
                     c += hypot(sx[i] - glass.right / 2, sy[i] - glass.bottom / 2) / 900
                 else {
@@ -340,6 +338,9 @@ class LinesPlanner {
         const val LIVES = 3
         const val MOST = 5
         const val CLOSE_IN = 11.0
+        /** Of the glass, for all times together. */
+        const val SHARE = .055f
+        private val STEPS = intArrayOf(RainSteps.VERY_HEAVY, RainSteps.HEAVY, RainSteps.LIGHT)
         val EVERY = intArrayOf(1, 2, 5, 10, 15, 30, 60)
 
         fun last(rain: RainOverTime, step: Int): Long =

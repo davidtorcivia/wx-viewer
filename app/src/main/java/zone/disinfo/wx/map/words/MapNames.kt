@@ -1,6 +1,7 @@
 package zone.disinfo.wx.map.words
 
 import android.graphics.RectF
+import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.geojson.Point
 
@@ -15,6 +16,8 @@ object MapNames {
         layers: List<NameLayer>,
         width: Int,
         height: Int,
+        /** Dots a dp. */
+        density: Float,
         measure: Measure,
     ): List<LandBox> {
         val zoom = map.cameraPosition.zoom
@@ -38,7 +41,29 @@ object MapNames {
                             f.getStringProperty(it).takeIf { n -> n.isNotEmpty() && n[0] < '\u0370' }
                         else null
                     } ?: continue
-                out += nameBox(at.longitude(), at.latitude(), name, layer, zoom, measure)
+                fun box(side: Side) = nameBox(at.longitude(), at.latitude(), name, layer, zoom, measure, side)
+                val side =
+                    if (layer.sides.size == 1) layer.sides.first()
+                    else {
+                        // The map does not tell where it has set the words, only what stands at a dot of the glass: at the far
+                        // end of each place they may have. Just the few names round the ring of the place are asked so.
+                        val spot = map.projection.toScreenLocation(LatLng(at.latitude(), at.longitude()))
+                        layer.sides.drop(1).firstOrNull { side ->
+                            val b = box(side)
+                            val x = spot.x + density * when (side) {
+                                Side.RIGHT -> b.right - 2
+                                Side.LEFT -> b.left + 2
+                                else -> 0f
+                            }
+                            val y = spot.y + density * when (side) {
+                                Side.BELOW -> b.bottom - 2
+                                Side.ABOVE -> b.top + 2
+                                else -> 0f
+                            }
+                            map.queryRenderedFeatures(RectF(x - 1, y - 1, x + 1, y + 1), layer.id).any { it.geometry() == at }
+                        } ?: layer.sides.first()
+                    }
+                out += box(side)
             }
         }
         return out.distinct()

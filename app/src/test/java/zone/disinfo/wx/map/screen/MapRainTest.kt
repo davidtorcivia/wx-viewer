@@ -228,6 +228,34 @@ class MapRainTest {
     }
 
     @Test
+    fun `an answer that fails is counted though the pictures stay`() = runBlocking {
+        val s = Server(frames(), sheet)
+        var up = true
+        val r = MapRain(
+            CoroutineScope(Dispatchers.Unconfined + s.job),
+            { saved -> if (saved || !up) throw IOException("none") else RadarFrames(s.list) },
+            { s.get(it) }, "https://x", { now },
+        ) { s.changes++ }
+        assertTrue(r.refresh())
+        r.look(atlanta, 9.4)
+        s.answer()
+        assertEquals(0, r.missed)
+        up = false
+        val before = s.changes
+        assertFalse(r.refresh())
+        assertFalse(r.refresh())
+        // The page hears of it each time, and what is on the glass stays there.
+        assertEquals(2, r.missed)
+        assertTrue(s.changes >= before + 2)
+        assertEquals(MapRain.Trouble.NONE, r.trouble)
+        assertTrue(r.timeline.scans.isNotEmpty())
+        up = true
+        assertTrue(r.refresh())
+        assertEquals(0, r.missed)
+        r.close()
+    }
+
+    @Test
     fun `without a server it says so, and another source is not taken for this one`() = runBlocking {
         val s = Server(emptyList(), sheet)
         val dead = MapRain(CoroutineScope(Dispatchers.Unconfined + s.job), { throw IOException() }, { s.get(it) }, "https://x", { now }) {}

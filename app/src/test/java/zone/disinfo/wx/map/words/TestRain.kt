@@ -267,6 +267,11 @@ internal object JvmMeasure : Measure {
             .map { File(it, name) }
             .first { it.isFile }
 
+    /** Of the letters in which the page is set. */
+    fun page(text: String, size: Float): Float = texturina.let { f -> text.sumOf { f.of(it) } * size / f.em }
+
+    private val texturina by lazy { Widths(find("texturina.ttf")) }
+
     fun has(face: Face, c: Char) = fonts.getValue(face).glyph(c) != 0
 
     override fun width(text: String, face: Face, size: Float, tracking: Float): Float {

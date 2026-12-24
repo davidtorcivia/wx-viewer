@@ -19,7 +19,14 @@ data class NameLayer(
     val left: Boolean = false,
     /** Where the style letters great towns otherwise than small ones: the ranks of these. */
     val ranks: IntRange? = null,
+    /** Where the map may set the words when something stands in the way, the best first; one alone if it may not choose. */
+    val sides: List<Side> = listOf(if (left) Side.RIGHT else Side.MIDDLE),
+    /** How far from the point they stand then, in letter heights at a zoom. */
+    val reach: (Double) -> Float = { 0f },
 )
+
+/** Where the words of a name stand, seen from its point. */
+enum class Side { MIDDLE, BELOW, ABOVE, RIGHT, LEFT }
 
 /**
  * The box of a name: MapLibre tells which names it has placed, but not where their letters end;
@@ -32,6 +39,7 @@ internal fun nameBox(
     layer: NameLayer,
     zoom: Double,
     measure: Measure,
+    side: Side = layer.sides.first(),
 ): LandBox {
     val size = layer.size(zoom)
     val text = if (layer.capitals) name.uppercase() else name
@@ -49,9 +57,20 @@ internal fun nameBox(
         if (line.isNotEmpty() && now >= target * .8f) line = w else line = longer
         widest = maxOf(widest, measure.width(line, face, size, size * layer.tracking))
     }
-    val x = layer.dx * size + if (layer.left) widest / 2 else 0f
-    val y = layer.dy * size
     val halfHeight = lines * size * .6f
+    val reach = layer.reach(zoom) * size
+    // MapLibre counts the way up and down from the letters' own line, a little nearer.
+    val rise = reach - size * 7 / 24 + halfHeight
+    val x = layer.dx * size + when (side) {
+        Side.RIGHT -> reach + widest / 2
+        Side.LEFT -> -reach - widest / 2
+        else -> 0f
+    }
+    val y = layer.dy * size + when (side) {
+        Side.BELOW -> rise
+        Side.ABOVE -> -rise
+        else -> 0f
+    }
     return LandBox(
         World.x(lon),
         World.y(lat),

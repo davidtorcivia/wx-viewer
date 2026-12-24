@@ -220,7 +220,7 @@ fun SettingsScreen(
                 SectionHeading("Radar", rule = true)
                 SwitchRow(
                     "Painted map",
-                    "The Radar page as one map, with the rain in wet paint. The other layers stay behind its Places mark.",
+                    "The Radar page as one map, with the rain in wet paint. The other maps are behind its © sign.",
                     paintedMapWanted(settings),
                     {
                         onPaint()

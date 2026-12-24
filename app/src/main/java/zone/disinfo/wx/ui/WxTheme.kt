@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui
 
+import android.os.Build
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -212,6 +213,8 @@ fun WxTheme(
         view.context.activity()?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !(topIsDark ?: dark)
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
+            // The system lays a pale veil behind three buttons, unless it is told not to.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = !toTheFoot
             @Suppress("DEPRECATION")
             window.navigationBarColor =
                 if (toTheFoot) android.graphics.Color.TRANSPARENT else colors.background.toArgb()

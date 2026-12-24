@@ -54,7 +54,7 @@ class PaintedRainTest {
                     Occasion("Atlanta", PlaceClock(ATLANTA), storm("8:20"), storm("8:20")),
                 )
         assertEquals(0, h.change!!.from)
-        assertEquals(h.text, due.toDouble(), h.change!!.at.toDouble(), 100_000.0)
+        assertEquals(h.spoken, due.toDouble(), h.change!!.at.toDouble(), 100_000.0)
         val plan =
             LinesPlanner()
                 .plan(
@@ -119,12 +119,28 @@ class PaintedRainTest {
     }
 
     @Test
-    fun paperOpensWithTheWord() {
-        val paper = BarePaper(listOf(PaperBox(306f, 400f, 30f, 12f, .25f)))
-        val g = paper.gaps(CITY).single()
-        assertEquals(100f, g.x)
-        assertEquals(37.5f, g.y)
-        assertEquals(15f, g.halfWidth)
-        assertEquals(.25f, g.hush)
+    fun aSpotIsReadFromThePaint() {
+        val r = PaintedRain(PaintTimeline(listOf(scan("b", t0, -84.60))))
+        fun at(lon: Double, lat: Double = 33.8, warning: String? = null) =
+            SpotWords.of(r, Touched(World.x(lon), World.y(lat), warning), r.lastScan)
+        assertEquals("Very heavy rain", at(-84.7).first)
+        // What falls and what is warned of, and nothing else: no temperature.
+        val warned = at(-84.0, warning = "Flood Warning until 9:15 AM")
+        assertEquals("Dry" to "Flood Warning until 9:15 AM", warned.first to warned.second)
+        assertEquals("Dry. Flood Warning until 9:15 AM", warned.spoken)
+        // Ground that was not fetched is neither dry nor without radar; no scan at all is no radar.
+        assertEquals("Radar on its way", at(-70.0, 45.0).first)
+        assertEquals("No radar", SpotWords.of(null, Touched(.2, .4), r.lastScan).first)
+        // The palest wash can be seen before the alerts would call it rain.
+        fun words(strength: Double) = SpotWords.of(InventedRain { _, _, _ -> strength }, Touched(PLACE_X, PLACE_Y), storm("8:00")).first
+        assertEquals(listOf("Dry", "Almost dry", "Light rain", "Rain", "Heavy rain", "Very heavy rain"), listOf(.3, .8, 1.2, 2.2, 3.9, 4.7).map(::words))
+        // Never wider than the glass, however large the type.
+        val long = SpotWords("Very heavy rain", "Hurricane Force Wind Warning until Wed 10:15 AM", 4, PrecipKind.RAIN)
+        for ((w, h) in listOf(320f to 480f, 412f to 725f, 780f to 360f)) {
+            for (large in listOf(1f, 1.3f, 1.6f)) assertTrue(2 * long.figure(large, w, h, JvmMeasure).halfWidth <= w - 31)
+            // In usual type even this one covers no more than a twentieth of a phone held upright.
+            val f = long.figure(1f, w, h, JvmMeasure)
+            assertTrue("${f.box(0f, 0f).area / w / h}", h < 700 || f.box(0f, 0f).area <= .05f * w * h)
+        }
     }
 }

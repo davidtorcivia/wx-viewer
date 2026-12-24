@@ -1,5 +1,5 @@
 #version 300 es
-// The brush. Each dot reads the net four times and the paper twice, and a seventh time only where words want bare paper.
+// The brush. Each dot reads the net four times and the paper twice, and twice more only while a sign of the map wants bare paper.
 precision highp float;
 precision highp sampler2D;
 uniform sampler2D u_rain, u_was, u_wave, u_wash, u_fine, u_broad;
@@ -15,9 +15,7 @@ uniform vec4 u_warm, u_thick;           // levels where the warm coat begins and
 uniform float u_snowAt[6], u_iceAt[6];   // where the levels of snow and of ice lie on the scale of rain
 uniform int u_gaps;
 uniform vec4 u_gap[12];                  // bare paper: middle and half size, dp from the middle of the map
-uniform float u_soft[12];                // dp over which the paint runs out before it; 0: a loose painted edge
-uniform float u_hush[12];                // how much of the land's ink goes under it
-out vec4 o;                             // the paint on its paper, and how much of the land's ink is to be seen over it
+out vec4 o;                             // the paint on its paper
 // the level on the scale of what falls: one step of rain is not one step of snow. x level, y how much steeper
 vec2 own(float l, float at[6]) {
     vec2 r = vec2(0);
@@ -78,24 +76,18 @@ void main() {
     // A forecast is a drier brush: with every minute the paper shows more, and the warm coats lose strength and shore.
     float dry = u_ages.w * smoothstep(-.10, .30, n.g * .9 + n.b * .25 + grain * .45);
     D *= 1. - .50 * dry; R *= (1. - .55 * dry) * (1. - .26 * u_ages.w); W *= (1. - .50 * dry) * (1. - .22 * u_ages.w);
-    // Paper kept bare for words, with a loose painted edge.
-    float bare = 0., rim = 0., hush = 0., gone = 0.;
+    // Paper kept bare for the marks of the map. The rain runs on under every word.
+    float bare = 0.;
     if (u_gaps > 0) {
         vec2 t = texture(u_broad, s / 110.).rg - .5, t2 = texture(u_broad, s / 37.).ba - .5;
         for (int i = 0; i < u_gaps; i++) {
             vec4 r = u_gap[i];
             vec2 e = abs(s - r.xy) / r.zw;
-            float d = (pow(pow(e.x, 3.2) + pow(e.y, 3.2), 1. / 3.2) - 1.) * min(r.z, r.w), far = u_soft[i];
-            d += (t.x * 13. + t2.x * 5. + t2.y * 3.) * (far > 0. ? .3 : 1.);
-            float m = (1. - smoothstep(-4., 4.5 + far, d));
-            if (far > 0.) gone = max(gone, m); else bare = max(bare, m); hush = max(hush, m * u_hush[i]); if (far <= 0.) rim = max(rim, exp(-pow((d - 4.5) / 1.6, 2.)) * .5);
+            float d = (pow(pow(e.x, 3.2) + pow(e.y, 3.2), 1. / 3.2) - 1.) * min(r.z, r.w) + t.x * 3.9 + t2.x * 1.5 + t2.y * .9;
+            bare = max(bare, 1. - smoothstep(-4., 8.5, d));
         }
-        bare = min(1., bare * 1.12);
     }
-    D = D * (1. - .85 * bare) + rim * (1. - bare) * min(D, .16) * .55;
-    R = R * (1. - .88 * bare) + rim * (1. - bare) * min(R, .3) * .3;
-    W *= 1. - .85 * bare;
-    D *= 1. - gone; R *= 1. - gone; W *= 1. - gone; bare = max(bare, gone);
+    D *= 1. - bare; R *= 1. - bare; W *= 1. - bare;
     // Ground for which no scan was asked yet is plain paper: neither dry nor without radar.
     D *= wash.z; R *= wash.z; W *= wash.z;
     vec3 col = exp(-max(D, 0.) * (u_rainInk * wet + u_snowInk * snow + u_iceInk * ice) - max(R, 0.) * u_worstInk - max(W, 0.) * u_heavyInk);
@@ -106,5 +98,5 @@ void main() {
         float ruled = max((1. - smoothstep(.25, .75, (.5 - far) * dp)), (1. - smoothstep(.25, .75, (.5 - between) * dp)) * u_mix);
         col *= exp(-blind * (.05 + .22 * ruled * (1. - bare)) * u_noRadarInk);
     }
-    o = vec4(u_paper * (1. + (grain * .05 + n.g * .02)) * col, 1. - hush);
+    o = vec4(u_paper * (1. + (grain * .05 + n.g * .02)) * col, 1.);
 }
