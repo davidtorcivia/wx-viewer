@@ -14,6 +14,7 @@ on:
       - 'app/src/main/assets/paint/**'
       - 'app/src/debug/assets/press/**'
       - 'app/src/debug/assets/river/**'
+      - 'app/src/androidTest/assets/press/**'
       # The screen that is tested is dragged with this, and its numbers are baked by those.
       - 'app/src/main/java/zone/disinfo/wx/ui/land/**'
       - 'scripts/river/**'
