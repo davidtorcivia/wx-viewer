@@ -1,4 +1,20 @@
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.variant.impl.VariantOutputImpl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// A bundle holds all types in one file, and the Android plugin 8.10 cannot make one while there are
+// files for each type. So a bundle needs a call of Gradle of its own.
+val askedFor = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+val bundling = askedFor.any { it.startsWith("bundle") }
+require(!bundling || askedFor.none { it.startsWith("assemble") }) { "Ask for the bundle and the APKs one after the other." }
+
+// Files that libraries bring along and nothing reads while the app runs.
+val unusedFiles = listOf(
+    "/kotlin/**", "/kotlin-tooling-metadata.json", "/DebugProbesKt.bin", // Kotlin's reflection and debugger
+    "/META-INF/*.version", "/META-INF/versions/**", // for tools
+    "/META-INF/androidx/**/LICENSE.txt", // the same text as assets/licenses/Apache-2.0.txt
+    "/okhttp3/internal/publicsuffix/**", // for cookies, which MapLibre's client does not take
+)
 
 plugins {
     id("com.android.application")
@@ -14,6 +30,7 @@ android {
         applicationId = "zone.disinfo.wx"
         minSdk = 26
         targetSdk = 35
+        // Each file gets this times ten, plus a digit for its processor type; see below.
         versionCode = 10
         versionName = "0.2.7-preview"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -41,18 +58,53 @@ android {
             matchingFallbacks += "release"
         }
     }
+    splits {
+        abi {
+            isEnable = !bundling
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Android runs both from the app file when they are not packed, and need not write them out
+        // a second time. What goes over the air is packed as a whole; docs/app-size.md has the numbers.
+        dex.useLegacyPackaging = false
+        jniLibs.useLegacyPackaging = false
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true
         checkReleaseBuilds = true
         htmlReport = true
         xmlReport = true
+    }
+}
+
+// One file for each processor type, the universal one first, in the order in which a store must
+// prefer them. docs/app-size.md says who needs which.
+val processorTypes = listOf(null, "armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+
+androidComponents {
+    onVariants { variant ->
+        if (!variant.debuggable) variant.packaging.resources.excludes.addAll(unusedFiles)
+        for (output in variant.outputs) {
+            val type = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            val place = processorTypes.indexOf(type)
+            check(place >= 0) { "Give $type a place" }
+            output.versionCode.set(output.versionCode.get() * 10 + place)
+            // Tests and benchmarks install the universal file; only what people get is split.
+            if (type != null) output.enabled.set(variant.buildType in listOf("preview", "release"))
+            val name = (output as VariantOutputImpl).outputFileName
+            if (type == null) name.set(name.get().replace("-universal", "")) // As CI and the scripts know it.
+            else if (variant.buildType == "preview") name.set("wx-viewer-$type.apk")
+        }
     }
 }
 
