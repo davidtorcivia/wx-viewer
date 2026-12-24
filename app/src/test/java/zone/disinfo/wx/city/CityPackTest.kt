@@ -43,6 +43,7 @@ class CityPackTest {
                 s.planes.forEachIndexed { k, plane -> plane?.let { sha.update(" $k ".toByteArray()); sha.update(it) } }
             }
             CityPack.Kind.First -> sha.update(pack.first()!!)
+            CityPack.Kind.Moods -> sha.update(pack.moods()!!.second)
             CityPack.Kind.Soft -> pack.pictures(part.id) { _, bytes -> sha.update(bytes) }
             CityPack.Kind.Unknown -> fail("unknown part ${part.id}")
         }
@@ -91,6 +92,7 @@ class CityPackTest {
                     CityPack.Kind.Text -> pack.text(p.id).length
                     CityPack.Kind.Sheets -> pack.sheets(listOf(p.id), Long.MAX_VALUE) {}
                     CityPack.Kind.First -> pack.first()
+                    CityPack.Kind.Moods -> pack.moods()
                     CityPack.Kind.Soft -> pack.pictures(p.id) { _, _ -> }
                     CityPack.Kind.Unknown -> fail()
                 }
@@ -157,7 +159,97 @@ class CityPackTest {
             table("five to build on") { plane().put("r", JSONArray(List(5) { "a:0" })) }
             table("a mask that is not there") { plane().put("m", "nothing:1") }
             table("two sheets of one name") { parts().first { it.getString("type") == "sheets" }.getJSONArray("sheets").let { it.getJSONObject(1).put("n", it.getJSONObject(0).getString("n")) } }
+            for ((x, y, w, h) in listOf(listOf(4000, 0, 200, 1), listOf(0, 4000, 1, 200), listOf(-1, 0, 1, 1), listOf(0, 0, 0, 1), listOf(0, 0, 1, 0)))
+                table("a box outside its sheet") { plane().put("b", JSONArray(listOf(x, y, w, h))) }
+            table("a box of three numbers") { plane().put("b", JSONArray(listOf(0, 0, 1))) }
+            table("a box of five numbers") { plane().put("b", JSONArray(listOf(0, 0, 1, 1, 1))) }
+            table("a box in words") { plane().put("b", "all") }
+            fun JSONObject.moods() = parts().first { it.getString("type") == "moods" }
+            fun mood(what: String, one: List<Any>) = table(what) { moods().put("list", JSONArray().put(JSONArray(one))) }
+            mood("a mood at 99 o'clock", listOf("clear", 99))
+            mood("a mood before midnight", listOf("clear", -1))
+            mood("a mood without a clock", listOf("clear"))
+            mood("a mood without a weather", listOf(7, 7))
+            table("no list of moods") { moods().remove("list") }
+            table("an empty list of moods") { moods().put("list", JSONArray()) }
+            table("65 moods") { moods().put("list", JSONArray(List(65) { JSONArray(listOf("clear", 1)) })) }
+            table("moods 65 wide") { moods().put("w", 65) }
             table("another order") { parts().first { it.getString("type") == "sheets" }.put("order", JSONArray(listOf(0, 1, 2))) }
+        }
+    }
+
+    /** The parts of a real pack, put together again after [change] has seen the text of each part of words. */
+    private fun rebuilt(b: ByteArray, change: (String, String) -> String): ByteArray {
+        val pack = CityPack.open(b)
+        val body = PackKit.body(b)
+        val old = PackKit.table(b)
+        val pieces = old.parts().map { o ->
+            val id = o.getString("id")
+            val text = if (o.getString("type") == "text") pack.text(id) else null
+            val new = text?.let { change(id, it) }
+            if (text != new) PackKit.words(id, new!!)
+            else PackKit.Piece(id, o.getString("type"), body.copyOfRange(o.getInt("at"), o.getInt("at") + o.getInt("len"))) {
+                for (key in o.keys()) if (key !in listOf("at", "len", "crc")) put(key, o.get(key))
+            }
+        }
+        return PackKit.pack(*pieces.toTypedArray(), city = old.getString("city"))
+    }
+
+    @Test
+    fun singleDotsAreLaidInAfterGrowingAndStayInsideTheirSheet() {
+        val b = PackKit.file("atl")
+        fun planes(b: ByteArray) = HashMap<String, ByteArray>().also { all ->
+            CityPack.open(b).sheets(listOf("sheets/tree"), Long.MAX_VALUE) { s -> s.planes.forEachIndexed { k, p -> if (p != null) all["${s.name}:$k"] = p } }
+        }
+        fun with(text: String) = rebuilt(b) { id, old -> if (id == "dots/tree") text else old }
+        val told = JSONObject(CityPack.open(b).text("dots/tree"))
+        val right = planes(b)
+        val bare = planes(with("{}"))
+        val sheets = CityPack.open(b).parts.first { it.id == "sheets/tree" }.sheets.associateBy { it.name }
+        assertEquals(right.keys, bare.keys)
+        var changed = 0
+        for ((name, plane) in right) {
+            val here = bare.getValue(name).copyOf()
+            told.optJSONArray(name)?.let { list ->
+                val tones = sheets.getValue(name.substringBeforeLast(':')).planes[name.substringAfterLast(':').toInt()]!!.tones
+                var at = -1
+                for (i in 0 until list.length() step 2) {
+                    at += list.getInt(i)
+                    here[at] = tones[list.getInt(i + 1)]
+                    changed++
+                }
+            }
+            assertTrue(name, plane.contentEquals(here))
+        }
+        assertTrue("$changed", changed > 100)
+        val name = told.keys().next()
+        val size = right.getValue(name).size
+        assertEquals("the very last dot", right.keys, planes(with("{\"$name\":[$size,0]}")).keys)
+        for (list in listOf("[0,1]", "[-1,1]", "[1]", "[1,1,1]", "[${size + 1},0]", "[$size,0,1,0]", "[1,256]", "[1,-1]", "[1.5,1]", "[\"1\",1]", "[4294967296,0]"))
+            refused(list, Refusal.Table) { planes(with("{\"$name\":$list}")) }
+        for (text in listOf("[]", "", "{\"$name\":[1,1}", "{'$name':[1,1]}")) refused(text, Refusal.Damaged) { planes(with(text)) }
+        assertEquals("a sheet nobody knows", right.keys, planes(with("{\"x:1\":[0,0]}")).keys)
+    }
+
+    @Test
+    fun boxesHoldEverythingAndAnOlderPackHasNone() {
+        for (city in listOf("river", "la")) {
+            val b = PackKit.file(city)
+            val pack = CityPack.open(b)
+            val part = pack.parts.filter { it.kind == CityPack.Kind.Sheets }.minBy { it.size }
+            val plans = part.sheets.associateBy { it.name }
+            pack.sheets(listOf(part.id), Long.MAX_VALUE) { s ->
+                s.planes.forEachIndexed { k, plane ->
+                    val (x, y, w, h) = plans.getValue(s.name).planes[k]?.box ?: return@forEachIndexed assertNull(plane)
+                    for (i in plane!!.indices) if (plane[i] != 0.toByte()) assertTrue("${s.name}:$k", i % s.width - x in 0 until w && i / s.width - y in 0 until h)
+                }
+            }
+            val older = CityPack.open(again(b) {
+                for (p in parts()) if (p.getString("type") == "moods") p.put("type", "unknown") else if (p.getString("type") == "sheets")
+                    for (s in p.getJSONArray("sheets").all<JSONObject>()!!) for (c in 0..2) s.getJSONArray("p").optJSONObject(c)?.remove("b")
+            })
+            assertNull(older.moods())
+            assertTrue(older.parts.flatMap { it.sheets }.flatMap { it.planes }.all { it?.box == null })
         }
     }
 
@@ -248,6 +340,10 @@ class CityPackTest {
         fun soft(w: Int, h: Int, more: JSONObject.() -> Unit = {}) = CityPack.open(
             PackKit.pack(PackKit.Piece("sky", "webp", PackKit.webp(w, h)) { put("sheets", JSONArray().put(JSONObject().put("n", "c").put("w", 412).put("h", 300).put("at", 0).put("len", 40).apply(more))) }),
         )
+        fun moods(b: ByteArray) = CityPack.open(PackKit.pack(PackKit.Piece("moods", "moods", b) { put("w", 12).put("h", 26).put("list", JSONArray("[[\"clear\",0],[\"rain\",19.5]]")) })).moods()!!
+        assertEquals(listOf("clear" to 0.0, "rain" to 19.5), moods(PackKit.webp(24, 26)).first.map { it.weather to it.clock })
+        for ((w, h) in listOf(12 to 26, 24 to 52, 9000 to 26)) refused("moods of another size", Refusal.Damaged) { moods(PackKit.webp(w, h)) }
+        assertNull("a pack without moods", CityPack.open(PackKit.pack(PackKit.words("numbers", "1"))).moods())
         var seen = 0
         soft(412, 300).pictures("sky") { p, b -> seen += p.width + b.size }
         soft(412, 600) { put("grey", JSONArray(listOf(0, 1))) }.pictures("sky") { p, _ -> assertEquals(listOf(0, 1), p.grey) }

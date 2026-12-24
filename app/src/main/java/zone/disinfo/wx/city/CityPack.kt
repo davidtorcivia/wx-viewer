@@ -39,21 +39,25 @@ internal class CityPack private constructor(
 
     data class Licence(val what: String, val licence: String)
 
-    enum class Kind { First, Text, Sheets, Soft, Unknown }
+    enum class Kind { First, Moods, Text, Sheets, Soft, Unknown }
 
     /** [must]: no city without it. [late]: the first living picture does not need it. */
-    class Part(val id: String, val kind: Kind, val must: Boolean, val late: Boolean, val at: Int, val size: Int, val crc: Long, val length: Int, val sheets: List<SheetPlan>, val pictures: List<Picture>)
+    class Part(val id: String, val kind: Kind, val must: Boolean, val late: Boolean, val at: Int, val size: Int, val crc: Long, val length: Int, val sheets: List<SheetPlan>, val pictures: List<Picture>, val moods: List<Mood>)
 
     /** Three planes: whose load or whose number, in the order red, green and blue of the kit. */
     class SheetPlan(val name: String, val width: Int, val height: Int, val planes: List<PlanePlan?>)
 
-    class PlanePlan(val tones: ByteArray, val table: Int, val kind: Int, val under: List<Under>, val mask: String?, val grow: Boolean)
+    /** [box]: x, y, width and height of what holds anything at all; outside it all is nought. Null: the pack does not say. */
+    class PlanePlan(val tones: ByteArray, val table: Int, val kind: Int, val under: List<Under>, val mask: String?, val grow: Boolean, val box: IntArray?)
 
     /** A plane known already, whole or the [pieces] of it, each dx, dy, width, height, sx, sy. */
     class Under(val plane: String, val pieces: List<IntArray>?)
 
     /** A soft picture, still packed as WebP. [grey]: the channels that lie one under the other in it, empty if all are the same. */
     class Picture(val name: String, val width: Int, val height: Int, val at: Int, val size: Int, val grey: List<Int>?)
+
+    /** One of the tiny pictures of [moods]: what [weather] does to the colours of the first picture at [clock], 0 to 24. */
+    class Mood(val weather: String, val clock: Double, val width: Int, val height: Int)
 
     /** One block of the place: [planes] are its loads and numbers, a byte a dot; null where there is nothing. */
     class Sheet(val name: String, val width: Int, val height: Int, val planes: List<ByteArray?>)
@@ -81,6 +85,15 @@ internal class CityPack private constructor(
     fun first(): ByteArray? {
         val part = parts.find { it.kind == Kind.First } ?: return null
         return piece(part).also { webp(it, part.id) { w, h -> w <= FIRST_SIDE && h <= FIRST_SIDE } }
+    }
+
+    /**
+     * The colours of other hours and weathers, to be laid over [first]: the [Mood]s side by side in one WebP. Null if the pack
+     * has none.
+     */
+    fun moods(): Pair<List<Mood>, ByteArray>? {
+        val part = parts.find { it.kind == Kind.Moods } ?: return null
+        return part.moods to piece(part).also { webp(it, part.id) { w, h -> w == part.moods.sumOf(Mood::width) && h == part.moods[0].height } }
     }
 
     /** The words or numbers of the part [id]. */
@@ -115,6 +128,7 @@ internal class CityPack private constructor(
         for (part in order) reading(part) {
             val bits = PlaneCoder.PackedBits(sound(part), body + part.at, body + part.at + part.size)
             val learnt = arrayOfNulls<PlaneCoder.Learnt>(TABLES)
+            val dots = dots(part)
             for (sheet in part.sheets) {
                 val w = sheet.width
                 val h = sheet.height
@@ -135,11 +149,33 @@ internal class CityPack private constructor(
                     val plan = sheet.planes[channel] ?: continue
                     val plane = out[channel]!!
                     known.computeIfPresent("${sheet.name}:$channel") { _, it -> it.copyOf() }
-                    if (plan.grow) grow(plane, w, h)
+                    if (plan.grow) {
+                        grow(plane, w, h)
+                        dots?.optJSONArray("${sheet.name}:$channel")?.let { lay(it, plane, plan.tones.size) }
+                    }
                     for (i in plane.indices) plane[i] = plan.tones[plane[i].toInt() and 255]
                 }
                 if (part.id in ids) take(Sheet(sheet.name, w, h, out.asList()))
             }
+        }
+    }
+
+    /** The single dots that growing does not hit, a list for each plane that has some. They lie in a part of their own. */
+    private fun dots(part: Part): JSONObject? {
+        val own = dotsOf(part) ?: return null
+        return PlainJson.read(text(own.id)) ?: throw PackRefused(Refusal.Damaged, "part ${own.id} does not read")
+    }
+
+    private fun dotsOf(part: Part): Part? = "dots/${part.id.removePrefix("sheets/")}".let { id -> parts.find { it.id == id && it.kind == Kind.Text } }
+
+    /** [list]: how many dots further on, which number, and so on; the first counts from the one before the sheet. */
+    private fun lay(list: JSONArray, plane: ByteArray, tones: Int) {
+        var at = -1L
+        for (i in 0 until list.length() step 2) {
+            val number = list.whole(i + 1, 0L until tones)
+            at += list.whole(i, 1L..plane.size) ?: Long.MAX_VALUE / 2
+            if (at >= plane.size || number == null) throw PackRefused(Refusal.Table, "a dot outside its sheet")
+            plane[at.toInt()] = number.toByte()
         }
     }
 
@@ -188,6 +224,8 @@ internal class CityPack private constructor(
         val known = HashMap<String, Long>()
         var most = 0L
         var step = 0
+        // The words of all lists of single dots, as if they lay there at once.
+        val lists = order.sumOf { (dotsOf(it)?.length ?: 0).toLong() } * DOT_BYTES
         for (part in order) for (sheet in part.sheets) {
             val dots = sheet.width.toLong() * sheet.height
             val planes = CHANNELS.filter { sheet.planes[it] != null }
@@ -199,7 +237,7 @@ internal class CityPack private constructor(
             known.keys.removeAll { last.getValue(it) < step }
             most = maxOf(most, known.values.sum() + dots * (planes.size + if (planes.any { sheet.planes[it]!!.grow }) 1 else 0))
         }
-        return most + TABLES * LEARNT_BYTES
+        return most + lists + TABLES * LEARNT_BYTES
     }
 
     /** The bytes that reading the parts [ids] needs at a time, without what the caller keeps. */
@@ -223,6 +261,9 @@ internal class CityPack private constructor(
         private const val HEAD = 32
         private const val TABLES = 8
         private const val LEARNT_BYTES = 2_100_000L
+        /** What a letter of such a list takes at most while it is read: itself twice, and a number for every second one. */
+        private const val DOT_BYTES = 16L
+        private const val MAX_MOODS = 64
         private val MAGIC = byteArrayOf(0x89.toByte(), 0x43, 0x54, 0x59, 0x0D, 0x0A, 0x1A, 0x0A)
         /** The numbers come before the loads, because they tell more. */
         private val CHANNELS = intArrayOf(1, 2, 0)
@@ -296,6 +337,7 @@ internal class CityPack private constructor(
                 val must = s.flag("must")
                 val kind = when (s.word("type")) {
                     "first" -> Kind.First
+                    "moods" -> Kind.Moods
                     "text" -> Kind.Text
                     "sheets" -> Kind.Sheets
                     "webp" -> Kind.Soft
@@ -314,6 +356,7 @@ internal class CityPack private constructor(
                     id, kind, must, s.flag("late"), at.toInt(), size.toInt(), crc, length.toInt(),
                     if (kind == Kind.Sheets) inside.map { sheet(it, told) } else emptyList(),
                     if (kind == Kind.Soft) inside.map { picture(it, size) } else emptyList(),
+                    if (kind == Kind.Moods) moods(s) else emptyList(),
                 )
             }
             if (end != bytes.toLong()) no(Refusal.Length, "bytes nobody owns")
@@ -326,6 +369,17 @@ internal class CityPack private constructor(
         }
 
         private fun side(o: JSONObject, name: String): Long = o.whole(name, 1..MAX_SIDE) ?: no(Refusal.Table, "size of ${o.opt("n")}")
+
+        private fun moods(o: JSONObject): List<Mood> {
+            fun wrong(): Nothing = no(Refusal.Table, "moods")
+            val w = (o.whole("w", 1..64L) ?: wrong()).toInt()
+            val h = (o.whole("h", 1..64L) ?: wrong()).toInt()
+            val list = o.optJSONArray("list")?.all<JSONArray>()?.takeIf { it.size in 1..MAX_MOODS } ?: wrong()
+            return list.map { m ->
+                val clock = (m.opt(1) as? Number)?.toDouble()?.takeIf { it in 0.0..24.0 }
+                Mood(m.opt(0) as? String ?: wrong(), clock ?: wrong(), w, h)
+            }
+        }
 
         private fun picture(o: JSONObject, size: Long): Picture {
             val name = o.word("n") ?: no(Refusal.Table, "a picture without a name")
@@ -374,8 +428,14 @@ internal class CityPack private constructor(
                     is String -> m.also { known(it).let { if (it.width != w || it.height != h) wrong() } }
                     else -> wrong()
                 }
+                val box = when (val b = p.opt("b")) {
+                    null, JSONObject.NULL -> null
+                    is JSONArray -> IntArray(4) { (b.whole(it, 0..MAX_SIDE) ?: wrong()).toInt() }
+                        .also { (x, y, bw, bh) -> if (b.length() != 4 || bw < 1 || bh < 1 || x + bw > w || y + bh > h) wrong() }
+                    else -> wrong()
+                }
                 planes[channel] = PlanePlan(
-                    ByteArray(tones.size) { tones[it].toByte() }, (p.whole("t", 0L until TABLES) ?: wrong()).toInt(), (p.whole("k", 0..15L) ?: wrong()).toInt(), under, mask, p.flag("g"),
+                    ByteArray(tones.size) { tones[it].toByte() }, (p.whole("t", 0L until TABLES) ?: wrong()).toInt(), (p.whole("k", 0..15L) ?: wrong()).toInt(), under, mask, p.flag("g"), box,
                 )
                 if (told.put("$name:$channel", plan) != null) wrong()
             }
