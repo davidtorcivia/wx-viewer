@@ -1,0 +1,580 @@
+package zone.disinfo.wx.map.paint
+
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.floor
+import kotlin.math.log2
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.ui.RadarBounds
+import zone.disinfo.wx.ui.RadarPixels
+
+/** Bare paper for words: middle and half size in dp from the middle of the map; [hush] how much of the land's ink goes under it. */
+data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float, val hush: Float = 1f)
+
+/** Shares of snow and ice (0 to 255 each, two channels) where the radar cannot tell them, such as freezing rain from a model. */
+internal class PaintKinds(val pixels: RadarPixels)
+
+/** All that one picture of the weather needs. [time]: seconds since 1970. */
+internal class PaintScene(
+    val timeline: PaintTimeline,
+    val time: Double,
+    val gaps: List<PaintGap> = emptyList(),
+    val kinds: PaintKinds? = null,
+    val palette: PaintPalette = PaintPalette.Approved,
+) {
+    companion object {
+        /** Bare paper, until the first scan is there. */
+        val Paper = PaintScene(PaintTimeline(emptyList()), 0.0)
+    }
+}
+
+/**
+ * The paint on the graphics chip. It belongs to the thread whose context is current. The passes, in order: a scan is
+ * turned once into a sheet (scan, smaller); on a coarse net what falls at this moment (field), three earlier shores, and
+ * the broad waves of the paper (lay); then the brush (paint) and the pen (mark) into a picture of their own; and the
+ * picture with the land's ink over it into the window (print). See docs/painted-map.md for what each costs.
+ */
+internal class PaintPress(private val text: (String) -> String) {
+    private class Texture(val id: Int, val width: Int, val height: Int, val bytes: Int)
+    private class Sheet(val rain: Texture, val flow: Texture?, val mean: Texture?, val scan: PaintScan) {
+        val bytes = rain.bytes + (flow?.bytes ?: 0) + (mean?.bytes ?: 0)
+        val all = listOfNotNull(rain, flow, mean)
+    }
+
+    private inner class Program(vertex: String, fragment: String) {
+        val id = GLES30.glCreateProgram()
+        private val places = HashMap<String, Int>()
+        private val units: List<String>
+
+        init {
+            val v = text(vertex)
+            val f = text(fragment)
+            val parts = listOf(shader(GLES30.GL_VERTEX_SHADER, v, vertex), shader(GLES30.GL_FRAGMENT_SHADER, f, fragment))
+            for (p in parts) GLES30.glAttachShader(id, p)
+            GLES30.glBindAttribLocation(id, 0, "a_at")
+            GLES30.glLinkProgram(id)
+            for (p in parts) GLES30.glDeleteShader(p)
+            val ok = IntArray(1)
+            GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0)
+            if (ok[0] == 0) throw ChipRefused("$fragment: ${GLES30.glGetProgramInfoLog(id)}")
+            units = samplers(v + f)
+        }
+
+        fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
+
+        fun texture(name: String, t: Int, target: Int = GLES30.GL_TEXTURE_2D) {
+            val unit = units.indexOf(name)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+            GLES30.glBindTexture(target, t)
+            GLES30.glUniform1i(at(name), unit)
+        }
+
+        fun whole(name: String, a: Int) = GLES30.glUniform1i(at(name), a)
+
+        fun put(name: String, vararg v: Float) {
+            when (v.size) {
+                1 -> GLES30.glUniform1f(at(name), v[0])
+                2 -> GLES30.glUniform2f(at(name), v[0], v[1])
+                3 -> GLES30.glUniform3f(at(name), v[0], v[1], v[2])
+                4 -> GLES30.glUniform4f(at(name), v[0], v[1], v[2], v[3])
+                else -> error(name)
+            }
+        }
+
+        fun row(name: String, v: FloatArray) = GLES30.glUniform1fv(at(name), v.size, v, 0)
+        fun fours(name: String, v: FloatArray) = GLES30.glUniform4fv(at(name), v.size / 4, v, 0)
+    }
+
+    private class Net(val columns: Int, val rows: Int, val rain: Texture, val way: Texture, val was: List<Texture>, val lay: List<Texture>) {
+        val all = listOf(rain, way) + was + lay
+        val keys = arrayOfNulls<Any>(was.size)
+    }
+
+    private lateinit var pulp: Program
+    private lateinit var scan: Program
+    private lateinit var smaller: Program
+    private lateinit var field: Program
+    private lateinit var lay: Program
+    private lateinit var paint: Program
+    private lateinit var mark: Program
+    private lateinit var print: Program
+    private lateinit var fine: Texture
+    private lateinit var broad: Texture
+    private lateinit var still: Texture
+    private var frame = 0
+    private var corners = 0
+    private var net: Net? = null
+    private var netPlan: PaintPlan? = null
+    private var picture: Texture? = null
+    private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
+    private var kinds: Pair<PaintKinds, Texture>? = null
+    private var needed = emptySet<PaintScan>()
+    private var finest = 0
+
+    /** The camera of the picture that is ready, null before the first. */
+    var camera: PaintCamera? = null
+        private set
+
+    /** Bytes of textures now held. */
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + (kinds?.second?.bytes ?: 0) + fine.bytes + broad.bytes
+
+    /** Throws [ChipRefused] when the chip lacks something. */
+    fun open() {
+        val number = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, number, 0)
+        finest = number[0]
+        lacking(GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty(), finest)?.let { throw ChipRefused(it) }
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glDisable(GLES30.GL_DITHER)
+        GLES30.glGenFramebuffers(1, number, 0)
+        frame = number[0]
+        GLES30.glGenBuffers(1, number, 0)
+        corners = number[0]
+        val square = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
+        square.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, corners)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 32, square, GLES30.GL_STATIC_DRAW)
+        pulp = Program("sheet.vert", "pulp.frag")
+        scan = Program("sheet.vert", "scan.frag")
+        smaller = Program("sheet.vert", "smaller.frag")
+        field = Program("sheet.vert", "field.frag")
+        lay = Program("sheet.vert", "lay.frag")
+        paint = Program("sheet.vert", "paint.frag")
+        mark = Program("mark.vert", "mark.frag")
+        print = Program("print.vert", "print.frag")
+        broad = paper(256, 1)
+        fine = paper(512, 0)
+        still = texture(1, 1, GLES30.GL_RGB8, 3, true)
+        upload(still, RadarPixels(1, 1, 3, byteArrayOf(-128, -128, 0), null))
+        check("Opening")
+    }
+
+    private fun shader(kind: Int, source: String, name: String): Int {
+        val s = GLES30.glCreateShader(kind)
+        GLES30.glShaderSource(s, source)
+        GLES30.glCompileShader(s)
+        val ok = IntArray(1)
+        GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+        if (ok[0] == 0) throw ChipRefused("$name: ${GLES30.glGetShaderInfoLog(s)}")
+        return s
+    }
+
+    private fun check(what: String) {
+        val e = GLES30.glGetError()
+        if (e != GLES30.GL_NO_ERROR) throw ChipRefused("$what: GL error 0x${Integer.toHexString(e)}")
+    }
+
+    private fun texture(w: Int, h: Int, format: Int, bytes: Int, smooth: Boolean, wrap: Boolean = false, levels: Int = 1): Texture {
+        val id = IntArray(1)
+        GLES30.glGenTextures(1, id, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0])
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, format, w, h)
+        fun set(what: Int, to: Int) = GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, what, to)
+        val near = if (smooth) GLES30.GL_LINEAR else GLES30.GL_NEAREST
+        set(GLES30.GL_TEXTURE_MIN_FILTER, if (levels > 1) GLES30.GL_LINEAR_MIPMAP_LINEAR else near)
+        set(GLES30.GL_TEXTURE_MAG_FILTER, near)
+        val edge = if (wrap) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
+        set(GLES30.GL_TEXTURE_WRAP_S, edge)
+        set(GLES30.GL_TEXTURE_WRAP_T, edge)
+        return Texture(id[0], w, h, w * h * bytes * (if (levels > 1) 4 else 3) / 3)
+    }
+
+    private fun free(all: List<Texture>) = GLES30.glDeleteTextures(all.size, IntArray(all.size) { all[it].id }, 0)
+
+    /** Always three bytes a dot; an old grey picture of the server has no news of snow. */
+    private fun upload(t: Texture, p: RadarPixels) {
+        val grey = p.channels < 3
+        val data = ByteBuffer.allocateDirect(p.width * p.height * 3)
+        if (p.channels == 3) data.put(p.pixels, 0, p.width * p.height * 3)
+        else for (i in 0 until p.width * p.height) for (c in 0..2) data.put(if (grey && c > 0) 0 else p.pixels[i * p.channels + c])
+        data.position(0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.id)
+        GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, p.width, p.height, GLES30.GL_RGB, GLES30.GL_UNSIGNED_BYTE, data)
+    }
+
+    private fun raw(p: RadarPixels, smooth: Boolean): Texture {
+        if (max(p.width, p.height) > finest) throw ChipRefused("A scan of ${p.width} x ${p.height} is too large")
+        return texture(p.width, p.height, GLES30.GL_RGB8, 3, smooth).also { upload(it, p) }
+    }
+
+    private fun aim(to: List<Texture>, level: Int = 0, width: Int = max(1, to[0].width shr level), height: Int = max(1, to[0].height shr level)) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
+        for (i in 0 until 4) GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, to.getOrNull(i)?.id ?: 0, if (i < to.size) level else 0,
+        )
+        GLES30.glDrawBuffers(to.size, IntArray(to.size) { GLES30.GL_COLOR_ATTACHMENT0 + it }, 0)
+        GLES30.glViewport(0, 0, width, height)
+    }
+
+    /** The old picture is not wanted, which spares the chip from fetching it. */
+    private fun forget(n: Int) = GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, n, IntArray(n) { GLES30.GL_COLOR_ATTACHMENT0 + it }, 0)
+
+    private fun use(p: Program) = p.also { GLES30.glUseProgram(it.id) }
+    private fun sheet() = GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+    private fun paper(size: Int, kind: Int): Texture {
+        val t = texture(size, size, GLES30.GL_RGBA8, 4, true, true, log2(size.toFloat()).roundToInt() + 1)
+        use(pulp).whole("u_broad", kind)
+        aim(listOf(t))
+        if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) throw ChipRefused("Cannot make the paper")
+        sheet()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.id)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        return t
+    }
+
+    private fun sheet(s: PaintScan): Sheet {
+        sheets[s]?.let { return it }
+        val at = requireNotNull(s.wide.bounds)
+        val wide = raw(s.wide, false)
+        val local = s.local?.let { raw(it, false) }
+        val (w, h) = size(s)
+        val levels = min(LEVELS, floor(log2(max(w, h).toFloat())).toInt() + 1)
+        val t = texture(w, h, GLES30.GL_RGBA8, 4, true, false, levels)
+        use(scan).run {
+            texture("u_wide", wide.id)
+            texture("u_local", (local ?: wide).id)
+            put("u_wideAt", 0f, 0f, 1f, 1f)
+            put("u_size", w.toFloat(), h.toFloat())
+            put("u_hasLocal", if (local == null) 0f else 1f)
+            put("u_localAt", *(s.local?.bounds?.let { within(at, it) } ?: FloatArray(4)))
+            row("u_steps", PaintLevels.rain)
+        }
+        aim(listOf(t))
+        sheet()
+        // Each copy is made from the one before; the chip may only see that one meanwhile.
+        use(smaller).texture("u_scan", t.id)
+        smaller.whole("u_from", 0)
+        for (i in 1 until levels) {
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_BASE_LEVEL, i - 1)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAX_LEVEL, i - 1)
+            aim(listOf(t), i)
+            sheet()
+        }
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_BASE_LEVEL, 0)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAX_LEVEL, levels - 1)
+        free(listOfNotNull(wide, local))
+        val made = Sheet(t, s.flow?.let { raw(it, true) }, s.mean?.let { raw(it, true) }, s)
+        sheets[s] = made
+        // The longest unused go first, but never one that this picture needs.
+        var sum = sheets.values.sumOf { it.bytes }
+        val old = sheets.values.iterator()
+        while (sum > SHEETS && old.hasNext()) {
+            val o = old.next()
+            if (o.scan in needed || o === made) continue
+            sum -= o.bytes
+            free(o.all)
+            old.remove()
+        }
+        return made
+    }
+
+    private fun net(p: PaintPlan): Net {
+        net?.let { if (it.columns == p.columns && it.rows == p.rows) return it else free(it.all) }
+        fun one() = texture(p.columns, p.rows, GLES30.GL_RGBA16F, 8, true)
+        return Net(p.columns, p.rows, one(), one(), List(3) { one() }, List(4) { one() }).also { net = it }
+    }
+
+    /** What falls at [m] into [to]; with [over] below 1 only so much of it, over what is there. */
+    private fun field(p: PaintPlan, m: PaintMoment?, to: List<Texture>, kinds: Texture?, kindsAt: RadarBounds?, over: Float, blank: Boolean = false) {
+        val a = m?.let { sheet(it.a) }
+        val b = m?.b?.let { sheet(it) } ?: a
+        aim(to)
+        if (over < 1f) {
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendColor(0f, 0f, 0f, over)
+            GLES30.glBlendFunc(GLES30.GL_CONSTANT_ALPHA, GLES30.GL_ONE_MINUS_CONSTANT_ALPHA)
+        } else {
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
+        if (m == null || a == null || b == null) {
+            // Nobody can say: neither rain nor dry. While nothing has come yet, plain paper.
+            if (over >= 1f) {
+                GLES30.glClearColor(0f, 0f, 0f, if (blank) 1f else 0f)
+                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            }
+            GLES30.glDisable(GLES30.GL_BLEND)
+            return
+        }
+        if (over >= 1f) forget(to.size)
+        use(field).run {
+            fun lay(name: String, t: Int, at: RadarBounds) {
+                texture(name, t)
+                put("${name}At", *p.place(at.west, at.south, at.east, at.north))
+            }
+            val whereA = requireNotNull(a.scan.wide.bounds)
+            lay("u_a", a.rain.id, whereA)
+            lay("u_b", b.rain.id, requireNotNull(b.scan.wide.bounds))
+            val fa = a.flow ?: still
+            lay("u_fa", fa.id, a.scan.flow?.bounds ?: whereA)
+            val steady = if (m.b == null) a.mean?.let { it to a.scan.mean?.bounds } ?: (fa to a.scan.flow?.bounds) else (b.flow ?: still) to b.scan.flow?.bounds
+            lay("u_fb", steady.first.id, steady.second ?: whereA)
+            lay("u_kinds", (kinds ?: still).id, kindsAt ?: whereA)
+            put("u_hasKinds", if (kinds == null) 0f else 1f)
+            put("u_middle", p.halfColumns.toFloat(), p.halfRows.toFloat())
+            put("u_sky", *p.sky)
+            put("u_time", m.go, m.gap, m.lead)
+            put("u_flow", (a.scan.cell / 960).toFloat(), (b.scan.cell / 960).toFloat(), p.unitsEast, p.unitsSouth)
+            put("u_cell", PaintPlan.CELL.toFloat())
+            val coarse = p.coarse((whereA.north - whereA.south) / a.rain.height)
+            put("u_coarse", coarse)
+            put("u_far", (coarse / 2).coerceIn(0f, 1f))
+            put("u_ages", 1f)
+        }
+        sheet()
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /**
+     * Paints [scene] for [camera] at [density] dots a dp. While [from] is given, the picture is on its way from what that
+     * timeline said to what the scene's says, [over] of the way: so a new scan flows in and does not jump.
+     */
+    fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintTimeline? = null, over: Float = 1f) {
+        val p = PaintPlan(camera)
+        val old = net
+        val n = net(p)
+        if (old !== n || netPlan?.sameNet(p) != true) n.keys.fill(null)
+        netPlan = p
+        val now = scene.timeline.at(scene.time)
+        val before = if (from != null && over < 1f) from.at(scene.time) else null
+        needed = setOfNotNull(now?.a, now?.b, before?.a, before?.b)
+        val made = scene.kinds?.let { k ->
+            kinds?.takeIf { it.first === k }?.second ?: kinds(k)
+        }
+        val kindsAt = scene.kinds?.pixels?.bounds
+        val both = listOf(n.rain, n.way)
+        if (from != null && over < 1f) {
+            field(p, before, both, made, kindsAt, 1f)
+            field(p, now, both, made, kindsAt, over.coerceAtLeast(.004f))
+        } else {
+            field(p, now, both, made, kindsAt, 1f, scene.timeline.scans.isEmpty())
+        }
+        val tides = PaintTides.at(scene.time, camera.zoom)
+        val ages = FloatArray(3)
+        tides.forEachIndexed { i, t ->
+            if (t.strength <= .004f) return@forEachIndexed
+            val m = scene.timeline.at(t.time) ?: return@forEachIndexed
+            ages[i] = t.strength
+            // An earlier shore changes only when the net moves or the scans around it do.
+            val key = listOf(t.time, m.a, m.b, scene.kinds)
+            if (n.keys[t.slot] != key) {
+                field(p, m, listOf(n.was[t.slot]), made, kindsAt, 1f)
+                n.keys[t.slot] = key
+            }
+        }
+        val least = LEAST_FAR + (LEAST_NEAR - LEAST_FAR) * p.near
+        val minutes = scene.time / 60
+        val round = 6 * 2.0.pow(9 - p.whole)
+        use(lay).run {
+            texture("u_rain", n.rain.id)
+            texture("u_way", n.way.id)
+            for (i in 0..2) texture("u_was$i", n.was[tides[i].slot].id)
+            texture("u_broad", broad.id)
+            put("u_net", p.paperX, p.paperY, PaintPlan.CELL.toFloat(), p.unit.toFloat())
+            put("u_mix", p.between)
+            put("u_near", p.near)
+            put("u_reach", p.reach)
+            put("u_least", least)
+            put("u_drift", (minutes / round).mod(1.0).toFloat(), (minutes / round * 2).mod(1.0).toFloat(), round.toFloat(), 0f)
+        }
+        aim(n.lay)
+        forget(4)
+        sheet()
+        val w = (p.width * density).roundToInt()
+        val h = (p.height * density).roundToInt()
+        val out = picture?.takeIf { it.width == w && it.height == h } ?: run {
+            picture?.let { free(listOf(it)) }
+            texture(w, h, GLES30.GL_RGBA8, 4, true).also { picture = it }
+        }
+        val gaps = scene.gaps.take(GAPS)
+        val where = FloatArray(GAPS * 4)
+        val hush = FloatArray(GAPS)
+        gaps.forEachIndexed { i, g ->
+            where[i * 4] = g.x
+            where[i * 4 + 1] = g.y
+            where[i * 4 + 2] = max(1f, g.halfWidth)
+            where[i * 4 + 3] = max(1f, g.halfHeight)
+            hush[i] = g.hush
+        }
+        val netX = (1 / (PaintPlan.CELL * n.columns)).toFloat()
+        val netY = (1 / (PaintPlan.CELL * n.rows)).toFloat()
+        val pal = scene.palette
+        use(paint).run {
+            listOf("u_rain", "u_was", "u_wave", "u_wash").forEachIndexed { i, name -> texture(name, n.lay[i].id) }
+            texture("u_fine", fine.id)
+            texture("u_broad", broad.id)
+            put("u_view", p.width / w, -p.width / 2, p.height / 2, p.unit.toFloat())
+            put("u_turn", *p.turned)
+            put("u_net", p.paperX, p.paperY, netX, netY)
+            put("u_mix", p.between)
+            put("u_near", p.near)
+            put("u_least", least)
+            put("u_stray", .92f * p.stray, 1.3f * p.stray + 1, NO_NEWS, now?.told ?: 0f)
+            put("u_ages", *ages)
+            put("u_paper", *pal.paper)
+            put("u_rainInk", *pal.rain)
+            put("u_snowInk", *pal.snow)
+            put("u_iceInk", *pal.ice)
+            put("u_heavyInk", *pal.warm)
+            put("u_worstInk", *pal.worst)
+            put("u_noRadarInk", *pal.noRadar)
+            put("u_coats", *pal.coats)
+            put("u_warm", *pal.warmLevels)
+            put("u_thick", *pal.thick)
+            row("u_snowAt", PaintLevels.snowAt)
+            row("u_iceAt", PaintLevels.iceAt)
+            whole("u_gaps", gaps.size)
+            fours("u_gap", where)
+            row("u_hush", hush)
+        }
+        aim(listOf(out))
+        forget(1)
+        sheet()
+        marks(p, n, pal, gaps.size, where, netX, netY, minutes)
+        this.camera = camera
+    }
+
+    private fun kinds(k: PaintKinds): Texture {
+        kinds?.let { free(listOf(it.second)) }
+        val t = raw(k.pixels, true)
+        kinds = k to t
+        return t
+    }
+
+    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double) {
+        GLES30.glEnable(GLES30.GL_BLEND)
+        // The picture's alpha says how much of the land's ink is to be seen; the pen leaves it.
+        GLES30.glColorMask(true, true, true, false)
+        val small = PaintTimeline.smooth(.1f, .9f, p.between)
+        val m = use(mark)
+        m.texture("u_rain", n.lay[0].id)
+        m.texture("u_way", n.way.id)
+        m.put("u_turn", *p.turned)
+        m.put("u_net", 0f, 0f, netX, netY)
+        m.put("u_view", p.width / 2, p.height / 2, 0f, 0f)
+        m.whole("u_gaps", gaps)
+        m.fours("u_gap", where)
+        m.put("u_pen", *pal.pen)
+        m.put("u_penWorst", *pal.penWorst)
+        m.put("u_penIce", *pal.penIce)
+        m.put("u_paper", *pal.paper)
+        m.put("u_strength", .62f - .07f * p.near)
+        val far = if (p.near > 0) p.near else -((8.5 - p.camera.zoom) / 4.5).coerceIn(0.0, 1.0).toFloat()
+        for (kind in 0..2) {
+            if (kind == 1) GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            else GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_ZERO)
+            m.whole("u_kind", kind)
+            m.row("u_at", if (kind == 2) PaintLevels.iceAt else PaintLevels.snowAt)
+            for (half in 0..1) {
+                val share = if (half == 1) small else 1 - small
+                if (share <= .001f) continue
+                val s = p.squares(SQUARES[kind] / (1 + half))
+                val round = 4 * 2.0.pow(9 - p.whole) / (1 + half)
+                GLES30.glUniform4i(m.at("u_squares"), s.across, s.down, s.firstX, 0)
+                m.whole("u_row", s.firstY)
+                m.put("u_ground", s.x, s.y, s.size, p.unit.toFloat())
+                m.put("u_share", share, (minutes / round).mod(1.0).toFloat(), round.toFloat(), far)
+                GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, s.across * s.down)
+            }
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glColorMask(true, true, true, true)
+    }
+
+    /**
+     * The picture into the window that is current. [land]: the map's own picture (an external texture) with its matrix, 0
+     * for none. [camera]: the one that picture was drawn with.
+     */
+    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette) {
+        val out = picture ?: return
+        val f = PaintPlan.fit(camera, this.camera ?: camera)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        use(print).run {
+            texture("u_paint", out.id)
+            texture("u_land", land, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+            GLES30.glUniformMatrix4fv(at("u_ink"), 1, false, matrix, 0)
+            put("u_fit", f[0], f[1], f[2], f[3])
+            put("u_fitAt", f[4], f[5])
+            put("u_paper", *palette.paper)
+            put("u_hasLand", if (land == 0) 0f else 1f)
+            put("u_glaze", 1f)
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, corners)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, 0)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glDisableVertexAttribArray(0)
+    }
+
+    /** Keeps only what the picture on the screen needs. */
+    fun spare() {
+        val all = sheets.values.iterator()
+        while (all.hasNext()) {
+            val s = all.next()
+            if (s.scan in needed) continue
+            free(s.all)
+            all.remove()
+        }
+    }
+
+    companion object {
+        private const val LEVELS = 6
+        const val GAPS = 8
+        /** Bytes of scans that may lie ready. */
+        const val SHEETS = 34 * 1024 * 1024
+        /** A finer sheet than this shows nothing more. */
+        private const val LARGEST = 1024 * 1360
+        private const val LEAST_FAR = .012f
+        private const val LEAST_NEAR = .0016f
+        /** Half a dBZ and a bit: where the rain is so even, no edge is truer than another. */
+        private const val NO_NEWS = .10f
+        /** Units of the pen's squares: strokes, flecks, ticks. */
+        private val SQUARES = doubleArrayOf(16.0, 8.0, 20.0)
+
+        fun samplers(text: String) = Regex("""uniform sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
+            .flatMap { it.groupValues[1].split(",") }.map { it.trim() }.toList()
+
+        /** What this phone lacks, null if nothing. */
+        fun lacking(extensions: String, size: Int): String? {
+            val has = extensions.split(' ')
+            return when {
+                "GL_OES_EGL_image_external" !in has -> "Cannot take the map's picture"
+                "GL_EXT_color_buffer_half_float" !in has && "GL_EXT_color_buffer_float" !in has -> "Cannot paint half floats"
+                size < 4096 -> "Textures of only $size"
+                else -> null
+            }
+        }
+
+        /** How large the sheet of a scan is: as fine as its finest radar, within limits. */
+        fun size(s: PaintScan): Pair<Int, Int> {
+            var w = s.wide.width.toDouble()
+            var h = s.wide.height.toDouble()
+            val at = requireNotNull(s.wide.bounds)
+            s.local?.bounds?.let {
+                val finer = (at.east - at.west) / w / ((it.east - it.west) / requireNotNull(s.local).width)
+                val k = max(1.0, min(finer, min(1024 / w, 1024 / h)))
+                w *= k
+                h *= k
+            }
+            val k = min(1.0, sqrt(LARGEST / (w * h)))
+            return (w * k).roundToInt().coerceAtLeast(1) to (h * k).roundToInt().coerceAtLeast(1)
+        }
+
+        /** Place in [a] (0 to 1, from the north-west) -> place in [b]: xy + p * zw. */
+        fun within(a: RadarBounds, b: RadarBounds) = floatArrayOf(
+            ((a.west - b.west) / (b.east - b.west)).toFloat(), ((b.north - a.north) / (b.north - b.south)).toFloat(),
+            ((a.east - a.west) / (b.east - b.west)).toFloat(), ((a.north - a.south) / (b.north - b.south)).toFloat(),
+        )
+    }
+}

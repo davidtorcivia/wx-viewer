@@ -50,7 +50,7 @@ void main() {
     d = vec2(d.x * u_turn.x + d.y * u_turn.y, d.y * u_turn.x - d.x * u_turn.y); d /= length(d);
     if (u_kind == 0) {
         want = smoothstep(.15, 4.1, l);
-        on = smoothstep(0., .10, area * mix((.035 + .25 * want) / 125., (.06 + .07 * want) / 690., near) * small * small - h2.x) * step(.4, l) * wet;
+        on = smoothstep(0., .10, area * mix((.035 + .25 * want) / 125., (.06 + .07 * want) / 690., near) * small * small * mix(1., .3, smoothstep(0., .45, near)) - h2.x) * step(.4, l) * wet;
         len = mix(24., 46., near) * (.38 + .34 * h2.y) * (.8 + .35 * want) * small;
         half_ = mix(.42, 1.02, want) * mix(.95, .8, near) * alive * small;
     } else if (u_kind == 1) {

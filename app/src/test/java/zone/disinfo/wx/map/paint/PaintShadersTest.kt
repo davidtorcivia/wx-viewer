@@ -1,0 +1,87 @@
+package zone.disinfo.wx.map.paint
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.ui.RadarBounds
+import zone.disinfo.wx.ui.RadarPixels
+
+class PaintShadersTest {
+    private val shaders = File("src/main/assets/paint").listFiles()!!.associate { it.name to it.readText() }
+    private val press = File("src/main/java/zone/disinfo/wx/map/paint/PaintPress.kt").readText()
+
+    private fun uniforms(text: String) = Regex("""uniform (?:(?:highp|mediump) )?\w+ ([^;]+);""").findAll(text)
+        .flatMap { it.groupValues[1].split(",") }.map { it.trim().substringBefore("[") }.toList()
+
+    @Test
+    fun everythingTheShadersAskForIsGivenByThePress() {
+        val asked = shaders.values.flatMap(::uniforms).toSet()
+        val named = Regex(""""(u_\w+)"""").findAll(press).map { it.groupValues[1] }.toMutableSet()
+        named += listOf("u_was0", "u_was1", "u_was2")
+        named += listOf("u_a", "u_b", "u_fa", "u_fb", "u_kinds").map { it + "At" }
+        assertEquals("asked but never given", emptySet<String>(), asked - named)
+        assertEquals("given but never asked for", emptySet<String>(), named - asked)
+    }
+
+    @Test
+    fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
+        assertEquals(11, shaders.size)
+        for ((name, text) in shaders) {
+            assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
+            assertEquals(name, text.count { it == '{' }, text.count { it == '}' })
+            // The last unit is for uploads.
+            assertTrue(name, PaintPress.samplers(text).size <= 15)
+            assertEquals(name, uniforms(text).distinct(), uniforms(text))
+        }
+    }
+
+    /** The bill of docs/painted-map.md: how often one dot reads a texture. */
+    @Test
+    fun aDotReadsFewTextures() {
+        val brush = shaders.getValue("paint.frag").substringAfter("void main()")
+        assertEquals(8, Regex("""\btexture\(""").findAll(brush).count())
+        assertEquals(2, Regex("""\btexture\(""").findAll(brush.substringAfter("if (u_gaps > 0)")).count())
+    }
+
+    @Test
+    fun aPhoneIsRefusedForWhatItLacks() {
+        val image = "GL_OES_EGL_image_external"
+        assertNull(PaintPress.lacking("$image GL_EXT_color_buffer_half_float", 4096))
+        assertNull(PaintPress.lacking("GL_EXT_color_buffer_float $image", 8192))
+        assertNotNull(PaintPress.lacking("GL_EXT_color_buffer_float", 8192))
+        assertNotNull(PaintPress.lacking(image, 8192))
+        assertNotNull(PaintPress.lacking("$image GL_EXT_color_buffer_float", 2048))
+    }
+
+    @Test
+    fun levelsAreTheStepsOfTheApprovedPicture() {
+        assertEquals(0f, PaintLevels.level(1f), 0f)
+        assertEquals(1f, PaintLevels.level(13.5f), 1e-6f)
+        assertEquals(4f, PaintLevels.level(45.5f), 1e-6f)
+        assertEquals(5f, PaintLevels.level(70f), 0f)
+        for (k in 1..4) {
+            assertEquals(k.toFloat(), PaintLevels.own(PaintLevels.level(PaintLevels.snow[k]), PaintLevels.snowAt), 1e-4f)
+            assertEquals(k.toFloat(), PaintLevels.own(PaintLevels.level(PaintLevels.ice[k]), PaintLevels.iceAt), 1e-4f)
+        }
+        // The same numbers as in the page that proves the shaders.
+        listOf(0f, .5417f, 1.0313f, 1.4688f, 1.8438f, 3.1176f).forEachIndexed { i, x -> assertEquals(x, PaintLevels.snowAt[i], 1e-4f) }
+        assertTrue(PaintLevels.snowAt.toList().zipWithNext().all { (a, b) -> b > a })
+    }
+
+    @Test
+    fun aSheetIsAsFineAsItsFinestRadarWithinLimits() {
+        val at = RadarBounds(-90.0, 30.0, -86.0, 34.0)
+        fun picture(w: Int, h: Int, b: RadarBounds) = RadarPixels(w, h, 1, ByteArray(0), b)
+        assertEquals(400 to 400, PaintPress.size(PaintScan("a", 0, picture(400, 400, at))))
+        assertEquals(1024 to 1024, PaintPress.size(PaintScan("a", 0, picture(400, 400, at), local = picture(1600, 1600, at))))
+        val (w, h) = PaintPress.size(PaintScan("a", 0, picture(3500, 2000, at)))
+        assertTrue(w * h <= 1024 * 1361)
+        val near = RadarBounds(-89.0, 31.0, -87.0, 33.0)
+        val f = PaintPress.within(at, near)
+        assertEquals(0f, f[0] + .25f * f[2], 1e-6f)
+        assertEquals(1f, f[1] + .75f * f[3], 1e-6f)
+    }
+}
