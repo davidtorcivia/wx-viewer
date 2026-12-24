@@ -107,7 +107,7 @@ internal class PaintGlass private constructor(
 
     override fun fills(camera: PaintCamera) = press.camera?.let { PaintPlan.fills(PaintPlan.fit(camera, it)) } ?: false
 
-    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintTimeline?, over: Float): Drawn {
+    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
         // Never finer than the window itself.
         if (anew || press.camera == null) press.paint(scene, camera, minOf(density, width / camera.width), from, over)

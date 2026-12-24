@@ -14,14 +14,16 @@ class PaintLoopTest {
         var pictures = ArrayDeque<Long>()
         val drawn = mutableListOf<Pair<PaintCamera, Boolean>>()
         val leads = mutableListOf<Float>()
+        val froms = mutableListOf<PaintScene?>()
         var refuse = false
         var closed = false
         override fun window(window: Any?, width: Int, height: Int) = Unit
         override fun land() = pictures.removeFirstOrNull() ?: 0L
-        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintTimeline?, over: Float): Drawn {
+        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn {
             if (refuse) throw ChipRefused("no")
             drawn += camera to anew
             leads += if (from == null) 1f else over
+            froms += from
             return Drawn.Shown
         }
         override fun fills(camera: PaintCamera) = true
@@ -132,6 +134,30 @@ class PaintLoopTest {
             loop.tick(PaintScene(line, it + 1.0, running = true), false)
         }
         assertTrue("${chip.drawn.size - before}", chip.drawn.size - before in 118..122)
+    }
+
+    @Test
+    fun whereRunningWeatherBeginsAnewTheStormDoesNotLeap() {
+        val line = PaintTimeline(listOf(scan(0), scan(360)))
+        val chip = first(PaintScene(line, 3000.0, running = true))
+        repeat(10) { tick(PaintScene(line, 3000.0, running = true), false) }
+        assertTrue(chip.froms.all { it == null })
+        val before = chip.leads.size
+        repeat(80) { tick(PaintScene(line, 100.0 + it, running = true), false) }
+        val leads = chip.leads.drop(before)
+        val froms = chip.froms.drop(before)
+        assertEquals(0f, leads.first(), 0f)
+        leads.zipWithNext { x, y -> assertTrue(y >= x && y - x < .05f) }
+        // Over within some six tenths of a second, and all the while the old minute is the one that goes.
+        assertTrue("${leads.count { it < 1 }}", leads.count { it < 1 } in 30..40)
+        assertTrue(froms.filterNotNull().all { it.time == 3000.0 } && froms.last() == null)
+        // A finger that draws the scale back is followed at once, and so is every step without motion.
+        val now = chip.froms.size
+        tick(PaintScene(line, 20.0), false)
+        repeat(5) { tick(PaintScene(line, 20.0, running = true), false) }
+        repeat(5) { tick(PaintScene(line, 3000.0, running = true, still = true), false) }
+        repeat(5) { tick(PaintScene(line, 100.0, running = true, still = true), false) }
+        assertTrue(chip.froms.drop(now).all { it == null })
     }
 
     @Test

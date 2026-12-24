@@ -10,7 +10,7 @@ uniform ivec4 u_squares;                // number of the first square, how many 
 uniform int u_row;
 uniform vec4 u_ground;                  // place of the first square from the net's corner, size of a square (units), dp of a unit
 uniform vec4 u_turn;                    // as for the brush
-uniform vec4 u_net;                     // zw as for the brush; x: how far into the forecast, 0 to 1
+uniform vec4 u_net;                     // zw as for the brush; x: how far into the forecast, 0 to 1; y: how much of all marks is there
 uniform vec4 u_share;                   // share of this size, of the round that has gone, minutes of a round, -1 country to 0 city to 1 street
 uniform float u_calm;                   // as for the brush: close by few marks
 uniform vec4 u_view;                    // half width and height of the picture, dp; its middle from the map's middle, dp
@@ -66,7 +66,7 @@ void main() {
         on = smoothstep(0., .08, area * (.35 + .65 * want) / 300. * (1. - .5 * u_calm) - h2.x) * step(.25, l) * ice;
         half_ = .55 * alive; len = 5.2 + 2.2 * h2.y; float a = .6 + h2.z * .5; d = vec2(cos(a), sin(a));
     }
-    on *= way_.z;
+    on *= way_.z * u_net.y;
     // What is only told is told with fewer and thinner strokes.
     if (u_kind == 0) { on *= 1. - u_net.x * step(h2.z, .3); half_ *= 1. - .15 * u_net.x; }
     half_ *= mix(.35, 1., on);
