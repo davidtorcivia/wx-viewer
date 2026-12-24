@@ -242,7 +242,9 @@ class PaintDeviceTest {
             val ink = onMain { (page.map.renderView as android.view.TextureView).bitmap }
             assertNotNull(ink)
             save(ink!!, "apart-land")
-            assertTrue(light(ink, .8f, .5f) < 60 && android.graphics.Color.alpha(ink.getPixel(ink.width / 2, ink.height / 2)) > 200)
+            val bar = light(ink, .8f, .5f)
+            val solid = android.graphics.Color.alpha(ink.getPixel(ink.width / 2, ink.height / 2))
+            assertTrue("the land is not on its glass: lightness $bar, opacity $solid, ${ink.width} x ${ink.height}", bar < 60 && solid > 200)
             onMain { page.close() }
         }
     }

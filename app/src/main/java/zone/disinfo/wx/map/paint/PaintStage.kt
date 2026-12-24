@@ -183,6 +183,8 @@ internal class PaintStage(
                 if (face.surfaceTexture !== glass) face.setSurfaceTexture(glass)
                 listener.onSurfaceTextureAvailable(glass, face.width, face.height)
                 if (!captures) map.renderView?.invalidate()
+                // A map at rest has nothing new to say and would leave the fresh glass empty until it is moved.
+                libre?.triggerRepaint()
                 main.removeCallbacks(looking)
                 main.post(looking)
             } catch (e: RuntimeException) {
