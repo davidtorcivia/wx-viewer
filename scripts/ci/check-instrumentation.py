@@ -24,6 +24,9 @@ PRESS_LANE = {
     'zone.disinfo.wx.print.PressParityTest#benchmarkShowsTimesAndPictures',
     'zone.disinfo.wx.print.LiveRiverDeviceTest#theChipPrintsTheFinishedPictures',
     'zone.disinfo.wx.print.LiveRiverDeviceTest#theScreenRunsThroughTwoDaysAndCountsPictures',
+    'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipPaintsWetWhereTheReaderSaysWet',
+    'zone.disinfo.wx.map.paint.PaintDeviceTest#landAndPaintComeInOnePictureAndComeBackFromTheBackground',
+    'zone.disinfo.wx.map.paint.PaintDeviceTest#aGlassThatStaysEmptyIsPartedAndTheMapIsStillThere',
 }
 
 def source_inventory(root):
