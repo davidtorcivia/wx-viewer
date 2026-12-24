@@ -168,7 +168,7 @@ all thirteen weathers. Date, headline, line and number stand where the page will
 
 The pack is `app/src/debug/assets/cities/door.pack` (version 4, 521,034 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
 entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
-preview files carry neither the pack nor its entry. It stays so for now because all six cities together would be 5.18 MB, over the limit of 5 MB.
+preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does. It stays so for now because all six cities together would be 5.18 MB, over the limit of 5 MB.
 
 ## A new or changed city
 

@@ -15,7 +15,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 
 **Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
-Reader and press of the cities are not in it yet, because no page calls them: only a debug screen does. Boston (0.52 MB) lies in the debug build alone.
+The press of the cities and most of the reader are not in it yet, because no page calls them: only a debug screen does. Boston (0.52 MB) lies in the debug build alone.
 **All six cities together would be 5.18 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
 
 ## Which file to install
