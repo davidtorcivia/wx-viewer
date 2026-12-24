@@ -46,6 +46,18 @@ class PaintShadersTest {
         assertEquals(2, Regex("""\btexture\(""").findAll(brush.substringAfter("if (u_gaps > 0)")).count())
     }
 
+    /** smoothstep with its edges the wrong way round is undefined, and some chips make nothing of it. */
+    @Test
+    fun noStepIsWrittenBackwards() {
+        val steps = Regex("""smoothstep\((-?[\d.]+), (-?[\d.]+),""")
+        var seen = 0
+        for ((name, text) in shaders) for (m in steps.findAll(text)) {
+            seen++
+            assertTrue("$name: ${m.value}", m.groupValues[1].toFloat() < m.groupValues[2].toFloat())
+        }
+        assertTrue(seen > 20)
+    }
+
     @Test
     fun aPhoneIsRefusedForWhatItLacks() {
         val image = "GL_OES_EGL_image_external"

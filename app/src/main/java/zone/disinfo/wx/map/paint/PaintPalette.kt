@@ -18,10 +18,12 @@ class PaintPalette(
     /** Levels between which the ochre comes, and between which the red comes. */
     val warmLevels: FloatArray = floatArrayOf(3.16f, 3.86f, 3.60f, 4.30f),
     /** How thick: ochre, red, the last step of snow and ice, clouds of pigment. */
-    val thick: FloatArray = floatArrayOf(.36f, .6832f, .40f, .6f),
+    val thick: FloatArray = floatArrayOf(.36f, .6832f, .56f, .6f),
     val pen: FloatArray = floatArrayOf(.06f, .20f, .17f),
     val penWorst: FloatArray = floatArrayOf(.50f, .05f, .06f),
     val penIce: FloatArray = floatArrayOf(.30f, .12f, .36f),
+    /** What the rim of a fleck of snow leaves of the paper. */
+    val rim: FloatArray = floatArrayOf(.52f, .68f, .90f),
 ) {
     companion object {
         val Approved = PaintPalette()

@@ -7,7 +7,7 @@ precision highp sampler2D;
 uniform sampler2D u_wide, u_local;      // q (dBZ = q/2 - 32, 0 no echo, 255 no coverage), snow | q, coverage, kind (1 snow, 2 wet snow)
 uniform vec4 u_wideAt, u_localAt;       // place in this sheet (0 to 1) -> place in the picture: xy + p * zw
 uniform vec2 u_size;                    // of this sheet, in texels
-uniform float u_hasLocal;
+uniform vec3 u_hasLocal;                // 1 with a near picture; how much of it, across and down, it takes to fade into the national one at its rim
 uniform float u_steps[6];               // dBZ of the levels 0 to 5 of rain; snow and ice are read off the same scale later, by what falls there
 out vec4 o;
 float level(float dbz) {
@@ -40,9 +40,10 @@ vec3 wide(vec2 p) {
 void main() {
     vec2 p = gl_FragCoord.xy / u_size;
     vec3 s = wide(u_wideAt.xy + p * u_wideAt.zw);
-    if (u_hasLocal > 0.) {
+    if (u_hasLocal.x > 0.) {
+        vec2 at = u_localAt.xy + p * u_localAt.zw, in_ = min(at, 1. - at) / u_hasLocal.yz;
         ivec2 size = textureSize(u_local, 0);
-        vec2 g = (u_localAt.xy + p * u_localAt.zw) * vec2(size) - .5;
+        vec2 g = at * vec2(size) - .5;
         if (g.x > -.5 && g.y > -.5 && g.x < float(size.x) - .5 && g.y < float(size.y) - .5) {
             ivec2 i = ivec2(floor(g)); vec2 f = g - vec2(i);
             vec3 n = vec3(0); float reach = 0.;
@@ -54,7 +55,7 @@ void main() {
                 float snow = t.b > 1.5 ? .5 : t.b > .5 ? 1. : 0.;
                 n += w * vec3(t.r < .5 ? 0. : level(t.r * .5 - 32.), 1., snow);
             }
-            if (n.y > .5) s = mix(s, n / n.y, s.y < .5 ? 1. : reach);
+            if (n.y > .5) s = mix(s, n / n.y, s.y < .5 ? 1. : reach * smoothstep(0., 1., min(in_.x, in_.y)));
         }
     }
     o = vec4(s.x / 5., s.y, s.z, s.x / 5.);

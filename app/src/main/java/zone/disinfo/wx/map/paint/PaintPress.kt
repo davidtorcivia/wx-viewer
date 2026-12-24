@@ -8,15 +8,17 @@ import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
-/** Bare paper for words: middle and half size in dp from the middle of the map; [hush] how much of the land's ink goes under it. */
-data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float, val hush: Float = 1f)
+/**
+ * Bare paper for words: middle and half size in dp from the middle of the map; [hush] how much of the land's ink goes under it;
+ * [soft] dp over which the paint runs out before it, 0 for a loose painted edge.
+ */
+data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float, val hush: Float = 1f, val soft: Float = 0f)
 
 /** Shares of snow and ice (0 to 255 each, two channels) where the radar cannot tell them, such as freezing rain from a model. */
 internal class PaintKinds(val pixels: RadarPixels)
@@ -28,7 +30,14 @@ internal class PaintScene(
     val gaps: List<PaintGap> = emptyList(),
     val kinds: PaintKinds? = null,
     val palette: PaintPalette = PaintPalette.Approved,
+    /** The weather runs: the next picture is wanted at once. */
+    val running: Boolean = false,
+    /** Motion is unwelcome: another scan is there at once and does not flow in. */
+    val still: Boolean = false,
 ) {
+    /** The same moment as another list of scans tells it. */
+    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still)
+
     companion object {
         /** Bare paper, until the first scan is there. */
         val Paper = PaintScene(PaintTimeline(emptyList()), 0.0)
@@ -46,6 +55,13 @@ internal class PaintPress(private val text: (String) -> String) {
     private class Sheet(val rain: Texture, val flow: Texture?, val mean: Texture?, val scan: PaintScan) {
         val bytes = rain.bytes + (flow?.bytes ?: 0) + (mean?.bytes ?: 0)
         val all = listOfNotNull(rain, flow, mean)
+    }
+
+    /** A scan that is only partly on the chip. */
+    private class Half {
+        var wide: Texture? = null
+        var local: Texture? = null
+        val all get() = listOfNotNull(wide, local)
     }
 
     private inner class Program(vertex: String, fragment: String) {
@@ -116,6 +132,10 @@ internal class PaintPress(private val text: (String) -> String) {
     private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
     private var kinds: Pair<PaintKinds, Texture>? = null
     private var needed = emptySet<PaintScan>()
+    /** Scans on their way to a sheet, and through what the pixels go to the chip. */
+    private val halves = LinkedHashMap<PaintScan, Half>()
+    private var making: PaintScan? = null
+    private var way: ByteBuffer? = null
     private var finest = 0
 
     /** The camera of the picture that is ready, null before the first. */
@@ -123,7 +143,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + (kinds?.second?.bytes ?: 0) + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -177,6 +197,16 @@ internal class PaintPress(private val text: (String) -> String) {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0])
         GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, format, w, h)
+        // New textures are rare, so the chip is asked each time. Too little memory: what lies ready goes, then once more.
+        val e = GLES30.glGetError()
+        if (e != GLES30.GL_NO_ERROR && e != GLES30.GL_OUT_OF_MEMORY) throw ChipRefused("A texture of $w x $h: GL error 0x${Integer.toHexString(e)}")
+        if (e == GLES30.GL_OUT_OF_MEMORY) {
+            spare()
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0])
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, format, w, h)
+            check("A texture of $w x $h")
+        }
         fun set(what: Int, to: Int) = GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, what, to)
         val near = if (smooth) GLES30.GL_LINEAR else GLES30.GL_NEAREST
         set(GLES30.GL_TEXTURE_MIN_FILTER, if (levels > 1) GLES30.GL_LINEAR_MIPMAP_LINEAR else near)
@@ -192,10 +222,13 @@ internal class PaintPress(private val text: (String) -> String) {
     /** Always three bytes a dot; an old grey picture of the server has no news of snow. */
     private fun upload(t: Texture, p: RadarPixels) {
         val grey = p.channels < 3
-        val data = ByteBuffer.allocateDirect(p.width * p.height * 3)
-        if (p.channels == 3) data.put(p.pixels, 0, p.width * p.height * 3)
+        val size = p.width * p.height * 3
+        // One buffer for all, so that no memory of megabytes comes and goes while the finger is on the glass.
+        val data = way?.takeIf { it.capacity() >= size } ?: ByteBuffer.allocateDirect(size).also { way = it }
+        data.clear()
+        if (p.channels == 3) data.put(p.pixels, 0, size)
         else for (i in 0 until p.width * p.height) for (c in 0..2) data.put(if (grey && c > 0) 0 else p.pixels[i * p.channels + c])
-        data.position(0)
+        data.flip()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE15)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.id)
         GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, p.width, p.height, GLES30.GL_RGB, GLES30.GL_UNSIGNED_BYTE, data)
@@ -234,10 +267,39 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     private fun sheet(s: PaintScan): Sheet {
-        sheets[s]?.let { return it }
+        while (true) sheets[s]?.let { return it } ?: step(s)
+    }
+
+    /**
+     * One part of the way of a scan onto the chip: the national picture, the near one, then the sheet with its levels. Each
+     * is a few milliseconds, so while the weather runs one part goes with each picture, ahead of its time.
+     */
+    private fun step(s: PaintScan) {
+        making = s
+        val half = halves.getOrPut(s) { Half() }
+        val local = s.local
+        if (half.wide == null) {
+            half.wide = raw(s.wide, false)
+            if (local != null) return
+        } else if (local != null && half.local == null) {
+            half.local = raw(local, false)
+            return
+        }
+        halves.remove(s)
+        finish(s, checkNotNull(half.wide), half.local)
+    }
+
+    /** The scans that the coming minutes of [scene] will need, one part at a time. True while there is more to make. */
+    fun ahead(scene: PaintScene): Boolean {
+        val next = scene.timeline.after(scene.time, AHEAD)
+        halves.entries.removeAll { (s, h) -> (s !in next && s !in needed).also { if (it) free(h.all) } }
+        val wanted = next.firstOrNull { it !in sheets } ?: return false
+        step(wanted)
+        return next.any { it !in sheets }
+    }
+
+    private fun finish(s: PaintScan, wide: Texture, local: Texture?): Sheet {
         val at = requireNotNull(s.wide.bounds)
-        val wide = raw(s.wide, false)
-        val local = s.local?.let { raw(it, false) }
         val (w, h) = size(s)
         val levels = min(LEVELS, floor(log2(max(w, h).toFloat())).toInt() + 1)
         val t = texture(w, h, GLES30.GL_RGBA8, 4, true, false, levels)
@@ -246,7 +308,8 @@ internal class PaintPress(private val text: (String) -> String) {
             texture("u_local", (local ?: wide).id)
             put("u_wideAt", 0f, 0f, 1f, 1f)
             put("u_size", w.toFloat(), h.toFloat())
-            put("u_hasLocal", if (local == null) 0f else 1f)
+            val b = s.local?.bounds
+            put("u_hasLocal", if (local == null) 0f else 1f, if (b == null) 1f else (RIM / (b.east - b.west)).toFloat(), if (b == null) 1f else (RIM / (b.north - b.south)).toFloat())
             put("u_localAt", *(s.local?.bounds?.let { within(at, it) } ?: FloatArray(4)))
             row("u_steps", PaintLevels.rain)
         }
@@ -286,7 +349,7 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     /** What falls at [m] into [to]; with [over] below 1 only so much of it, over what is there. */
-    private fun field(p: PaintPlan, m: PaintMoment?, to: List<Texture>, kinds: Texture?, kindsAt: RadarBounds?, over: Float, blank: Boolean = false) {
+    private fun field(p: PaintPlan, m: PaintMoment?, to: List<Texture>, kinds: Texture?, kindsAt: RadarBounds?, over: Float, nobody: Boolean = false) {
         val a = m?.let { sheet(it.a) }
         val b = m?.b?.let { sheet(it) } ?: a
         aim(to)
@@ -298,10 +361,10 @@ internal class PaintPress(private val text: (String) -> String) {
             GLES30.glDisable(GLES30.GL_BLEND)
         }
         if (m == null || a == null || b == null) {
-            // Nobody can say: neither rain nor dry. While nothing has come yet, plain paper.
+            // Without a scan: plain paper while one may still come, the ruling where nobody ever looks.
             if (over >= 1f) {
-                GLES30.glClearColor(0f, 0f, 0f, if (blank) 1f else 0f)
-                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+                GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, if (nobody) 0f else 1f), 0)
+                if (to.size > 1) GLES30.glClearBufferfv(GLES30.GL_COLOR, 1, floatArrayOf(0f, 0f, if (nobody) 1f else 0f, 1f), 0)
             }
             GLES30.glDisable(GLES30.GL_BLEND)
             return
@@ -315,6 +378,10 @@ internal class PaintPress(private val text: (String) -> String) {
             val whereA = requireNotNull(a.scan.wide.bounds)
             lay("u_a", a.rain.id, whereA)
             lay("u_b", b.rain.id, requireNotNull(b.scan.wide.bounds))
+            put("u_aOpen", *a.scan.open)
+            put("u_bOpen", *b.scan.open)
+            val whole = a.scan.nation ?: NOWHERE
+            put("u_nation", *p.place(whole.west, whole.south, whole.east, whole.north))
             val fa = a.flow ?: still
             lay("u_fa", fa.id, a.scan.flow?.bounds ?: whereA)
             val steady = if (m.b == null) a.mean?.let { it to a.scan.mean?.bounds } ?: (fa to a.scan.flow?.bounds) else (b.flow ?: still) to b.scan.flow?.bounds
@@ -357,7 +424,7 @@ internal class PaintPress(private val text: (String) -> String) {
             field(p, before, both, made, kindsAt, 1f)
             field(p, now, both, made, kindsAt, over.coerceAtLeast(.004f))
         } else {
-            field(p, now, both, made, kindsAt, 1f, scene.timeline.scans.isEmpty())
+            field(p, now, both, made, kindsAt, 1f, scene.timeline.nobody)
         }
         val tides = PaintTides.at(scene.time, camera.zoom)
         val ages = FloatArray(3)
@@ -374,7 +441,8 @@ internal class PaintPress(private val text: (String) -> String) {
         }
         val least = LEAST_FAR + (LEAST_NEAR - LEAST_FAR) * p.near
         val minutes = scene.time / 60
-        val round = 6 * 2.0.pow(9 - p.whole)
+        val round = PaintPlan.round(p.whole)
+        val finer = PaintPlan.round(p.whole + 1)
         use(lay).run {
             texture("u_rain", n.rain.id)
             texture("u_way", n.way.id)
@@ -385,7 +453,7 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_near", p.near)
             put("u_reach", p.reach)
             put("u_least", least)
-            put("u_drift", (minutes / round).mod(1.0).toFloat(), (minutes / round * 2).mod(1.0).toFloat(), round.toFloat(), 0f)
+            put("u_drift", (minutes / round).mod(1.0).toFloat(), (minutes / finer).mod(1.0).toFloat(), round.toFloat(), finer.toFloat())
         }
         aim(n.lay)
         forget(4)
@@ -399,12 +467,14 @@ internal class PaintPress(private val text: (String) -> String) {
         val gaps = scene.gaps.take(GAPS)
         val where = FloatArray(GAPS * 4)
         val hush = FloatArray(GAPS)
+        val soft = FloatArray(GAPS)
         gaps.forEachIndexed { i, g ->
             where[i * 4] = g.x
             where[i * 4 + 1] = g.y
             where[i * 4 + 2] = max(1f, g.halfWidth)
             where[i * 4 + 3] = max(1f, g.halfHeight)
             hush[i] = g.hush
+            soft[i] = g.soft
         }
         val netX = (1 / (PaintPlan.CELL * n.columns)).toFloat()
         val netY = (1 / (PaintPlan.CELL * n.rows)).toFloat()
@@ -420,7 +490,7 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_near", p.near)
             put("u_least", least)
             put("u_stray", .92f * p.stray, 1.3f * p.stray + 1, NO_NEWS, now?.told ?: 0f)
-            put("u_ages", *ages)
+            put("u_ages", ages[0], ages[1], ages[2], now?.ahead ?: 0f)
             put("u_paper", *pal.paper)
             put("u_rainInk", *pal.rain)
             put("u_snowInk", *pal.snow)
@@ -436,11 +506,12 @@ internal class PaintPress(private val text: (String) -> String) {
             whole("u_gaps", gaps.size)
             fours("u_gap", where)
             row("u_hush", hush)
+            row("u_soft", soft)
         }
         aim(listOf(out))
         forget(1)
         sheet()
-        marks(p, n, pal, gaps.size, where, netX, netY, minutes)
+        marks(p, n, pal, gaps.size, where, soft, netX, netY, minutes, now?.ahead ?: 0f)
         this.camera = camera
     }
 
@@ -451,7 +522,7 @@ internal class PaintPress(private val text: (String) -> String) {
         return t
     }
 
-    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double) {
+    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, soft: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float) {
         GLES30.glEnable(GLES30.GL_BLEND)
         // The picture's alpha says how much of the land's ink is to be seen; the pen leaves it.
         GLES30.glColorMask(true, true, true, false)
@@ -460,14 +531,16 @@ internal class PaintPress(private val text: (String) -> String) {
         m.texture("u_rain", n.lay[0].id)
         m.texture("u_way", n.way.id)
         m.put("u_turn", *p.turned)
-        m.put("u_net", 0f, 0f, netX, netY)
+        m.put("u_net", ahead, 0f, netX, netY)
         m.put("u_view", p.width / 2, p.height / 2, 0f, 0f)
         m.whole("u_gaps", gaps)
         m.fours("u_gap", where)
+        m.row("u_soft", soft)
         m.put("u_pen", *pal.pen)
         m.put("u_penWorst", *pal.penWorst)
         m.put("u_penIce", *pal.penIce)
         m.put("u_paper", *pal.paper)
+        m.put("u_rimInk", *pal.rim)
         m.put("u_strength", .62f - .07f * p.near)
         val far = if (p.near > 0) p.near else -((8.5 - p.camera.zoom) / 4.5).coerceIn(0.0, 1.0).toFloat()
         for (kind in 0..2) {
@@ -479,7 +552,7 @@ internal class PaintPress(private val text: (String) -> String) {
                 val share = if (half == 1) small else 1 - small
                 if (share <= .001f) continue
                 val s = p.squares(SQUARES[kind] / (1 + half))
-                val round = 4 * 2.0.pow(9 - p.whole) / (1 + half)
+                val round = PaintPlan.round(p.whole + half)
                 GLES30.glUniform4i(m.at("u_squares"), s.across, s.down, s.firstX, 0)
                 m.whole("u_row", s.firstY)
                 m.put("u_ground", s.x, s.y, s.size, p.unit.toFloat())
@@ -519,6 +592,8 @@ internal class PaintPress(private val text: (String) -> String) {
 
     /** Keeps only what the picture on the screen needs. */
     fun spare() {
+        halves.entries.removeAll { (s, h) -> (s !== making).also { if (it) free(h.all) } }
+        way = null
         val all = sheets.values.iterator()
         while (all.hasNext()) {
             val s = all.next()
@@ -530,7 +605,13 @@ internal class PaintPress(private val text: (String) -> String) {
 
     companion object {
         private const val LEVELS = 6
-        const val GAPS = 8
+        /** Degrees over which the near picture fades into the national one, as in [PaintReader]. */
+        private const val RIM = .06
+        const val GAPS = 12
+        /** Where it is not said how far the server's picture reaches, it reaches everywhere. */
+        private val NOWHERE = RadarBounds(-180.0, -85.0, 180.0, 85.0)
+        /** Scans made ahead of the running weather. */
+        private const val AHEAD = 2
         /** Bytes of scans that may lie ready. */
         const val SHEETS = 34 * 1024 * 1024
         /** A finer sheet than this shows nothing more. */

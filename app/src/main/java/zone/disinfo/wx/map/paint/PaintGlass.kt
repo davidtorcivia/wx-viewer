@@ -10,7 +10,9 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.os.Build
 import android.os.Handler
+import android.view.Surface
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Drawn
 import zone.disinfo.wx.print.LiveStage
@@ -35,6 +37,7 @@ internal class PaintGlass private constructor(
     private var waiting = false
     private var there = false
     private var unchecked = 3
+    private var listen: () -> Unit = {}
 
     /** The glass for the map. [came] is called on this thread for each of its pictures. */
     private fun glass(handler: Handler, came: () -> Unit): SurfaceTexture {
@@ -46,10 +49,13 @@ internal class PaintGlass private constructor(
         for (way in intArrayOf(GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_TEXTURE_MAG_FILTER)) GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, way, GLES30.GL_LINEAR)
         return SurfaceTexture(landId).also {
             land = it
-            it.setOnFrameAvailableListener({
-                waiting = true
-                came()
-            }, handler)
+            listen = {
+                it.setOnFrameAvailableListener({
+                    waiting = true
+                    came()
+                }, handler)
+            }
+            listen()
         }
     }
 
@@ -67,6 +73,14 @@ internal class PaintGlass private constructor(
         }
         if (made == null || made == EGL14.EGL_NO_SURFACE) return
         if (EGL14.eglMakeCurrent(display, made, made, context)) surface = made else EGL14.eglDestroySurface(display, made)
+        // More than sixty pictures a second nobody sees; a glass that can may beat as slowly and save the battery.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window is Surface && window.isValid)
+            runCatching { window.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+        if (land != null) {
+            // A view that was out of sight may have taken the news of new pictures for itself.
+            listen()
+            waiting = true
+        }
     }
 
     private fun current(surface: EGLSurface) {
@@ -86,7 +100,8 @@ internal class PaintGlass private constructor(
             throw ChipRefused("Cannot take the map's picture: ${e.message}")
         }
         l.getTransformMatrix(matrix)
-        there = true
+        // Before the first picture of the map there is nothing to show, and nothing came.
+        there = l.timestamp != 0L
         return l.timestamp
     }
 
@@ -112,15 +127,23 @@ internal class PaintGlass private constructor(
         }
     }
 
-    override fun spare() = press.spare()
+    override fun ahead(scene: PaintScene) = press.ahead(scene)
 
-    override fun close() {
+    override fun letGo() {
         land?.let {
             it.setOnFrameAvailableListener(null)
             // From here on the map's thread gets an error and not a wait when it hands over a picture.
             it.release()
         }
         land = null
+        waiting = false
+        there = false
+    }
+
+    override fun spare() = press.spare()
+
+    override fun close() {
+        letGo()
         end(display, context, dot, surface)
     }
 

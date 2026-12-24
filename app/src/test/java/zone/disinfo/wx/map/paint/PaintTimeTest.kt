@@ -135,6 +135,19 @@ class PaintTimeTest {
     }
 
     @Test
+    fun groundThatWasNotFetchedIsNeitherDryNorWithoutRadar() {
+        val b = RadarBounds(-90.0, 30.0, -89.0, 31.0)
+        val nation = RadarBounds(-130.0, 30.0, -60.0, 55.0)
+        val r = PaintReader(PaintTimeline(listOf(PaintScan("a", 0, RadarPixels(8, 8, 3, ByteArray(8 * 8 * 3), b), nation = nation))))
+        assertTrue(r.at(-89.5, 30.5, 0.0)!!.known)
+        // North of the picture nobody has looked yet; south of the nation nobody ever will.
+        val north = r.at(-89.5, 33.0, 0.0)!!
+        assertTrue(!north.known && north.covered == 0f)
+        val south = r.at(-89.5, 28.0, 0.0)!!
+        assertTrue(south.known && south.covered == 0f)
+    }
+
+    @Test
     fun nothingIsToldBeyondAnHour() {
         val line = PaintTimeline(listOf(scan(12), scan(0), scan(0)))
         assertEquals(listOf(0L, 720L), line.scans.map { it.time })

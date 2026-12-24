@@ -47,7 +47,7 @@ internal class PaintPace {
     private var seen = 0
     private var before = 0L
 
-    /** A picture was shown at [nanos] while something moved. */
+    /** A picture was shown at [nanos] while the map moved or the weather ran, so that the next one was wanted at once. */
     fun shown(nanos: Long) {
         val gap = nanos - before
         before = nanos
@@ -68,7 +68,7 @@ internal class PaintPace {
     companion object {
         val DENSITIES = floatArrayOf(2f, 1.5f, 1.25f)
         private const val COUNT = 30
-        private const val LATE = 22_000_000L
-        private const val PAUSE = 250_000_000L
+        private const val LATE = 25_000_000L
+        private const val PAUSE = 200_000_000L
     }
 }

@@ -25,6 +25,16 @@ class PaintLoopTest {
             return Drawn.Shown
         }
         override fun fills(camera: PaintCamera) = true
+        var parts = 0
+        var asks = 0
+        var gone = false
+        override fun ahead(scene: PaintScene): Boolean {
+            asks++
+            return --parts > 0
+        }
+        override fun letGo() {
+            gone = true
+        }
         override fun spare() = Unit
         override fun close() {
             closed = true
@@ -37,6 +47,11 @@ class PaintLoopTest {
     private val chips = mutableListOf<Chip>()
     private var refuse = false
     private val loop = PaintLoop({ Chip().also { it.refuse = refuse; chips += it } }, steps, clock = { now }) { states += it }
+    /** The next picture's time: at most sixty a second are shown. */
+    private fun tick(scene: PaintScene, captures: Boolean): Long {
+        now += 17_000_000
+        return loop.tick(scene, captures)
+    }
     private fun camera(n: Int) = PaintCamera(.2 + n * 1e-6, .4, 9.4, 412f, 892f)
     private fun scan(t: Long) = PaintScan("$t", t, RadarPixels(1, 1, 3, ByteArray(3), RadarBounds(-90.0, 30.0, -80.0, 40.0)))
 
@@ -67,16 +82,16 @@ class PaintLoopTest {
         assertTrue(chip.drawn.isEmpty())
         chip.pictures += 150
         steps.put(camera(2), 200)
-        assertEquals(-1, loop.tick(scene, true))
+        assertEquals(-1, tick(scene, true))
         assertEquals(listOf(camera(1) to true), chip.drawn)
-        repeat(5) { assertEquals(-1, loop.tick(scene, true)) }
+        repeat(5) { assertEquals(-1, tick(scene, true)) }
         assertEquals(1, chip.drawn.size)
         // Only the ink is new: the paint may stay.
         chip.pictures += 170
-        loop.tick(scene, true)
+        tick(scene, true)
         assertEquals(camera(1) to false, chip.drawn.last())
         chip.pictures += 250
-        loop.tick(scene, true)
+        tick(scene, true)
         assertEquals(camera(2) to true, chip.drawn.last())
         assertEquals(listOf<PaintLoop.State>(PaintLoop.State.Live), states)
     }
@@ -90,12 +105,112 @@ class PaintLoopTest {
         steps.put(camera(1), 1)
         loop.tick(PaintScene(PaintTimeline(listOf(a)), 400.0), false)
         val scene = PaintScene(PaintTimeline(listOf(a, b)), 400.0)
-        while (loop.tick(scene, false) >= 0) now += 16_000_000
+        do now += 17_000_000 while (loop.tick(scene, false) >= 0)
         val leads = chips.single().leads.drop(1)
         assertTrue("${leads.size}", leads.size in 60..80)
         assertEquals(0f, leads.first(), 0f)
         assertEquals(1f, leads.last(), 0f)
         leads.zipWithNext { x, y -> assertTrue(y >= x && y - x < .03f) }
+    }
+
+    private fun first(scene: PaintScene): Chip {
+        loop.resume()
+        loop.window(this, 1080, 2400)
+        steps.put(camera(1), 1)
+        tick(scene, false)
+        return chips.single()
+    }
+
+    @Test
+    fun noMoreThanSixtyPicturesASecond() {
+        val line = PaintTimeline(listOf(scan(0)))
+        val chip = first(PaintScene(line, 0.0, running = true))
+        val before = chip.drawn.size
+        // A glass of 120 pictures a second asks twice as often.
+        repeat(240) {
+            now += 8_333_333
+            loop.tick(PaintScene(line, it + 1.0, running = true), false)
+        }
+        assertTrue("${chip.drawn.size - before}", chip.drawn.size - before in 118..122)
+    }
+
+    @Test
+    fun aScanThatTellsNothingNewOfThisMinuteLeadsNowhere() {
+        val a = scan(0)
+        val b = scan(360)
+        val c = scan(720)
+        val chip = first(PaintScene(PaintTimeline(listOf(a, b)), 100.0))
+        val scene = PaintScene(PaintTimeline(listOf(a, b, c)), 100.0)
+        assertEquals(-1, tick(scene, false))
+        assertEquals(listOf(1f, 1f), chip.leads)
+    }
+
+    @Test
+    fun aThirdScanWaitsUntilTheSecondHasArrived() {
+        val a = scan(0)
+        val b = scan(360)
+        val c = scan(720)
+        val chip = first(PaintScene(PaintTimeline(listOf(a)), 800.0))
+        repeat(20) { assertTrue(tick(PaintScene(PaintTimeline(listOf(a, b)), 800.0), false) >= 0) }
+        val last = PaintScene(PaintTimeline(listOf(a, b, c)), 800.0)
+        var n = 0
+        while (tick(last, false) >= 0 && n < 500) n++
+        assertTrue("$n", n in 100..135)
+        val leads = chip.leads.drop(1)
+        // Twice from nothing to all, and never a step back but the one between the two.
+        assertEquals(1, leads.zipWithNext().count { (x, y) -> y < x - 1e-6f })
+        assertEquals(1f, leads.last(), 0f)
+    }
+
+    @Test
+    fun withLittleMotionANewScanIsThereAtOnce() {
+        val a = scan(0)
+        val b = scan(360)
+        val chip = first(PaintScene(PaintTimeline(listOf(a)), 400.0, still = true))
+        assertEquals(-1, tick(PaintScene(PaintTimeline(listOf(a, b)), 400.0, still = true), false))
+        assertEquals(1f, chip.leads.last(), 0f)
+    }
+
+    @Test
+    fun whilePlayingTheNextPicturesAreMadeAheadAndAtRestNot() {
+        val line = PaintTimeline(listOf(scan(0), scan(360)))
+        val chip = first(PaintScene(line, 0.0, running = true))
+        chip.parts = 3
+        val scene = PaintScene(line, 1.0, running = true)
+        assertTrue(tick(scene, false) >= 0)
+        val asks = chip.asks
+        tick(PaintScene(line, 2.0), false)
+        assertEquals(asks, chip.asks)
+    }
+
+    @Test
+    fun aSlowPhonePlaysEverySecondPicture() {
+        val line = PaintTimeline(listOf(scan(0)))
+        val chip = first(PaintScene(line, 0.0, running = true))
+        fun run(n: Int, from: Int): Int {
+            val before = chip.drawn.size
+            repeat(n) {
+                now += 34_000_000
+                loop.tick(PaintScene(line, from + it.toDouble(), running = true), false)
+            }
+            return chip.drawn.size - before
+        }
+        assertTrue(run(400, 1) > 200)
+        val late = run(100, 1000)
+        assertTrue("$late", late in 48..52)
+    }
+
+    @Test
+    fun aMapThatWasTakenAwayIsLetGoAndARefusalStays() {
+        val scene = PaintScene(PaintTimeline(listOf(scan(0))), 0.0)
+        val chip = first(scene)
+        loop.letGo()
+        assertTrue(chip.gone)
+        loop.refuse("no picture")
+        assertTrue(chip.closed)
+        assertEquals(PaintLoop.State.Refused("no picture"), states.last())
+        assertEquals(-1, tick(scene, false))
+        assertEquals(1, chips.size)
     }
 
     @Test

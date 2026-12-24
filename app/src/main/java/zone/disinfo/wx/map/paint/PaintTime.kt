@@ -3,12 +3,14 @@ package zone.disinfo.wx.map.paint
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
+import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
 /**
  * One scan as the server sends it. [wide]: the national picture (q, snow). [local]: a near radar (q, coverage, kind) that
  * lies over it. [flow]: the motion of its rain; [mean]: the steady motion, for the time after the last scan. [cell]:
- * degrees of the server's own cell (X-Crop), in which the motion is counted. [time]: seconds since 1970.
+ * degrees of the server's own cell (X-Crop), in which the motion is counted. [nation]: how far the server has a picture at
+ * all; between there and the rim of [wide] lies ground that was only not fetched. [time]: seconds since 1970.
  */
 internal class PaintScan(
     val id: String,
@@ -18,23 +20,38 @@ internal class PaintScan(
     val mean: RadarPixels? = null,
     val local: RadarPixels? = null,
     val cell: Double = .01,
+    val nation: RadarBounds? = null,
 ) {
+    /** For the west, north, east and south rim of [wide]: 1 where more ground lies beyond that was not fetched. */
+    val open: FloatArray
+
     init {
-        requireNotNull(wide.bounds)
+        val at = requireNotNull(wide.bounds)
+        open = if (nation == null) FloatArray(4) { 1f } else booleanArrayOf(
+            at.west > nation.west + cell, at.north < nation.north - cell, at.east < nation.east - cell, at.south > nation.south + cell,
+        ).let { more -> FloatArray(4) { if (more[it]) 1f else 0f } }
     }
+
+    /** Whether the server's picture ends before this spot. */
+    fun beyond(lon: Double, lat: Double) = nation != null && (lon < nation.west || lon > nation.east || lat < nation.south || lat > nation.north)
 }
 
 /** Between two scans, at one, or after the last: seconds since [a], seconds from [a] to [b], seconds of the nowcast. */
 internal class PaintMoment(val a: PaintScan, val b: PaintScan?, val go: Float, val gap: Float, val lead: Float) {
     /** 0 seen by radar, 1 told from it. Turns within six minutes, so that nothing jumps at the last scan. */
     val told: Float get() = PaintTimeline.smooth(0f, 360f, lead)
+
+    /** How much of a forecast it looks: 0 at the last scan, 1 half an hour on. The first minutes pass unseen, for now lies there. */
+    val ahead: Float get() = PaintTimeline.smooth(240f, 1800f, lead)
 }
 
-/** All scans of a place, by time. */
-internal class PaintTimeline(scans: List<PaintScan>) {
+/** All scans of a place, by time. [nobody]: there are none because no radar of the server looks here, and not because they are on their way. */
+internal class PaintTimeline(scans: List<PaintScan>, val nobody: Boolean = false) {
     val scans = scans.distinctBy { it.time }.sortedBy { it.time }
     val first get() = scans.firstOrNull()?.time
     val last get() = scans.lastOrNull()?.time
+    /** Whether the way of the rain in the newest scan is known. Without it nothing can be told of the hour to come. */
+    val moves get() = scans.lastOrNull()?.let { it.flow != null || it.mean != null } ?: false
 
     /** What the map shows at [time]; null where nobody can say: without scans, before the first, and an hour after the last. */
     fun at(time: Double): PaintMoment? {
@@ -48,6 +65,16 @@ internal class PaintTimeline(scans: List<PaintScan>) {
             if (scans[m].time <= time) lo = m else hi = m
         }
         return PaintMoment(scans[lo], scans[hi], (time - scans[lo].time).toFloat(), (scans[hi].time - scans[lo].time).toFloat(), 0f)
+    }
+
+    /** The next [count] scans that a running [time] comes to. */
+    fun after(time: Double, count: Int): List<PaintScan> = scans.filter { it.time > time }.take(count)
+
+    /** Whether [other] says the very same of [time]. */
+    fun same(other: PaintTimeline, time: Double): Boolean {
+        val a = at(time)
+        val b = other.at(time)
+        return a?.a === b?.a && a?.b === b?.b
     }
 
     companion object {
@@ -87,8 +114,9 @@ internal object PaintTides {
  * between the cells of the radar it goes straight.
  */
 internal class PaintReader(private val timeline: PaintTimeline) {
-    /** [level] on the scale of rain; of snow and ice use [PaintLevels.own]. [covered] below one half: no radar, which is not dry. */
-    data class Reading(val level: Float, val snow: Float, val covered: Float)
+    /** [level] on the scale of rain; of snow and ice use [PaintLevels.own]. [covered] below one half: no radar, which is not dry;
+     * and with [known] false too the radar was only not asked for this ground. */
+    data class Reading(val level: Float, val snow: Float, val covered: Float, val known: Boolean = true)
 
     fun at(lon: Double, lat: Double, time: Double): Reading? = timeline.at(time)?.let { read(it, lon, lat) }
 
@@ -135,7 +163,7 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         val rb = scan(b, bx, by)
         val wa = (1 - w) * ra.covered + 1e-5f
         val wb = w * rb.covered + 1e-5f * w
-        return Reading((ra.level * wa + rb.level * wb) / (wa + wb), (ra.snow * wa + rb.snow * wb) / (wa + wb), ra.covered * (1 - w) + rb.covered * w)
+        return Reading((ra.level * wa + rb.level * wb) / (wa + wb), (ra.snow * wa + rb.snow * wb) / (wa + wb), ra.covered * (1 - w) + rb.covered * w, if (w < .5f) ra.known else rb.known)
     }
 
     /** Degrees a second, east and south, and the age of the data in seconds. */
@@ -157,11 +185,21 @@ internal class PaintReader(private val timeline: PaintTimeline) {
         return doubleArrayOf(u * k, v * k, if (flow.channels >= 3) byte(2) * 10 else 0.0)
     }
 
+    private companion object {
+        /** Degrees over which the near picture fades into the national one. */
+        const val RIM = .06f
+    }
+
     private fun scan(s: PaintScan, lon: Double, lat: Double): Reading {
+        val at = requireNotNull(s.wide.bounds)
+        if (lon < at.west || lon > at.east || lat < at.south || lat > at.north) return Reading(0f, 0f, 0f, s.beyond(lon, lat))
         val wide = cells(s.wide, lon, lat, false)
         val local = s.local?.let { cells(it, lon, lat, true) } ?: return Reading(wide[0], wide[2], wide[1])
         if (local[1] <= .5f) return Reading(wide[0], wide[2], wide[1])
-        val k = if (wide[1] < .5f) 1f else local[3]
+        // Towards its own rim the near picture gives way to the national one, as in scan.frag.
+        val b = requireNotNull(s.local.bounds)
+        val rim = minOf(lon - b.west, b.east - lon, lat - b.south, b.north - lat).toFloat()
+        val k = if (wide[1] < .5f) 1f else local[3] * PaintTimeline.smooth(0f, RIM, rim)
         return Reading(wide[0] + (local[0] - wide[0]) * k, wide[2] + (local[2] - wide[2]) * k, wide[1] + (1 - wide[1]) * k)
     }
 

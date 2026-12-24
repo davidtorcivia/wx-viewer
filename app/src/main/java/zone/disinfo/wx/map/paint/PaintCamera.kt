@@ -133,10 +133,24 @@ internal class PaintPlan(val camera: PaintCamera) {
         /** Units of one cell of the net: 2 to 4 dp. */
         const val CELL = 2.0
         const val MARGIN = 16f
-        const val ROUND = 4096.0
+        const val ROUND = 32768.0
         private const val STEP = 16
         private const val BRUSH = 3.0
         private const val EARTH = 40_075_016.686
+
+        /**
+         * Seconds of weather in one second while it plays. From afar three hours in a quarter of a minute, as the old radar ran;
+         * the closer, the slower, or the rain would cross the glass in a blink and the paint would boil.
+         */
+        fun rate(zoom: Double) = (340 * 2.0.pow(-.62 * (zoom - 9.4))).coerceIn(48.0, 800.0)
+
+        /**
+         * Minutes of weather in which a cloud of pigment or a stroke of the pen comes and goes, for a whole zoom: so long
+         * that it lasts [ROUNDS] seconds before the eye while the weather plays.
+         */
+        fun round(whole: Int) = ROUNDS * rate(whole.toDouble()) / 60
+
+        private const val ROUNDS = 1.8
 
         /** 0 the country and the city, 1 the street: what is painted broader and quieter close by. Without a step. */
         fun near(zoom: Double): Float = when {

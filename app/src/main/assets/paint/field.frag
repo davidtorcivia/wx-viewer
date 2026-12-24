@@ -10,9 +10,10 @@ uniform vec2 u_middle;                  // of the net, in its cells
 uniform vec4 u_sky;                     // units of the ground -> degrees: east per unit, y per unit, sinh and cosh of the middle's y
 uniform vec3 u_time;                    // seconds since scan a, seconds from a to b (0: only a), seconds of the nowcast
 uniform vec4 u_flow;                    // degrees a second for one step of the flow's bytes, of a and of b; units of the ground for a degree, east and south
+uniform vec4 u_nation, u_aOpen, u_bOpen;   // the ground of the server's whole picture, as above; west, north, east, south rim of a scan: 1 where more ground was only not fetched
 uniform float u_cell, u_coarse, u_far, u_ages, u_hasKinds;
 layout(location = 0) out vec4 o_rain;   // level, snow, ice, covered
-layout(location = 1) out vec4 o_way;    // units of the ground a minute, east and south
+layout(location = 1) out vec4 o_way;    // units of the ground a minute, east and south; 1 where the radar was asked, 0 where it was not
 const float DEG = 57.29577951308232;
 
 vec2 degrees_(vec2 u) {
@@ -22,10 +23,12 @@ vec2 degrees_(vec2 u) {
     return vec2(u.x * u_sky.x, -a * DEG);
 }
 vec4 b3(float f) { float g = 1. - f; return vec4(g * g * g, 3. * f * f * f - 6. * f * f + 4., 3. * g * g * g - 6. * g * g + 4., f * f * f) / 6.; }
-// level, snow, covered of a scan, and the strongest near by, through a round brush
-vec4 scan(sampler2D s, vec4 at, vec2 p) {
-    vec2 uv = at.xy + p * at.zw;
-    if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0);
+// level, snow, covered of a scan, through a round brush, and whether it was fetched here: that fades towards the rim, so that no edge of a picture is ever seen
+vec4 scan(sampler2D s, vec4 at, vec4 open, vec2 p) {
+    vec2 uv = at.xy + p * at.zw, n = u_nation.xy + p * u_nation.zw;
+    if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec4(0, 0, 0, n.x < 0. || n.y < 0. || n.x > 1. || n.y > 1. ? 1. : 0.);
+    vec4 in_ = vec4(uv, 1. - uv) * (u_flow.zw / at.zw).xyxy + (1. - open) * 1e4;
+    float known = smoothstep(0., 24., min(min(in_.x, in_.y), min(in_.z, in_.w)));
     vec4 r = vec4(0);
     if (u_coarse <= 0.) {
         ivec2 size = textureSize(s, 0);
@@ -41,7 +44,7 @@ vec4 scan(sampler2D s, vec4 at, vec2 p) {
     }
     float l = r.r * 5. / max(r.g, 1e-3), top = r.a * 5.;
     l = max(l, mix(l, top, .8 * u_far * smoothstep(3.9, 4.4, top)));
-    return vec4(l, r.b / max(r.g, 1e-3), r.g, 0.);
+    return vec4(l, r.b / max(r.g, 1e-3), r.g, known);
 }
 // degrees a second, east and south; what cannot be true counts as unknown
 vec3 way(sampler2D f, vec4 at, float unit, vec2 p) {
@@ -56,10 +59,10 @@ void main() {
         vec2 q = p; float n = u_time.z / 4.;
         for (int i = 3; i >= 0; i--) { float t = (float(i) + .5) * n; q -= n * mix(way(u_fa, u_faAt, u_flow.x, q).xy, way(u_fb, u_fbAt, u_flow.y, q).xy, smoothstep(0., 1200., t)); }
         v = mix(way(u_fa, u_faAt, u_flow.x, p).xy, way(u_fb, u_fbAt, u_flow.y, p).xy, smoothstep(0., 1200., u_time.z));
-        r = scan(u_a, u_aAt, q);
+        r = scan(u_a, u_aAt, u_aOpen, q);
     } else if (u_time.y <= 0.) {
         v = way(u_fa, u_faAt, u_flow.x, p).xy;
-        r = scan(u_a, u_aAt, p);
+        r = scan(u_a, u_aAt, u_aOpen, p);
     } else {
         float f = clamp(u_time.x / u_time.y, 0., 1.), w = f * f * (3. - 2. * f);
         vec3 a = way(u_fa, u_faAt, u_flow.x, p), b = way(u_fb, u_fbAt, u_flow.y, p);
@@ -73,12 +76,12 @@ void main() {
             qb = p + gap * ((1. - f) * b0 + .5 * (1. - f * f) * (b1 - b0));
         }
         v = mix(a.xy, b.xy, f) * gap / u_time.y;
-        vec4 ra = scan(u_a, u_aAt, qa), rb = scan(u_b, u_bAt, qb);
+        vec4 ra = scan(u_a, u_aAt, u_aOpen, qa), rb = scan(u_b, u_bAt, u_bOpen, qb);
         float wa = (1. - w) * ra.z + 1e-5, wb = w * rb.z + 1e-5 * w;
-        r = vec4((ra.x * wa + rb.x * wb) / (wa + wb), (ra.y * wa + rb.y * wb) / (wa + wb), mix(ra.z, rb.z, w), 0.);
+        r = vec4((ra.x * wa + rb.x * wb) / (wa + wb), (ra.y * wa + rb.y * wb) / (wa + wb), mix(ra.z, rb.z, w), mix(ra.w, rb.w, w));
     }
     vec2 kinds = u_hasKinds > 0. ? texture(u_kinds, u_kindsAt.xy + p * u_kindsAt.zw).rg : vec2(0);
     float ice = kinds.g, snow = max(r.y, kinds.r) * (1. - ice);
     o_rain = vec4(r.x, snow, ice, r.z);
-    o_way = vec4(v * u_flow.zw * 60., 0., 1.);
+    o_way = vec4(v * u_flow.zw * 60., r.w, 1.);
 }
