@@ -75,26 +75,34 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
     private val thread = HandlerThread("river", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private val loop = LiveLoop(
-        open = { LiveStage.open { LivePress(source.file, source.blocks, worker) { wake() } } },
+        open = { LiveStage.open { LivePress(source.file, source.blocks, worker) { beat.wake() } } },
         tell = { state -> main.post { tell(state) } },
         meter = meter,
     )
     private lateinit var frames: Choreographer
-    private var asked = false
-    private val frame = Choreographer.FrameCallback { nanos ->
-        asked = false
-        val rest = loop.tick(nanos, hour, moving)
-        handler.removeCallbacks(next)
-        if (rest >= 0) handler.postDelayed(next, rest)
-    }
-    private val next = Runnable(::ask)
+    private val frame = Choreographer.FrameCallback { beat.frame(it) }
+    private val beat: LiveBeat = LiveBeat(
+        object : LiveBeat.Clock {
+            override fun post(what: Runnable) {
+                handler.post(what)
+            }
+
+            override fun postDelayed(what: Runnable, millis: Long) {
+                handler.postDelayed(what, millis)
+            }
+
+            override fun remove(what: Runnable) = handler.removeCallbacks(what)
+            override fun postFrame() = frames.postFrameCallback(frame)
+            override fun removeFrame() = frames.removeFrameCallback(frame)
+        },
+    ) { nanos -> loop.tick(nanos, hour, moving) }
 
     @Volatile
     var hour = 0f
         set(value) {
             if (field == value) return
             field = value
-            wake()
+            beat.wake()
         }
 
     @Volatile
@@ -102,7 +110,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
         set(value) {
             if (field == value) return
             field = value
-            wake()
+            beat.wake()
         }
 
     val view = SurfaceView(context).apply { holder.addCallback(this@RiverWindow) }
@@ -112,20 +120,10 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
         app.registerComponentCallbacks(this)
     }
 
-    private fun wake() {
-        handler.post(next)
-    }
-
-    private fun ask() {
-        if (asked) return
-        asked = true
-        frames.postFrameCallback(frame)
-    }
-
     fun resume() {
         handler.post {
             loop.resume()
-            ask()
+            beat.wake()
         }
     }
 
@@ -145,7 +143,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
         val surface = holder.surface
         handler.post {
             loop.window(surface, width, height)
-            ask()
+            beat.wake()
         }
     }
 
@@ -172,7 +170,11 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
     }
 
     private fun trim(all: Boolean) {
-        handler.post { loop.trim(all) }
+        handler.post {
+            loop.trim(all)
+            // What was thrown away although the page is seen must come back by itself.
+            beat.wake()
+        }
     }
 
     fun close() {
@@ -180,6 +182,7 @@ private class RiverWindow(context: Context, source: RiverSource, meter: LiveMete
         view.holder.removeCallback(this)
         handler.post {
             handler.removeCallbacksAndMessages(null)
+            beat.stop()
             loop.close()
             worker.shutdown()
             thread.quitSafely()

@@ -13,6 +13,8 @@ class LiveLoopTest {
         var refuse: String? = null
         var closed = false
         var thrifty = 0
+        /** What happens elsewhere while the picture of this number is printed. */
+        var meanwhile: (Int) -> Unit = {}
         val windows = mutableListOf<Any?>()
         val drawn = mutableListOf<Pair<Float, Int>>()
 
@@ -25,7 +27,7 @@ class LiveLoopTest {
         override fun draw(hour: Float, step: Int): Drawn {
             refuse?.let { throw ChipRefused(it) }
             drawn += hour to step
-            return answer
+            return answer.also { meanwhile(drawn.size) }
         }
 
         override fun spare() {
@@ -102,6 +104,85 @@ class LiveLoopTest {
         chip.answer = Drawn.NotReady
         loop.tick(3, 30f, false)
         assertEquals("a finished picture stands in", LiveLoop.State.Blank, told.last())
+    }
+
+    /** The thread of the river by hand: what is posted waits in [due], a picture of the screen comes with [frame]. */
+    private inner class Hand(private val hour: () -> Float, private val moving: Boolean) : LiveBeat.Clock {
+        val due = ArrayDeque<Runnable>()
+        val later = mutableListOf<Pair<Runnable, Long>>()
+        var frames = 0
+        val beat = LiveBeat(this) { loop.tick(it, hour(), moving) }
+
+        override fun post(what: Runnable) {
+            due += what
+        }
+
+        override fun postDelayed(what: Runnable, millis: Long) {
+            later += what to millis
+        }
+
+        override fun remove(what: Runnable) {
+            due.removeAll { it === what }
+            later.removeAll { it.first === what }
+        }
+
+        override fun postFrame() {
+            frames++
+        }
+
+        override fun removeFrame() {
+            frames = 0
+        }
+
+        /** Until the thread sleeps with nobody to wake it. */
+        fun run() {
+            while (true) {
+                while (due.isNotEmpty()) due.removeFirst().run()
+                if (frames == 0) return
+                assertEquals("asked for once", 1, frames)
+                frames = 0
+                beat.frame(0)
+            }
+        }
+    }
+
+    @Test
+    fun whatComesDuringAPictureIsPrintedNext() {
+        lateinit var hand: Hand
+        var hour = 3f
+        // The worker has the next piece ready, or somebody turns to another hour, while this picture is on the press.
+        next = {
+            FakeChip().apply {
+                answer = Drawn.NotReady
+                meanwhile = { picture ->
+                    if (picture == 2) answer = Drawn.Shown
+                    if (picture == 3) hour = 4f
+                    if (picture < 4) hand.beat.wake()
+                }
+            }
+        }
+        hand = Hand({ hour }, moving = false)
+        begin()
+        hand.beat.wake()
+        hand.run()
+        assertEquals(listOf(3f, 3f, 3f, 4f), chips.single().drawn.map { it.first })
+        assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Live), told)
+        assertTrue("nothing to wait for", hand.later.isEmpty())
+    }
+
+    @Test
+    fun aMovingRiverWaitsForOneStepAtATime() {
+        val hand = Hand({ 3f }, moving = true)
+        begin()
+        hand.beat.wake()
+        hand.run()
+        hand.beat.wake()
+        hand.run()
+        assertEquals(1, hand.later.size)
+        hand.beat.wake()
+        while (hand.due.isNotEmpty()) hand.due.removeFirst().run()
+        hand.beat.stop()
+        assertEquals("sleeps", 0, hand.due.size + hand.later.size + hand.frames)
     }
 
     @Test

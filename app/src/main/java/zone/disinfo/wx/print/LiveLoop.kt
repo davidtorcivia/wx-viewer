@@ -27,6 +27,55 @@ internal interface LiveChip : AutoCloseable {
 }
 
 /**
+ * Keeps the thread of the river going: from the next picture of the screen to the next, as long as somebody wakes it or
+ * [tick] wants to be asked again after some time. Waking and waiting are two things: whoever wakes it while a picture is
+ * being printed has something that this picture did not know of, so that is never taken back.
+ */
+internal class LiveBeat(private val clock: Clock, private val tick: Tick) {
+    /** The river's thread and the screen it prints for. */
+    interface Clock {
+        fun post(what: Runnable)
+        fun postDelayed(what: Runnable, millis: Long)
+        fun remove(what: Runnable)
+        /** [frame] comes once, with the next picture of the screen. */
+        fun postFrame()
+        fun removeFrame()
+    }
+
+    fun interface Tick {
+        /** The milliseconds until it wants to be asked again; below 0 only a wake does it. */
+        fun at(nanos: Long): Long
+    }
+
+    private var asked = false
+    private val woken = Runnable(::ask)
+    private val waited = Runnable(::ask)
+
+    /** From any thread. */
+    fun wake() = clock.post(woken)
+
+    private fun ask() {
+        if (asked) return
+        asked = true
+        clock.postFrame()
+    }
+
+    fun frame(nanos: Long) {
+        asked = false
+        clock.remove(waited)
+        val rest = tick.at(nanos)
+        if (rest >= 0) clock.postDelayed(waited, rest)
+    }
+
+    fun stop() {
+        clock.remove(woken)
+        clock.remove(waited)
+        clock.removeFrame()
+        asked = false
+    }
+}
+
+/**
  * When the living river is printed, and what happens when something goes wrong: the part without Android in it. It lives
  * on one thread. Nothing is printed that would look like the picture on the screen, so a river nobody touches costs
  * only the few steps a second of reeds and water, or nothing at all.
