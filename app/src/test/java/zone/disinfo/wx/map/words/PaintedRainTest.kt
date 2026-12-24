@@ -134,6 +134,14 @@ class PaintedRainTest {
         // The palest wash can be seen before the alerts would call it rain.
         fun words(strength: Double) = SpotWords.of(InventedRain { _, _, _ -> strength }, Touched(PLACE_X, PLACE_Y), storm("8:00")).first
         assertEquals(listOf("Dry", "Almost dry", "Light rain", "Rain", "Heavy rain", "Very heavy rain"), listOf(.3, .8, 1.2, 2.2, 3.9, 4.7).map(::words))
+        // Snow and ice show their colour sooner, from a quarter of the first level on, and are not dry there.
+        for (kind in listOf(PrecipKind.SNOW, PrecipKind.SLEET, PrecipKind.FREEZING_RAIN)) {
+            fun light(level: Float): String {
+                val falls = RainSteps.strength(PaintedRain.rate(PaintedRain.dbz(level), kind), kind).toDouble()
+                return SpotWords.of(InventedRain(kind = kind) { _, _, _ -> falls }, Touched(PLACE_X, PLACE_Y), storm("8:00")).first
+            }
+            assertEquals("$kind", listOf("Dry", "Almost dry", "Almost dry"), listOf(.05f, .3f, .5f).map(::light))
+        }
         // Never wider than the glass, however large the type.
         val long = SpotWords("Very heavy rain", "Hurricane Force Wind Warning until Wed 10:15 AM", 4, PrecipKind.RAIN)
         for ((w, h) in listOf(320f to 480f, 412f to 725f, 780f to 360f)) {

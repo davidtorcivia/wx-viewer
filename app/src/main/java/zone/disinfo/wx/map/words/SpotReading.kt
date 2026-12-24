@@ -37,7 +37,14 @@ data class SpotWords(val first: String, val second: String?, val step: Int, val 
         const val SHARE = .045f
         /** So much larger it is at least, for whoever asks for large type. */
         private const val LEAST = 1.3f
-        private const val TRACE = .6f
+
+        /** From where on the paint of [kind] can be seen: snow and ice show their colour from the first flakes on. */
+        private fun trace(kind: PrecipKind) =
+            when (kind) {
+                PrecipKind.SNOW, PrecipKind.WET_SNOW -> .45f
+                PrecipKind.SLEET, PrecipKind.FREEZING_RAIN -> .15f
+                else -> .6f
+            }
 
         /** [rain] null: there is no radar picture at all. */
         fun of(rain: RainOverTime?, spot: Touched, at: Long): SpotWords {
@@ -46,7 +53,7 @@ data class SpotWords(val first: String, val second: String?, val step: Int, val 
             val step = if (strength.isNaN()) RainStory.UNKNOWN else strength.toInt().coerceIn(0, RainSteps.VERY_HEAVY)
             val falls = when {
                 // The palest wash of the paint begins below the step from which the alerts call it rain.
-                step == 0 && strength >= TRACE -> "Almost dry"
+                step == 0 && strength >= trace(kind) -> "Almost dry"
                 step >= 0 -> HeadlineTeller.name(step, kind)
                 // Ground nobody asked for yet is not ground without radar.
                 rain != null && !rain.asked(spot.x, spot.y, at) -> "Radar on its way"
