@@ -40,30 +40,39 @@ void main() {
     // The paper leads the water, but never further than the truth allows, and on level ground by no more than the radar's own step.
     float G = max(steep, u_least), bound = u_stray.x, truth = min(steep / G, 1.);
     float raw = (wave.x * mix(26., 95., near) + (finger - .55) * mix(7., 26., near)) * (1. - .62 * calm) + n.g * mix(3.5, 6., near) * (1. - .75 * calm), more = (finger - .5) * mix(4., 14., near) * (1. - .8 * calm);
-    float even = clamp(wave.x * 2.8 + n.r * .8, -1., 1.) * u_stray.z / G * (1. - .7 * calm);
+    float even = clamp(wave.x * 2.8 + n.r * .8, -1., 1.) * u_stray.z / G * (1. - calm);
+    // Close by a step is a shore only where the rain really changes. Where it is so even that the radar's own trembling makes the step, no paper
+    // may draw islands along it, and it becomes a broad passage without a rim.
+    float sure = mix(1., smoothstep(.018, .05, max(was.w - 1., 0.) * .1 * max(scale.y, .5)), calm);
     #define HELD(x) ((x) * bound / sqrt(bound * bound + (x) * (x)) * truth + even * (1. - min(1., truth * G * bound / u_stray.z)))
     float push = HELD(raw), push2 = HELD(raw + more);
-    float wide = mix(mix(.7, 1.1, near), min(mix(13., 46., near), u_stray.y), soft) + (1. - truth) * mix(1., 9., near) * (1. - calm), dens = 0., heavy;
+    float wide = mix(mix(.7, 1.1, near), min(mix(13., 46., near), u_stray.y), soft) + (1. - truth) * mix(1., 9., near) * (1. - calm) + (1. - sure) * .35 / G, dens = 0., heavy, first = 0.;
     // A forecast has no firm shore: its rim breaks up, and close by it runs out softly.
-    float firm = mix(1., mix(smoothstep(-.04, .10, n.b + .35 * wave.x), 1., .4 * calm), u_stray.w);
+    float firm = sure * mix(1., mix(smoothstep(-.04, .10, n.b + .35 * wave.x), 1., .4 * calm), u_stray.w);
     vec3 coats = mix(u_coats, u_calmCoats, calm);
     for (int k = 1; k <= 3; k++) {
         float fk = float(k), d = (l - fk) / G + (k == 1 ? push : push2), w = k == 1 ? wide * mix(1.7, 1., calm) + min(mix(3., 10., near), .4 * u_stray.y) * (1. - calm) : wide;
         float c = smoothstep(-w, w, d);
         float edge = firm * (1. - soft * .8) * (exp(-max(d, 0.) / mix(mix(1.1, 1.5, near), 2.1, calm)) * smoothstep(-.6, .6, d) * mix(.80, 1.05, calm) + exp(-max(d, 0.) / mix(6., 15., near)) * c * mix(.26, .40, calm));
         float back = exp(-abs(d + mix(7., 22., near)) / mix(3., 8., near)) * .16 * (1. - c) * (1. - calm);
+        if (k == 1) first = c;
         dens += coats[k - 1] * (c * (1. + edge * mix(2.5, 3.1, near) + mix(.45, .16, calm) * clamp(l - fk, 0., 1.)) - (k > 1 ? back : 0.));
     }
     // Snow and ice show their own colour from the first fall on; a green so thin would be no other than a blue so thin.
-    // Close by they have the one clear shore of the rain instead.
-    dens = max(dens, 0.) + (cold * (.075 * smoothstep(0., .9, l) + .03 * snow * smoothstep(.8, 2.4, l)) + ice * .045 * smoothstep(.1, 1., l)) * (1. - calm);
+    // Close by they have the one clear shore of the rain, and before it a thin even wash without a rim: the lightest snow is not dry.
+    dens = max(dens, 0.) + (cold * (.075 * smoothstep(0., .9, l) + .03 * snow * smoothstep(.8, 2.4, l)) + ice * .045 * smoothstep(.1, 1., l)) * (1. - calm)
+        + cold * .055 * smoothstep(.12, .40, l) * (1. - first) * calm;
     dens *= u_law.y * mix(1., u_law.z, cold);
     // Wet into wet: green warms and reddens by the real strength, fingered by the paper, without a shore.
-    float led = (1. - .72 * calm) * (clamp(push * G * 1.05, -.42, .42) + ((finger - .55) * .18 + n.b * .60 + wash.w * .34) * mix(1.15, .9, near));
+    float led = (1. - .72 * calm) * (clamp(push * G * 1.05, -.42, .42) + ((finger - .55) * .18 + n.b * mix(.60, .08, calm) + wash.w * mix(.34, .08, calm)) * mix(1.15, .9, near));
     float hold = max(bound * steep, u_stray.z), lu = l + led * hold / sqrt(hold * hold + led * led);
-    float w1 = smoothstep(u_warm.x, u_warm.y, lu), c4 = smoothstep(u_warm.z, u_warm.w, lu) * .80 + smoothstep(3.98, 4.06, lu) * .20;
+    // Close by a part of the red has a shore of its own, as clear as the others.
+    float red = (l - 4.) / G + push2, shore = smoothstep(-wide, wide, red);
+    float w1 = smoothstep(u_warm.x, u_warm.y, lu), c4 = smoothstep(u_warm.z, u_warm.w, lu) * mix(.80, .62, calm) + mix(smoothstep(3.98, 4.06, lu), shore, calm) * mix(.20, .38, calm);
     float seam = smoothstep(.45, .62, wash.y);
-    heavy = c4 + .30 * clamp(l - 4., 0., 1.) + seam * .42 * exp(-pow((lu - 4.02) / .05, 2.)) + (1. - seam) * .10 * exp(-pow((lu - 3.72) / .06, 2.));
+    heavy = c4 + .30 * clamp(l - 4., 0., 1.)
+        + (1. - calm) * (seam * .42 * exp(-pow((lu - 4.02) / .05, 2.)) + (1. - seam) * .10 * exp(-pow((lu - 3.72) / .06, 2.)))
+        + calm * firm * (exp(-max(red, 0.) / 2.1) * smoothstep(-.6, .6, red) * .22 + exp(-max(red, 0.) / mix(6., 15., near)) * shore * .10);
     // Tide marks: where the heavy shore stood some minutes ago, now dry.
     vec3 line = exp(-abs(was.xyz + push2) / mix(1., 1.5, near));
     float tide = dot(line, u_ages.xyz) * (1. - soft) * .34 * wet * step(.4, l) * (1. - u_stray.w) * mix(1., truth, near) * (1. - .5 * calm);

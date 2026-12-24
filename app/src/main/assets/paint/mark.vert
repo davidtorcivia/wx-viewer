@@ -53,7 +53,7 @@ void main() {
         want = smoothstep(.15, 4.1, l);
         // Loose groups and rows, as a hand sets them, and not a pattern.
         float crowd = mix(.35 + 1.3 * float(dice(id >> 2, 77u).x >> 8u) / 16777216., 1., want);
-        on = smoothstep(0., .10, area * mix((.006 + .275 * want * want) * crowd / 125., (.06 + .07 * want) / 690., near) * small * small * mix(1., .5, smoothstep(0., .45, near)) - h2.x) * step(.4, l) * wet;
+        on = smoothstep(0., .10, area * mix((.006 + .275 * want * want) * crowd / 125., (.06 + .07 * want) / 690., near) * small * small * mix(1., .5, smoothstep(0., .45, near)) - h2.x) * smoothstep(mix(.39, .72, u_calm), mix(.41, 1.05, u_calm), l) * wet;
         len = mix(24., 46., near) * (.38 + .34 * h2.y) * (.8 + .35 * want) * small;
         half_ = mix(.32, .98, want) * mix(.95, .8, near) * alive * small;
     } else if (u_kind == 1) {

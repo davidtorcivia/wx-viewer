@@ -8,7 +8,7 @@ uniform vec4 u_net;                     // net cell -> the paper's own units: xy
 uniform float u_mix, u_near, u_reach, u_least;   // between the two sizes; 0 city to 1 street; dp over which steepness is measured; least steepness
 uniform vec4 u_drift;                   // how far along the pigment is (0 to 1) for the two sizes, and the minutes of a round of each
 layout(location = 0) out vec4 o_rain;   // level, steepness (levels a dp), snow, ice
-layout(location = 1) out vec4 o_was;    // dp inside the heavy shore of three earlier moments, covered
+layout(location = 1) out vec4 o_was;    // dp inside the heavy shore of three earlier moments; 0 to 1 covered, and above 1, where it is, ten times the levels a km
 layout(location = 2) out vec4 o_wave;   // lobes, how wet the paper was, how the paper leads the water (dp)
 layout(location = 3) out vec4 o_wash;   // clouds of pigment, where it gathers, whether the radar was asked here, islands of colour
 // One reading of the paper repeats every 256 steps. Which part of the sheet is read changes from place to place, so that no pattern ever
@@ -35,7 +35,7 @@ void main() {
     vec4 r = texture(u_rain, uv);
     k1 = part(p * .5); k2 = part(p);
     o_rain = vec4(r.r, slope(u_rain, uv, e, u_reach), r.gb);
-    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a);
+    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a + smoothstep(.8, .95, r.a) * min(texture(u_way, uv).a * 10., 4.));
     vec4 a = w(p, .625, 9.), b = w(p, 1.125, 77.);
     vec2 lead = 18. * (a.rg * .70 + b.ba * .30);
     vec2 q = p + lead / u_net.w;
