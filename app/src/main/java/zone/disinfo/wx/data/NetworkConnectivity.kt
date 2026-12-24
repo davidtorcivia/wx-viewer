@@ -87,6 +87,14 @@ object NetworkConnectivity {
             NetworkAvailability.UNKNOWN
         }
 
+    /** Whether what is loaded now may cost money; true when nobody knows. */
+    fun isMetered(context: Context): Boolean =
+        try {
+            context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+        } catch (_: Exception) {
+            true
+        }
+
     fun observe(context: Context): Flow<NetworkAvailability> = callbackFlow {
         val app = context.applicationContext
         val manager = app.getSystemService(ConnectivityManager::class.java)

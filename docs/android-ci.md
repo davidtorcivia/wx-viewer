@@ -38,6 +38,13 @@ phase is the fast feedback path; the full acceptance gate remains required on
 every existing push, pull request and manual trigger. The manual performance
 comparison still measures baseline, candidate and baseline repeat in that order.
 
+## Size of the app
+
+The build job also makes one app file for each processor type and, in a second call, an App Bundle, checks each file with
+`scripts/verify-preview-apk.sh`, and fails when the file for a phone is over the limits in
+`scripts/ci/check-app-size.py`. The table is in the job's summary. The device lanes still install the universal file under
+its old name, `app-preview.apk`. More in [app size](app-size.md).
+
 ## Build cache
 
 The Android build restores GitHub Actions cache state using the OS, architecture,

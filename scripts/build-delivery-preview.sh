@@ -76,6 +76,7 @@ for tool in apksigner aapt2 zipalign; do
 done
 command -v unzip >/dev/null || fail "unzip is required."
 command -v sha256sum >/dev/null || fail "sha256sum is required."
+command -v python3 >/dev/null || fail "python3 is required."
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/wx-delivery-preview.XXXXXX")
 output_temp=
@@ -137,30 +138,50 @@ GRADLE
 printf 'Approved signing certificate verified. Building minified delivery preview.\n'
 bash ./gradlew --no-daemon --no-configuration-cache --no-build-cache --no-scan \
   --init-script "$work_dir/delivery-signing.gradle" :app:assemblePreview
-apk="$WX_DELIVERY_BUILD_DIR/outputs/apk/preview/app-preview.apk"
-[[ -s "$apk" ]] || fail "Gradle did not produce the expected preview APK."
 [[ -s "$WX_DELIVERY_BUILD_DIR/outputs/mapping/preview/mapping.txt" ]] ||
   fail "The preview has no R8 mapping output; minification was not verified."
-if ! "$build_tools/apksigner" verify --verbose --print-certs "$apk" >"$work_dir/apk-certificate.txt" 2>&1; then
-  fail "APK signature verification failed."
-fi
-signer_count=$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' "$work_dir/apk-certificate.txt" || true)
-apk_certificate_sha256=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' "$work_dir/apk-certificate.txt" | tr '[:upper:]' '[:lower:]')
-[[ "$signer_count" == 1 && "$apk_certificate_sha256" == "$expected_certificate_sha256" ]] ||
-  fail "The built APK is not signed solely by the approved delivery certificate."
-badging=$("$build_tools/aapt2" dump badging "$apk")
-[[ "$badging" == "package: name='$expected_application_id' "* ]] ||
-  fail "The built APK has an unexpected application ID."
-bash scripts/verify-preview-apk.sh "$apk"
+
+verify_delivery() {
+  local apk=$1 signer_count certificate badging
+  [[ -s "$apk" ]] || fail "Gradle did not produce the expected preview APK."
+  if ! "$build_tools/apksigner" verify --verbose --print-certs "$apk" >"$work_dir/apk-certificate.txt" 2>&1; then
+    fail "APK signature verification failed."
+  fi
+  signer_count=$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' "$work_dir/apk-certificate.txt" || true)
+  certificate=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' "$work_dir/apk-certificate.txt" | tr '[:upper:]' '[:lower:]')
+  [[ "$signer_count" == 1 && "$certificate" == "$expected_certificate_sha256" ]] ||
+    fail "The built APK is not signed solely by the approved delivery certificate."
+  badging=$("$build_tools/aapt2" dump badging "$apk")
+  [[ "$badging" == "package: name='$expected_application_id' "* ]] ||
+    fail "The built APK has an unexpected application ID."
+  bash scripts/verify-preview-apk.sh "$apk"
+}
+
+# The small file for today's phones, and the one that runs on every processor.
+built="$WX_DELIVERY_BUILD_DIR/outputs/apk/preview"
+verify_delivery "$built/wx-viewer-arm64-v8a.apk"
+verify_delivery "$built/app-preview.apk"
+python3 scripts/ci/check-app-size.py "$built/wx-viewer-arm64-v8a.apk"
 
 # Publish locally only after every check succeeds. CI's raw preview output stays
 # separate. The temporary build, signing override, and logs are removed on exit.
 output_dir="$repo_root/app/build/outputs/apk/delivery-preview"
 mkdir -p -- "$output_dir"
-output_temp=$(mktemp "$output_dir/.wx-viewer-preview.apk.XXXXXX")
-cp -- "$apk" "$output_temp"
-mv -f -- "$output_temp" "$output_dir/wx-viewer-preview.apk"
-output_temp=
-printf '\nVerified delivery APK: %s\n' "$output_dir/wx-viewer-preview.apk"
+publish() {
+  output_temp=$(mktemp "$output_dir/.$2.XXXXXX")
+  cp -- "$1" "$output_temp"
+  mv -f -- "$output_temp" "$output_dir/$2"
+  output_temp=
+}
+publish "$built/wx-viewer-arm64-v8a.apk" wx-viewer-phone-arm64.apk
+publish "$built/app-preview.apk" wx-viewer-preview.apk
+# Only packed is it small on the way: the app file keeps libraries and code ready to run.
+python3 - "$output_dir/wx-viewer-phone-arm64.apk" "$work_dir/phone.zip" <<'PYTHON'
+import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+    out.write(sys.argv[1], os.path.basename(sys.argv[1]))
+PYTHON
+publish "$work_dir/phone.zip" wx-viewer-phone-arm64.zip
+printf '\nVerified delivery APKs: %s\n' "$output_dir"
 printf 'Signing certificate SHA-256: %s\n' "$expected_certificate_sha256"
-sha256sum "$output_dir/wx-viewer-preview.apk"
+(cd -- "$output_dir" && sha256sum wx-viewer-phone-arm64.zip wx-viewer-phone-arm64.apk wx-viewer-preview.apk)

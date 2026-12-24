@@ -13,6 +13,9 @@ bash gradlew :app:connectedDebugAndroidTest  # requires a device or emulator
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
+The app for a phone, small: `bash gradlew :app:assemblePreview` makes `app/build/outputs/apk/preview/wx-viewer-arm64-v8a.apk`.
+[App size](docs/app-size.md) says what it weighs and which file is the right one.
+
 ## Status
 
 Preview under development. The web UI port and device testing are still in progress. See [verification](docs/verification.md) for actual test results.

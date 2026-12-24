@@ -1,0 +1,244 @@
+package zone.disinfo.wx.city
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import zone.disinfo.wx.data.HttpReply
+import zone.disinfo.wx.data.WeatherHttpClient
+
+/** Whether there is a network, and whether it may cost money. */
+internal interface CityNetwork {
+    fun isOnline(): Boolean
+    fun isMetered(): Boolean
+}
+
+/** Who is in front of the screen, for throwing out: the [shown] city never goes, the [saved] ones last. */
+internal data class CityUse(val shown: String?, val saved: Set<String>)
+
+/** What came of asking for a pack. Every "no" but [Here] leaves everything as it was, and asking again later is right. */
+internal enum class Fetched {
+    Here,
+    Offline,
+    /** The network costs money, and this month's small allowance for that does not hold the rest of the pack. */
+    Metered,
+    /** The store is full of what is wanted more, or the phone's storage is full. */
+    NoRoom,
+    /** It broke off. What came is kept, and the next time goes on from there. */
+    Interrupted,
+    /** The host does not have it, or answers something else. */
+    Refused,
+    /** All of it came and it was not what the catalogue promised. It is not asked for again for a day. */
+    Damaged,
+    /** Too short a time since the last failure. */
+    Resting,
+}
+
+/**
+ * Brings packs and the catalogue from the host [address] into the [store], one at a time through the app's own HTTP code,
+ * and by nothing but plain requests for files whose names are in the catalogue. Where the phone is, is in none of them.
+ */
+internal class CityFetcher(
+    private val address: String,
+    private val store: CityStore,
+    private val network: CityNetwork,
+    private val http: WeatherHttpClient = WeatherHttpClient(Semaphore(1)),
+    private val now: () -> Long = System::currentTimeMillis,
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+) {
+    private val turn = Mutex()
+    private val restUntil = HashMap<String, Long>()
+
+    /** After this returns [Fetched.Here] the pack lies in the store. [forShown]: somebody waits for it on the screen. */
+    suspend fun fetch(entry: CityEntry, use: CityUse, forShown: Boolean): Fetched = turn.withLock {
+        // Whoever waited for his turn may find it done by the one before.
+        if (store.has(entry)) return Fetched.Here
+        if (store.isCondemned(entry)) return Fetched.Damaged
+        if (resting(entry.hosted)) return Fetched.Resting
+        val result = try {
+            attempts(entry, use, forShown)
+        } catch (_: StorageRefused) {
+            // A full phone needs its last bytes more than we need half a city.
+            store.forget(entry)
+            Fetched.NoRoom
+        }
+        if (result != Fetched.Here && result != Fetched.Offline && result != Fetched.Metered) rest(entry.hosted)
+        result
+    }
+
+    private suspend fun attempts(entry: CityEntry, use: CityUse, forShown: Boolean): Fetched {
+        var tries = 0
+        while (true) {
+            var begun = store.begun(entry)
+            if (begun < entry.bytes) {
+                if (!network.isOnline()) return Fetched.Offline
+                if (!mayTake(entry.bytes - begun)) return Fetched.Metered
+                // Whoever only added a place does not push out the city of another one he saved.
+                if (!store.makeRoom((entry.bytes - begun).toLong(), use.shown, use.saved, evenSaved = forShown, keep = entry)) return Fetched.NoRoom
+                val result = request(entry, begun)
+                if (result != Fetched.Here) {
+                    val brought = store.begun(entry) > begun
+                    if (result != Fetched.Interrupted || !brought || ++tries >= TRIES) return result
+                    pause(PAUSE * tries)
+                    continue
+                }
+                begun = if (resumed) begun else 0
+            }
+            when (store.finish(entry)) {
+                Finished.Right -> return Fetched.Here
+                // All of it came, and then it was not there: somebody took the file away. The pack is not to blame.
+                Finished.Short -> return Fetched.Interrupted
+                Finished.Wrong -> Unit
+            }
+            // Perhaps only the beginning from an earlier time was spoilt. A pack that came in one piece was not.
+            if (begun == 0 || ++tries >= TRIES) {
+                store.condemn(entry.city, entry.version, entry.sha256)
+                return Fetched.Damaged
+            }
+        }
+    }
+
+    /** Whether the last answer went on from where we were. */
+    @Volatile private var resumed = false
+
+    private suspend fun request(entry: CityEntry, begun: Int): Fetched {
+        val writer = store.Writer(entry)
+        return try {
+            http.load(
+                "$address/${entry.hosted}",
+                if (begun > 0) mapOf("Range" to "bytes=$begun-") else emptyMap(),
+            ) { take(it, entry, begun, writer) }
+        } catch (e: StorageRefused) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Some phones throw other things than an IOException when a connection goes away.
+            Fetched.Interrupted
+        } finally {
+            // The thread that reads may still be at it after a cancellation. From here on it writes nothing.
+            writer.close()
+        }
+    }
+
+    private fun take(reply: HttpReply, entry: CityEntry, begun: Int, writer: CityStore.Writer): Fetched {
+        val from = when (reply.code) {
+            200 -> 0
+            206 -> begun
+            416 -> {
+                store.forget(entry)
+                return Fetched.Refused
+            }
+            else -> return Fetched.Refused
+        }
+        val rest = entry.bytes - from
+        val told = reply.header("Content-Length")?.trim()?.toLongOrNull()
+        val range = reply.header("Content-Range")
+        // Something else under this name: a page of the host, or a server that counts in another way.
+        if (told != null && told != rest.toLong() || reply.code == 206 && range?.startsWith("bytes $from-") != true) {
+            store.forget(entry)
+            return Fetched.Refused.also { reply.body.close() }
+        }
+        // It would send all of it again, and that may be more than was allowed.
+        if (!mayTake(rest)) return Fetched.Metered.also { reply.body.close() }
+        resumed = from > 0
+        writer.begin(from)
+        var left = rest
+        try {
+            reply.body.use { stream ->
+                val buffer = ByteArray(16 shl 10)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    left -= count
+                    if (left < 0) {
+                        store.forget(entry)
+                        return Fetched.Refused
+                    }
+                    writer.write(buffer, count)
+                }
+            }
+        } finally {
+            spend(rest - left)
+        }
+        return if (left == 0) Fetched.Here else Fetched.Interrupted
+    }
+
+    /** The host's catalogue, as it was last seen; null if there is none yet. */
+    fun catalogue(): CityCatalogue? = store.text(CityCatalogue.FILE)?.let { CityCatalogue.read(it.substringAfter('\n')) }
+
+    /** Asks the host whether its catalogue is still the same, not more often than every [CATALOGUE_AGE]. */
+    suspend fun refreshCatalogue() = turn.withLock {
+        val seen = store.text(SEEN)?.toLongOrNull()
+        if (seen != null && now() - seen in 0 until CATALOGUE_AGE || resting(CityCatalogue.FILE)) return
+        if (!network.isOnline() || !mayTake(1)) return
+        val old = store.text(CityCatalogue.FILE)?.takeIf { catalogue() != null }
+        val tag = old?.substringBefore('\n').orEmpty()
+        val result = try {
+            http.load("$address/${CityCatalogue.FILE}", if (tag.isNotEmpty()) mapOf("If-None-Match" to tag) else emptyMap(), totalTimeoutMs = 30_000) { reply ->
+                when (reply.code) {
+                    304 -> old.orEmpty()
+                    200 -> reply.body.use { stream ->
+                        val bytes = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            if (bytes.size() + count > CityCatalogue.MAX_BYTES) throw IOException("The catalogue is too large")
+                            bytes.write(buffer, 0, count)
+                        }
+                        spend(bytes.size())
+                        reply.header("ETag").orEmpty().replace('\n', ' ') + "\n" + bytes.toString("UTF-8")
+                    }
+                    else -> ""
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
+        if (result.isEmpty() || CityCatalogue.read(result.substringAfter('\n')) == null) {
+            // The one from before stays, or the app's own.
+            rest(CityCatalogue.FILE)
+            return
+        }
+        if (result != old) store.keepText(CityCatalogue.FILE, result)
+        store.keepText(SEEN, now().toString())
+    }
+
+    private fun resting(name: String): Boolean = restUntil[name]?.let { it - now() in 1..REST } == true
+
+    private fun rest(name: String) {
+        restUntil[name] = now() + REST
+    }
+
+    /* The allowance: how many bytes came over networks that may cost money, since when. */
+
+    private fun spent(): Pair<Long, Long> {
+        val (since, bytes) = store.text(CityStore.ALLOWANCE)?.split(' ')?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 } ?: listOf(now(), 0L)
+        return if (now() - since > MONTH) now() to 0L else minOf(since, now()) to bytes
+    }
+
+    private fun mayTake(bytes: Int): Boolean = !network.isMetered() || spent().second + bytes <= METERED
+
+    private fun spend(bytes: Int) {
+        if (bytes <= 0 || !network.isMetered()) return
+        val (since, before) = spent()
+        store.keepText(CityStore.ALLOWANCE, "$since ${before + bytes}")
+    }
+
+    companion object {
+        /** In 30 days, over networks that may cost money: about five cities. */
+        const val METERED = 5_000_000L
+        const val MONTH = 30 * 24 * 3_600_000L
+        const val CATALOGUE_AGE = 6 * 3_600_000L
+        const val REST = 60_000L
+        private const val TRIES = 3
+        private const val PAUSE = 1_000L
+        private const val SEEN = "seen"
+    }
+}

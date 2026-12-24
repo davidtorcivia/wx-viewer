@@ -6,6 +6,8 @@ on:
   push:
     paths:
       - 'app/src/**/print/**'
+      - 'app/src/**/city/**'
+      - 'app/src/main/assets/cities/**'
       # The painted map: its paint, its words and its page, which is opened as a whole.
       - 'app/src/**/map/**'
       - 'app/src/main/assets/land/**'

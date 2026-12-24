@@ -60,13 +60,25 @@ jobs:
           '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
           :app:assembleDebug :app:assembleDebugAndroidTest :app:assemblePreview
           :macrobenchmark:assembleBenchmark :macrobenchmark:testPlaybackShapeOracle :app:testDebugUnitTest :app:lintDebug
+      - name: Build the App Bundle that a store would take
+        # Not possible in the same call as the files for each processor type; see app/build.gradle.kts.
+        run: >-
+          bash ./gradlew --build-cache --max-workers=4
+          '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' :app:bundlePreview
       - name: Verify preview and record exact package hashes
         run: |
-          bash scripts/verify-preview-apk.sh app/build/outputs/apk/preview/app-preview.apk
+          for apk in app/build/outputs/apk/preview/*.apk; do bash scripts/verify-preview-apk.sh "$apk"; done
+          unzip -tq app/build/outputs/bundle/preview/app-preview.aab
           sha256sum app/build/outputs/apk/debug/app-debug.apk \
             app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
             app/build/outputs/apk/preview/app-preview.apk \
             macrobenchmark/build/outputs/apk/benchmark/macrobenchmark-benchmark.apk > apk-sha256.txt
+      - name: Require that the app for a phone stays small
+        # The limits and what weighs what: docs/app-size.md
+        shell: bash
+        run: |
+          python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Stop Gradle before archiving its build state
         if: success() && steps.gradle-cache.outputs.cache-hit != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: bash ./gradlew --stop
@@ -96,6 +108,21 @@ jobs:
           name: wx-viewer-debug
           compression-level: 6
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Save the app for today's phones
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          # The download is this ZIP. The app file inside is not packed, so the ZIP must be.
+          name: wx-viewer-phone-arm64-ci-key
+          compression-level: 9
+          path: app/build/outputs/apk/preview/wx-viewer-arm64-v8a.apk
+          if-no-files-found: error
+      - name: Save the app for old 32-bit phones
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: wx-viewer-old-phone-armv7-ci-key
+          compression-level: 9
+          path: app/build/outputs/apk/preview/wx-viewer-armeabi-v7a.apk
           if-no-files-found: error
       - name: Save CI-only release-like build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
