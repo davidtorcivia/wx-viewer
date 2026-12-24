@@ -1,0 +1,510 @@
+package zone.disinfo.wx.map.screen
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.animation.ValueAnimator
+import android.app.UiAutomation
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.abs
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
+import zone.disinfo.wx.data.DisplayCache
+import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.data.UnitPreferences
+import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.paint.PaintPlan
+
+/**
+ * The page of the painted map as a person has it: opened, touched, played, zoomed, read in large type and turned sideways. Storm and land are
+ * made up here ([InventedStorm], [InventedLand]) and every question to a server is answered in this process, so that no network is needed.
+ * It looks at the whole screen, as the system shows it, and finds the signs of the page where TalkBack finds them. In the press lane.
+ */
+@RunWith(AndroidJUnit4::class)
+class PaintedMapDeviceTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context: Context get() = instrumentation.targetContext
+    private val glass: UiAutomation get() = instrumentation.uiAutomation
+
+    private val born = System.currentTimeMillis() / 1000
+    private val host = "painted-map-$born-${System.nanoTime()}.invalid"
+    private val place = Place("invented", "Midmap, Nowhere", 33.75, -84.39)
+    private val storm = InventedStorm(place.lon, place.lat, born)
+    private val land = InventedLand(place.lon, place.lat)
+    private var scale: String? = null
+    private var type by mutableFloatStateOf(1f)
+    @Volatile private var refused = false
+
+    @Before
+    fun onlyInThePressLane() {
+        assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
+        // The emulator is started without animations, and then the map goes from scan to scan. Here the storm shall run.
+        scale = Settings.Global.getString(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+        shell("settings put global animator_duration_scale 1")
+        glass.serviceInfo?.let { glass.serviceInfo = it.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS } }
+        context.getSharedPreferences("painted_map", Context.MODE_PRIVATE).edit().clear().commit()
+        DisplayCache.initialize(context)
+        // Without any network the page asks only for what was saved.
+        runBlocking { DisplayCache.write("radar-frames", "https://$host/api/radar/frames", storm.frames(born).toByteArray()) }
+        worlds[host] = storm
+        answerHere()
+        instrumentation.runOnMainSync {
+            MapLibre.getInstance(context)
+            // The map asks its tiles from here too, whatever the phone thinks of its network.
+            MapLibre.setConnected(true)
+            HttpRequestUtil.setOkHttpClient(OkHttpClient.Builder().addInterceptor(Tiles(host, land)).build())
+        }
+    }
+
+    @After
+    fun asBefore() {
+        if (worlds.remove(host) == null) return
+        glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        shell(scale?.let { "settings put global animator_duration_scale $it" } ?: "settings delete global animator_duration_scale")
+        instrumentation.runOnMainSync {
+            HttpRequestUtil.setOkHttpClient(null)
+            MapLibre.setConnected(null)
+        }
+    }
+
+    // What the tests do
+
+    @Test
+    fun landAndPaintAreOnTheGlassAndATouchTellsTheRain() = page {
+        val seen = sound("open")
+        assertFalse("a storm is painted where none is: ${seen.east}", seen.east.painted > .05)
+        assertEquals("Play the rain", said("map_play"))
+        await("the page does not say what the rain does: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Midmap.") }
+        tap(seen.width * .2f, seen.height * .45f)
+        var heard: String? = null
+        await("the touched spot says nothing", 15) { heard = said("map_reading"); heard != null }
+        look("touched")
+        assertTrue("in the middle of the storm it says: $heard", heard!!.startsWith("At this spot: ") && "dry" !in heard!!.lowercase() && "radar" !in heard!!.lowercase())
+        sane("touched")
+    }
+
+    @Test
+    fun playingMovesTheScaleAndTheStorm() = page {
+        val before = sound("before-play")
+        val live = knob()
+        press("map_play")
+        await("the sign does not turn into a pause") { said("map_play") == "Pause the rain" }
+        // From afar and at a city's zoom alike it soon stands elsewhere, and goes on from there.
+        await("the scale does not move in play") { abs(knob() - live) > .04 }
+        val early = knob()
+        await("the scale stands still in play") { abs(knob() - early) > .02 }
+        look("playing")
+        press("map_play")
+        await("the sign does not turn into play") { said("map_play") == "Play the rain" }
+        // Two hours earlier the storm is not here yet: whatever was painted is paper again.
+        seek(storm.over - 6000)
+        val then = watch("two-hours-ago") { it.west.painted < .1 }
+        assertTrue("land ${then.west}", then.west.land > LAND)
+        assertTrue("it was painted before: ${before.west}", before.west.painted > PAINTED)
+        val held = knob()
+        Thread.sleep(3_000)
+        assertEquals("a held scale moves", held, knob(), .012f)
+        sane("play")
+    }
+
+    @Test
+    fun closeByTheEdgeOfTheRainIsClearAndNoStormRuns() = page {
+        val open = sound("before-zoom")
+        fun zoom() = MapSeat(context, "https://$host", place).zoom
+        val from = zoom()
+        // Three times two fingers' worth; a double tap that a slow machine takes for two single ones is done again.
+        for (turn in 1..10) {
+            val now = zoom()
+            if (now >= CLOSE) break
+            tap(open.width / 2f, open.height * .45f, twice = true)
+            val end = SystemClock.uptimeMillis() + 6_000
+            while (zoom() < now + .5 && SystemClock.uptimeMillis() < end) Thread.sleep(200)
+            Thread.sleep(600)
+        }
+        val zoom = zoom()
+        assertTrue("two taps do not bring the map nearer: from $from to $zoom", zoom >= CLOSE)
+        // The minute at which the front goes over the middle of the glass.
+        seek(storm.over)
+        watch("close") { it.west.painted > PAINTED && it.east.painted < .1 && it.west.land + it.east.land > LAND }
+
+        press("map_play")
+        await("the sign does not turn into a pause") { said("map_play") == "Pause the rain" }
+        val start = knob()
+        val drift = InventedStorm.SPEED * 512 * Math.pow(2.0, zoom) / 360
+        val fastest = PaintPlan.GLASS / drift
+        var least = start
+        var most = start
+        var last = start
+        var at = SystemClock.elapsedRealtime()
+        val end = at + 40_000
+        while (SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(1_000)
+            val before = at
+            val here = knob()
+            at = SystemClock.elapsedRealtime()
+            // The scale tells whole minutes, and its ends go on with the clock.
+            val gone = (here - last) * (MapSpan.BACK + MapSpan.AHEAD)
+            assertTrue("$gone seconds of weather in ${at - before} ms, no more than $fastest a second may be", gone <= fastest * (at - before) / 1000 * 1.1 + 90)
+            least = minOf(least, here)
+            most = maxOf(most, here)
+            last = here
+        }
+        look("close-playing")
+        press("map_play")
+        Log.i(TAG, "close by at zoom $zoom the scale went from $start between $least and $most")
+        assertTrue("close by the scale does not move in play: $start to $most", most - start > .01)
+        // It begins again where it started, and not with the first scan.
+        assertTrue("from $start it has gone back to $least", least > start - .02)
+        sane("close")
+    }
+
+    @Test
+    fun largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns() = page { scenario ->
+        sound("usual-type")
+        instrumentation.runOnMainSync { type = 2f }
+        Thread.sleep(1_500)
+        sound("large-type")
+        signs("large type")
+        var upright: ComponentActivity? = null
+        scenario.onActivity { upright = it }
+        assertTrue("the glass does not turn", glass.setRotation(UiAutomation.ROTATION_FREEZE_90))
+        // Turned, the activity is a new one, as the app's own is. Between the two there is none.
+        await("the page does not turn", 30) {
+            var turned = false
+            runCatching { scenario.onActivity { turned = it !== upright && it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE } }
+            turned
+        }
+        show(scenario)
+        val seen = sound("sideways-large-type")
+        assertTrue("${seen.width} x ${seen.height}", seen.width > seen.height)
+        signs("sideways in large type")
+        instrumentation.runOnMainSync { type = 1f }
+        Thread.sleep(1_500)
+        sound("sideways")
+        signs("sideways")
+        press("map_play")
+        val from = knob()
+        await("sideways the scale does not move in play") { abs(knob() - from) > .02 }
+        press("map_play")
+        sane("sideways")
+    }
+
+    // The page
+
+    private fun page(what: (ActivityScenario<ComponentActivity>) -> Unit) {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            await("the phone keeps its animations off") { ValueAnimator.areAnimatorsEnabled() }
+            show(scenario)
+            what(scenario)
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun show(scenario: ActivityScenario<ComponentActivity>) = scenario.onActivity { activity ->
+        activity.enableEdgeToEdge()
+        activity.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, type)) {
+                // The names of the parts are read from outside, as another app would.
+                Box(Modifier.semantics { testTagsAsResourceId = true }) {
+                    PaintedMapScreen(
+                        "https://$host", place, "America/New_York", UnitPreferences(), null,
+                        MapDoors(listOf(place), {}, {}, {}, {}, {}), onRefused = { refused = true },
+                    )
+                }
+            }
+        }
+    }
+
+    // What is on the glass
+
+    /** Of a piece of the screen: the share of coloured pixels that rain leaves, and of the blue ink of the land's waters. */
+    private class Piece(val painted: Double, val land: Double) {
+        override fun toString() = "%.3f painted, %.4f land".format(painted, land)
+    }
+
+    private class Seen(val width: Int, val height: Int, val west: Piece, val east: Piece)
+
+    private fun shot(): Bitmap? {
+        val b = glass.takeScreenshot() ?: return null
+        return if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)
+    }
+
+    private fun save(b: Bitmap, name: String) =
+        File(deviceArtifactDirectory(context), "map-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+    private fun look(name: String) = shot()?.let { save(it, name) }
+
+    /** From [x0] to [x1] of the width; high enough to be free of the scale and low enough for the clock and the upper signs. */
+    private fun piece(b: Bitmap, x0: Double, x1: Double): Piece {
+        val west = (b.width * x0).toInt()
+        val wide = (b.width * x1).toInt() - west
+        val top = (b.height * .26).toInt()
+        val high = (b.height * .6).toInt() - top
+        val all = IntArray(wide * high)
+        b.getPixels(all, 0, wide, west, top, wide, high)
+        var painted = 0
+        var land = 0
+        for (c in all) {
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val l = Color.blue(c)
+            // The waters' ink is #1a567e; no rain is that dark and that blue. Paper is r 244, g 237, b 220.
+            if (l > r + 55 && r < 110) land++
+            else if (maxOf(r, g, l) >= 100 && (g > r + 6 && g > l + 4 || r > l + 45)) painted++
+        }
+        return Piece(painted.toDouble() / all.size, land.toDouble() / all.size)
+    }
+
+    private fun seen(b: Bitmap) = Seen(b.width, b.height, piece(b, .06, .32), piece(b, .82, .97))
+
+    /** Waits until the glass shows what is asked, and saves it either way. */
+    private fun watch(name: String, seconds: Long = 150, good: (Seen) -> Boolean): Seen {
+        val end = SystemClock.uptimeMillis() + seconds * 1000
+        while (true) {
+            assertFalse("$name: this phone is said to be unable to paint", refused)
+            val b = shot()
+            val s = b?.let(::seen)
+            if (s != null && good(s)) {
+                Log.i(TAG, "$name: west ${s.west}, east ${s.east}")
+                save(b, name)
+                return s
+            }
+            if (SystemClock.uptimeMillis() > end) {
+                if (b != null) save(b, "$name-failed")
+                throw AssertionError("$name: west ${s?.west}, east ${s?.east}, the page says ${said("map_notice")}")
+            }
+            Thread.sleep(700)
+        }
+    }
+
+    /** Rain in the west, none in the east, and land under both. */
+    private fun sound(name: String) = watch(name) { it.west.painted > PAINTED && it.east.painted < .1 && it.east.land > LAND && it.west.land > LAND }
+
+    private fun sane(where: String) {
+        assertFalse("$where: this phone is said to be unable to paint", refused)
+        val says = said("map_notice")
+        assertFalse("$where: the page says $says", says != null && ("could not be loaded" in says || "cannot be reached" in says || "No radar" in says))
+        assertEquals("asked of nobody", emptyList<String>(), strangers.filter { "openfreemap" in it || host in it })
+    }
+
+    // The signs of the page, as TalkBack finds them
+
+    private fun find(tag: String): AccessibilityNodeInfo? {
+        fun AccessibilityNodeInfo.search(): AccessibilityNodeInfo? {
+            if (viewIdResourceName == tag) return this
+            for (i in 0 until childCount) getChild(i)?.search()?.let { return it }
+            return null
+        }
+        // Never what was known a moment ago.
+        return glass.rootInActiveWindow?.search()?.takeIf { it.refresh() }
+    }
+
+    private fun need(tag: String): AccessibilityNodeInfo {
+        var found: AccessibilityNodeInfo? = null
+        await("$tag is not on the page", 20) { found = find(tag); found != null }
+        return found!!
+    }
+
+    private fun said(tag: String): String? = find(tag)?.contentDescription?.toString()
+
+    /** Where the scale stands, 0 at its beginning and 1 at its end. */
+    private fun knob(): Float = checkNotNull(need("map_time").rangeInfo) { "the scale says no time" }.current
+
+    private fun seek(time: Double) {
+        val now = System.currentTimeMillis() / 1000.0
+        val to = (time - (now - MapSpan.BACK)) / (MapSpan.BACK + MapSpan.AHEAD)
+        val how = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, to.toFloat()) }
+        assertTrue("the scale cannot be set", need("map_time").performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, how))
+        await("the scale does not go to $to, it stands at ${knob()}") { abs(knob() - to) < .015 }
+    }
+
+    private fun press(tag: String) {
+        val room = Rect().also { need(tag).getBoundsInScreen(it) }
+        tap(room.exactCenterX(), room.exactCenterY())
+    }
+
+    /** Every sign is on the glass, large enough for a finger, and none lies over another. */
+    private fun signs(where: String) {
+        val all = listOf("map_search", "map_settings", "map_play", "map_time", "map_mark").associateWith { tag -> Rect().also { need(tag).getBoundsInScreen(it) } }
+        val screen = checkNotNull(shot()).let { Rect(-2, -2, it.width + 2, it.height + 2) }
+        val finger = 48 * context.resources.displayMetrics.density - 2
+        for ((tag, room) in all) {
+            assertTrue("$where: $tag at $room leaves the glass $screen", screen.contains(room))
+            assertTrue("$where: $tag at $room is too small", room.width() >= finger && room.height() >= finger)
+            for ((other, next) in all) if (tag < other) {
+                val shared = Rect()
+                assertFalse("$where: $tag at $room lies over $other at $next", shared.setIntersect(room, next) && shared.width() > 3 && shared.height() > 3)
+            }
+        }
+    }
+
+    // Fingers and waiting
+
+    private fun tap(x: Float, y: Float, twice: Boolean = false) {
+        repeat(if (twice) 2 else 1) { n ->
+            if (n > 0) Thread.sleep(70)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                e.source = InputDevice.SOURCE_TOUCHSCREEN
+                assertTrue("the finger does not reach the glass", glass.injectInputEvent(e, true))
+                e.recycle()
+            }
+        }
+    }
+
+    private fun await(what: String, seconds: Long = 60, test: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + seconds * 1000
+        while (!test()) {
+            if (SystemClock.uptimeMillis() > end) {
+                look("failed")
+                throw AssertionError(what)
+            }
+            Thread.sleep(100)
+        }
+    }
+
+    private fun shell(command: String) =
+        ParcelFileDescriptor.AutoCloseInputStream(glass.executeShellCommand(command)).use { it.readBytes() }
+
+    // The servers
+
+    /** The tiles of the land, asked by the map's own code. */
+    private class Tiles(private val host: String, private val land: InventedLand) : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val url = request.url
+            fun answer(code: Int, type: String, bytes: ByteArray) =
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message(if (code == 200) "OK" else "Not found")
+                    .header("Cache-Control", "no-store").body(bytes.toResponseBody(type.toMediaType())).build()
+            if (url.host == "tiles.openfreemap.org" && url.encodedPath == "/planet")
+                return answer(200, "application/json", land.about("https://$host/land/{z}/{x}/{y}.pbf").toByteArray())
+            val at = url.pathSegments
+            if (url.host == host && at.size == 4 && at[0] == "land")
+                return answer(200, "application/x-protobuf", land.tile(at[1].toInt(), at[2].toInt(), at[3].substringBefore('.').toInt()))
+            strangers += url.toString()
+            return answer(404, "text/plain", ByteArray(0))
+        }
+    }
+
+    /** One question of the app to the weather server. */
+    private class Asked(url: URL) : HttpURLConnection(url) {
+        private var crop: String? = null
+        private var body: ByteArray? = null
+        private var asked = false
+
+        private fun answer() {
+            if (asked) return
+            asked = true
+            val storm = worlds[url.host]
+            if (storm == null) {
+                strangers += url.host
+                throw IOException("No network in this test")
+            }
+            val path = url.path.removePrefix("/api/radar")
+            val query = url.query.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+            when {
+                path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
+                path == "/alerts" -> body = """{"type":"FeatureCollection","features":[]}""".toByteArray()
+                else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
+            }
+        }
+
+        override fun connect() = answer()
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
+
+        override fun getResponseCode(): Int {
+            answer()
+            return if (body == null) HTTP_NOT_FOUND else HTTP_OK
+        }
+
+        override fun getInputStream(): InputStream {
+            answer()
+            return ByteArrayInputStream(body ?: throw IOException("Not found"))
+        }
+
+        override fun getHeaderField(name: String?): String? = if (name.equals("X-Crop", ignoreCase = true)) crop else null
+    }
+
+    private companion object {
+        const val TAG = "PaintedMapDeviceTest"
+        /** Shares of the glass: rain leaves little paper; the waters' lines are thin. */
+        const val PAINTED = .5
+        const val LAND = .002
+        const val CLOSE = 12.0
+
+        val worlds = ConcurrentHashMap<String, InventedStorm>()
+        /** What nobody here could answer. */
+        val strangers = CopyOnWriteArrayList<String>()
+        private var answers = false
+
+        /** From now on every https address that this process opens itself is answered by [Asked]. That can be set once, and stays. */
+        @Synchronized
+        fun answerHere() {
+            if (answers) return
+            URL.setURLStreamHandlerFactory { protocol ->
+                if (protocol != "https") null
+                else object : URLStreamHandler() {
+                    override fun openConnection(u: URL): URLConnection = Asked(u)
+                    override fun getDefaultPort() = 443
+                }
+            }
+            answers = true
+        }
+    }
+}

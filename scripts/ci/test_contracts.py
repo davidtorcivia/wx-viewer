@@ -69,7 +69,7 @@ class InstrumentationContractTest(unittest.TestCase):
         phases = coverage.phases_contract
         names = instrumentation.PRESS_LANE
         source = instrumentation.source_inventory(HERE.resolve().parents[1] / 'app/src/androidTest')
-        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.'))}, names)
+        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.', 'zone.disinfo.wx.map.screen.'))}, names)
         log = 'press/instrumentation.log'
         phases.validate_results('press', {log: {name: {'code': 0} for name in names}})
         for code in (-1, -2, -3, -4):
@@ -82,7 +82,7 @@ class InstrumentationContractTest(unittest.TestCase):
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
         # Whatever its tests use must start the lane: the presses, how the land is dragged, and what the river is baked from.
-        for path in ('app/src/**/print/**', 'app/src/**/map/paint/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'scripts/river/**'):
+        for path in ('app/src/**/print/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'scripts/river/**'):
             with self.subTest(path=path):
                 self.assertIn(f"- '{path}'\n", workflow)
         self.assertIn('-e press true', (root / 'scripts/run-press-device.sh').read_text())
