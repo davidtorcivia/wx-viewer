@@ -63,6 +63,61 @@ internal class Making(private val worker: Executor, private val wake: () -> Unit
 }
 
 /**
+ * Which of the two cuttings lie on the press: 0 is the calm day and 1 the storm, which lasts until the hour [swap]. Both
+ * are needed from [turn] hours before it until [turn] hours after it. The making and the throwing away is up to [lay],
+ * which ends with [isLaid], and [drop].
+ */
+internal class Cuttings(private val swap: Float, private val turn: Float, private val lay: (Int) -> Unit, private val drop: (Int) -> Unit) {
+    private val coming = BooleanArray(2)
+    private val lies = BooleanArray(2)
+    private var from = 0f
+    private var tight = false
+
+    /** Whether the picture of the hour that is turned to shows cutting [k]. */
+    fun needs(k: Int): Boolean = abs(from) < turn || (k == 1) == from < 0
+
+    /** Orders what this hour needs, and what it soon will, and throws away what is far. */
+    fun turnTo(hour: Float) {
+        from = hour - swap
+        // What is seen comes first.
+        val seen = if (from < 0) 1 else 0
+        order(seen)
+        order(1 - seen)
+        clear()
+    }
+
+    private fun order(k: Int) {
+        if (lies[k] || coming[k] || !needs(k) && (tight || abs(from) >= NEAR)) return
+        coming[k] = true
+        lay(k)
+    }
+
+    fun isLaid(k: Int) {
+        coming[k] = false
+        lies[k] = true
+        clear()
+    }
+
+    /** From now on only what is seen may lie here, and the rest goes at once: perhaps no other picture is printed for long. */
+    fun spare() {
+        tight = true
+        clear()
+    }
+
+    private fun clear() {
+        for (k in 0..1) if (lies[k] && !needs(k) && (tight || abs(from) > FAR)) {
+            lies[k] = false
+            drop(k)
+        }
+    }
+
+    private companion object {
+        const val NEAR = 5f
+        const val FAR = 6.5f
+    }
+}
+
+/**
  * The living river: prints the packed wood blocks with the inks of an hour, a whole picture in one draw. The programs
  * are in [LiveShaders], the inks in [LightScript], what a frame is told in [Forme].
  *
@@ -119,12 +174,10 @@ internal class LivePress(
     }
 
     private val making = Making(worker, wake)
-
     private val programs = HashMap<String, Program>()
     private val shared = HashMap<String, Texture>()
     private val laid = arrayOfNulls<Laid>(2)
-    private val coming = BooleanArray(2)
-    private var tight = false
+    private val bench = Cuttings(script.swap, TURN, ::lay, ::drop)
     private var frames = IntArray(0)
     private var array = 0
     private var plain = 0
@@ -148,11 +201,9 @@ internal class LivePress(
     fun print(hour: Float, step: Int, width: Int, height: Int, target: Int = 0): Boolean {
         val from = hour - script.swap
         val turning = abs(from) < TURN
-        val storm = turning || from < 0
-        val calm = turning || from >= 0
-        tend(hour, storm, calm)
-        val a = if (storm) laid[1] else laid[0]
-        val b = if (calm) laid[0] else laid[1]
+        bench.turnTo(hour)
+        val a = if (bench.needs(1)) laid[1] else laid[0]
+        val b = if (bench.needs(0)) laid[0] else laid[1]
         if (a == null || b == null) return false
         script.at(if (turning) minOf(hour, script.swap - .001f) else hour, here)
         fall(here, step, width, height)
@@ -305,20 +356,15 @@ internal class LivePress(
 
     /* ---------------------------------------------------------------- what lies on the press */
 
-    /** Orders what this hour needs, and what it soon will. */
-    private fun tend(hour: Float, storm: Boolean, calm: Boolean) {
-        val far = abs(hour - script.swap)
-        for (k in 0..1) {
-            val wanted = if (k == 1) storm else calm
-            if (laid[k] == null && !coming[k] && (wanted || !tight && far < NEAR)) lay(k)
-            else if (laid[k] != null && !wanted && (tight || far > FAR)) drop(k)
-        }
+    /** The phone is short of memory: what the picture on the screen does not need goes now, and only that lies here from now on. */
+    fun spare() {
+        bench.spare()
+        // Nothing may be printed for a long time, and what is not sent to the chip frees nothing.
+        GLES30.glFlush()
     }
 
-    /** From now on only the cutting that is seen may lie on the press: the phone is short of memory. */
-    fun spare() {
-        tight = true
-    }
+    /** How many cuttings lie on the press. */
+    private val lying: Int get() = laid.count { it != null }
 
     private fun drop(k: Int) {
         laid[k]?.owned?.forEach(::delete)
@@ -327,9 +373,9 @@ internal class LivePress(
 
     /** Lays down one piece that the worker has made ready and asks for the next. True if a cutting is ready that was not. */
     fun work(): Boolean {
-        val had = laid.count { it != null }
+        val had = lying
         if (making.work()) check("making")
-        return laid.count { it != null } > had
+        return lying > had
     }
 
     private fun piece(ready: () -> Any? = { null }, lay: (Any?) -> Unit) = making.add(ready, lay)
@@ -410,7 +456,6 @@ internal class LivePress(
 
     /** Orders the making of one cutting. Its pictures are read one at a time and go as soon as they have been used. */
     private fun lay(k: Int) {
-        coming[k] = true
         val wood = woods[k]
         val name = wood.name
         val w = LiveWood.WIDTH
@@ -526,7 +571,7 @@ internal class LivePress(
             gone("m", "lat", "tab")
             transfer = null
             laid[k] = on
-            coming[k] = false
+            bench.isLaid(k)
         }
     }
 
@@ -627,8 +672,6 @@ internal class LivePress(
     companion object {
         /** The other cutting comes in from this long before the change until this long after it, in hours. */
         const val TURN = .35f
-        private const val NEAR = 5f
-        private const val FAR = 6.5f
         /** Numbers of one stroke of rain. */
         private const val STROKE = 8
         private val OUTPUTS = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_COLOR_ATTACHMENT1, GLES30.GL_COLOR_ATTACHMENT2)

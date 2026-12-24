@@ -355,4 +355,61 @@ class LiveLoopTest {
         orders.removeFirst().run()
         assertTrue(runCatching { making.work() }.exceptionOrNull() is ChipRefused)
     }
+
+    @Test
+    fun lowMemoryTakesTheUnseenCuttingAtOnce() {
+        val news = mutableListOf<String>()
+        val bench = Cuttings(10f, .35f, { news += "lay $it" }, { news += "drop $it" })
+        fun said(vararg what: String) {
+            assertEquals(what.toList(), news)
+            news.clear()
+        }
+        bench.turnTo(2f)
+        said("lay 1")
+        bench.turnTo(2f)
+        said()
+        bench.isLaid(1)
+        bench.turnTo(6f)
+        said("lay 0")
+        bench.isLaid(0)
+        said()
+        bench.spare()
+        said("drop 0")
+        bench.turnTo(7f)
+        said()
+        // Around the change both are seen.
+        bench.turnTo(9.8f)
+        said("lay 0")
+        bench.isLaid(0)
+        bench.spare()
+        said()
+        bench.turnTo(10.5f)
+        said("drop 1")
+        assertTrue(bench.needs(0) && !bench.needs(1))
+    }
+
+    @Test
+    fun aCuttingThatComesTooLateGoesAtOnceWhenMemoryIsLow() {
+        val news = mutableListOf<String>()
+        val bench = Cuttings(10f, .35f, { news += "lay $it" }, { news += "drop $it" })
+        bench.turnTo(6f)
+        bench.isLaid(1)
+        bench.spare()
+        bench.isLaid(0)
+        assertEquals("what is seen is made first", listOf("lay 1", "lay 0", "drop 0"), news)
+    }
+
+    @Test
+    fun withRoomTheOtherCuttingStaysUntilItIsFar() {
+        val news = mutableListOf<String>()
+        val bench = Cuttings(10f, .35f, { news += "lay $it" }, { news += "drop $it" })
+        bench.turnTo(10f)
+        bench.isLaid(0)
+        bench.isLaid(1)
+        news.clear()
+        bench.turnTo(16.4f)
+        assertEquals(emptyList<String>(), news)
+        bench.turnTo(16.6f)
+        assertEquals(listOf("drop 1"), news)
+    }
 }
