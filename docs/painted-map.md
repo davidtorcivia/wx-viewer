@@ -6,10 +6,25 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 
 ## The page
 
-The map runs from edge to edge, behind the system's bars. On it stand only the headline, the names and times of the map,
-and at the foot the word Play, one time scale and the word Places with ©. The brush leaves the words bare; towards the foot
-the paint runs out over 72 dp and is gone where the scale begins. The page is always light
-paper, also in the dark theme.
+The map is the whole screen. Land and paint run on behind the status bar, behind the gesture bar and behind every word;
+nothing fades to paper anywhere. The page is always light paper, also in the dark theme. On the map lie:
+
+- top right a sign for search and one for Settings, each with 48 dp for the finger;
+- at the foot, at most 76 dp above the system's bar, Play or Pause, one hairline of time with the shown time over its knob,
+  and under it the four page words where every other page has them;
+- a small ©, and a sign that leads back to the place once its ring has left the glass;
+- one short line above the scale, only while something is wrong.
+
+`MapFrame` holds all these places, sizes and rooms for the finger, for every glass and every size of type. Type grows to 1.6
+times at most and less where it would hide the map: words, signs and arrival times never cover more than a fifth.
+
+**The halo.** Each word and sign carries its own rim of paper, 1.7 dp thick and then running out to 3.5 (`Halo`). It is drawn
+with the letters, so it cannot come apart from them. The names of the land have a fainter one: their rim is pure yellow in the
+style, a colour no ink comes near, and where `print.frag` finds it, it lifts the paint two thirds of the way to paper. The
+brush leaves bare only the ring of the place.
+
+There is no sentence about the rain on the map. The same sentence is told to TalkBack (`map_spoken`, by `HeadlineTeller`),
+with the reading of a touched spot before it.
 
 - **Switch:** Settings, Radar, "Painted map" (`AppSettings.paintedMap`). Until somebody chooses, it is on in debug builds
   and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
@@ -19,17 +34,24 @@ paper, also in the dark theme.
   Live creeps on with the motion, at most four times a second and only as often as the picture changes. When the last
   scan is ten minutes old the map goes back to it within a second or two, and TalkBack says how old it is. With reduced
   motion it stands at the newest scan, playing goes in steps of five minutes, and a new scan is simply there. The line is
-  firm where scans are loaded, faint where they are not, and dotted for the forecast. A tap on now leads back to live.
+  drawn through where scans are loaded, faint where they are not, and dotted for the forecast; now has a tall mark. A tap on
+  now leads back to live.
+- **Only when something is wrong** (`MapSayings`): over the knob stands the true time of the scan, with its age from ten
+  minutes on ("8:14 AM, 17 min old"). The line above the scale tells, the gravest first: offline and from when the saved
+  radar is, out of reach, no land, no radar here (most of the glass unseen by any radar), no movement known and
+  so no forecast, old warnings, possible sleet. It is gone when all is well.
 - **Playing** is slower the nearer the map is, or the rain would boil: 800 seconds of weather a second from afar, 340 at a
   city, 111 at zoom 12, 48 among streets (`PaintPlan.rate`). One run takes at most 24 seconds, so close by it shows a
   stretch around now, a third of it before and the rest after, or begins at the minute a finger has chosen.
 - **No forecast without motion:** while the server has not worked out the motion of the newest scan (or never does), the
   scale ends at that scan and a line says why. Motion that is missing for a scan of the last 15 minutes is asked for again
   each minute.
-- **A tap on the map** moves the headline there, names a warning, and reads the temperature analysis. The headline speaks
-  for that mark, for the place, or for the middle of the map when neither lies on the ground that was fetched.
-- **Behind Places** are the places, search, location, Settings, the speed, the sources, and all layers of the plain radar.
-  Back from the plain radar leads to the painted map. Links from Plumes open the plain radar as before.
+- **A tap on the map** puts a small reading at that very spot (`SpotReading`): what falls there at the minute shown, the
+  temperature analysis when it is of the same hour and a half, and a warning's name. It goes with the next tap or after 8
+  seconds, later for those who ask their phone for more time. Arrival times give way to it.
+- **Behind ©** are the sources, what the colours mean, all layers of the plain radar, the speed, the places and the phone's
+  location. When a map opens, the whole credit for the land stands there for 6 seconds. Back from the plain radar leads to
+  the painted map. Links from Plumes open the plain radar as before.
 
 `MapRain` asks for one scan every six minutes (every twelve with Data Saver or little memory, then without near radars),
 the newest first, for the ground in sight and some more around it, once a minute and not in the background. The near radars
@@ -50,8 +72,8 @@ freezing rain, for the radar cannot tell (`MapFrost`).
 
 One MapLibre style for the vector tiles of OpenFreeMap. All of it is ink: there is no background, and white means that the
 paint shows. When map and paint are two stacked views, `LandStyle.onPaper` turns that white into paper. Our own sources in
-the style are `warnings`, `spots` and `rooms`. `rooms` are unseen marks under the headline and the foot, placed before all
-others, so that no name of the land comes to stand there.
+the style are `warnings`, `spots` and `rooms`. `rooms` are unseen marks under the words and signs of the page
+and under a reading, placed before all others, so that no name of the land comes to stand there.
 
 A road begins, at the zoom where the tiles first hold it, as the thin line it was from afar, and opens into a pair: the paper
 between grows from nothing. The ink of all roads together changes by at most 20 percent in a tenth of a zoom (83 before).
@@ -74,12 +96,12 @@ What the tiles do not have: heights, streams below about zoom 12, small towns be
 3. **Brush** (`paint.frag`) and **pen** (`mark.vert`, `mark.frag`) into a picture of at most 2 dots a dp, 16 dp larger than
    the map on each side.
 4. **Print** (`print.frag`), at the window's full size: the paint with the land's ink over it. The ink darkens like a
-   glaze, so black stays black. It fades where words want bare paper.
+   glaze, so black stays black.
 
 | Reads of a texture | for one dot of paint | for one cell of the net |
 | --- | --- | --- |
 | Study (`wet_k`) | about 80 to 100 | - |
-| Brush | 6, and 2 more while words are shown | - |
+| Brush | 6, and 2 more while the ring of the place is in sight | - |
 | Field | - | 2 scans of 16 (close) or 4 (afar), and 14 of the motion |
 | Lay | - | 65 |
 | Print | 2 for a dot of the window | - |
@@ -181,6 +203,13 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
   before, at 315 dp).
 - **Colours** (OKLab x 100, light and moderate): rain and snow 5.9 to 8.8 apart, rain and ice 9.9 and more, snow and ice 5.3 to
   7.2, and only 3.5 to 3.9 for eyes without green. Flecks and ticks tell those apart.
+
+- **Words on the map**, on twelve pictures of this storm at 412 x 725 dp, against what lies within 1 dp of their strokes (the
+  worst tenth of the dots): arrival times 7.5 and more, the words and signs of the page 9.7 and more. Names of the land in
+  the darkest rain and snow: 8.6 against the darkest fifth of the dots around them; without their rim black on that red is
+  about 4. Words, signs and arrival times cover at most 9.6 percent of the glass, and 10.6 with type twice as large.
+  The pictures were put together by a script from these shaders, this style and `MapFrame`,
+  not by a phone.
 
 ## Tests
 
