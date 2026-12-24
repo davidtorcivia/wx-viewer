@@ -1,0 +1,337 @@
+package zone.disinfo.wx.map.words
+
+import kotlin.math.abs
+import kotlin.math.hypot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.data.PrecipKind
+
+class ArrivalLinesTest {
+    private val around = Surroundings(listOf(HEAD, FOOT), NAMES)
+    private val clock = PlaceClock(ATLANTA)
+
+    /** The map with its words, moved by hand: the clock on the wall runs 50 ms a picture. */
+    private inner class Show(var camera: Camera = CITY) {
+        val planner = LinesPlanner()
+        val stage = WordsStage()
+        var plan = LinesPlan.NONE
+        var wall = 1L
+
+        fun at(
+            r: RainOverTime,
+            t: Long,
+            change: Headline.Change? = null,
+            settled: Boolean = true,
+            still: Boolean = false,
+        ): WordsFrame {
+            plan =
+                planner.plan(
+                    LinesRequest(
+                        r, camera, t, clock, around, JvmMeasure, change, settled = settled,
+                    ),
+                    plan,
+                )
+            stage.take(plan)
+            return look(t, still)
+        }
+
+        fun look(t: Long, still: Boolean = false): WordsFrame {
+            wall += 50
+            return stage.frame(camera, t, around, RainInks(), wall, still, HEAD)
+        }
+    }
+
+    private fun kmEast(l: ArrivalLine, i: Int) = (l.x[i] - PLACE_X) * World.km(PLACE_Y)
+
+    private fun kmSouth(l: ArrivalLine, i: Int) = (l.y[i] - PLACE_Y) * World.km(PLACE_Y)
+
+    @Test
+    fun aLineStandsWhereTheFrontStandsAtItsHour() {
+        for (r in listOf(Invented.fromNorth(), Invented.turning(), Invented.splitting())) {
+            val s = Show()
+            s.at(r, storm("8:00"), still = true)
+            assertTrue(s.plan.lines.isNotEmpty())
+            for (l in s.plan.lines) for (i in l.x.indices step 4) {
+                // Within a kilometre there is a place on either side of the step at that minute.
+                val km = 1.0 / World.km(PLACE_Y)
+                val near =
+                    (0 until 16).map { k ->
+                        val a = k * Math.PI / 8
+                        r.strength(l.x[i] + km * Math.cos(a), l.y[i] + km * Math.sin(a), l.at)
+                    }
+                assertTrue("off the front", near.min() < l.step && near.max() >= l.step - .05f)
+            }
+        }
+    }
+
+    @Test
+    fun frontsComeFromEveryQuarter() {
+        val s = Show()
+        s.at(Invented.fromNorth(), storm("8:00"), still = true)
+        // Lines lie across the way, later ones further south, none behind the rain.
+        val lines = s.plan.lines
+        assertTrue(lines.size >= 2)
+        for (l in lines) {
+            val wide = abs(kmEast(l, 0) - kmEast(l, l.x.lastIndex))
+            assertTrue(wide > 2 * abs(kmSouth(l, 0) - kmSouth(l, l.x.lastIndex)))
+        }
+        val south = lines.map { l -> l.y.indices.sumOf { kmSouth(l, it) } / l.y.size }
+        assertEquals(south.sorted(), south)
+        for ((a, b) in lines.zipWithNext()) assertEquals(b.at - a.at, a.every * 60_000L)
+    }
+
+    @Test
+    fun aLineDependsOnItsHourAndNotOnTheHourShown() {
+        val r = Invented.fromNorth()
+        val a = Show().also { it.at(r, storm("8:01"), still = true) }.plan.lines
+        val b = Show().also { it.at(r, storm("8:06"), still = true) }.plan.lines
+        val both = a.flatMap { p -> b.filter { it.at == p.at }.map { p to it } }
+        assertTrue(both.isNotEmpty())
+        for ((p, q) in both) {
+            assertTrue(p.x.contentEquals(q.x))
+            assertTrue(p.y.contentEquals(q.y))
+        }
+    }
+
+    @Test
+    fun nothingIsPromisedPastTheReachOfTheForecast() {
+        val r = Invented.fromNorth()
+        for (t in listOf("8:00", "8:06", "8:11")) {
+            val s = Show()
+            s.at(r, storm(t), still = true)
+            for (l in s.plan.lines)
+                assertTrue(l.at <= r.lastScan + RainSteps.reachMinutes(l.step) * 60_000L)
+        }
+        // Rain that stands still, and rain that only withdraws, arrive nowhere.
+        val still = InventedRain { x, _, _ -> if (x < 0) 4.5 else .2 }
+        val leaving = InventedRain { x, _, t -> 2.5 - (x + t) / 2 }
+        for (q in listOf(still, leaving)) {
+            val s = Show()
+            assertTrue(s.at(q, storm("8:00"), still = true).cuts.isEmpty())
+        }
+        // Where the radar does not see there is no front.
+        val blind = InventedRain { x, _, t -> if (x > 0) Double.NaN else 3 - (x - t + 25) }
+        val s = Show()
+        s.at(blind, storm("8:00"), still = true)
+        for (l in s.plan.lines) for (i in l.x.indices) assertTrue(kmEast(l, i) < 1)
+    }
+
+    @Test
+    fun rainAtAllHasLinesWhenItIsTheNextChange() {
+        val r = Invented.fromNorth()
+        val story = RainStory.of(r, PLACE_X, PLACE_Y)
+        val h = HeadlineTeller().tell(story, Occasion("Atlanta", clock, storm("8:00"), storm("8:00")))
+        assertEquals(0, h.change!!.from)
+        val s = Show()
+        s.at(r, storm("8:00"), h.change, still = true)
+        assertEquals(RainSteps.LIGHT, s.plan.step)
+        assertEquals("rain", s.plan.lines.first().figure.caption)
+        // The words and the lines agree: the headline's minute lies where the lines say it does.
+        val front = Fronts.trace(Sheet(Region.of(CITY), h.change!!.at, r), RainSteps.LIGHT)
+        val near =
+            front.walks.minOf { w ->
+                (0 until w.size).minOf {
+                    hypot(
+                        front.region.west + w.x[it] / front.region.scale - PLACE_X,
+                        front.region.north + w.y[it] / front.region.scale - PLACE_Y,
+                    )
+                }
+            } * World.km(PLACE_Y)
+        assertTrue("$near km between headline and line", near < 1.6)
+        // Later, while it already rains, the heavy heart is what comes.
+        val later = Show()
+        later.at(r, storm("8:09"), Headline.Change(storm("8:12"), 1, 4, PrecipKind.RAIN), still = true)
+        assertEquals(RainSteps.VERY_HEAVY, later.plan.step)
+    }
+
+    @Test
+    fun theInventedFrontsNeverOverlap() {
+        for ((name, make) in
+            listOf(
+                "north" to Invented::fromNorth,
+                "turning" to Invented::turning,
+                "splitting" to Invented::splitting,
+            )) {
+            val r = make(storm("8:00"))
+            val s = Show()
+            var seen = 0
+            var t = storm("7:50")
+            while (t < storm("8:20")) {
+                val f = s.at(r, t)
+                assertEquals("$name at ${clock.short(t)}", emptyList<String>(), Judge.faults(f, CITY, around))
+                seen += f.times.size
+                t += 5_000
+            }
+            assertTrue("$name shows its times", seen > 200)
+        }
+    }
+
+    @Test
+    fun aFrontThatTearsHasALineOnEitherSide() {
+        val r = Invented.splitting()
+        val s = Show()
+        var most = 0
+        var t = storm("7:50")
+        while (t < storm("8:12")) {
+            s.at(r, t, still = true)
+            most = maxOf(most, s.plan.lines.groupBy { it.at }.values.maxOfOrNull { it.size } ?: 0)
+            t += 60_000
+        }
+        assertEquals(2, most)
+        // The southern half is dead by 8:25: nothing is drawn there any more.
+        val f = Fronts.trace(Sheet(Region.of(CITY), storm("8:20"), r), 4)
+        val g = Fronts.trace(Sheet(Region.of(CITY), storm("8:05"), r), 4)
+        assertEquals(1, f.walks.size)
+        assertEquals(2, g.walks.size)
+    }
+
+    @Test
+    fun theWholeStormWithoutOneOverlap() {
+        val whole = StormRain.small()
+        // Live: each scan comes in at its own minute and the lines are planned anew.
+        val s = Show()
+        val seen = HashMap<Pair<Long, Int>, Pair<Double, Double>>()
+        var times = 0
+        var moved = 0
+        var known: RainOverTime? = null
+        val scans = (802..844 step 6).associateWith { whole.knownAt(it.toDouble()) }
+        var t = storm(803.0)
+        while (t < storm(849.0)) {
+            val minute = (t - storm(0.0)) / 60_000
+            val r = scans.getValue(scans.keys.last { it <= minute })
+            val f = s.at(r, t)
+            assertEquals(clock.short(t), emptyList<String>(), Judge.faults(f, CITY, around))
+            times += f.times.size
+            // One hour's line, one place for its time, until a new scan moves the line itself.
+            for ((at, same) in s.plan.lines.groupBy { it.at to it.step }) {
+                val l = same.singleOrNull() ?: continue
+                val before = seen.put(at, l.timeX to l.timeY) ?: continue
+                if (hypot(before.first - l.timeX, before.second - l.timeY) * CITY.scale > 1.5 && r === known) moved++
+            }
+            known = r
+            seen.keys.retainAll(s.plan.lines.map { it.at to it.step }.toSet())
+            t += 4_000
+        }
+        assertTrue("times are shown", times > 400)
+        assertEquals("times that moved without a new scan", 0, moved)
+    }
+
+    @Test
+    fun theFingerMayDoWhatItLikes() {
+        val r = StormRain.small()
+        val s = Show()
+        val random = java.util.Random(7)
+        var camera = CITY
+        var t = storm(815.0)
+        var times = 0
+        repeat(40) { turn ->
+            val dx = (random.nextDouble() - .5) * 16
+            val dy = (random.nextDouble() - .5) * 16
+            val dz = (random.nextDouble() - .5) * .06
+            val dt = ((random.nextDouble() - .5) * 8000).toLong()
+            repeat(12) { i ->
+                if (turn % 3 != 2) {
+                    camera =
+                        camera.copy(
+                            x = (camera.x + dx / camera.scale).coerceIn(PLACE_X - 6e-5, PLACE_X + 6e-5),
+                            y = (camera.y + dy / camera.scale).coerceIn(PLACE_Y - 9e-5, PLACE_Y + 9e-5),
+                            zoom = (camera.zoom + dz).coerceIn(8.6, 12.6),
+                        )
+                    t = (t + dt).coerceIn(storm(806.0), storm(843.0))
+                }
+                s.camera = camera
+                val f = if (i % 3 == 0) s.at(r, t, settled = turn % 3 == 2) else s.look(t)
+                assertEquals(emptyList<String>(), Judge.faults(f, camera, around))
+                times += f.times.size
+            }
+        }
+        assertTrue(times > 60)
+    }
+
+    @Test
+    fun aTimeStaysOnItsSpotOfLandWhileTheMapMoves() {
+        val r = Invented.fromNorth()
+        val s = Show()
+        s.at(r, storm("8:00"), still = true)
+        val was = s.plan.lines.associate { it.at to (it.timeX to it.timeY) }
+        for (i in 1..20) {
+            s.camera = CITY.copy(x = CITY.x + i * 2 / CITY.scale)
+            s.at(r, storm("8:00"), settled = false)
+            for (l in s.plan.lines) was[l.at]?.let { assertEquals(it, l.timeX to l.timeY) }
+        }
+    }
+
+    @Test
+    fun minutesBetweenLinesFollowTheZoom() {
+        val r = Invented.fromNorth()
+        val every =
+            listOf(6.0, 7.5, 9.4, 11.0, 13.0).map { z ->
+                val s = Show(CITY.copy(zoom = z, y = PLACE_Y))
+                s.planner.plan(
+                    LinesRequest(r, s.camera, storm("8:00"), clock, Surroundings(), JvmMeasure)
+                )
+                    .every
+            }
+        val shown = every.filter { it > 0 }
+        assertTrue("$every", shown.size >= 3 && shown == shown.sortedDescending())
+        assertTrue(shown.all { it in LinesPlanner.EVERY })
+    }
+
+    @Test
+    fun cutsSwellAndRunOutAndBreakForWords() {
+        val s = Show()
+        val f = s.at(Invented.splitting(), storm("8:00"), still = true)
+        val c = f.cuts.first()
+        fun thick(cut: Int, at: Int): Float {
+            val o = cut * Cuts.CORNERS * 2
+            val r = Cuts.CORNERS - 1 - at
+            return hypot(
+                c.outline[o + 2 * at] - c.outline[o + 2 * r],
+                c.outline[o + 2 * at + 1] - c.outline[o + 2 * r + 1],
+            )
+        }
+        val middle = c.count / 2
+        assertTrue(thick(middle, 3) > 1.8f * thick(middle, Cuts.STEPS))
+        val all = (0 until c.count).map { thick(it, 3) }
+        assertTrue("the line runs out", all.min() < .75f * all.max())
+        assertEquals(f.times.size + 1, f.paper.boxes.size)
+        assertEquals(24, f.paper.places(6).size)
+    }
+
+    @Test
+    fun emptyLandIsChosen() {
+        // Black everywhere but in a strip: the times go to the strip.
+        val luma = ByteArray(206 * 363) { i -> if (i % 206 in 40..75) 235.toByte() else 40 }
+        val s = Show()
+        val plan =
+            s.planner.plan(
+                LinesRequest(
+                    Invented.fromNorth(), CITY, storm("8:00"), clock, Surroundings(listOf(HEAD, FOOT)),
+                    JvmMeasure, ink = PictureInk(206, 363, .5f, luma),
+                )
+            )
+        assertTrue(plan.lines.isNotEmpty())
+        for (l in plan.lines) assertEquals(115f, CITY.screenX(l.timeX, l.timeY), 14f)
+    }
+
+    @Test
+    fun aNameIsBoxedAsItIsSet() {
+        val layer = NameLayer("town", { 15f }, widest = 6f)
+        val one = nameBox(-84.37, 33.78, "Marietta", layer, 9.4, JvmMeasure)
+        val two = nameBox(-84.37, 33.78, "Peachtree Corners", layer, 9.4, JvmMeasure)
+        assertEquals(18f, one.bottom - one.top, .1f)
+        assertEquals(36f, two.bottom - two.top, .1f)
+        assertTrue(one.right - one.left in 45f..75f)
+        assertTrue(two.right - two.left < 90f)
+    }
+
+    @Test
+    fun theFontsHaveEveryLetterTheMapSets() {
+        for (c in "0123456789:noonmidnight") assertTrue("$c", JvmMeasure.has(Face.SURVEY, c))
+        for (kind in PrecipKind.entries) for (step in 1..4)
+            for (c in LinesPlanner.caption(step, kind))
+                assertTrue("$kind: $c", JvmMeasure.has(Face.SURVEY_ITALIC, c))
+        assertTrue(JvmMeasure.width("8:40", Face.SURVEY, 20f, 0f) in 28f..48f)
+    }
+}
