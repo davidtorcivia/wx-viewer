@@ -1,0 +1,94 @@
+package zone.disinfo.wx.map.words
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.data.PrecipKind
+import zone.disinfo.wx.map.paint.PaintLevels
+import zone.disinfo.wx.map.paint.PaintScan
+import zone.disinfo.wx.map.paint.PaintTimeline
+import zone.disinfo.wx.ui.RadarBounds
+import zone.disinfo.wx.ui.RadarPixels
+
+class PaintedRainTest {
+    private val bounds = RadarBounds(-85.5, 32.8, -83.3, 34.8)
+    private val w = 220
+    private val h = 200
+
+    /** Very heavy rain west of [edge] degrees; no radar in the south. It travels east. */
+    private fun scan(id: String, time: Long, edge: Double, snow: Boolean = false): PaintScan {
+        val rain = ByteArray(w * h * 3)
+        val flow = ByteArray(w * h * 3)
+        for (j in 0 until h) for (i in 0 until w) {
+            val lon = -85.5 + (i + .5) * .01
+            val o = (j * w + i) * 3
+            val dbz = (48 - (lon - edge) * 480).coerceIn(-32.0, 50.0)
+            rain[o] = if (j > 180) 255.toByte() else ((dbz + 32) * 2).toInt().toByte()
+            rain[o + 1] = if (snow) 255.toByte() else 0
+            // Two cells in two minutes, an eighth of a cell to a step.
+            flow[o] = (128 + 16).toByte()
+            flow[o + 1] = 128.toByte()
+        }
+        return PaintScan(id, time, RadarPixels(w, h, 3, rain, bounds), RadarPixels(w, h, 3, flow, bounds))
+    }
+
+    private val t0 = storm("8:20") / 1000
+
+    @Test
+    fun wordsReadWhatIsPainted() {
+        val r = PaintedRain(PaintTimeline(listOf(scan("a", t0 - 120, -84.62), scan("b", t0, -84.60))))
+        assertEquals(storm("8:20"), r.lastScan)
+        assertEquals(storm("9:20"), r.until)
+        val lat = 33.785
+        assertTrue(r.strength(World.x(-84.7), World.y(lat), r.lastScan) >= 4)
+        assertEquals(0f, r.strength(World.x(-84.0), World.y(lat), r.lastScan))
+        // No radar is not dry, nor is the time after the hour.
+        assertTrue(r.strength(World.x(-84.7), World.y(32.9), r.lastScan).isNaN())
+        assertTrue(r.strength(World.x(-84.7), World.y(lat), r.until + 60_000).isNaN())
+        // .45 mm/h are 17.5 dBZ: .064 degrees ahead of the edge, a hundredth of a degree a minute.
+        val due = storm("8:20") + ((World.lon(PLACE_X) + 84.60 - (48 - 17.5) / 480) / .01 * 60_000).toLong()
+        val h =
+            HeadlineTeller()
+                .tell(
+                    RainStory.of(r, PLACE_X, PLACE_Y),
+                    Occasion("Atlanta", PlaceClock(ATLANTA), storm("8:20"), storm("8:20")),
+                )
+        assertEquals(0, h.change!!.from)
+        assertEquals(h.text, due.toDouble(), h.change!!.at.toDouble(), 100_000.0)
+        val plan =
+            LinesPlanner()
+                .plan(
+                    LinesRequest(
+                        r, CITY, storm("8:20"), PlaceClock(ATLANTA), Surroundings(), JvmMeasure,
+                    )
+                )
+        assertEquals(4, plan.step)
+        for (l in plan.lines) {
+            val minutes = (l.at - r.lastScan) / 60_000.0
+            for (i in l.x.indices)
+                assertEquals(-84.60 + (48 - 45.4) / 480 + .01 * minutes, World.lon(l.x[i]), .02)
+        }
+    }
+
+    @Test
+    fun levelsAreTheServersRates() {
+        for (n in 0..5) assertEquals(PaintLevels.rain[n].toDouble(), PaintedRain.dbz(n.toFloat()).coerceAtLeast(1.5), .01)
+        assertEquals(25.4, PaintedRain.rate(45.5, PrecipKind.RAIN), .9)
+        assertEquals(1.0, PaintedRain.rate(21.76, PrecipKind.SNOW), .01)
+        val snow = PaintedRain(PaintTimeline(listOf(scan("s", t0, -84.6, snow = true))))
+        assertEquals(PrecipKind.SNOW, snow.kind(World.x(-84.7), World.y(33.8), snow.lastScan))
+        val sleet =
+            PaintedRain(PaintTimeline(listOf(scan("s", t0, -84.6)))) { _, _, _ -> PrecipKind.SLEET }
+        assertEquals(PrecipKind.SLEET, sleet.kind(World.x(-84.7), World.y(33.8), sleet.lastScan))
+    }
+
+    @Test
+    fun paperOpensWithTheWord() {
+        val paper = BarePaper(listOf(PaperBox(306f, 400f, 30f, 12f, .25f)))
+        val g = paper.gaps(CITY).single()
+        assertEquals(100f, g.x)
+        assertEquals(37.5f, g.y)
+        assertEquals(15f, g.halfWidth)
+        assertEquals(.25f, g.hush)
+    }
+}

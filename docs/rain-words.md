@@ -1,0 +1,42 @@
+# What the rain says
+
+One sentence, and lines on the map where the front stands at round times. The code is in `map/words`. All of it but
+`RainWordsState`, `RainWordsLayer` and `MapNames` is plain Kotlin, tested on the JVM.
+
+## One source
+
+`RainOverTime` is the rain at a place and a time, in steps (`RainSteps`): light from 0.45 mm/h, steady 2.5, heavy 7.6, very
+heavy 25.4; snow has its own. These are the steps of the alerts. `PaintedRain` reads them from the paint's own scans and
+motion, with the server's laws from dBZ to mm/h. The paint's first coat begins lower, at 0.25 mm/h, so a pale wash may lie
+where the words still say dry.
+
+The sentence takes the server's minute when it lies within 5 minutes of the map's. When they differ more, it says "possible"
+and "about". It never says dry where there is no radar, and says how old the radar is when it is older than 10 minutes.
+
+## Reach
+
+Lines and sentence promise heavy rain for 24 minutes after the last scan, very heavy rain for 20, and rain at all for the hour.
+In the storm of 9 January 2024, moved along by its own motion, this share of the promised places had it within 6 minutes:
+
+| minutes ahead | 6 | 18 | 24 | 60 |
+| --- | --- | --- | --- | --- |
+| heavy | .78 | - | .60 | .46 |
+| very heavy | .81 | .65 | .56 | .18 |
+
+One storm only; the numbers should be checked again with others.
+
+## Putting it on the map
+
+1. `val state = RainWordsState(scope, SurveyType(context))`. For each picture call `state.draw(moment, occasion, wall)` on the
+   main thread, and give `frame.paper.gaps(camera)` to `PaintScene.gaps` of the same picture. `state.onChanged` asks for one more.
+2. `RainWordsLayer(state, type)` over the map, `RainHeadline(state)` beside it in the same box. TalkBack reads the sentence only.
+3. When the map rests, `MapNames.read` gives the boxes of the names; pass them, with the time scale, as `Surroundings`.
+   Names that would lie under the sentence must be hidden by the map's style; this code does not do that.
+
+A time is shown only while its box is free: of other times, of names, of the furniture and of the glass's edge. When the
+finger brings two together, they fade before they touch.
+
+**Not tried on a phone.** MapLibre tells which names it has placed but not their boxes; `nameBox` measures them from the same
+font, and has not been compared with a live map.
+
+The test data `storm-2024-01-09.bin.gz` is made from NOAA's MRMS, which is in the public domain.
