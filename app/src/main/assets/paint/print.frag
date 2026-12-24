@@ -1,7 +1,8 @@
 #version 100
 #extension GL_OES_EGL_image_external : require
 precision highp float;
-uniform sampler2D u_paint, u_hatch, u_hatchOld;
+uniform sampler2D u_paint;
+uniform highp sampler2D u_hatch, u_hatchOld;    // distances of more than a hundred dp
 uniform samplerExternalOES u_land;
 uniform vec3 u_paper, u_hatchInk;
 uniform vec3 u_bar;                     // dots from the foot at which the land grows faint, those at which it is, and how faint
@@ -16,11 +17,20 @@ varying vec2 v_paint, v_ink, v_ground, v_hatch, v_hatchOld;
 // How much of a dot is ink for a line [wide] dp wide, [off] units away.
 vec2 stroke(vec2 off, float wide) { return clamp((wide * .5 - off * u_ruling.z) * u_ruling.w + .5, 0., 1.); }
 
+// Whether a picture of hatched ground reaches there: beyond its end it knows nothing.
+float within(vec2 at) { return step(max(abs(at.x - .5), abs(at.y - .5)), .5); }
+
 // Red lines on the ground of a warning, never a tint: crossed along its border, single ones inside. They lie on the ground and keep their
 // distance at every zoom, for where they have parted, others come between them, which at the next whole zoom are the same lines.
 float hatching() {
     vec2 deep = texture2D(u_hatch, v_hatch).rg * u_hatchDp.x;
-    if (u_hatched.y < 1.) deep = mix(texture2D(u_hatchOld, v_hatchOld).rg * u_hatchDp.y, deep, u_hatched.y);
+    float known = within(v_hatch);
+    if (u_hatched.y < 1.) {
+        // Where only one of the two knows the ground, that one alone counts and comes or goes.
+        float knew = within(v_hatchOld);
+        deep = mix(texture2D(u_hatchOld, v_hatchOld).rg * u_hatchDp.y, deep, known * mix(1., u_hatched.y, knew));
+        known = mix(knew, known, u_hatched.y);
+    }
     vec2 in_ = clamp(deep / 3. + .5, 0., 1.), rim = in_ * exp(-pow(max(deep, 0.) / u_band, vec2(1.6)));
     // Within a watch a warning shows its own border, and its lines are a little stronger throughout.
     float near = max(rim.x, rim.y), grave = in_.y, wide = .55 + .5 * near + .12 * grave * (1. - near);
@@ -28,7 +38,7 @@ float hatching() {
     vec2 line = stroke(abs(fract(at + .5) - .5) * u_ruling.x, wide);
     if (u_ruling.y > 0.) line = max(line, u_ruling.y * stroke(abs(fract(at) - .5) * u_ruling.x, wide));
     line *= vec2(.5 + .42 * near + .14 * grave * (1. - near), .92 * min(1., near * 1.25));
-    return in_.x * (1. - (1. - line.x) * (1. - line.y));
+    return known * in_.x * (1. - (1. - line.x) * (1. - line.y));
 }
 
 void main() {

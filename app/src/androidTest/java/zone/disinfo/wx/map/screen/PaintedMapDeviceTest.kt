@@ -280,50 +280,75 @@ class PaintedMapDeviceTest {
     }
 
     /**
-     * An advisory for a whole county, as the server sends one: many small pieces with sounds between them, from beyond the eastern rim of the glass
-     * to its western third. The rain stands west of the lake, so what is red here is only the hatching.
+     * An advisory for a whole county, as the server sends one: many small pieces with sounds between them, from beyond the eastern and the northern
+     * rim of the glass to its western third, and in the south only a little beyond the middle. Within it a warning for a narrow strip. The rain
+     * stands west of the lake, so what is red here is only the hatching. The page asks for warnings only where the phone has a network.
      */
     @Test
     fun anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake() {
-        val pieces = (0 until 18).flatMap { i -> (-12..12).map { j -> place.lon - .12 + i * .04 to place.lat + j * .04 } }.joinToString(",") { (x, y) ->
-            "[[[$x,$y],[${x + .034},${y + .003}],[${x + .036},${y + .033}],[${x + .002},${y + .035}],[$x,$y]]]"
+        fun ground(pieces: List<Pair<Double, Double>>, wide: Double, high: Double) = pieces.joinToString(",") { (x, y) ->
+            "[[[$x,$y],[${x + wide - .002},${y + .001}],[${x + wide},${y + high - .002}],[${x + .002},${y + high}],[$x,$y]]]"
         }
-        fun advisory(until: Long) =
-            """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"title":"Coastal Flood Advisory issued today","severity":"Minor","expires":$until},"geometry":{"type":"MultiPolygon","coordinates":[$pieces]}}]}"""
-        warned[host] = advisory(born + 24 * 3600)
+        val county = ground((0 until 18).flatMap { i -> (-3..12).map { j -> place.lon - .12 + i * .04 to place.lat + j * .04 } }, .036, .035)
+        // A kilometre and a half wide, in two pieces, north of the lake.
+        val strip = ground(listOf(place.lon + .02 to place.lat + .118, place.lon + .19 to place.lat + .118), .166, .014)
+        fun warnings(until: Long) = listOf("Coastal Flood Advisory" to county, "High Wind Warning" to strip).joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { (title, pieces) ->
+            """{"type":"Feature","properties":{"title":"$title issued today","severity":"Minor","expires":$until},"geometry":{"type":"MultiPolygon","coordinates":[$pieces]}}"""
+        }
+        /** Share of red dots between these degrees from the place, and not at the very border of that. */
+        fun Bitmap.red(west: Double, south: Double, east: Double, north: Double): Double {
+            val dp = context.resources.displayMetrics.density
+            val seat = MapSeat(context, "https://$host", place)
+            val degree = 512 * Math.pow(2.0, seat.zoom) / 360 * dp
+            val up = degree / Math.cos(Math.toRadians(place.lat))
+            val x0 = (width / 2 + (place.lon + west - seat.lon) * degree + 5 * dp).toInt().coerceAtLeast(0)
+            val y0 = (height / 2 - (place.lat + north - seat.lat) * up + 5 * dp).toInt()
+            val wide = (width / 2 + (place.lon + east - seat.lon) * degree - 5 * dp).toInt().coerceAtMost(width) - x0
+            val high = (height / 2 - (place.lat + south - seat.lat) * up - 5 * dp).toInt() - y0
+            val all = IntArray(wide * high)
+            getPixels(all, 0, wide, x0, y0, wide, high)
+            return all.count { Color.red(it) > Color.green(it) + 35 && Color.red(it) > Color.blue(it) + 35 }.toDouble() / all.size
+        }
+        warned[host] = warnings(born + 24 * 3600)
         page {
             sound("advisory-open")
             seek(storm.over)
-            fun red(b: Bitmap): Pair<Double, Double> {
-                val dp = context.resources.displayMetrics.density
-                val degree = 512 * Math.pow(2.0, MapSeat(context, "https://$host", place).zoom) / 360 * dp
-                val up = degree / Math.cos(Math.toRadians(place.lat))
-                fun share(west: Double, south: Double, east: Double, north: Double): Double {
-                    val x0 = (b.width / 2 + west * degree + 5 * dp).toInt()
-                    val y0 = (b.height / 2 - north * up + 5 * dp).toInt()
-                    val wide = (b.width / 2 + east * degree - 5 * dp).toInt().coerceAtMost(b.width) - x0
-                    val high = (b.height / 2 - south * up - 5 * dp).toInt() - y0
-                    val all = IntArray(wide * high)
-                    b.getPixels(all, 0, wide, x0, y0, wide, high)
-                    return all.count { Color.red(it) > Color.green(it) + 35 && Color.red(it) > Color.blue(it) + 35 }.toDouble() / all.size
-                }
-                // The lake of InventedLand, and the dry land south of it.
-                return share(.10, .05, .17, .10) to share(.10, -.05, .17, .03)
-            }
-            var lake = 0.0
-            var ground = 0.0
-            fun look() = shot()?.let { b -> red(b).let { lake = it.first; ground = it.second } }
-            await("no red lines on the land: $ground, on the lake $lake") { look(); ground > HATCHED }
+            var inside = 0.0
+            await("no red lines on the land: $inside") { inside = shot()?.red(.10, -.02, .17, .03) ?: 0.0; inside > HATCHED }
             // The lines come in less than half a second; then all of them are there.
             Thread.sleep(1_500)
-            look()
-            look("advisory")
-            Log.i(TAG, "red dots of an advisory: land $ground, lake $lake")
-            assertTrue("$lake of the lake is red, $ground of the land", lake < HATCHED / 20)
-            assertTrue("the land is red all over: $ground", ground < .35)
+            val b = checkNotNull(shot())
+            save(b, "advisory")
+            inside = b.red(.10, -.02, .17, .03)
+            // The lake of InventedLand, the southern border of the advisory, what lies beyond it, and the strip under the warning.
+            val lake = b.red(.10, .05, .17, .10)
+            val rim = b.red(.10, -.115, .17, -.09)
+            val free = b.red(.10, -.17, .17, -.135)
+            val grave = b.red(.10, .115, .17, .135)
+            val all = "red dots: inside $inside, lake $lake, border $rim, beyond it $free, warning $grave"
+            Log.i(TAG, all)
+            assertTrue("the lake is hatched, $all", lake < HATCHED / 20)
+            assertTrue("free land is hatched, $all", free < HATCHED / 20)
+            assertTrue("the lines are no lines, $all", rim < .5 && inside < .35)
+            assertTrue("the border is not crossed, $all", rim > inside * 1.4)
+            assertTrue("the warning has no border of its own, $all", grave > inside * 1.4)
+
+            // Nearer, and another piece of the world: the lines are there again, and still none south of the advisory.
+            val from = MapSeat(context, "https://$host", place).zoom
+            for (turn in 1..5) {
+                tap(b.width / 2f, b.height * .45f, twice = true)
+                val end = SystemClock.uptimeMillis() + 6_000
+                while (MapSeat(context, "https://$host", place).zoom < from + .5 && SystemClock.uptimeMillis() < end) Thread.sleep(200)
+                if (MapSeat(context, "https://$host", place).zoom >= from + .5) break
+            }
+            assertTrue("two taps do not bring the map nearer", MapSeat(context, "https://$host", place).zoom >= from + .5)
+            var close = 0.0
+            await("nearer there are no red lines: $close", 30) { close = shot()?.red(.04, -.02, .09, .03) ?: 0.0; close > HATCHED }
+            look("advisory-nearer")
+
             // The next answer comes within two minutes and says that it ends soon; then it goes with its own minute, or with that answer.
-            warned[host] = advisory(System.currentTimeMillis() / 1000 + 130)
-            await("run out, and still red: $ground", 300) { Thread.sleep(1_000); look(); ground == 0.0 && lake == 0.0 }
+            warned[host] = warnings(System.currentTimeMillis() / 1000 + 130)
+            await("run out, and still red: $close", 300) { Thread.sleep(1_000); close = shot()?.red(.04, -.02, .09, .03) ?: 1.0; close == 0.0 }
             look("advisory-over")
             sane("advisory")
         }

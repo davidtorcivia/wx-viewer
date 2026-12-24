@@ -169,7 +169,7 @@ internal class PaintLoop(
         val moved = camera != shownCamera
         val flows = moved || arriving || scene.running
         val stale = arriving || scene !== paintedScene || camera != paintedCamera
-        val inking = ink(scene, now)
+        val inking = ink(scene, camera, now)
         val inks = inking.old !== inking.new
         if (!moved && !land && !stale && !inks) return NEVER
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
@@ -243,12 +243,17 @@ internal class PaintLoop(
 
     /**
      * New lines come softly, old ones go so, and where only the border is another, it moves over. The same order as with scans: what comes
-     * meanwhile waits until this has arrived.
+     * meanwhile waits until this has arrived. But the next piece of the same ground is no news: it takes the place of the one before at once,
+     * and lines come softly only where the glass had already gone beyond that.
      */
-    private fun ink(scene: PaintScene, now: Long): PaintInking {
-        if (hatched === hatching && scene.hatch !== hatched) {
-            hatching = scene.hatch
-            inked = now
+    private fun ink(scene: PaintScene, camera: PaintCamera, now: Long): PaintInking {
+        val next = scene.hatch
+        if (next !== hatching) {
+            val same = next != null && hatching?.agrees(next) == true
+            if (hatched === hatching) {
+                hatching = next
+                inked = if (same && hatched?.ground?.covers(camera) == true) now - INK.toLong() else now
+            } else if (same) hatching = next
         }
         val over = if (scene.still || hatched === hatching) 1f else ((now - inked) / INK).coerceIn(0f, 1f)
         return PaintInking(hatched, hatching, over * over * (3 - 2 * over))

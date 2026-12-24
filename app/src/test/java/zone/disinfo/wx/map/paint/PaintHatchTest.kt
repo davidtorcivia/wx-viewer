@@ -46,9 +46,9 @@ class PaintHatchTest {
     fun `a straight border stays where it is, a little wider and as deep as it says`() {
         val h = hatch(near, area(box(-40.0, -60.0, 0.0, 60.0)))!!
         for (y in listOf(-8.0, 0.0, 11.0)) {
-            assertEquals(.42, h.deep(0.0, y), .15)
-            assertEquals(5.42, h.deep(-5.0, y), .2)
-            assertEquals(-4.58, h.deep(5.0, y), .2)
+            assertEquals(.2, h.deep(0.0, y), .15)
+            assertEquals(5.2, h.deep(-5.0, y), .2)
+            assertEquals(-4.8, h.deep(5.0, y), .2)
         }
         // Nothing is grave here.
         assertTrue(h.deep(-5.0, 0.0, grave = true) < -5)
@@ -64,15 +64,51 @@ class PaintHatchTest {
     }
 
     @Test
-    fun `spikes and specks are gone`() {
-        val body = box(-30.0, -10.0, 0.0, 10.0)
-        val spike = ring(-5.0, -1.0, 14.0, 0.0, -5.0, 1.0)
-        val speck = ring(9.0, 9.0, 10.0, 9.0, 9.5, 10.0)
-        val h = hatch(near, area(body, spike), area(speck))!!
-        assertTrue(h.deep(-10.0, 0.0) > 0)
-        assertTrue("the spike is still there", h.deep(6.0, 0.0) < 0)
-        assertTrue("the speck is still there", h.deep(9.5, 9.4) < 0)
-        assertNull("a speck alone is nothing", hatch(near, area(speck)))
+    fun `a spike is no spike, but its ground is not left out`() {
+        val h = hatch(near, area(box(-30.0, -10.0, 0.0, 10.0), ring(0.0, -1.0, 14.0, 0.0, 0.0, 1.0)))!!
+        // As wide at its end as at its root, and round there.
+        for (x in listOf(3.0, 8.0, 13.0)) assertTrue("$x", h.deep(x, 0.0) > .5)
+        assertTrue(h.deep(16.0, 0.0) < 0)
+        for (x in listOf(5.0, 13.0)) assertTrue("$x", h.deep(x, 2.6) < 0 && h.deep(x, -2.6) < 0)
+        // Elsewhere the border is as it would be without.
+        assertEquals(.2, h.deep(0.0, 7.0), .2)
+    }
+
+    @Test
+    fun `no warning is lost because its ground is narrow or small`() {
+        val grounds = mapOf(
+            "strip of 1.5 km" to box(-.75, -20.0, .75, 20.0), "slanting strip of 1 km" to ring(-14.7, -14.0, -13.3, -14.0, 14.7, 14.0, 13.3, 14.0),
+            "island of 8 km" to box(-4.0, -4.0, 4.0, 4.0), "island of 2 km" to box(-1.0, -1.0, 1.0, 1.0), "speck" to ring(-.3, -.3, .4, -.2, 0.0, .4),
+        )
+        // Somewhat wider than it is, but not everywhere.
+        val advisory = area(box(-400.0, -400.0, 400.0, 400.0))
+        for ((name, ring) in grounds) for (zoom in listOf(5.0, 6.0, 7.0, 7.9, 9.0, 10.0, 12.0, 14.0)) for (off in listOf(0.0, .37)) {
+            val camera = near.copy(zoom = zoom, x = near.x + off * PaintHatch.CELL / (PaintCamera.TILE * 2.0.pow(zoom)))
+            val far = 1.4 + 11 / (PaintCamera.TILE * 2.0.pow(zoom.coerceAtMost(10.0)) / 40_075 / cos(Math.toRadians(lat)))
+            for ((h, grave) in listOf(hatch(camera, area(ring)) to false, hatch(camera, area(ring, grave = true)) to true, hatch(camera, advisory, area(ring, grave = true)) to true)) {
+                assertNotNull("$name at zoom $zoom", h)
+                assertTrue("$name at zoom $zoom", h!!.deep(0.0, 0.0, camera, grave) > .1)
+                for (i in h.far.indices step 2) assertTrue(h.far[i + 1] <= h.far[i])
+                if (zoom < 12) assertTrue("$name at zoom $zoom is too wide", h.deep(4.0 + far, 0.0, camera, grave) < 0)
+            }
+            if ("strip of 1.5" in name && zoom in 7.0..10.0) for (y in listOf(-19.0, -9.0, 7.0, 19.0)) assertTrue("$zoom $y", hatch(camera, area(ring))!!.deep(0.0, y, camera) > .1)
+        }
+    }
+
+    @Test
+    fun `a barrier beach keeps its lines beside a mainland`() {
+        val h = hatch(near.copy(zoom = 8.0), area(box(-60.0, -60.0, -10.0, 60.0), box(0.0, -60.0, .8, 60.0)))!!
+        for (y in listOf(-40.0, 0.0, 33.0)) {
+            assertTrue(h.deep(.4, y, near.copy(zoom = 8.0)) > .5)
+            assertTrue("the sound is not land", h.deep(-5.0, y, near.copy(zoom = 8.0)) < 0)
+        }
+    }
+
+    @Test
+    fun `free land between two warned counties stays free from afar`() {
+        val h = hatch(near.copy(zoom = 6.0), area(box(-90.0, -60.0, -10.0, 60.0)), area(box(10.0, -60.0, 90.0, 60.0)))!!
+        assertTrue(h.deep(0.0, 0.0, near.copy(zoom = 6.0)) < 0)
+        assertTrue(h.deep(-40.0, 0.0, near.copy(zoom = 6.0)) > 0)
     }
 
     @Test
@@ -87,7 +123,7 @@ class PaintHatchTest {
     fun `a warning within an advisory shows its own border, and never beyond it`() {
         val h = hatch(near, area(box(-30.0, -30.0, 30.0, 30.0)), area(box(-30.0, -30.0, 0.0, 30.0), grave = true))!!
         assertTrue(h.deep(0.0, 0.0) > 8)
-        assertEquals(.42, h.deep(0.0, 0.0, grave = true), .15)
+        assertEquals(.2, h.deep(0.0, 0.0, grave = true), .15)
         for (i in h.far.indices step 2) assertTrue(h.far[i + 1] <= h.far[i] + .01f)
         val all = hatch(near, area(box(-30.0, -30.0, 30.0, 30.0), grave = true))!!
         for (i in all.far.indices step 2) assertEquals(all.far[i], all.far[i + 1], 0f)
@@ -142,6 +178,59 @@ class PaintHatchTest {
         val b = hatch(moved, coast)!!
         for (x in -12..12) for (y in -20..20)
             assertEquals("$x $y", a.deep(x.toDouble(), y.toDouble()), b.deep(x.toDouble(), y.toDouble(), moved), .02)
+    }
+
+    @Test
+    fun `the next piece is begun before the glass is at the end of this one`() {
+        val g = PaintHatch.around(near)
+        fun moved(dp: Double) = near.copy(x = near.x + dp / near.scale)
+        assertTrue(g.serves(moved(95.0)) && g.serves(moved(-95.0)))
+        assertFalse(g.serves(moved(120.0)) || g.serves(moved(-120.0)))
+        assertTrue(g.covers(moved(180.0)) && g.covers(moved(-180.0)))
+        assertFalse(g.covers(moved(210.0)) || g.covers(moved(-210.0)))
+        // Farther away the glass shows more than the ground has.
+        assertFalse(PaintHatch.around(near.copy(zoom = 9.4)).covers(near.copy(zoom = 7.0)))
+        val a = area(box(-20.0, -20.0, 20.0, 20.0))
+        val b = area(box(-20.0, -20.0, 20.0, 21.0))
+        assertTrue(hatch(near, a)!!.agrees(hatch(moved(120.0), area(a.rings.single()))!!))
+        assertFalse(hatch(near, a)!!.agrees(hatch(near, b)!!) || hatch(near, a)!!.agrees(hatch(near.copy(zoom = 9.0), a)!!))
+    }
+
+    @Test
+    fun `what the print is told`() {
+        val c = near.copy(zoom = 9.4, bearing = 25.0)
+        val a = hatch(c.copy(zoom = 9.0), area(box(-20.0, -20.0, 20.0, 20.0)))!!
+        val b = hatch(near, area(box(-20.0, -20.0, 20.0, 20.0)))!!
+        assertNull(PaintLines.of(c, PaintInking.None, 2f))
+        assertNull("gone", PaintLines.of(c, PaintInking(a, null, 1f), 2f))
+        fun of(old: PaintHatch?, new: PaintHatch?, over: Float, camera: PaintCamera = c) = PaintLines.of(camera, PaintInking(old, new, over), 2.5f)!!
+        val coming = of(null, b, .25f)
+        assertTrue(coming.old === b && coming.new === b)
+        assertEquals(.25f, coming.strength, 0f)
+        assertEquals(1f, coming.over, 0f)
+        val going = of(a, null, .25f)
+        assertTrue(going.old === a && going.new === a)
+        assertEquals(.75f, going.strength, 0f)
+        assertEquals(1f, going.over, 0f)
+        val both = of(a, b, .25f)
+        assertTrue(both.old === a && both.new === b)
+        assertEquals(1f, both.strength, 0f)
+        assertEquals(.25f, both.over, 0f)
+        // Each picture with its own place and measure, the new one first.
+        val p = PaintPlan(c)
+        assertArrayEquals(a.ground.place(p), both.oldAt, 0f)
+        assertArrayEquals(b.ground.place(p), both.newAt, 0f)
+        assertArrayEquals(floatArrayOf(2f.pow(-.6f), 2f.pow(.4f)), both.dp, 1e-4f)
+        assertTrue(of(a, b, 1f).let { it.old === b && it.new === b && it.over == 1f && it.strength == 1f })
+        assertEquals(PaintHatch.GAP.toFloat(), both.ruling[0], 0f)
+        assertEquals(p.unit.toFloat(), both.ruling[2], 0f)
+        assertEquals(2.5f, both.ruling[3], 0f)
+        // From afar the storm comes first: a narrower border and paler lines; from the approved picture on it is as approved.
+        assertEquals(27f, of(null, b, 1f, near.copy(zoom = 7.9)).band, 0f)
+        assertEquals(1f, of(null, b, 1f, near.copy(zoom = 7.9)).strength, 0f)
+        assertEquals(38f, of(null, b, 1f, near.copy(zoom = 13.0)).band, 0f)
+        assertEquals(13f, of(null, b, 1f, near.copy(zoom = 4.0)).band, 0f)
+        assertEquals(.7f, of(null, b, 1f, near.copy(zoom = 4.0)).strength, 0f)
     }
 
     @Test

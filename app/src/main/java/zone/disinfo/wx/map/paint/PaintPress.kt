@@ -55,6 +55,41 @@ internal data class PaintInking(val old: PaintHatch?, val new: PaintHatch?, val 
 }
 
 /**
+ * What `print.frag` is told of the hatching for one picture, null without any. [old] and [new] are the two grounds it reads, the same one
+ * twice when nothing goes over; [over]: how far. [ruling]: units from line to line, how far the lines between these have come, dp of a unit,
+ * dots of a dp.
+ */
+internal class PaintLines private constructor(
+    val old: PaintHatch, val new: PaintHatch, val strength: Float, val over: Float, val oldAt: FloatArray, val newAt: FloatArray,
+    val dp: FloatArray, val spread: FloatArray, val past: FloatArray, val ruling: FloatArray, val band: Float,
+) {
+    companion object {
+        /** dp from the border at which the crossed lines have mostly become single ones: afar, over some counties, close by. */
+        private const val AFAR = 13f
+        private const val MIDWAY = 27f
+        private const val CLOSE = 38f
+        /** How strong the ink is afar, where the whole land may be under a warning and the storm comes first. */
+        private const val QUIET = .7f
+
+        fun of(camera: PaintCamera, inking: PaintInking, dot: Float): PaintLines? {
+            val there = inking.over >= 1f
+            val new = inking.new ?: inking.old?.takeIf { !there } ?: return null
+            val old = inking.old?.takeIf { !there } ?: new
+            val coming = if (inking.new == null) 1 - inking.over else if (inking.old == null) inking.over else 1f
+            val zoom = camera.zoom.toFloat()
+            val near = PaintTimeline.smooth(5f, 7.5f, zoom)
+            val p = PaintPlan(camera)
+            return PaintLines(
+                old, new, coming * (QUIET + (1 - QUIET) * near), if (old === new) 1f else inking.over, old.ground.place(p), new.ground.place(p),
+                floatArrayOf(2.0.pow(camera.zoom - new.ground.step).toFloat(), 2.0.pow(camera.zoom - old.ground.step).toFloat()),
+                p.spread, p.past(PaintHatch.GAP), floatArrayOf(PaintHatch.GAP.toFloat(), PaintTimeline.smooth(.1f, .9f, p.between), p.unit.toFloat(), dot),
+                AFAR + (MIDWAY - AFAR) * near + (CLOSE - MIDWAY) * PaintTimeline.smooth(8f, 10.4f, zoom),
+            )
+        }
+    }
+}
+
+/**
  * The paint on the graphics chip. It belongs to the thread whose context is current. The passes, in order: a scan is
  * turned once into a sheet (scan, smaller); on a coarse net what falls at this moment (field), three earlier shores, and
  * the broad waves of the paper (lay); then the brush (paint) and the pen (mark) into a picture of their own; and the
@@ -587,9 +622,9 @@ internal class PaintPress(private val text: (String) -> String) {
      */
     fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette, bar: Float, inking: PaintInking = PaintInking.None) {
         val out = picture ?: return
-        val new = inking.new ?: inking.old?.takeIf { inking.over < 1f }
-        val old = inking.old?.takeIf { it !== new && inking.over < 1f } ?: new
-        val hatched = hatches(old, new)
+        val dot = height / camera.height
+        val lines = PaintLines.of(camera, inking, dot)
+        val hatched = hatches(lines)
         val f = PaintPlan.fit(camera, this.camera ?: camera)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
@@ -602,21 +637,18 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_paper", *palette.paper)
             put("u_hasLand", if (land == 0) 0f else 1f)
             put("u_glaze", 1f)
-            val dot = height / camera.height
             put("u_bar", height - (bar + SOFT) * dot, height - (bar - SOFT) * dot, if (bar > 0) FAINT else 1f)
-            val strength = if (inking.new == null) 1 - inking.over else if (inking.old == null) inking.over else 1f
-            put("u_hatched", if (hatched == null) 0f else strength, if (old === new) 1f else inking.over)
-            if (hatched != null && new != null && old != null) {
-                val p = PaintPlan(camera)
+            put("u_hatched", lines?.strength ?: 0f, lines?.over ?: 1f)
+            if (lines != null && hatched != null) {
                 texture("u_hatch", hatched.second.id)
                 texture("u_hatchOld", hatched.first.id)
-                put("u_ground", *p.spread)
-                put("u_hatchAt", *new.ground.place(p))
-                put("u_hatchOldAt", *old.ground.place(p))
-                put("u_hatchDp", 2.0.pow(camera.zoom - new.ground.step).toFloat(), 2.0.pow(camera.zoom - old.ground.step).toFloat())
-                put("u_past", *p.past(PaintHatch.GAP))
-                put("u_ruling", PaintHatch.GAP.toFloat(), PaintTimeline.smooth(.1f, .9f, p.between), p.unit.toFloat(), dot)
-                put("u_band", BAND_FAR + (BAND_NEAR - BAND_FAR) * PaintTimeline.smooth(8f, 10.4f, camera.zoom.toFloat()))
+                put("u_ground", *lines.spread)
+                put("u_hatchAt", *lines.newAt)
+                put("u_hatchOldAt", *lines.oldAt)
+                put("u_hatchDp", *lines.dp)
+                put("u_past", *lines.past)
+                put("u_ruling", *lines.ruling)
+                put("u_band", lines.band)
                 put("u_hatchInk", *palette.hatch)
             }
         }
@@ -628,16 +660,16 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     /** The two pictures of hatched ground on the chip. What is no longer shown is let go, so that without a warning nothing is held. */
-    private fun hatches(old: PaintHatch?, new: PaintHatch?): Pair<Texture, Texture>? {
+    private fun hatches(lines: PaintLines?): Pair<Texture, Texture>? {
         val all = hatches.entries.iterator()
         while (all.hasNext()) {
             val (hatch, t) = all.next()
-            if (hatch === old || hatch === new) continue
+            if (lines != null && (hatch === lines.old || hatch === lines.new)) continue
             free(listOf(t))
             all.remove()
         }
-        if (old == null || new == null) return null
-        return hatches.getOrPut(old) { raw(old) } to hatches.getOrPut(new) { raw(new) }
+        if (lines == null) return null
+        return hatches.getOrPut(lines.old) { raw(lines.old) } to hatches.getOrPut(lines.new) { raw(lines.new) }
     }
 
     private fun raw(h: PaintHatch): Texture {
@@ -671,9 +703,6 @@ internal class PaintPress(private val text: (String) -> String) {
         /** What is left of the land's ink under the system's clock, and dp over which it comes back. */
         const val FAINT = .3f
         private const val SOFT = 3f
-        /** dp from the border at which the crossed lines have mostly become single ones. */
-        private const val BAND_FAR = 27f
-        private const val BAND_NEAR = 38f
         /** Where it is not said how far the server's picture reaches, it reaches everywhere. */
         private val NOWHERE = RadarBounds(-180.0, -85.0, 180.0, 85.0)
         /** Scans made ahead of the running weather. */
@@ -689,7 +718,7 @@ internal class PaintPress(private val text: (String) -> String) {
         /** Units of the pen's squares: strokes, flecks, ticks. */
         private val SQUARES = doubleArrayOf(16.0, 8.0, 20.0)
 
-        fun samplers(text: String) = Regex("""uniform sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
+        fun samplers(text: String) = Regex("""uniform (?:highp )?sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
             .flatMap { it.groupValues[1].split(",") }.map { it.trim() }.toList()
 
         /** What this phone lacks, null if nothing. */

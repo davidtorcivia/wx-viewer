@@ -53,6 +53,11 @@ class PaintShadersTest {
         val main = print.substringAfter("void main()")
         assertEquals(2, Regex("""\btexture2D\(""").findAll(main).count())
         assertEquals(2, Regex("""\btexture2D\(""").findAll(print.substringBefore("void main()")).count())
+        // Depths go to 160 and more; without a word a sampler need not hold more than 2.
+        assertTrue("uniform highp sampler2D u_hatch, u_hatchOld;" in print)
+        assertEquals(setOf("u_paint", "u_hatch", "u_hatchOld", "u_land"), PaintPress.samplers(print).toSet())
+        // Beyond the end of a picture nothing is known, and nothing is drawn.
+        assertTrue("within(v_hatch)" in print && "within(v_hatchOld)" in print && "return known *" in print)
         val line = main.lines().single { "hatching()" in it }
         assertTrue(line, "if (u_hatched.x > 0.)" in line)
         // The land cuts it: water, roads and rims are white that covers, and there [bare] is nothing.

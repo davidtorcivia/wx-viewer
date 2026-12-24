@@ -282,6 +282,50 @@ class PaintLoopTest {
     }
 
     @Test
+    fun theNextPieceOfTheSameHatchingIsNoNews() {
+        val areas = listOf(PaintArea(emptyList(), false))
+        val line = PaintTimeline(listOf(scan(0)))
+        val seen = camera(1)
+        fun piece(at: PaintCamera, of: List<PaintArea> = areas) = PaintHatch(PaintHatch.around(at), FloatArray(2), of)
+        fun moved(dp: Int) = seen.copy(x = seen.x + dp / seen.scale)
+        fun scene(h: PaintHatch?) = PaintScene(line, 0.0, hatch = h)
+        fun rest(s: PaintScene) {
+            repeat(200) { if (tick(s, false) < 0) return }
+            error("it never ends")
+        }
+        loop.resume()
+        loop.window(this, 1080, 2400)
+        steps.put(seen, 1)
+        tick(scene(null), false)
+        val inkings = chips.single().inkings
+        val a = piece(seen)
+        rest(scene(a))
+        inkings.clear()
+        // The glass still lies on the old piece: the new one is simply there, and one picture shows it.
+        val b = piece(moved(120))
+        rest(scene(b))
+        assertTrue(inkings.single().let { it.new === b && it.over == 1f })
+        inkings.clear()
+        // It had gone beyond that: what is new to it comes softly, and a third piece takes the place of the second on the way.
+        val c = piece(moved(900))
+        val d = piece(seen)
+        val gone = scene(piece(moved(1800)))
+        rest(gone)
+        inkings.clear()
+        tick(scene(c), false)
+        repeat(5) { tick(scene(c), false) }
+        val way = inkings.last().over
+        assertTrue(way > 0 && way < 1)
+        tick(scene(d), false)
+        assertTrue(inkings.last().let { it.old === gone.hatch && it.new === d && it.over >= way && it.over < 1 })
+        rest(scene(d))
+        inkings.clear()
+        // Another warning always comes softly.
+        rest(scene(piece(seen, listOf(PaintArea(emptyList(), true)))))
+        assertTrue(inkings.size > 15)
+    }
+
+    @Test
     fun aPhoneThatCannotIsAskedTwiceAndThenLeftAlone() {
         refuse = true
         loop.resume()
