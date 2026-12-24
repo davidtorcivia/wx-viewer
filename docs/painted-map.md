@@ -10,21 +10,27 @@ The map is the whole screen. Land and paint run on behind the status bar, behind
 nothing fades to paper anywhere. The page is always light paper, also in the dark theme. On the map lie:
 
 - top right a sign for search and one for Settings, each with 48 dp for the finger;
-- at the foot, at most 76 dp above the system's bar, Play or Pause, one hairline of time with the shown time over its knob,
+- at the foot, 76 dp above the system's bar, 81 in the largest type, Play or Pause, one hairline of time with the shown time over its knob,
   and under it the four page words where every other page has them;
 - a small ©, and a sign that leads back to the place once its ring has left the glass;
 - one short line above the scale, only while something is wrong.
 
-`MapFrame` holds all these places, sizes and rooms for the finger, for every glass and every size of type. Type grows to 1.6
-times at most and less where it would hide the map: words, signs and arrival times never cover more than a fifth.
+`MapFrame` holds all these places, sizes and rooms for the finger, for every glass and every size of type. Whoever asks for
+larger type gets at least 1.3 times the usual on every glass, also sideways and on a small phone, and up to 1.6 where there is
+room; the page words follow the same rule (`MapFrame.grown`). Where the line that says what is wrong does not fit, it is
+broken in two. What this takes from the map, the arrival times give back: words, signs and times cover at most a fifth of a
+phone held upright. On half a split phone, with large type, that line and a touched warning, it can be a third, and then no
+arrival time stands there.
 
 **The halo.** Each word and sign carries its own rim of paper, 1.7 dp thick and then running out to 3.5 (`Halo`). It is drawn
 with the letters, so it cannot come apart from them. The names of the land have a fainter one: their rim is pure yellow in the
 style, a colour no ink comes near, and where `print.frag` finds it, it lifts the paint two thirds of the way to paper. The
-brush leaves bare only the ring of the place.
+brush leaves bare only the ring of the place. Behind the status bar the land is printed at a third of its strength, the paint
+in full, so that the phone's clock can be read (`u_bar`).
 
 There is no sentence about the rain on the map. The same sentence is told to TalkBack (`map_spoken`, by `HeadlineTeller`),
-with the reading of a touched spot before it.
+in a text that holds no minute and no age, so that it is said again only when the weather is another. A touched spot is told
+once, from a node of its own (`map_reading`), and nothing is said when it goes.
 
 - **Switch:** Settings, Radar, "Painted map" (`AppSettings.paintedMap`). Until somebody chooses, it is on in debug builds
   and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
@@ -32,13 +38,15 @@ with the reading of a touched spot before it.
 - **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
   (`MapSpan`). `MapClock` is live, playing or held.
   Live creeps on with the motion, at most four times a second and only as often as the picture changes. When the last
-  scan is ten minutes old the map goes back to it within a second or two, and TalkBack says how old it is. With reduced
+  scan is ten minutes old the map goes back to it within a second or two, TalkBack says of when it is, and all arrival times fade. With reduced
   motion it stands at the newest scan, playing goes in steps of five minutes, and a new scan is simply there. The line is
   drawn through where scans are loaded, faint where they are not, and dotted for the forecast; now has a tall mark. A tap on
   now leads back to live.
 - **Only when something is wrong** (`MapSayings`): over the knob stands the true time of the scan, with its age from ten
-  minutes on ("8:14 AM, 17 min old"). The line above the scale tells, the gravest first: offline and from when the saved
-  radar is, out of reach, no land, no radar here (most of the glass unseen by any radar), no movement known and
+  minutes on ("8:14 AM, 17 min old"); while the knob is elsewhere the line above the scale says it ("Newest radar 8:14 AM,
+  17 min old"). That line tells, the gravest first: offline and from when the saved radar is ("no radar saved here" only
+  while there is no picture at all), an old radar, the server out of reach (also when a refresh fails while pictures stand:
+  the second in a row, or the first once the scan is old), no land, no radar here (most of the glass unseen by any radar), no movement known and
   so no forecast, old warnings, possible sleet. It is gone when all is well.
 - **Playing** is slower the nearer the map is, or the rain would boil: 800 seconds of weather a second from afar, 340 at a
   city, 111 at zoom 12, 48 among streets (`PaintPlan.rate`). One run takes at most 24 seconds, so close by it shows a
@@ -46,11 +54,12 @@ with the reading of a touched spot before it.
 - **No forecast without motion:** while the server has not worked out the motion of the newest scan (or never does), the
   scale ends at that scan and a line says why. Motion that is missing for a scan of the last 15 minutes is asked for again
   each minute.
-- **A tap on the map** puts a small reading at that very spot (`SpotReading`): what falls there at the minute shown, the
-  temperature analysis when it is of the same hour and a half, and a warning's name. It goes with the next tap or after 8
+- **A tap on the map** puts a small reading at that very spot (`SpotReading`): what falls there at the minute shown, and a
+  warning's name with the time until which it holds. It goes with the next tap or after 8
   seconds, later for those who ask their phone for more time. Arrival times give way to it.
 - **Behind ©** are the sources, what the colours mean, all layers of the plain radar, the speed, the places and the phone's
-  location. When a map opens, the whole credit for the land stands there for 6 seconds. Back from the plain radar leads to
+  location. When a map opens, the whole credit for the land stands there for 6 seconds, in two lines on a narrow
+  phone, and no name or time lies under it. Back from the plain radar leads to
   the painted map. Links from Plumes open the plain radar as before.
 
 `MapRain` asks for one scan every six minutes (every twelve with Data Saver or little memory, then without near radars),
@@ -82,6 +91,11 @@ The letters are Old Standard (SIL OFL), as signed distance pictures for the rang
 tile while one range is missing, so Gradle's `blankGlyphs` adds an empty file for each of the others. Names are written in
 Latin letters where the tiles have them. `LandStyleTest` holds every layer, property, filter and expression against what
 MapLibre Native 11.8 knows.
+
+**The ring of the place stands on no name.** Its room (`ring-room`) is taken before any name is set. Names within reach of it are
+in layers of their own (`name-city-near` and so on, chosen by their distance from the ring); there a name on which the ring
+would stand is set below or above its point, or on the other side of its dot. All other names stay where they always were.
+`LandStyle.round` tells the style where the ring is.
 
 What the tiles do not have: heights, streams below about zoom 12, small towns below about zoom 10.
 
@@ -205,9 +219,10 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
   7.2, and only 3.5 to 3.9 for eyes without green. Flecks and ticks tell those apart.
 
 - **Words on the map**, on twelve pictures of this storm at 412 x 725 dp, against what lies within 1 dp of their strokes (the
-  worst tenth of the dots): arrival times 7.5 and more, the words and signs of the page 9.7 and more. Names of the land in
+  worst tenth of the dots): arrival times 7.5 and more, the words of the page 14.9, its signs 8.2 and more. Names of the land in
   the darkest rain and snow: 8.6 against the darkest fifth of the dots around them; without their rim black on that red is
-  about 4. Words, signs and arrival times cover at most 9.6 percent of the glass, and 10.6 with type twice as large.
+  about 4. Words, signs and arrival times cover at most 10.8 percent of the glass, with
+  a line above the scale and a touched warning; 8.0 with type twice as large and neither.
   The pictures were put together by a script from these shaders, this style and `MapFrame`,
   not by a phone.
 
@@ -226,4 +241,5 @@ and forces the second way. It runs in the press lane (`scripts/run-press-device.
 - The numbers come from one day of weather, 9 January 2024.
 - Sleet and freezing rain are painted as rain or snow. Only words speak of them.
 - While another view loads, its ground is paper; there is no coarser picture beneath.
-- A ring at the very middle of a town stands on the town's name.
+- Names that step aside for the ring make room for others, and these may take the place of an arrival time.
+- Where a name has stepped aside is asked of MapLibre by a dot of the glass (`MapNames`); that has only been tried in a script.

@@ -12,7 +12,8 @@ motion, with the server's laws from dBZ to mm/h. The paint's first coat begins l
 where the words still say dry.
 
 The sentence takes the server's minute when it lies within 5 minutes of the map's. When they differ more, it says "possible"
-and "about". It never says dry where there is no radar, and says how old the radar is when it is older than 10 minutes.
+and "about". It never says dry where there is no radar, and when the radar is older than 10 minutes it
+says of when it is, and nothing of the time after it.
 
 ## Reach
 
@@ -29,7 +30,8 @@ One storm only; the numbers should be checked again with others.
 ## The lines speak of the map
 
 They are of the heaviest rain that still comes to the glass, whatever it does at the person's place. The times together never
-cover more than a twentieth of the glass; when they would, the lines get fewer times.
+cover more than a twentieth of the glass, less in large type and beside a reading; when they would, the lines get fewer times.
+They end where the time scale ends (`LinesRequest.until`): at the newest scan once it is ten minutes old.
 
 ## Putting it on the map
 
