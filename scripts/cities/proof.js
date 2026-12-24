@@ -1,7 +1,7 @@
 /* HOLDS THE CITY PRESS OF THE APP AGAINST FINISHED PRINTS, WITHOUT A PHONE.
    1. node scripts/cities/proof.js begin <folder> <golden>
    2. PRESS_PROOF=<folder> bash ./gradlew :app:testDebugUnitTest --tests '*PressProofTest.boston*' --rerun
-      (another city: PRESS_CITY=sample PRESS_PACK=<sample.pack>)
+      (another city: PRESS_CITY=sample PRESS_PACK=<sample.pack>; prints of half the width: PRESS_WIDTH=412)
    3. node scripts/cities/proof.js end <folder> <golden> [out]
    <golden>  a folder of prints of the web press, name.webp, and stock/hairs.webp, the hairs of this city
    <folder>  between the steps: the app's grain and clouds as plain bytes, then every call that the app's own press gave to OpenGL ES 3, in their order
@@ -110,11 +110,13 @@ async function play(lines) {
   }
   if (out) fs.mkdirSync(out, { recursive: true });
   const lines = fs.readFileSync(path.join(calls, 'calls.jsonl'), 'utf8').trim().split('\n');
+  const named = fs.readFileSync(path.join(calls, 'names.txt'), 'utf8').trim().split('\n'), seen = new Set();
   let bad = 0, from = 0;
   const flush = async to => {
     const R = await p.evaluate(play, lines.slice(from, to));
     from = to;
     if (!R) return;
+    seen.add(R.name);
     if (out) fs.writeFileSync(path.join(out, R.name + '.webp'), Buffer.from(R.print, 'base64'));
     if (R.mean === undefined) return console.log(R.name.padEnd(12), `${R.W} x ${R.H}, nothing to hold it against`);
     const fails = R.mean > MEAN || R.square > SQUARE;
@@ -124,5 +126,8 @@ async function play(lines) {
   for (let i = 0; i < lines.length; i++) if (lines[i].startsWith('["picture"')) await flush(i + 1);
   if (from < lines.length) await flush(lines.length);
   await b.close();
+  // A print that never came is not a good one.
+  const missing = named.filter(n => !seen.has(n));
+  if (missing.length) { console.log('never printed: ' + missing.join(' ')); process.exit(1); }
   if (bad) { console.log(`${bad} are too far`); process.exit(1); }
 })().catch(e => { console.error(e.message); process.exit(1); });

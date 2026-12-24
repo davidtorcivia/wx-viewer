@@ -21,6 +21,10 @@ on:
       - 'app/src/main/java/zone/disinfo/wx/ui/land/**'
       - 'scripts/river/**'
       - 'scripts/run-press-device.sh'
+      # What the city press is proved with, without a device.
+      - 'app/src/test/**/city/press/**'
+      - 'app/src/testDebug/**/city/press/**'
+      - 'scripts/cities/**'
       - '.github/workflows/press.yml'
   workflow_dispatch:
 
@@ -32,6 +36,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  proof:
+    name: proof
+    # The app's own calls to OpenGL ES 3, done by a browser, against prints of the web press: docs/scene-packs.md
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - name: Fetch the browser
+        # Node itself is on the runner.
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save playwright@1.63.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+      - name: Print four moments of Boston and hold them against the web
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node scripts/cities/proof.js begin "$RUNNER_TEMP/proof" scripts/cities/prints
+          PRESS_PROOF="$RUNNER_TEMP/proof" PRESS_WIDTH=412 bash ./gradlew --no-daemon --max-workers=4 :app:testDebugUnitTest --tests '*PressProofTest.boston*' --rerun
+          node scripts/cities/proof.js end "$RUNNER_TEMP/proof" scripts/cities/prints app/build/outputs/proof
+      - name: Save the pictures
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: press-proof
+          path: app/build/outputs/proof/
+          if-no-files-found: ignore
+
   press:
     name: press
     # The runner and emulator pair that android.yml pins, for Mesa graphics.

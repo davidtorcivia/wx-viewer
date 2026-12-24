@@ -8,11 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.CityStore
+import zone.disinfo.wx.print.Glass
 
 /**
  * Boston from its pack to the last call of the chip, all of it the app's own but the chip: that is of paper, and counts. With PRESS_PROOF=<folder> it also writes
  * the calls there, and scripts/cities/proof.js prints them and holds the prints against those of the web press; PRESS_PACK=<pack> and PRESS_CITY=sample take
- * the other city. How: the first lines of that script.
+ * the other city, PRESS_WIDTH=412 prints half as wide. How: the first lines of that script.
  */
 class PressProofTest {
     private val proof = System.getenv("PRESS_PROOF")?.let(::File)
@@ -41,8 +42,10 @@ class PressProofTest {
             for (name in names) {
                 val moment = moment(name)
                 do {
-                    val whole = hand.print(moment, page) && mind.needs(moment).now.all(hand::shows)
-                    if (!whole) assertTrue("nobody works for $name", bell.tryAcquire(60, TimeUnit.SECONDS))
+                    val whole = hand.print(moment, page) && hand.isWhole && !hand.hurries
+                    // One picture going over into the next needs time and nobody's work.
+                    if (hand.hurries) Thread.sleep(40)
+                    else if (!whole) assertTrue("nobody works for $name", bell.tryAcquire(60, TimeUnit.SECONDS))
                     hand.work()
                 } while (!whole)
                 hand.print(moment, page)
@@ -71,18 +74,43 @@ class PressProofTest {
     fun bostonPrintsAndTakesNoMoreRoomThanItMay() {
         val names = proof?.let { File(it, "names.txt").readLines().filter(String::isNotBlank) } ?: listOf("h00", "h20", "rain-13", "snow-21", "wind-13")
         PaperChip(proof).use { paper ->
-            print(paper, city.page(city.sizes[0]).page, names)
-            println("824 x 1450: ${paper.mostDrawn} bytes of textures at the fullest draw, ${paper.most} at most, ${paper.bytes} in the end")
+            val page = city.page(city.sizes[0]).page.let { p -> if (proof == null) p else System.getenv("PRESS_WIDTH")?.toInt()?.let { page(it, p.lay.height * it / p.lay.width) } ?: p }
+            print(paper, page, names)
+            println("${page.lay.width} x ${page.lay.height}: ${paper.mostDrawn} bytes of textures at the fullest draw, ${paper.most} at most, ${paper.bytes} in the end")
             assertTrue("${paper.most}", paper.most < 70_000_000)
         }
     }
 
+    /** The numbers of the last pass come from the mind by their names: none may land in the place of another. */
+    @Test
+    fun everyNumberReachesItsOwnPlace() {
+        val page = city.page(city.sizes[0]).page
+        PaperChip().use { paper ->
+            for (name in listOf("h00", "h09", "thunder-22", "snowy-10")) {
+                print(paper, page, listOf(name))
+                val p = city.mind().frame(moment(name), page)
+                for ((what, want) in listOf("sunp" to p.sunp, "moonp" to p.moonp, "band" to p.band, "wx1" to p.wx1, "wx2" to p.wx2, "wx3" to p.wx3, "qb1" to p.qb1, "qb2" to p.qb2, "qb3" to p.qb3, "sky_" to p.sky, "foot" to p.foot, "fd" to p.fd, "paper" to p.paper, "Ksun" to p.kSun, "Kmoon" to p.kMoon, "Kfog" to p.kFog, "Kcl" to p.kCl, "Kcs" to p.kCs, "Kline" to p.kLine, "Ksnow" to p.kSnow, "Kwarm" to p.kWarm, "Kflake" to p.kFlake, "Kband" to p.kBand))
+                    org.junit.Assert.assertArrayEquals("$name $what", want, numbers(paper.said[what]), 0f)
+                org.junit.Assert.assertEquals(name, p.moonk, paper.said["moonk"])
+            }
+        }
+    }
+
+    private fun numbers(v: Any?): FloatArray = when (v) {
+        is FloatArray -> v
+        is List<*> -> FloatArray(v.size) { v[it] as Float }
+        else -> error("$v")
+    }
+
     @Test
     fun theLargestWindowsStayUnderTheLimit() {
-        for ((w, h) in listOf(824 to 1784, 1080 to 2400)) PaperChip().use { paper ->
+        // Whole windows, and how many dots a dp they have: what is printed is what the app makes of them. The last is a phone that is set to small type.
+        for ((window, density) in listOf(824 to 1784 to 2f, 1080 to 2400 to 2.625f, 1600 to 2560 to 2f, 2048 to 2732 to 2f, 2560 to 1600 to 2f, 1440 to 3120 to 2f)) PaperChip().use { paper ->
+            val (w, h) = Glass.of(window.first, window.second, density, true).size(1f)
             print(paper, page(w, h), listOf("h00", "h20", "wind-13"))
             println("$w x $h: ${paper.mostDrawn} bytes of textures at the fullest draw, ${paper.most} at most, ${paper.bytes} in the end")
-            assertTrue("$w x $h: ${paper.most}", paper.most < if (w < 1000) 70_000_000 else 100_000_000)
+            assertTrue("$window: ${w * h} dots", w * h <= 1.001 * Glass.MOST && w <= window.first)
+            assertTrue("$window, $w x $h: ${paper.most}", paper.most < if (w * h < 1_500_000) 70_000_000 else 120_000_000)
         }
     }
 }

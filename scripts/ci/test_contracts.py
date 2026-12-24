@@ -88,6 +88,26 @@ class InstrumentationContractTest(unittest.TestCase):
         self.assertIn('-e press true', (root / 'scripts/run-press-device.sh').read_text())
         self.assertNotIn('press', coverage.LANES)
 
+    def test_the_app_s_press_is_held_against_the_web_without_a_device(self):
+        root = HERE.resolve().parents[1]
+        workflow = (root / '.github/workflows/press.yml').read_text()
+        for step in ('proof.js begin', "--tests '*PressProofTest.boston*' --rerun", 'proof.js end'):
+            with self.subTest(step=step):
+                self.assertIn(step, workflow)
+        for path in ('app/src/test/**/city/press/**', 'app/src/testDebug/**/city/press/**', 'scripts/cities/**'):
+            with self.subTest(path=path):
+                self.assertIn(f"- '{path}'\n", workflow)
+        proof = (root / 'scripts/cities/proof.js').read_text()
+        self.assertIn('const MEAN = .5, SQUARE = 6;', proof)
+        prints = root / 'scripts/cities/prints'
+        self.assertEqual(4, len(list(prints.glob('*.webp'))))
+        self.assertTrue((prints / 'stock/hairs.webp').is_file())
+
+    def test_a_preview_has_no_city_that_is_not_shown(self):
+        script = (HERE.resolve().parents[1] / 'scripts/verify-preview-apk.sh').read_text()
+        self.assertIn("grep -q '^assets/cities/door'", script)
+        self.assertIn("grep -q '^assets/press/'", script)
+
     def test_duplicate_terminal_result_fails(self):
         raw = 'INSTRUMENTATION_STATUS: class=A\nINSTRUMENTATION_STATUS: test=b\nINSTRUMENTATION_STATUS_CODE: 0\n'
         with self.assertRaises(AssertionError):
