@@ -469,7 +469,8 @@ class PaintedMapDeviceTest {
         val to = (time - (now - MapSpan.BACK)) / (MapSpan.BACK + MapSpan.AHEAD)
         val how = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, to.toFloat()) }
         assertTrue("the scale cannot be set", need("map_time").performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, how))
-        await("the scale does not go to $to, it stands at ${knob()}") { abs(knob() - to) < .015 }
+        // The scale tells whole minutes, and may itself be ten seconds late.
+        await("the scale does not go to $to, it stands at ${knob()}") { abs(knob() - to) < 100 / (MapSpan.BACK + MapSpan.AHEAD) }
     }
 
     private fun press(tag: String) {

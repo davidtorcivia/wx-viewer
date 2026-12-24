@@ -70,7 +70,8 @@ internal class InventedStorm(private val lon: Double, private val lat: Double, p
     }
 
     companion object {
-        const val AHEAD = .02
+        /** It went over the place five minutes ago: nearer to now than two and a half the scale takes hold of the clock instead. */
+        const val AHEAD = .05
         /** Degrees a second: about 55 km/h. */
         const val SPEED = 16 * .01 / 960
         private const val LONG = 6.0
