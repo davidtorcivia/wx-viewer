@@ -178,6 +178,29 @@ internal class Light(
     /** The city's own colour of an ink, each light by its share; null where none of them names it. */
     fun said(key: String): Said? = said(own) { it.ink(key) }
 
+    /** An ink of [noon] in this light, and then in the haze: far things take the colour of the foot of the sky. [own] is what the city says of it itself. */
+    fun on(noon: DoubleArray, own: Said?, depth: Double, line: Boolean = false, people: Boolean = false): DoubleArray {
+        val rule = when {
+            line -> tone.colour(Tone.Part.line)
+            else -> {
+                val lo = tone[Tone.Part.lo]
+                val hi = tone[Tone.Part.hi]
+                val sat = tone[Tone.Part.sat]
+                val l = lo + (hi - lo) * clamp(noon[0] / .93).pow(tone[Tone.Part.g]) * .93
+                // People do not sink into the ground at night: lighter, and more of their own colour.
+                val n = if (people) clamp((.80 - hi) / .35) else 0.0
+                doubleArrayOf(
+                    l + n * (.055 + .10 * noon[0]),
+                    noon[1] * sat + tone[Tone.Part.ta] + n * noon[1] * .24,
+                    noon[2] * sat + tone[Tone.Part.tb] + n * (noon[2] * .24 + .006),
+                )
+            }
+        }
+        val c = own?.over(rule) ?: rule
+        val haze = clamp(tone[Tone.Part.haze] * (1 - depth).pow(1.3) * (1 + .6 * air.heat + .5 * air.smoke))
+        return Colour.mix(c, tone.sky(Tone.ROWS - 1), if (line) haze * .8 else haze)
+    }
+
     companion object {
         fun said(own: List<Share>, of: (OwnLight) -> DoubleArray?): Said? {
             var part: DoubleArray? = null

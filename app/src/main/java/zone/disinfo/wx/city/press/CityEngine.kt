@@ -50,8 +50,8 @@ internal class CitySource(
     private val forecast = forecast(numbers)
     private val hours = this.forecast.hours
     private val scene = CameraScene.of(numbers, hours, this.forecast.company)
-    private val strip = StripPainter(numbers, hours, StripLand.of(pack))
     private val shelf = PlaneShelf(pack, numbers, root?.let { File(it, "planes") })
+    private val strip = StripPainter(numbers, hours) { StripLand.of(pack, shelf::strip) }
     private val last = root?.let { LastPrint(File(it, "last")) }
     private val pool = workers()
 

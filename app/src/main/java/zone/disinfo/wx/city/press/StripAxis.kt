@@ -10,6 +10,8 @@ import kotlin.math.ln
 internal object StripAxis {
     /** Where the pin stands, and so where hour 0 begins. */
     const val PIN = 26f
+    /** How wide one of the first hours is. */
+    const val HOUR = 16
     /** Bare paper after the last hour. */
     const val TAIL = 300f
     private const val NEAR = 16.0

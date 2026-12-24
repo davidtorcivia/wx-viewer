@@ -316,30 +316,6 @@ internal class CityMind(
         palette[i + 3] = last.toFloat()
     }
 
-    /** An ink of noon in this light, and then in the haze: far things take the colour of the foot of the sky. */
-    private fun inLight(a: Light, noon: DoubleArray, own: Said?, depth: Double, line: Boolean, people: Boolean): DoubleArray {
-        val t = a.tone
-        val rule = when {
-            line -> t.colour(Tone.Part.line)
-            else -> {
-                val lo = t[Tone.Part.lo]
-                val hi = t[Tone.Part.hi]
-                val sat = t[Tone.Part.sat]
-                val l = lo + (hi - lo) * clamp(noon[0] / .93).pow(t[Tone.Part.g]) * .93
-                // People do not sink into the ground at night: lighter, and more of their own colour.
-                val n = if (people) clamp((.80 - hi) / .35) else 0.0
-                doubleArrayOf(
-                    l + n * (.055 + .10 * noon[0]),
-                    noon[1] * sat + t[Tone.Part.ta] + n * noon[1] * .24,
-                    noon[2] * sat + t[Tone.Part.tb] + n * (noon[2] * .24 + .006),
-                )
-            }
-        }
-        val c = own?.over(rule) ?: rule
-        val haze = clamp(t[Tone.Part.haze] * (1 - depth).pow(1.3) * (1 + .6 * a.air.heat + .5 * a.air.smoke))
-        return Colour.mix(c, t.sky(Tone.ROWS - 1), if (line) haze * .8 else haze)
-    }
-
     private fun palette(a: Light, skyTop: Double, beacon: Double) {
         if (a === laid && skyTop == laidTop && beacon == laidBeacon) return
         val first = laid == null
@@ -361,10 +337,10 @@ internal class CityMind(
         for (f in 0..MAX_FLATS) {
             val flat = if (f > 0) numbers.flats.getOrNull(f - 1) else null
             val depth = if (f == 0) .7 else flat?.depth ?: 1.0
-            setInk(200 + f, 4, inLight(a, BARE, a.said("key"), depth, line = true, people = false), 1.0)
-            val bare = inLight(a, BARE, a.said("bare"), depth, line = false, people = false)
+            setInk(200 + f, 4, a.on(BARE, a.said("key"), depth, line = true), 1.0)
+            val bare = a.on(BARE, a.said("bare"), depth)
             val cold = if (flat?.winter != null) soft(.2, .6, max(w.lie, w.ice)) else 0.0
-            setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, inLight(a, flat!!.winter!!, a.said("bare"), depth, line = false, people = false), cold) else bare, 1.0)
+            setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, a.on(flat!!.winter!!, a.said("bare"), depth), cold) else bare, 1.0)
         }
         // The wipes belong to the city, not to the hour.
         if (first) numbers.grades.forEachIndexed { j, g ->
@@ -381,7 +357,7 @@ internal class CityMind(
     private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double) {
         val w = a.air
         val own = a.said(k.key)
-        var c = inLight(a, k.colour, own, k.depth, wood.key, wood.people)
+        var c = a.on(k.colour, own, k.depth, wood.key, wood.people)
         var load = k.load
         var kind = 0
         var takes = 0.0

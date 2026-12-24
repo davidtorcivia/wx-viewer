@@ -260,7 +260,7 @@ internal class FigureFacts(
 internal class PlantFacts(val x: Double, val y: Double, val sway: Double, val size: Double, val flip: Boolean)
 
 /** An object somebody else has written; it knows where it stands, and refuses with that. */
-private class Told(private val o: JSONObject, private val path: String) {
+internal class Told(private val o: JSONObject, private val path: String) {
     fun missing(name: String): Nothing = throw PackRefused(Refusal.Missing, "$path.$name")
     fun wrong(name: String): Nothing = throw PackRefused(Refusal.Table, "$path.$name")
 
@@ -319,7 +319,7 @@ private class Told(private val o: JSONObject, private val path: String) {
     }
 }
 
-private class Row(private val a: JSONArray, private val path: String) {
+internal class Row(private val a: JSONArray, private val path: String) {
     fun wrong(at: String): Nothing = throw PackRefused(Refusal.Table, "$path[$at]")
 
     private fun many(range: IntRange) {
