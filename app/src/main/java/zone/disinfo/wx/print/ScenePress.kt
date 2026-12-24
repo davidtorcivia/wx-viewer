@@ -48,6 +48,12 @@ internal interface ScenePress {
     /** What moves in the picture that was printed last. Null: this press counts whole steps, and nobody asks how long it takes. */
     val moves: Moves? get() = null
 
+    /** The picture that was printed last is on its way into another one: the next is wanted at once, whether anything moves or not. */
+    val hurries: Boolean get() = false
+
+    /** Pictures of one sort keep the chip busy for the same time: what falls in them, whether there is fog, whether lamps burn. */
+    val sort: Int get() = 0
+
     /** Memory is short: keeps no more than the picture on the screen needs, from now on. */
     fun spare()
 
@@ -116,6 +122,8 @@ internal class PackScene(private val scene: SceneSource, private val broken: (Pa
             override fun print(hour: Float, step: Int, width: Int, height: Int) = printing { press.print(hour, step, width, height) }
             override fun printBetween(hour: Float, step: Double, width: Int, height: Int) = printing { press.printBetween(hour, step, width, height) }
             override val moves get() = press.moves
+            override val hurries get() = press.hurries
+            override val sort get() = press.sort
             override fun spare() = printing { press.spare() }
         }
     }

@@ -81,11 +81,11 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "river-wood").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val thread = HandlerThread("river", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
-    private val loop = LiveLoop(
+    private val loop: LiveLoop = LiveLoop(
         open = { LiveStage.open { source.press(worker) { beat.wake() } } },
         tell = { state -> main.post { tell(state) } },
         meter = meter,
-        glass = { main.post { share = it; size() } },
+        glass = { main.post { share = it; if (!size()) handler.post { loop.stays() } } },
     )
     private lateinit var frames: Choreographer
     private val frame = Choreographer.FrameCallback { beat.frame(it) }
@@ -143,6 +143,9 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
     private var share = 1f
     private var width = 0
     private var height = 0
+    /** What the window was asked to be, and the most dots it would ever have in its width. */
+    private var asked = 0 to 0
+    @Volatile private var finest = 1
 
     /** The view has this size, px. */
     fun size(width: Int, height: Int) {
@@ -151,10 +154,16 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
         size()
     }
 
-    /** More than [WIDEST] dots show nothing more: the wood is cut at 2 px per dp. A city gets just that, or less if the chip is slow. */
-    private fun size() {
-        val w = if (source.fills) minOf(width, (width / density * 2 * share).roundToInt()).coerceAtLeast(1) else minOf(width, WIDEST)
-        if (width > 0 && height > 0) view.holder.setFixedSize(w, (height.toFloat() * w / width).roundToInt())
+    /** False if the window has this size already. */
+    private fun size(): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val glass = Glass.of(width, height, density, source.fills)
+        finest = glass.finest
+        val next = glass.size(share)
+        if (next == asked) return false
+        asked = next
+        view.holder.setFixedSize(next.first, next.second)
+        return true
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -162,7 +171,7 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         val surface = holder.surface
         handler.post {
-            loop.window(surface, width, height)
+            loop.window(surface, width, height, width.toFloat() / finest)
             beat.wake()
         }
     }
@@ -209,8 +218,31 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
         }
     }
 
+}
+
+/** How many dots a window is printed with. [finest]: the most in its width. */
+internal class Glass private constructor(private val width: Int, private val height: Int, val finest: Int, private val least: Int) {
+    /** [share] of the finest, but never so few that letters on a shop could not be told from bricks. */
+    fun size(share: Float): Pair<Int, Int> {
+        val w = maxOf(least, (finest * share).roundToInt()).coerceIn(1, finest)
+        return w to (height.toFloat() * w / width).roundToInt().coerceAtLeast(1)
+    }
+
     companion object {
-        const val WIDEST = 1080
+        /** More dots show nothing more of the river: its wood is cut at 2 px per dp. */
+        private const val WIDEST = 1080
+        /** A city lies on the chip in seven sheets, four bytes a dot each: with more dots than these it would take more than 120 MB while it is laid. */
+        const val MOST = 2_600_000
+        private const val COARSEST = .8f
+
+        /** A city [fills] its window with just 2 dots a dp, or fewer if the chip is slow or the window large. The river takes what it always took. */
+        fun of(width: Int, height: Int, density: Float, fills: Boolean): Glass {
+            if (!fills) return minOf(width, WIDEST).let { Glass(width, height, it, it) }
+            val dp = width / density
+            val cap = kotlin.math.sqrt(MOST.toDouble() * width / height)
+            val finest = minOf(width.toDouble(), dp * 2.0, cap).roundToInt().coerceAtLeast(1)
+            return Glass(width, height, finest, minOf(finest, (dp * COARSEST).roundToInt()))
+        }
     }
 }
 
@@ -262,17 +294,37 @@ internal fun LivingScene(
             if (!prints) Still(source, hour)
             return@SceneBox
         }
-        val strength = remember { Animatable(1f) }
-        LaunchedEffect(prints) { if (!prints) strength.snapTo(1f) else if (moving) strength.animateTo(0f, tween(AWAY)) else strength.snapTo(0f) }
-        if (!prints || strength.value > 0) Box(Modifier.fillMaxSize().alpha(strength.value)) {
-            Still(source, hour, onStill)
+        // Over a living print nothing comes at once, neither the finished picture nor, when the press has the hour, the print again.
+        val over = remember { Animatable(1f) }
+        val seen = !prints || over.value > 0
+        var isThere by remember { mutableStateOf(false) }
+        LaunchedEffect(seen) { if (!seen) isThere = false }
+        LaunchedEffect(state, isThere) {
+            val to = if (prints) 0f else 1f
+            when {
+                !moving -> if (prints || isThere) over.snapTo(to)
+                prints -> over.animateTo(to, tween(AWAY))
+                state !is LiveLoop.State.Stale -> over.snapTo(to)
+                isThere -> over.animateTo(to, tween(BACK))
+            }
+        }
+        if (seen) Box(Modifier.fillMaxSize().alpha(if (state is LiveLoop.State.Blank || state is LiveLoop.State.Refused) 1f else over.value)) {
+            Still(source, hour) {
+                isThere = true
+                onStill()
+            }
             if (moving) FallingStrokes(source, hour)
         }
+        // The print is held while the glass gets other dots: rain goes on over it.
+        if (state is LiveLoop.State.Held && moving && over.value == 0f) FallingStrokes(source, hour)
     }
 }
 
 /** Milliseconds in which the finished picture of a city goes from over its living print. */
 private const val AWAY = 350
+
+/** And in which one comes over a living print that has no picture of the hour. */
+private const val BACK = 180
 
 /** How wide the sheet lies in a page of this size: a wide page shows all of it, a tall one is filled. */
 internal fun sheetWidth(width: Float, height: Float): Float = if (width / height > .62f) height * 412 / 892 else width

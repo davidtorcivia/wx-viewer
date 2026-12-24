@@ -113,7 +113,7 @@ class LiveLoopTest {
         assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Live), told)
         chip.answer = Drawn.NotReady
         loop.tick(3, 30f, false)
-        assertEquals("a finished picture stands in", LiveLoop.State.Blank, told.last())
+        assertEquals("a finished picture comes over the old print", LiveLoop.State.Stale, told.last())
     }
 
     /** The thread of the river by hand: what is posted waits in [due], a picture of the screen comes with [frame]. */
@@ -205,7 +205,7 @@ class LiveLoopTest {
         assertTrue("$again", again > 0)
         loop.tick(2, 4f, false)
         assertEquals(listOf<Any?>(window), chips[1].windows)
-        assertEquals(listOf(LiveLoop.State.Live, LiveLoop.State.Blank, LiveLoop.State.Live), told)
+        assertEquals("the last print still stands there", listOf(LiveLoop.State.Live, LiveLoop.State.Stale, LiveLoop.State.Live), told)
     }
 
     @Test
@@ -442,17 +442,34 @@ class LiveLoopTest {
         var asked = 0
         var answer = Drawn.Shown
         var piece = false
+        override var hurries = false
+        override var sort = 0
+        /** What each sort costs, if not [cost]. */
+        val costs = HashMap<Int, Long>()
+        val hours = mutableListOf<Float>()
+        private var watched = false
+        var knows = true
         override fun window(window: Any?, width: Int, height: Int) {
             this.width = width
         }
 
         override fun work() = piece.also { piece = false }
         override fun draw(hour: Float, step: Int) = draw(hour, step.toDouble())
-        override fun draw(hour: Float, step: Double): Drawn = answer.also { if (it == Drawn.Shown) steps += step }
-        override fun time(): Long {
-            asked++
-            return cost * width * width / (800 * 800)
+        override fun draw(hour: Float, step: Double): Drawn = answer.also {
+            if (it != Drawn.Shown) watched = false else {
+                steps += step
+                hours += hour
+                meanwhile()
+            }
         }
+
+        var meanwhile = {}
+        override fun watch() {
+            watched = true
+            asked++
+        }
+
+        override fun took(): Long = if (watched && knows) (costs[sort] ?: cost) * width * width / (800 * 800) else 0L.also { watched = false }
 
         override fun spare() = Unit
         override fun close() = Unit
@@ -464,9 +481,9 @@ class LiveLoopTest {
         LiveLoop({ chip }, told::add, null, { clock }, shares::add).apply { resume(); window(window, 800, 1400) }.work(chip, shares)
     }
 
-    private fun LiveLoop.seconds(from: Int, to: Int, moving: Boolean = true) {
+    private fun LiveLoop.seconds(from: Int, to: Int, moving: Boolean = true, hour: (Int) -> Float = { 3f }) {
         // The screen asks 60 times a second.
-        for (i in from * 60 until to * 60) tick(i * 16_666_667L, 3f, moving)
+        for (i in from * 60 until to * 60) tick(i * 16_666_667L, hour(i), moving)
     }
 
     @Test
@@ -491,7 +508,7 @@ class LiveLoopTest {
         assertEquals(listOf(.65f), shares)
         told.clear()
         chip.answer = Drawn.NotReady
-        window(window, 520, 910)
+        window(window, 520, 910, .65f)
         seconds(3, 4)
         assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Held), told)
         chip.answer = Drawn.Shown
@@ -509,7 +526,7 @@ class LiveLoopTest {
     @Test
     fun aChipThatIsTooSlowForAnyGlassPrintsSeldomerAtTheSamePace() = city(2_000_000_000) { chip, _ ->
         seconds(0, 3)
-        window(window, 320, 560)
+        window(window, 320, 560, .4f)
         seconds(3, 4)
         chip.steps.clear()
         seconds(4, 14)
@@ -520,12 +537,12 @@ class LiveLoopTest {
     @Test
     fun aPictureInWhichNothingMovesIsPrintedOnce() = city(3_000_000, Moves.Nothing) { chip, _ ->
         seconds(0, 5)
-        assertEquals(1, chip.steps.size)
+        assertEquals("once, and the same once more to time it", listOf(0.0, 0.0), chip.steps)
         assertEquals("and nobody asks again", LiveLoop.NEVER, tick(6_000_000_000L, 3f, true))
         tick(6_100_000_000L, 3f, false)
         assertEquals("without motion it stands", -1.0, chip.steps.last(), 0.0)
         tick(6_200_000_000L, 3f, false)
-        assertEquals(2, chip.steps.size)
+        assertEquals(3, chip.steps.size)
     }
 
     @Test
@@ -543,5 +560,136 @@ class LiveLoopTest {
         window(window, 910, 520)
         seconds(3, 4)
         assertEquals(LiveLoop.State.Blank, told.last())
+    }
+
+    /** The glass becomes coarser, and nothing is laid for it yet. */
+    private fun relay(work: LiveLoop.(CityChip, MutableList<Float>) -> Unit) = city(30_000_000) { chip, shares ->
+        seconds(0, 3)
+        assertEquals(listOf(.65f), shares)
+        told.clear()
+        chip.answer = Drawn.NotReady
+        window(window, 520, 910, .65f)
+        seconds(3, 4)
+        assertEquals(listOf<LiveLoop.State>(LiveLoop.State.Held), told)
+        work(chip, shares)
+    }
+
+    @Test
+    fun aHandThatSwipesWhileThePictureIsHeldSeesItsHour() = relay { chip, _ ->
+        // The held print is of 3 o'clock.
+        tick(4_100_000_000L, 3.01f, true)
+        assertEquals("the finished picture of the right hour comes over it", listOf(LiveLoop.State.Held, LiveLoop.State.Stale), told)
+        chip.answer = Drawn.Shown
+        tick(4_200_000_000L, 3.02f, true)
+        assertEquals(LiveLoop.State.Live, told.last())
+        assertEquals(3.02f, chip.hours.last())
+    }
+
+    @Test
+    fun aHeldPictureIsNoneForAWindowOfAnotherShape() = relay { _, _ ->
+        window(window, 910, 520)
+        assertEquals(LiveLoop.State.Blank, told.last())
+    }
+
+    @Test
+    fun nobodyTimesAChipWhileTheHandIsOnThePage() = city(30_000_000) { chip, shares ->
+        seconds(0, 1) { 3f }
+        val before = chip.asked
+        seconds(1, 8) { it / 600f }
+        assertEquals(before, chip.asked)
+        seconds(8, 9) { 5f }
+        assertEquals("nor in the second after it", before, chip.asked)
+        seconds(9, 13) { 5f }
+        assertTrue(chip.asked > before)
+        assertEquals(listOf(.65f), shares)
+    }
+
+    @Test
+    fun rainIsTimedAgainAndAgainForAChipGetsWarm() = city(5_000_000) { chip, shares ->
+        seconds(0, 40)
+        assertEquals(1, chip.asked)
+        chip.cost = 40_000_000
+        seconds(40, 60)
+        assertEquals("slow by now, and nobody would have known", listOf(.5f), shares)
+        assertTrue(chip.asked >= 5)
+    }
+
+    @Test
+    fun anotherWeatherIsAnotherQuestionAndTheHeaviestSaysHowFine() = city(4_000_000, Moves.Steps) { chip, shares ->
+        chip.costs[1] = 24_000_000
+        seconds(0, 3)
+        assertEquals(1, chip.asked)
+        chip.sort = 1
+        chip.moves = Moves.Falls
+        chip.piece = true
+        seconds(3, 8)
+        assertEquals(listOf(.65f), shares)
+        window(window, 520, 910, .65f)
+        seconds(8, 9)
+        // Back in the sun: it would have time for the finest glass, but the next rain would take it away again.
+        chip.sort = 0
+        chip.moves = Moves.Steps
+        chip.piece = true
+        seconds(9, 70)
+        assertEquals(listOf(.65f), shares)
+    }
+
+    @Test
+    fun picturesThatAreLateAskByThemselves() = city(5_000_000) { chip, _ ->
+        seconds(0, 3)
+        assertEquals(1, chip.asked)
+        chip.meanwhile = { clock += 60_000_000 }
+        seconds(3, 5)
+        assertTrue("${chip.asked}", chip.asked in 2..12)
+    }
+
+    @Test
+    fun aChipThatWillNotSayIsNotAskedAtEveryPicture() = city(5_000_000) { chip, _ ->
+        chip.knows = false
+        seconds(0, 10)
+        assertTrue("${chip.asked}", chip.asked in 1..3)
+    }
+
+    @Test
+    fun aWindowThatKeepsItsDotsHoldsNothing() = city(30_000_000) { chip, shares ->
+        seconds(0, 3)
+        assertEquals(1, shares.size)
+        // As few dots as it may have already: there will be no other window.
+        stays()
+        chip.answer = Drawn.NotReady
+        window(window, 800, 1400)
+        chip.piece = true
+        seconds(3, 4)
+        assertEquals(LiveLoop.State.Stale, told.last())
+    }
+
+    @Test
+    fun aPictureThatGoesOverIsPrintedAtEveryChanceEvenWithoutMotion() = city(3_000_000, Moves.Steps) { chip, _ ->
+        seconds(0, 2)
+        for (moving in listOf(true, false)) {
+            chip.steps.clear()
+            chip.hurries = true
+            for (i in 0 until 20) assertTrue(tick(3_000_000_000L + i * 16_666_667L, 3f, moving) in 0..16)
+            assertEquals(20, chip.steps.size)
+            chip.hurries = false
+        }
+    }
+
+    @Test
+    fun noWindowHasMoreDotsThanTheChipHasRoomFor() {
+        assertEquals("a phone: two dots a dp", 823 to 1783, Glass.of(1080, 2340, 2.625f, true).size(1f))
+        for ((w, h) in listOf(1600 to 2560, 2560 to 1600, 2048 to 2732, 1440 to 3120)) for (density in listOf(1f, 1.5f, 2f, 3.5f)) {
+            val glass = Glass.of(w, h, density, true)
+            var before = Int.MAX_VALUE
+            for (share in listOf(1f, .8f, .65f, .5f, .4f)) {
+                val (x, y) = glass.size(share)
+                assertTrue("$x x $y", x.toLong() * y <= Glass.MOST * 1.001 && x <= w && x <= before)
+                assertEquals("the shape stays", w.toDouble() / h, x.toDouble() / y, .002)
+                assertTrue("not coarser than .8 dots a dp, or the window itself", x >= minOf(glass.finest, (w / density * .8f).toInt()))
+                before = x
+            }
+            assertEquals(glass.finest, glass.size(1f).first)
+        }
+        assertEquals("the river takes what it always took", 1080 to 2340, Glass.of(1440, 3120, 3.5f, false).size(.4f))
     }
 }

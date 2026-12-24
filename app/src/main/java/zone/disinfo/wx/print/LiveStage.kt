@@ -49,28 +49,40 @@ internal class LiveStage private constructor(
 
     override fun work(): Boolean = press.work().also { if (it) unchecked = true }
 
-    private var hour = 0f
-    private var step = -1.0
-
     override val moves get() = press.moves
 
-    override fun time(): Long {
-        GLES30.glFinish()
-        val from = System.nanoTime()
-        repeat(2) {
-            if (!press.printBetween(hour, step, width, height)) return 0
-            GLES30.glFinish()
-        }
-        return (System.nanoTime() - from) / 2
+    override val hurries get() = press.hurries
+
+    override val sort get() = press.sort
+
+    private var isWatched = false
+    private var took = 0L
+
+    override fun watch() {
+        isWatched = true
+    }
+
+    override fun took(): Long = took.also { took = 0 }
+
+    /** Waits until the chip has done what it was given, but never long. False if it is still at it. */
+    private fun done(): Boolean {
+        val sign = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if (sign == 0L) return false
+        val e = GLES30.glClientWaitSync(sign, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, PATIENT)
+        GLES30.glDeleteSync(sign)
+        return e == GLES30.GL_ALREADY_SIGNALED || e == GLES30.GL_CONDITION_SATISFIED
     }
 
     override fun draw(hour: Float, step: Int): Drawn = draw(hour, step.toDouble())
 
     override fun draw(hour: Float, step: Double): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
+        val watched = isWatched && done()
+        isWatched = false
+        val from = System.nanoTime()
         if (!press.printBetween(hour, step, width, height)) return Drawn.NotReady
-        this.hour = hour
-        this.step = step
+        // One that takes longer than anybody waits is slow, however long it is.
+        took = if (watched) (if (done()) System.nanoTime() - from else maxOf(PATIENT, System.nanoTime() - from)) else 0
         if (unchecked) {
             // Asking makes some chips wait, so it is done once after each cutting.
             val e = GLES30.glGetError()
@@ -91,6 +103,9 @@ internal class LiveStage private constructor(
     override fun close() = end(display, context, dot, surface)
 
     companion object {
+        /** Nanoseconds that the thread waits for the chip when a picture is timed, at most, before it and after it. */
+        private const val PATIENT = 60_000_000L
+
         /** GL_CONTEXT_LOST, which OpenGL ES 3.0 knows only by its number. */
         private const val LOST = 0x507
 

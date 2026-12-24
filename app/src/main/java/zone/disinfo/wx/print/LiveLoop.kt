@@ -31,8 +31,15 @@ internal interface LiveChip : AutoCloseable {
     /** See [ScenePress.moves]. */
     val moves: Moves? get() = null
 
-    /** Prints the last picture again without showing it, waits for the chip, and gives the nanoseconds it took. */
-    fun time(): Long = 0
+    /** See [ScenePress.hurries] and [ScenePress.sort]. */
+    val hurries: Boolean get() = false
+    val sort: Int get() = 0
+
+    /** The next picture is to be timed: it is one that would be printed anyway. */
+    fun watch() = Unit
+
+    /** The nanoseconds that the picture took which was to be timed; 0 if nobody knows. Once. */
+    fun took(): Long = 0
 
     /** Keeps no more in memory than one picture needs. */
     fun spare()
@@ -90,36 +97,94 @@ internal class LiveBeat(private val clock: Clock, private val tick: Tick) {
 /**
  * How often and how finely a chip can print what falls: the pace stays the same, only the steps and the dots get larger. A chip that has just
  * unpacked pictures looks slow, so a bad reading is asked again before it counts, and a slow chip a few times more when the page rests.
+ *
+ * No reading is good for ever: pictures of another sort take another time, and a chip gets slower as it gets warm. So each sort is timed by
+ * itself, what falls again and again, and pictures that are late ask by themselves. The dots are those that the heaviest sort leaves time for: else the
+ * page would be laid anew at each change of weather.
  */
 internal class LivePace {
-    /** Nanoseconds for one picture at the present [share]. */
-    var cost = GOOD
-        private set
-    /** Of the finest width in dots. */
+    /** What is known of one sort of picture. */
+    private class Known {
+        /** Nanoseconds at the finest glass; 0 as long as nobody knows. */
+        var whole = 0L
+        /** Readings in this round, and rounds that ended badly one after the other. */
+        var asked = 0
+        var rounds = 0
+        var next = 0L
+        var last = 0L
+    }
+
+    private val sorts = HashMap<Int, Known>()
+    private var now = sorts.getOrPut(0, ::Known)
+    private var falls = false
+    private var late = 0
+
+    /** Of the finest width in dots: what is wanted, and what the window has. */
     var share = 1f
         private set
-    private var asked = 0
-    private var next = 0L
+    private var real = 1f
+
+    /** Nanoseconds for one picture of this sort at the present share. */
+    val cost: Long
+        get() = (now.whole.takeIf { it > 0 } ?: sorts.values.maxOf { it.whole }).let { if (it > 0) (it * real.toDouble() * real).toLong() else GOOD }
 
     /** Nanoseconds until the chip is to be timed; [NOT] if it need not be. */
-    fun until(nanos: Long): Long = if (next == NOT) NOT else maxOf(0, next - nanos)
+    fun until(nanos: Long): Long = if (now.next == NOT) NOT else maxOf(0, now.next - nanos)
+
+    /** The window has [share] of the finest dots in its width. It may have fewer steps than are asked for. */
+    fun got(share: Float) {
+        real = share
+    }
+
+    /** A picture of the [sort] has been printed, in which something [falls] or not. */
+    fun turn(nanos: Long, sort: Int, falls: Boolean) {
+        val known = sorts.getOrPut(sort, ::Known)
+        if (known !== now) {
+            now = known
+            late = 0
+            if (known.next == NOT && nanos - known.last >= AGAIN) known.next = nanos
+        }
+        if (falls && !this.falls && known.next == NOT) known.next = maxOf(nanos, known.last + AGAIN)
+        this.falls = falls
+    }
+
+    /** One picture that nobody timed held up the thread for [nanos]; so many too long ones in a row are a question. */
+    fun waited(nanos: Long, took: Long) {
+        if (took <= maxOf(LATE, cost * 2)) {
+            late = 0
+            return
+        }
+        if (++late < MANY) return
+        late = 0
+        if (now.next == NOT || now.next > nanos + SOON) now.next = nanos
+    }
+
+    /** The chip would not say. */
+    fun unknown(nanos: Long) {
+        now.next = nanos + LATER
+    }
 
     /** [took] nanoseconds. True if [share] is another one now. */
     fun told(nanos: Long, took: Long): Boolean {
-        val again = asked in 1 until HASTE
-        // The first few readings are of the same picture on the same glass: the best is the true one.
-        cost = if (again) minOf(cost, took) else took
-        asked++
-        if (cost > GOOD && asked < HASTE) {
-            next = nanos + SOON
+        val k = now
+        val whole = (took / (real.toDouble() * real)).toLong().coerceAtLeast(1)
+        // The readings of one round are of the same picture on the same glass: the best is the true one.
+        k.whole = if (k.asked > 0) minOf(k.whole, whole) else whole
+        k.last = nanos
+        late = 0
+        if (cost > GOOD && ++k.asked < HASTE) {
+            // On the coarsest glass there is nothing left to win in a hurry: no reading takes away the chip's rest.
+            k.next = nanos + if (share == SHARES.last()) maxOf(SOON, least) else SOON
             return false
         }
-        val area = cost / (share * share)
-        val fits = SHARES.firstOrNull { area * it * it <= GOOD } ?: SHARES.last()
+        k.asked = 0
+        val heaviest = sorts.values.maxOf { it.whole }
+        val fits = SHARES.firstOrNull { heaviest * it.toDouble() * it <= GOOD } ?: SHARES.last()
         val another = fits != share
-        cost = (area * fits * fits).toLong()
         share = fits
-        next = if ((fits < 1 || cost > GOOD) && asked < HASTE + PATIENCE) nanos + LATER else NOT
+        val slow = k.whole * fits.toDouble() * fits > GOOD || fits < 1
+        k.rounds = if (slow) k.rounds + 1 else 0
+        k.next = if (slow && k.rounds <= PATIENCE) nanos + LATER else if (falls) nanos + AGAIN else NOT
         return another
     }
 
@@ -135,8 +200,13 @@ internal class LivePace {
         private const val GOOD = 15_000_000L
         private const val SOON = 450_000_000L
         private const val LATER = 4_000_000_000L
+        /** What falls is timed again so long after a good reading, and any other sort when it comes back after so long. */
+        private const val AGAIN = 45_000_000_000L
         private const val HASTE = 5
         private const val PATIENCE = 4
+        /** Two pictures of the screen, and more, many times over. */
+        private const val LATE = 34_000_000L
+        private const val MANY = 6
         /** 2, 1.6, 1.3, 1 and .8 dots a dp. */
         private val SHARES = floatArrayOf(1f, .8f, .65f, .5f, .4f)
     }
@@ -162,6 +232,8 @@ internal class LiveLoop(
     sealed interface State {
         /** Nothing on the screen yet, or no longer. */
         data object Blank : State
+        /** What stands there is of another hour, and the right one is not ready: a finished picture is to come over it, softly. */
+        data object Stale : State
         data object Live : State
         /** The last picture is still right, but stands still: it is made anew for a coarser or finer glass. */
         data object Held : State
@@ -186,6 +258,11 @@ internal class LiveLoop(
     private val pace = LivePace()
     /** The next window is the same but for its dots. */
     private var sameGlass = false
+    /** The window has another shape, so what stood there is no picture any more. */
+    private var bent = false
+    /** The hour of the last call, and since when it is that. */
+    private var seenHour = Float.NaN
+    private var turnedAt = 0L
     private var lastHour = Float.NaN
     private var failures = 0
     private var good = 0
@@ -201,14 +278,19 @@ internal class LiveLoop(
         meter?.rest()
     }
 
-    fun window(window: Any?, width: Int, height: Int) {
-        this.window = window
+    /** [share]: how many of the finest dots it has in its width. */
+    fun window(window: Any?, width: Int, height: Int, share: Float = 1f) {
         // Only the dots are others: what stands there now goes on filling it.
         val same = sameGlass && window != null && this.window != null && kotlin.math.abs(width.toLong() * this.height - height.toLong() * this.width) < 2L * maxOf(width, this.width)
+        val shape = width != this.width || height != this.height
+        this.window = window
         this.width = width
         this.height = height
-        if (same && state is State.Live) state = State.Held
-        else if (!same && state is State.Held) state = State.Blank
+        if (window != null) pace.got(share)
+        if (same) {
+            if (state is State.Live) state = State.Held
+        } else if (state is State.Held || state is State.Stale) state = State.Blank
+        else if (shape) bent = true
         sameGlass = false
         shownHour = Float.NaN
         if (window == null) state = (state as? State.Refused) ?: State.Blank
@@ -217,6 +299,11 @@ internal class LiveLoop(
         } catch (e: ChipRefused) {
             failed(e.message.orEmpty())
         }
+    }
+
+    /** The window keeps the dots it has: they are as few as they may be. */
+    fun stays() {
+        sameGlass = false
     }
 
     /** [all]: the app is out of sight, so everything goes; otherwise only what the picture on the screen does not need. */
@@ -242,11 +329,20 @@ internal class LiveLoop(
                 it.window(window, width, height)
             }
             if (chip.work()) shownHour = Float.NaN
+            if (hour != seenHour) {
+                // Only what rests is timed: a hand must never wait for it.
+                turnedAt = if (seenHour.isNaN()) nanos - REST else nanos
+                seenHour = hour
+            }
+            // The picture that is held is of this one hour.
+            if (state is State.Held && hour != lastHour) state = State.Stale
             val step = if (moving) step(nanos, chip) else -1.0
-            if (hour == shownHour && moving == shownStep >= 0) {
-                if (moving) timed(nanos, chip)
+            val timed = moving && state is State.Live && !chip.hurries && chip.moves != null && nanos - turnedAt >= REST && pace.until(nanos) == 0L
+            if (hour == shownHour && moving == shownStep >= 0 && !chip.hurries && !timed) {
                 if (step == shownStep || moving && (chip.moves == Moves.Nothing || early(nanos, chip) > 0)) return rest(nanos, chip, moving)
             }
+            if (timed) chip.watch()
+            val from = watch.nanos()
             when (chip.draw(hour, step)) {
                 Drawn.Shown -> {
                     // A step of the reeds is no new picture. Nor does it say that the hour rests: the page may just be stuck.
@@ -256,12 +352,17 @@ internal class LiveLoop(
                     shownStep = step
                     shownAt = nanos
                     if (++good >= STEADY) failures = 0
+                    bent = false
                     state = State.Live
+                    if (chip.moves != null) {
+                        pace.turn(nanos, chip.sort, chip.moves == Moves.Falls)
+                        if (timed) chip.took().let { if (it <= 0) pace.unknown(nanos) else if (pace.told(nanos, it)) another() } else pace.waited(nanos, watch.nanos() - from)
+                    }
                 }
                 // The worker wakes the loop when the next piece is there. Until then a finished picture is nearer than the last one.
                 Drawn.NotReady -> {
                     shownHour = Float.NaN
-                    if (state !is State.Held) state = State.Blank
+                    if (state !is State.Held) state = away()
                     return if (moving) wait(STEP - nanos % STEP) else NEVER
                 }
                 Drawn.NoWindow -> {
@@ -292,22 +393,23 @@ internal class LiveLoop(
 
     /** Milliseconds until something looks different, or until the chip is to be timed. */
     private fun rest(nanos: Long, chip: LiveChip, moving: Boolean): Long {
+        // One picture goes over into another: a chip that is slow has half as much rest again.
+        if (chip.hurries) return maxOf(0, (shownAt + pace.cost * 3 / 2 - nanos) / 1_000_000)
         if (!moving) return NEVER
-        val asks = if (chip.moves == null) LivePace.NOT else pace.until(nanos)
+        val asks = if (chip.moves == null) LivePace.NOT else pace.until(nanos).let { if (it == LivePace.NOT) it else maxOf(it, turnedAt + REST - nanos) }
         val next = if (chip.moves == Moves.Nothing) LivePace.NOT else (STEP * 7 / often(chip)).let { every -> maxOf(every - nanos % (STEP * STEPS) % every, early(nanos, chip)) }
         return minOf(asks, next).let { if (it == LivePace.NOT) NEVER else wait(it) }
     }
 
     private fun wait(nanos: Long) = nanos / 1_000_000 + 1
 
-    /** While the page rests, for only then does the time say something about the chip. */
-    private fun timed(nanos: Long, chip: LiveChip) {
-        if (chip.moves == null || state !is State.Live || pace.until(nanos) > 0) return
-        val took = chip.time()
-        if (took <= 0 || !pace.told(nanos, took)) return
+    private fun another() {
         sameGlass = true
         glass(pace.share)
     }
+
+    /** What is to be seen when no picture is ready: on a glass where one stands, nothing may come suddenly. */
+    private fun away(): State = if (!bent && (state is State.Live || state is State.Held || state is State.Stale)) State.Stale else State.Blank
 
     /** Once may be bad luck, so everything is made anew; twice without many good pictures in between is the phone. */
     private fun failed(why: String): Long {
@@ -322,7 +424,7 @@ internal class LiveLoop(
         chip = null
         shownHour = Float.NaN
         good = 0
-        if (state !is State.Refused) state = State.Blank
+        if (state !is State.Refused) state = away()
         c?.close()
     }
 
@@ -330,6 +432,8 @@ internal class LiveLoop(
         const val NEVER = -1L
         private const val RETRY = 200L
         private const val STEADY = 120
+        /** Nanoseconds after which an hour that nobody turns rests. */
+        private const val REST = 1_000_000_000L
         /** Reeds, water, smoke and rain take 7 steps a second, as a flip book. */
         private const val STEP = 1_000_000_000L / 7
         private const val STEPS = 16_384L
