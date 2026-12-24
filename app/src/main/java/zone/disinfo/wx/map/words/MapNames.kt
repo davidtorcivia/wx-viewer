@@ -24,9 +24,19 @@ object MapNames {
                 map.queryRenderedFeatures(RectF(0f, 0f, width.toFloat(), height.toFloat()), layer.id)
             for (f in found) {
                 val at = f.geometry() as? Point ?: continue
+                val ranks = layer.ranks
+                if (ranks != null) {
+                    val rank =
+                        if (f.hasNonNullValueForProperty("rank")) f.getNumberProperty("rank").toInt()
+                        else continue
+                    if (rank !in ranks) continue
+                }
+                // In the order in which the style takes them, and only what it can letter.
                 val name =
-                    listOf("name:en", "name_en", "name").firstNotNullOfOrNull {
-                        if (f.hasNonNullValueForProperty(it)) f.getStringProperty(it) else null
+                    listOf("name:en", "name:latin", "name").firstNotNullOfOrNull {
+                        if (f.hasNonNullValueForProperty(it))
+                            f.getStringProperty(it).takeIf { n -> n.isNotEmpty() && n[0] < '\u0370' }
+                        else null
                     } ?: continue
                 out += nameBox(at.longitude(), at.latitude(), name, layer, zoom, measure)
             }

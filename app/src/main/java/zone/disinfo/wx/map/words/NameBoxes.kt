@@ -15,6 +15,10 @@ data class NameLayer(
     /** Offset of the middle of the words from their point, in letter heights. */
     val dx: Float = 0f,
     val dy: Float = 0f,
+    /** The point stands at the left end of the words, not in their middle. */
+    val left: Boolean = false,
+    /** Where the style letters great towns otherwise than small ones: the ranks of these. */
+    val ranks: IntRange? = null,
 )
 
 /**
@@ -45,7 +49,7 @@ internal fun nameBox(
         if (line.isNotEmpty() && now >= target * .8f) line = w else line = longer
         widest = maxOf(widest, measure.width(line, face, size, size * layer.tracking))
     }
-    val x = layer.dx * size
+    val x = layer.dx * size + if (layer.left) widest / 2 else 0f
     val y = layer.dy * size
     val halfHeight = lines * size * .6f
     return LandBox(

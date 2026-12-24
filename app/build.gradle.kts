@@ -41,7 +41,10 @@ android {
             matchingFallbacks += "release"
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -54,6 +57,43 @@ android {
         htmlReport = true
         xmlReport = true
     }
+}
+
+/**
+ * MapLibre drops all names of a tile when one letter's file is missing. The app packs the letters that
+ * Old Standard has; every other range gets a file without letters, so an odd one is left out alone.
+ */
+abstract class BlankGlyphs : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val packed: DirectoryProperty
+
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun make() {
+        val root = out.get().asFile.apply { deleteRecursively() }
+        fun field(number: Int, bytes: ByteArray) =
+            byteArrayOf((number shl 3 or 2).toByte(), bytes.size.toByte()) + bytes
+        packed.get().asFile.listFiles().orEmpty().filter { it.isDirectory }.forEach { font ->
+            val to = root.resolve("land/glyphs/${font.name}").apply { mkdirs() }
+            for (from in 0..0xffff step 256) {
+                val range = "$from-${from + 255}"
+                if (font.resolve("$range.pbf").exists()) continue
+                val stack = field(1, font.name.toByteArray()) + field(2, range.toByteArray())
+                to.resolve("$range.pbf").writeBytes(field(1, stack))
+            }
+        }
+    }
+}
+
+val blankGlyphs =
+    tasks.register<BlankGlyphs>("blankGlyphs") {
+        packed.set(layout.projectDirectory.dir("src/main/assets/land/glyphs"))
+    }
+
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(blankGlyphs, BlankGlyphs::out)
 }
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
