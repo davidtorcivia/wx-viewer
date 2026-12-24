@@ -5,9 +5,9 @@ from it on the phone. This page says how the app gets, checks, keeps and hands o
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
 **State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. The press for cities of the kit is
-here, behind `SceneEngine.here`, but **no page of the app shows a city yet**. The five are drawn for an older press and have no kit numbers: the
+here, behind `SceneEngine.here`, and a place whose city it can print has a page of its own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on; **that page is being made**. The five are drawn for an older press and have no kit numbers: the
 engine says so and their places keep the river. The first city that can be printed is Boston. It lies in the *debug* build alone, on a debug screen of
-its own ([Boston](#boston-in-the-debug-app)). Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
+its own ([Boston](#boston-in-the-debug-app)). With it in the pack, a place in Boston opens as that page in the debug build. Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
 
 ## What is in a pack
 

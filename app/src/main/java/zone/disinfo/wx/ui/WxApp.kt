@@ -79,6 +79,11 @@ import zone.disinfo.wx.map.screen.MapFrame
 import zone.disinfo.wx.map.screen.MapSearchState
 import zone.disinfo.wx.map.screen.PaintedMapScreen
 import zone.disinfo.wx.map.screen.Survey
+import zone.disinfo.wx.ui.city.CityWeatherScreen
+import zone.disinfo.wx.ui.city.PageDoors
+import zone.disinfo.wx.ui.city.PageNotice
+import zone.disinfo.wx.ui.city.WarningTexts
+import zone.disinfo.wx.ui.city.hasCityPage
 
 @Composable
 fun WxApp(
@@ -187,16 +192,20 @@ fun WxApp(
     val painted =
         page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
             radarLayer == null && radarTime == null && paintedMapWanted(state.settings)
+    // The weather of a place with a city: the same switch, and a page that has its own names, signs and row of pages.
+    val hasCity = hasCityPage(state.place)
+    val cityPage = page == "Weather" && !showSettings && state.place != null && hasCity != false && paintedMapWanted(state.settings)
+    var cityTop by remember { mutableStateOf(true) }
     // A sheet of paper has no night.
     WxTheme(
         if (painted) ThemeMode.LIGHT else state.settings.themeMode,
         sunUp,
-        if (painted) false else heroSky?.night,
-        toTheFoot = painted,
+        if (painted) false else if (cityPage) cityTop else heroSky?.night,
+        toTheFoot = painted || cityPage,
     ) {
         Scaffold(
             topBar = {
-                if (painted) return@Scaffold
+                if (painted || cityPage) return@Scaffold
                 val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
                 val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
                 // Room for a name and its status at any text size, so the page stays put as statuses come and go.
@@ -340,12 +349,13 @@ fun WxApp(
                 }
             },
             bottomBar = {
-                if (!showSettings) {
+                if (!showSettings && !cityPage) {
                     val go = { title: String ->
                         // A map link from Plumes picks the layer once; the tab always opens live radar.
                         radarLayer = null
                         radarTime = null
                         plainRadar = false
+                        showWarnings = false
                         page = title
                     }
                     if (painted) MapTabs(page, go) else WxNavigationBar(page, go)
@@ -353,10 +363,11 @@ fun WxApp(
             },
         ) { padding ->
             // The map is the whole screen: it runs on behind the system's bars and the page words.
-            Box(if (painted) Modifier else Modifier.padding(padding)) {
+            Box(if (painted || cityPage) Modifier else Modifier.padding(padding)) {
                 pageStates.SaveableStateProvider(
                     if (showSettings) "settings"
                     else if (painted) "${state.place?.id}:PaintedMap"
+                    else if (cityPage) "${state.place?.id}:City"
                     else "${state.place?.id}:$page"
                 ) {
                     when {
@@ -369,7 +380,7 @@ fun WxApp(
                                 cannotPaint = cannotPaint,
                                 onPaint = { refusedIn = 0 },
                             )
-                        page == "Alerts" ->
+                        page == "Alerts" -> {
                             AlertsScreen(
                                 state,
                                 model,
@@ -378,9 +389,11 @@ fun WxApp(
                                 onLocate = locate,
                                 onOpenWarnings = {
                                     showWarnings = true
-                                    page = "Weather"
+                                    if (!paintedMapWanted(state.settings) || hasCity != true) page = "Weather"
                                 },
                             )
+                            if (showWarnings) WarningTexts(state) { showWarnings = false }
+                        }
                         state.place == null ->
                             Column(
                                 Modifier.padding(28.dp),
@@ -441,6 +454,30 @@ fun WxApp(
                                 networkAvailability = state.networkAvailability,
                                 forecastStation = state.forecast?.station,
                                 timeZone = state.forecast?.timeZone,
+                            )
+                        // The bare page for the moment in which nobody knows whether there is a city.
+                        cityPage && hasCity == null -> Unit
+                        cityPage ->
+                            CityWeatherScreen(
+                                state,
+                                PageDoors(
+                                    state.places,
+                                    state.place!!,
+                                    onPlace = { model.selectPlace(it.id) },
+                                    onSearch = {
+                                        model.search("")
+                                        showSearch = true
+                                    },
+                                    onSettings = { showSettings = true },
+                                    onPage = {
+                                        radarLayer = null
+                                        radarTime = null
+                                        plainRadar = false
+                                        page = it
+                                    },
+                                    notice = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true }?.let { PageNotice(it.says, it.actions) },
+                                ),
+                                onTop = { cityTop = it },
                             )
                         else ->
                             WebWeatherScreen(

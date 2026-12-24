@@ -32,7 +32,7 @@ There is no sentence about the rain on the map. The same sentence is told to Tal
 in a text that holds no minute and no age, so that it is said again only when the weather is another. A touched spot is told
 once, from a node of its own (`map_reading`), and nothing is said when it goes.
 
-- **Switch:** Settings, Radar, "Painted map" (`AppSettings.paintedMap`). Until somebody chooses, it is on in debug builds
+- **Switch:** Settings, Pages, "Painted pages" (`AppSettings.paintedMap`; the same switch gives a place whose city can be printed its painted weather page). Until somebody chooses, it is on in debug builds
   and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
   so; the switch, or the next start of the app, tries again.
 - **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
