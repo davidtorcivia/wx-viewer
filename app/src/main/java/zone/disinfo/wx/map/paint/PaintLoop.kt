@@ -10,8 +10,11 @@ internal interface PaintChip : AutoCloseable {
     /** Takes the newest picture of the map, if there is one, and gives the moment when it was handed over; 0 if none came. */
     fun land(): Long
 
-    /** [anew] false: the last paint, moved to where [camera] is. [from]: what was shown, on the way to [scene], [over] of the way. */
-    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn
+    /**
+     * [anew] false: the last paint, moved to where [camera] is. [from]: what was shown, on the way to [scene], [over] of the way. The hatching
+     * goes its own way, over old paint as over new.
+     */
+    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking = PaintInking.None): Drawn
 
     /** Whether the last paint still fills the window for [camera]. */
     fun fills(camera: PaintCamera): Boolean
@@ -68,6 +71,10 @@ internal class PaintLoop(
     private var since = 0L
     /** The scene of the picture before. */
     private var last: PaintScene? = null
+    /** The hatching on the glass, that which it goes over into, and since when. */
+    private var hatched: PaintHatch? = null
+    private var hatching: PaintHatch? = null
+    private var inked = 0L
     /** The clock before which no further picture is shown, less a little. */
     private var due = 0L
 
@@ -162,20 +169,22 @@ internal class PaintLoop(
         val moved = camera != shownCamera
         val flows = moved || arriving || scene.running
         val stale = arriving || scene !== paintedScene || camera != paintedCamera
-        if (!moved && !land && !stale) return NEVER
+        val inking = ink(scene, now)
+        val inks = inking.old !== inking.new
+        if (!moved && !land && !stale && !inks) return NEVER
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
         if (now < due - EARLY) return FRAME
         val anew = stale && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
         count++
         // Every second picture is left out while it plays; there is nothing new to see then.
-        if (!anew && !moved && !land) {
+        if (!anew && !moved && !land && !inks) {
             due = maxOf(due, now - EARLY) + SIXTIETH
             return FRAME
         }
         val seen = steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene
         val soft = over * over * (3 - 2 * over)
         val old = from?.takeIf { over < 1f }?.let { if (again) it else seen.of(it.timeline) }
-        return when (chip.draw(seen, camera, pace.density, anew, old, soft)) {
+        return when (chip.draw(seen, camera, pace.density, anew, old, soft, inking)) {
             Drawn.Shown -> {
                 land = false
                 due = maxOf(due, now - EARLY) + SIXTIETH
@@ -186,11 +195,12 @@ internal class PaintLoop(
                 }
                 shownCamera = camera
                 if (over >= 1f) from = null
+                if (inking.over >= 1f) hatched = hatching
                 if (++good >= STEADY) failures = 0
                 state = State.Live
                 val more = scene.running && chip.ahead(seen)
                 when {
-                    from != null || steady !== scene.timeline || more -> FRAME
+                    from != null || steady !== scene.timeline || more || hatched !== scene.hatch -> FRAME
                     // A picture that was only moved is not the last word: when the finger rests, it is painted anew.
                     paintedCamera != camera -> SETTLE
                     else -> NEVER
@@ -231,6 +241,19 @@ internal class PaintLoop(
         since = now
     }
 
+    /**
+     * New lines come softly, old ones go so, and where only the border is another, it moves over. The same order as with scans: what comes
+     * meanwhile waits until this has arrived.
+     */
+    private fun ink(scene: PaintScene, now: Long): PaintInking {
+        if (hatched === hatching && scene.hatch !== hatched) {
+            hatching = scene.hatch
+            inked = now
+        }
+        val over = if (scene.still || hatched === hatching) 1f else ((now - inked) / INK).coerceIn(0f, 1f)
+        return PaintInking(hatched, hatching, over * over * (3 - 2 * over))
+    }
+
     /** Once may be bad luck, so everything is made anew; twice without many good pictures in between is the phone. */
     private fun failed(why: String): Long {
         close()
@@ -262,6 +285,8 @@ internal class PaintLoop(
         private const val LEAD = 1_100_000_000f
         /** The same where running weather begins anew. */
         private const val SEAM = 600_000_000f
+        /** The same for the hatching. */
+        private const val INK = 400_000_000f
         /** Seconds of weather that nothing but a new beginning goes back. */
         private const val BACK = 30.0
         /** Nor on, also on a slow phone. */

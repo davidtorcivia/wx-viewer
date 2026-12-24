@@ -17,3 +17,5 @@ The source's temperature palette is computed in OKLCH and converted to sRGB in t
 `Cities` picks the scene of a place on the phone itself, from packs built into the app or, once an address is set, fetched from a host; [scene packs](scene-packs.md) has the rules. No screen shows them yet.
 
 `NativeRadarNowcast` renders bounded Mercator-resampled bitmaps on a background dispatcher using the server's MRMS reflectivity, mean-motion and palette PNGs. The native map receives them through an `ImageSource`; it does not embed a webpage or run JavaScript. Memory and response sizes are capped. A scan without motion or fresh coverage is not presented as a valid extrapolation.
+
+The [painted map](painted-map.md) hatches the ground of county-wide warnings, watches and advisories in red. `PaintHatch` joins and smooths what the server sends on a background dispatcher, and `print.frag` draws the lines over the rain and under the land's ink. Only a forecaster's own box round a storm is drawn as an outline.

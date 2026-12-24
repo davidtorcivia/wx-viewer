@@ -26,6 +26,8 @@ class PaintPalette(
     val penIce: FloatArray = floatArrayOf(.30f, .12f, .36f),
     /** What the rim of a fleck of snow leaves of the paper. */
     val rim: FloatArray = floatArrayOf(.52f, .68f, .90f),
+    /** The ink of the hatching. It is no coat but covers. */
+    val hatch: FloatArray = floatArrayOf(172 / 255f, 28 / 255f, 40 / 255f),
 ) {
     companion object {
         val Approved = PaintPalette()

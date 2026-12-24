@@ -114,6 +114,7 @@ class PaintedMapDeviceTest {
 
     @After
     fun asBefore() {
+        warned.remove(host)
         if (worlds.remove(host) == null) return
         glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
         glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
@@ -276,6 +277,56 @@ class PaintedMapDeviceTest {
         await("sideways the scale does not move in play") { abs(knob() - from) > .02 }
         press("map_play")
         sane("sideways")
+    }
+
+    /**
+     * An advisory for a whole county, as the server sends one: many small pieces with sounds between them, from beyond the eastern rim of the glass
+     * to its western third. The rain stands west of the lake, so what is red here is only the hatching.
+     */
+    @Test
+    fun anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake() {
+        val pieces = (0 until 18).flatMap { i -> (-12..12).map { j -> place.lon - .12 + i * .04 to place.lat + j * .04 } }.joinToString(",") { (x, y) ->
+            "[[[$x,$y],[${x + .034},${y + .003}],[${x + .036},${y + .033}],[${x + .002},${y + .035}],[$x,$y]]]"
+        }
+        fun advisory(until: Long) =
+            """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"title":"Coastal Flood Advisory issued today","severity":"Minor","expires":$until},"geometry":{"type":"MultiPolygon","coordinates":[$pieces]}}]}"""
+        warned[host] = advisory(born + 24 * 3600)
+        page {
+            sound("advisory-open")
+            seek(storm.over)
+            fun red(b: Bitmap): Pair<Double, Double> {
+                val dp = context.resources.displayMetrics.density
+                val degree = 512 * Math.pow(2.0, MapSeat(context, "https://$host", place).zoom) / 360 * dp
+                val up = degree / Math.cos(Math.toRadians(place.lat))
+                fun share(west: Double, south: Double, east: Double, north: Double): Double {
+                    val x0 = (b.width / 2 + west * degree + 5 * dp).toInt()
+                    val y0 = (b.height / 2 - north * up + 5 * dp).toInt()
+                    val wide = (b.width / 2 + east * degree - 5 * dp).toInt().coerceAtMost(b.width) - x0
+                    val high = (b.height / 2 - south * up - 5 * dp).toInt() - y0
+                    val all = IntArray(wide * high)
+                    b.getPixels(all, 0, wide, x0, y0, wide, high)
+                    return all.count { Color.red(it) > Color.green(it) + 35 && Color.red(it) > Color.blue(it) + 35 }.toDouble() / all.size
+                }
+                // The lake of InventedLand, and the dry land south of it.
+                return share(.10, .05, .17, .10) to share(.10, -.05, .17, .03)
+            }
+            var lake = 0.0
+            var ground = 0.0
+            fun look() = shot()?.let { b -> red(b).let { lake = it.first; ground = it.second } }
+            await("no red lines on the land: $ground, on the lake $lake") { look(); ground > HATCHED }
+            // The lines come in less than half a second; then all of them are there.
+            Thread.sleep(1_500)
+            look()
+            look("advisory")
+            Log.i(TAG, "red dots of an advisory: land $ground, lake $lake")
+            assertTrue("$lake of the lake is red, $ground of the land", lake < HATCHED / 20)
+            assertTrue("the land is red all over: $ground", ground < .35)
+            // The next answer comes within two minutes and says that it ends soon; then it goes with its own minute, or with that answer.
+            warned[host] = advisory(System.currentTimeMillis() / 1000 + 130)
+            await("run out, and still red: $ground", 300) { Thread.sleep(1_000); look(); ground == 0.0 && lake == 0.0 }
+            look("advisory-over")
+            sane("advisory")
+        }
     }
 
     // The page
@@ -560,7 +611,7 @@ class PaintedMapDeviceTest {
             val query = url.query.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
             when {
                 path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
-                path == "/alerts" -> body = """{"type":"FeatureCollection","features":[]}""".toByteArray()
+                path == "/alerts" -> body = (warned[url.host] ?: """{"type":"FeatureCollection","features":[]}""").toByteArray()
                 else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
             }
         }
@@ -595,8 +646,12 @@ class PaintedMapDeviceTest {
          */
         const val CLEAR = .55
         const val INK = -1000
+        /** Share of red dots where single lines stand: a line of .55 dp every 6 to 9 dp, at half strength. */
+        const val HATCHED = .02
 
         val worlds = ConcurrentHashMap<String, InventedStorm>()
+        /** The warnings of a server, none unless a test has some. */
+        val warned = ConcurrentHashMap<String, String>()
         /** What nobody here could answer. */
         val strangers = CopyOnWriteArrayList<String>()
         private var answers = false

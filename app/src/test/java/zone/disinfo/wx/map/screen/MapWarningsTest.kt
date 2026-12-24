@@ -55,6 +55,37 @@ class MapWarningsTest {
     }
 
     @Test
+    fun `whole counties under a warning, a watch or an advisory are hatched, and nothing else`() {
+        val one = """{"type":"Polygon","coordinates":[${square(-73.6, 40.7, .2)}]}"""
+        val many = """{"type":"MultiPolygon","coordinates":[[${square(-73.6, 40.6, .01)}],[${square(-73.4, 40.7, .3)}]]}"""
+        fun areas(title: String, ground: String, severity: String = "Moderate") =
+            MapWarnings.parse(JSONObject("""{"type":"FeatureCollection","features":[${feature("$title issued December 24", severity, 5000, ground)}]}"""), 1000).areas
+        for (title in listOf("Coastal Flood Advisory", "Wind Advisory", "Flood Watch", "Tornado Watch", "Winter Weather Advisory", "Red Flag Warning", "Storm Surge Warning", "Winter Storm Warning", "Tropical Storm Watch"))
+            for (ground in listOf(one, many)) {
+                val area = areas(title, ground, "Minor").single()
+                assertEquals(title, title.endsWith("Warning"), area.grave)
+                assertEquals(title, if (ground === one) 1 else 2, area.rings.size)
+            }
+        for (title in listOf(
+            "Special Weather Statement", "Hazardous Weather Outlook", "Air Quality Alert", "Air Quality Warning", "Test Message", "Tornado Warning Test", "Rip Current Statement",
+            "Small Craft Advisory", "Gale Warning", "Storm Warning", "Special Marine Warning", "Hazardous Seas Watch", "Weather alert",
+        )) for (ground in listOf(one, many)) assertEquals(title, 0, areas(title, ground).size)
+        // A forecaster's own box has its line, and only that.
+        assertEquals(0, areas("Tornado Warning", one).size)
+        assertEquals(true, areas("Flood Warning", many).single().grave)
+        assertEquals(0, MapWarnings.NONE.areas.size)
+    }
+
+    @Test
+    fun `hatched ground goes with its warning's own minute`() {
+        val w = MapWarnings.parse(json, 1000)
+        assertEquals(1, w.areas.size)
+        assertEquals(w.areas, MapWarnings.parse(json, 1000).areas)
+        assertEquals(1, w.at(4999).areas.size)
+        assertEquals(0, w.at(5000).areas.size)
+    }
+
+    @Test
     fun `the gravest is drawn last`() {
         val all = lines(
             feature("Tornado Warning", "Extreme", 2000, """{"type":"Polygon","coordinates":[${square(-84.0, 33.0, .2)}]}"""),

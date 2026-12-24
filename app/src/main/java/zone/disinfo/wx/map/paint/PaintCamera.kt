@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sinh
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
@@ -107,6 +108,19 @@ internal class PaintPlan(val camera: PaintCamera) {
     /** Degrees from the net's middle, east and south -> place in a picture that covers these degrees: xy + p * zw. */
     fun place(west: Double, south: Double, east: Double, north: Double) = floatArrayOf(
         ((lon - west) / (east - west)).toFloat(), ((north - lat) / (north - south)).toFloat(), (1 / (east - west)).toFloat(), (1 / (north - south)).toFloat(),
+    )
+
+    /** Window (0 to 1, y up) -> units from the middle of the map, east and south, as 2 x 2. */
+    val spread = floatArrayOf(
+        (cos * camera.width / unit).toFloat(), (sin * camera.height / unit).toFloat(), (sin * camera.width / unit).toFloat(), (-cos * camera.height / unit).toFloat(),
+    )
+
+    /**
+     * Lines that slant up and lines that slant down go over the ground every [gap] units, counted from the corner of the world: how far the
+     * middle of the map lies beyond the last of each.
+     */
+    fun past(gap: Double) = floatArrayOf(
+        ((camera.x + camera.y) * world / sqrt(2.0)).mod(gap).toFloat(), ((camera.x - camera.y) * world / sqrt(2.0)).mod(gap).toFloat(),
     )
 
     /** dp of the picture (x right, y down, from the middle) -> units from the net's corner: cos, sin, and the middle. */

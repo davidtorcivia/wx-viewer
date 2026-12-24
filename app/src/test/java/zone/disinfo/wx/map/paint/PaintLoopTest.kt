@@ -15,15 +15,17 @@ class PaintLoopTest {
         val drawn = mutableListOf<Pair<PaintCamera, Boolean>>()
         val leads = mutableListOf<Float>()
         val froms = mutableListOf<PaintScene?>()
+        val inkings = mutableListOf<PaintInking>()
         var refuse = false
         var closed = false
         override fun window(window: Any?, width: Int, height: Int) = Unit
         override fun land() = pictures.removeFirstOrNull() ?: 0L
-        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float): Drawn {
+        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): Drawn {
             if (refuse) throw ChipRefused("no")
             drawn += camera to anew
             leads += if (from == null) 1f else over
             froms += from
+            inkings += inking
             return Drawn.Shown
         }
         override fun fills(camera: PaintCamera) = true
@@ -237,6 +239,46 @@ class PaintLoopTest {
         assertEquals(PaintLoop.State.Refused("no picture"), states.last())
         assertEquals(-1, tick(scene, false))
         assertEquals(1, chips.size)
+    }
+
+    @Test
+    fun hatchingComesSoftlyOverTheSamePaintAndGoesSo() {
+        val ground = PaintHatch.Ground(9, 0, 0, 1, 1)
+        val a = PaintHatch(ground, FloatArray(2))
+        val b = PaintHatch(ground, FloatArray(2))
+        val line = PaintTimeline(listOf(scan(0)))
+        fun scene(h: PaintHatch?, still: Boolean = false) = PaintScene(line, 0.0, still = still, hatch = h)
+        fun rest(s: PaintScene): List<PaintInking> {
+            val from = chips.single().inkings.size
+            val start = now
+            while (tick(s, false) >= 0) assertTrue("it never ends", now < start + 2_000_000_000)
+            // Two ways at most, of .4 seconds each.
+            assertTrue(now - start < 1_000_000_000)
+            return chips.single().inkings.drop(from)
+        }
+        loop.resume()
+        loop.window(this, 1080, 2400)
+        steps.put(camera(1), 1)
+        tick(scene(null), false)
+        val chip = chips.single()
+        assertEquals(PaintInking.None, chip.inkings.single())
+        chip.drawn.clear()
+        val coming = rest(scene(a))
+        assertTrue(coming.all { it.old == null && it.new === a })
+        assertTrue(coming.size > 15 && coming.zipWithNext().all { (x, y) -> y.over >= x.over })
+        assertEquals(0f, coming.first().over, .01f)
+        assertEquals(1f, coming.last().over, 0f)
+        // Only the print is made again and again, not the paint.
+        assertEquals(1, chip.drawn.count { it.second })
+        // Another border: over from the one to the other, and what comes meanwhile waits.
+        assertEquals(1L, tick(scene(b), false))
+        assertTrue(chip.inkings.last().let { it.old === a && it.new === b })
+        val going = rest(scene(null))
+        assertTrue(going.first().let { it.old === a && it.new === b })
+        assertTrue(going.last().let { it.old === b && it.new == null && it.over == 1f })
+        // With little motion it is there at once.
+        assertEquals(1f, rest(scene(a, still = true)).single().over, 0f)
+        assertEquals(-1, tick(scene(a, still = true), false))
     }
 
     @Test
