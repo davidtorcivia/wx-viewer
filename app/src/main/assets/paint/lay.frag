@@ -32,17 +32,16 @@ float shore(sampler2D s, vec2 uv, vec2 e) { return clamp((texture(s, uv).r - 3.)
 void main() {
     vec2 size = vec2(textureSize(u_rain, 0)), uv = gl_FragCoord.xy / size, e = u_reach / (u_net.z * u_net.w) / size;
     vec2 p = u_net.xy + gl_FragCoord.xy * u_net.z;
-    vec4 r = texture(u_rain, uv);
+    vec4 r = texture(u_rain, uv), way = texture(u_way, uv);
     k1 = part(p * .5); k2 = part(p);
     o_rain = vec4(r.r, slope(u_rain, uv, e, u_reach), r.gb);
-    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a + smoothstep(.8, .95, r.a) * min(texture(u_way, uv).a * 10., 4.));
+    o_was = vec4(shore(u_was0, uv, e), shore(u_was1, uv, e), shore(u_was2, uv, e), r.a + smoothstep(.8, .95, r.a) * min(way.a * 10., 4.));
     vec4 a = w(p, .625, 9.), b = w(p, 1.125, 77.);
     vec2 lead = 18. * (a.rg * .70 + b.ba * .30);
     vec2 q = p + lead / u_net.w;
     vec4 far = w(q, .875, 0.), close = w(q, .5, 0.), fine = w(q, 2., 17.);
     o_wave = vec4(mix(far.r, close.r, u_near) * .72 + fine.g * .26, w(p, .375, 120.).r + .5, lead);
     // The pigment goes with the rain: two pictures of it, each fading before it starts again.
-    vec4 way = texture(u_way, uv);
     vec2 v = way.xy * u_drift.z, v2 = way.xy * u_drift.w * 2.;
     v *= min(1., 60. / max(length(v) * u_net.w, 1e-3)); v2 *= min(1., 120. / max(length(v2) * u_net.w, 1e-3));
     vec2 t = fract(vec2(u_drift.x, u_drift.x + .5)), k = 1. - abs(2. * t - 1.);
