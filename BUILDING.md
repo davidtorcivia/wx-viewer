@@ -40,7 +40,8 @@ this project's debug-build workflow. Keep any future signing keys out of Git.
 
 `.github/workflows/android.yml` runs build, Android instrumentation-test compilation, and Android lint for
 pushes, pull requests, and manual runs. It saves the APK as `wx-viewer-debug`
-and lint output as `android-reports`. A separate Android 35 emulator job runs
+and lint output as `android-reports`. The small app for one phone is `wx-viewer-phone-arm64-ci-key`; see
+[app size](docs/app-size.md). A separate Android 35 emulator job runs
 the end-to-end suite and saves `android-e2e-reports`. Run end-to-end instrumentation tests on a running Android device with
 `sh ./scripts/run-android-e2e.sh`; it also retrieves screenshots from the test
 app into `app/build/outputs/e2e/`. Reports are saved to
@@ -79,8 +80,10 @@ a temporary init script, and verifies the APK's signer, application ID,
 minification output, and absence of benchmark fixtures. It builds separately
 from CI's raw preview, disables configuration/build caches and build scans, and
 removes its temporary build and signing override afterward. Only a successful
-run replaces `app/build/outputs/apk/delivery-preview/wx-viewer-preview.apk`;
-if a run fails, do not mistake an older file there for a newly verified build.
+run replaces the files in `app/build/outputs/apk/delivery-preview/`:
+`wx-viewer-phone-arm64.zip` to send, with `wx-viewer-phone-arm64.apk` in it, and
+`wx-viewer-preview.apk` for every processor type. If a run fails, do not mistake
+older files there for a newly verified build.
 
 **Missing key means stop.** Recover the approved key and password from a durable,
 user-controlled backup before retrying. The wrapper never creates a fallback
