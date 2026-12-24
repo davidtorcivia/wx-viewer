@@ -1,0 +1,123 @@
+# Scene packs
+
+A city's scene is one file, a pack: blocks, numbers, words, licences and one small first picture. Hours and weathers are printed
+from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
+screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
+
+**State on 24 December 2026.** Five packs are built into the app and read by it. **No screen shows a city yet**: the shared engine
+that prints packs is not here, so every place would show the river, and today only the debug app shows the river at all. Nothing is
+downloaded. No phone and no emulator has opened a pack.
+
+## The parts
+
+| file | what it does |
+| --- | --- |
+| `PlaneCoder.kt` | unpacks the kit's own coding, with exactly the kit's numbers |
+| `CityPack.kt` | opens a file and gives its parts, or refuses it by name |
+| `CityCatalogue.kt` | which cities there are, where, which version, size and checksum |
+| `CityStore.kt` | the fetched packs on the phone |
+| `CityFetcher.kt` | brings packs and the catalogue from a host |
+| `Cities.kt` | the door: place in, opened pack or nothing out. **`CityHost.ADDRESS` in it is the only place where an address is set** |
+
+## Which city
+
+`assets/cities/catalogue.json` lists city, name, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The phone
+measures the distance from the place that is shown to the middle of each circle. The nearest circle that holds it wins; outside all
+circles it is the river. The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, Augusta in Georgia 40) and can be
+changed in this one file.
+
+No place is sent anywhere, not even rounded. But when packs are hosted, **whoever hosts them sees which city's file an internet address
+asks for**, also for saved places. That is less than a location, and it is not nothing.
+
+## Where a pack comes from
+
+1. Fetched, if its version is higher than that of the one built in. It must still have the checksum it was stored under.
+2. Built in, `assets/cities/<city>.pack`. It is measured against the catalogue like any other.
+3. An older fetched one, if the built-in one is broken or left out.
+4. None of them: the river.
+
+A fetched pack that does not open is thrown away and not fetched again for a day.
+
+## Checks
+
+The SHA-256 and size of the whole file come first, then the first 32 bytes, then the table with every number in it, and only then is
+room made. Each part has a checksum of its own, checked when it is read, so a broken late part (snow, storm) spoils only itself.
+A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
+
+Limits: file 4 MB, table 96 KB packed and 1 MB open, brackets 16 deep, 64 parts, 400 sheets, side 4096, 96 million dots, text 2 MB. Before a
+part is read, the app reckons how much memory that needs at its worst moment, and refuses with `Big` if it is more than half of what it may
+still take. A picture's own size is read from its first lines before a decoder sees it.
+
+Every refusal is a `PackRefused` with one of: `Short Magic Head Version Length Big Engine Licence Table Newer Missing Damaged Closed`.
+
+## Fetching
+
+Written and tested against a server on the test machine, and **switched off** as long as `CityHost.ADDRESS` is empty.
+
+- **When:** a place is shown or added. The shown one comes first, then the saved ones, one file at a time, through `WeatherHttpClient` with
+  a slot of its own, so that weather never waits for a scene. HTTPS only, no redirects.
+- **Resuming:** what came stays in a `.part` file, and the next request asks for the rest with `Range`. Three tries, then a minute of rest. A host
+  without `Range` sends the file anew.
+- **Finishing:** size and SHA-256, then `fsync`, then the new name. A half file never has the name of a pack.
+- **Networks that cost money:** at most 5 MB in 30 days, about five cities, counted by what really came. Clearing data does not give it back.
+- **A full phone:** nothing is fetched unless 50 MB stay free. If the disk fills up meanwhile, the beginning is deleted.
+- **The catalogue:** asked for at most every 6 hours, with its `ETag`. If the answer is not a whole, sound catalogue, the one before stays.
+  Nothing signs it: the app trusts whoever holds the address, and still measures every pack.
+
+## Keeping
+
+At most 12 MB in the app's own files, `files/cities`. If room is needed, the longest unused goes first: replaced versions, then cities of
+no saved place, then those of saved places. The last ones go only for the city on the screen, not for one that was merely added. The city on
+the screen never goes. "Clear downloaded data" empties the store; built-in packs stay.
+
+## On the screen
+
+`LivingPlace` shows the river at once. When the city's pack is there, its first picture comes in over the river, under it the window changes to the
+city, and when the city prints the picture goes. So there is never more than one scene on the graphics chip. When a scene leaves the
+screen, it is closed: the pack lets go of its bytes and a reading that is under way stops at its next rows.
+
+The river now goes through the same door: `RiverSource` is a `SceneSource`, `LivePress` a `ScenePress`. It has its own files and its own
+press as before; `river.pack` differs from them by up to .19 of 255 on average, so it is not used for it.
+
+**For whoever brings the engine:** implement `SceneEngine` and put it into `SceneEngine.here`. It gets a `CityPack`:
+`text("numbers")`, `sheets(ids) { ... }` one block after the other, `pictures(id)`, `first()`. It must close it with the scene. Things to know:
+
+- Put each sheet on the chip and forget it. All planes of New York together are 186 MB.
+- Reading needs memory of its own, reckoned from the tables: at most 63 MB for a part that Atlanta cannot do without (its people), 66 for one of
+  New York's; for late parts up to 106 MB (New York's winter). A phone that gives the app 256 MB has room for the first, and may refuse the last:
+  then New York has no snow on the ground.
+- Reading is one thread after the other today. On this busy computer (Java, no phone) all parts of a city took 5 to 13 s, some of them read twice. The first
+  opening therefore needs the first picture and a worker, and later openings a cache of the unpacked planes. **There is no such cache yet**,
+  because its form depends on what the engine wants.
+- The `told/` parts are small programs. The app never runs them; the engine must have them as numbers.
+- The words in `Cities.txt` (licences) must be shown to people once cities are.
+
+## A new or changed city
+
+```sh
+python3 scripts/cities/bundle.py <folder of the kit with the packs and index.json>
+node scripts/cities/golden.js <folder of the kit with unpack.js> > app/src/test/resources/cities-golden.txt
+```
+
+The first checks the packs, copies them and writes the catalogue; a changed pack needs a higher version. A new city needs its circle by hand.
+The second notes what the kit's own reader finds in them, and `CityPackTest` compares the app's reader with that.
+Limits: 1.0 MB a city, 5 MB together. The [size gate](app-size.md) holds them.
+
+## From built in to hosted
+
+1. `python3 scripts/cities/bundle.py <kit folder> --host <empty folder>` writes the files as a host needs them: `<city>.<version>.<first 12 of SHA-256>.pack`
+   and `catalogue.json`.
+2. Put them on any host of plain files. The packs never change: `Cache-Control: public, max-age=31536000, immutable`. The catalogue: a few minutes, with an
+   `ETag`. No `Content-Encoding`, no redirects; `Range` should work, but need not.
+3. Set `CityHost.ADDRESS`, and leave the packs out of the build, but not the catalogue: `androidResources { ignoreAssetsPattern = "!*.pack" }` in
+   `app/build.gradle.kts`. The files stay in the repository, for the tests. One test, `thisVersionAsksNobodyForAnything`, says that there is no
+   address; it changes with the decision.
+
+## What was tested, and what was not
+
+Tested on a computer, with `CityPackTest`, `CityStoreTest`, `CityFetcherTest`, `CitiesTest` and `SceneChangeTest`: all planes and words of all five packs
+are those the kit's reader finds, part by part by SHA-256; broken, cut, foreign, newer and hostile files; interrupted, resumed, cancelled, wrong and
+endless downloads; a full disk; two and fifty asking at once; what is thrown out; the order of the change on the screen.
+
+Not shown by anything: time, memory and heat on a phone, that Android's own HTTP client answers `Range` as Java's does, how the fade looks,
+and that `isActiveNetworkMetered` says the right thing on every phone.
