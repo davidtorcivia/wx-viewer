@@ -311,7 +311,8 @@ class PaintedMapDeviceTest {
         }
         warned[host] = warnings(born + 24 * 3600)
         page {
-            sound("advisory-open")
+            // The red lines in the east are coloured dots too, so whether it is dry there cannot be asked here.
+            watch("advisory-open") { it.west.painted > PAINTED && it.east.land > LAND && it.west.land > LAND }
             seek(storm.over)
             var inside = 0.0
             await("no red lines on the land: $inside") { inside = shot()?.red(.10, -.02, .17, .03) ?: 0.0; inside > HATCHED }
