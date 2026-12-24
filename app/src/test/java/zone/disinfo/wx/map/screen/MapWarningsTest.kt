@@ -66,6 +66,8 @@ class MapWarningsTest {
                 assertEquals(title, title.endsWith("Warning"), area.grave)
                 assertEquals(title, if (ground === one) 1 else 2, area.rings.size)
             }
+        for (title in listOf("Evacuation Immediate", "Civil Emergency Message", "Local Area Emergency", "Extreme Fire Danger", "Shelter In Place Warning"))
+            assertEquals(title, true, areas(title, many, "Unknown").single().grave)
         for (title in listOf(
             "Special Weather Statement", "Hazardous Weather Outlook", "Air Quality Alert", "Air Quality Warning", "Test Message", "Tornado Warning Test", "Rip Current Statement",
             "Small Craft Advisory", "Gale Warning", "Storm Warning", "Special Marine Warning", "Hazardous Seas Watch", "Weather alert",

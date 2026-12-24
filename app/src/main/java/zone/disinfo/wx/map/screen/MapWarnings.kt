@@ -14,7 +14,7 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
     class Warning(val title: String, val expires: Long, val ink: String, val rings: List<DoubleArray>, val ground: JSONObject) {
         val drawn = pieces(ground) == 1 && title.lowercase().let { t -> BOXES.any { it in t } && NOT_BOXES.none { it in t } }
 
-        /** For whole counties, and a warning, a watch or an advisory: nothing less covers the map. What holds at sea would only spill over the coast. */
+        /** For whole counties, and a warning, a watch, an advisory or an order: nothing less covers the map. What holds at sea would only spill over the coast. */
         val hatched = !drawn && title.lowercase().let { t -> DEGREES.containsMatchIn(t) && NOT_HATCHED.none { it.containsMatchIn(t) } }
         val grave = GRAVE.containsMatchIn(title.lowercase())
 
@@ -49,8 +49,10 @@ internal class MapWarnings private constructor(private val all: List<Warning>, v
         )
         private val NOT_BOXES = listOf("coastal", "lakeshore")
 
-        private val DEGREES = Regex("""\b(warning|watch|advisory)\b""")
-        private val GRAVE = Regex("""\bwarning\b""")
+        /** The gravest of all, whose names say none of the three words. */
+        private const val ORDERS = "evacuation immediate|shelter in place|civil emergency message|local area emergency|extreme fire danger"
+        private val DEGREES = Regex("""\b(warning|watch|advisory|$ORDERS)\b""")
+        private val GRAVE = Regex("""\b(warning|$ORDERS)\b""")
         private val NOT_HATCHED = listOf(
             "statement", "outlook", "air quality", "test",
             "marine", "small craft", "gale", "hazardous seas", "freezing spray", "hurricane force wind", "brisk wind", "low water",

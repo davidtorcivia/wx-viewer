@@ -111,8 +111,9 @@ What the tiles do not have: heights, streams below about zoom 12, small towns be
 A forecaster's own box round a storm is a line of the pen, in the style of the land (`Warning.drawn`). What holds for whole counties or
 zones and is a warning, a watch or an advisory is hatched in red (`Warning.hatched`): crossed along its border, single slanted lines
 inside, never a tint, for a tint would look like weather. Statements, outlooks, air quality and tests are only told where one touches the
-map, and so are the warnings for ships: they hold on the water, where nothing is hatched, and would only spill over the coast. Also only told,
-because their names hold none of the three words: Evacuation Immediate, Civil Emergency Message, Local Area Emergency and Extreme Fire Danger.
+map, and so are the warnings for ships: they hold on the water, where nothing is hatched, and would only spill over the coast. Some of the
+gravest have none of the three words in their names and are hatched as warnings: Evacuation Immediate, Civil Emergency Message, Local Area Emergency,
+Extreme Fire Danger, orders to take shelter.
 
 - **The ground** (`PaintHatch`). The server follows every island of a coast, but so coarsely that islands are triangles. So all areas are
   joined, gaps of up to 4.4 km are closed (between 10 and 84 dp, so from afar a free strip narrower than that is hatched too), the border is smoothed
