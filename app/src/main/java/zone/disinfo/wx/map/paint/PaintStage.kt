@@ -30,6 +30,8 @@ import zone.disinfo.wx.print.LiveBeat
 internal class PaintStage(
     context: Context,
     private val map: MapView,
+    /** The map stands above the paint as a picture of its own from now on: white is white there, not bare paper. */
+    private val apart: () -> Unit = {},
     private val tell: (PaintLoop.State) -> Unit,
 ) : SurfaceHolder.Callback, ComponentCallbacks2 {
     private val app = context.applicationContext
@@ -191,6 +193,7 @@ internal class PaintStage(
             main.post {
                 if (closed) return@post
                 face?.visibility = View.VISIBLE
+                apart()
                 note()
             }
             beat.wake()

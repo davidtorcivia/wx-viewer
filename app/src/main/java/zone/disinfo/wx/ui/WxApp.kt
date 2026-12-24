@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -53,14 +54,18 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.LocationAccess
+import zone.disinfo.wx.map.screen.MapDoors
+import zone.disinfo.wx.map.screen.PaintedMapScreen
 
 @Composable
 fun WxApp(
@@ -101,6 +106,9 @@ fun WxApp(
     var page by rememberSaveable { mutableStateOf("Weather") }
     var radarLayer by rememberSaveable { mutableStateOf<String?>(null) }
     var radarTime by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The radar as it was, asked for from the painted map or needed because this phone cannot paint.
+    var plainRadar by rememberSaveable { mutableStateOf(false) }
+    var cannotPaint by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWarnings by rememberSaveable { mutableStateOf(false) }
@@ -144,6 +152,10 @@ fun WxApp(
                 showSearch = false
             }
             showSettings -> showSettings = false
+            page == "Radar" && plainRadar && !cannotPaint && paintedMapWanted(state.settings) -> {
+                plainRadar = false
+                radarLayer = null
+            }
             else -> page = "Weather"
         }
     }
@@ -157,9 +169,18 @@ fun WxApp(
                 delay(60_000L - now % 60_000L)
             }
         }
-    WxTheme(state.settings.themeMode, sunUp, heroSky?.night) {
+    val painted =
+        page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
+            radarLayer == null && radarTime == null && paintedMapWanted(state.settings)
+    // A sheet of paper has no night.
+    WxTheme(
+        if (painted) ThemeMode.LIGHT else state.settings.themeMode,
+        sunUp,
+        if (painted) false else heroSky?.night,
+    ) {
         Scaffold(
             topBar = {
+                if (painted) return@Scaffold
                 val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
                 val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
                 // Room for a name and its status at any text size, so the page stays put as statuses come and go.
@@ -304,18 +325,22 @@ fun WxApp(
             },
             bottomBar = {
                 if (!showSettings) {
-                    WxNavigationBar(page) { title ->
+                    WxNavigationBar(page, onMap = painted) { title ->
                         // A map link from Plumes picks the layer once; the tab always opens live radar.
                         radarLayer = null
                         radarTime = null
+                        plainRadar = false
                         page = title
                     }
                 }
             },
         ) { padding ->
-            Box(Modifier.padding(padding)) {
+            // The map runs on behind the status bar and the tabs.
+            Box(if (painted) Modifier else Modifier.padding(padding)) {
                 pageStates.SaveableStateProvider(
-                    if (showSettings) "settings" else "${state.place?.id}:$page"
+                    if (showSettings) "settings"
+                    else if (painted) "${state.place?.id}:PaintedMap"
+                    else "${state.place?.id}:$page"
                 ) {
                     when {
                         showSettings ->
@@ -349,6 +374,39 @@ fun WxApp(
                                 Text("Save a place to begin")
                                 Button(onClick = { showSearch = true }) { Text("Find a place") }
                             }
+                        painted ->
+                            PaintedMapScreen(
+                                state.settings.serverUrl,
+                                state.place!!,
+                                timeZone = state.forecast?.timeZone ?: ZoneId.systemDefault().id,
+                                units = state.settings.displayUnits,
+                                nowcast = state.rainNowcast,
+                                doors =
+                                    MapDoors(
+                                        state.places,
+                                        onPlace = { model.selectPlace(it.id) },
+                                        onSearch = {
+                                            model.search("")
+                                            showSearch = true
+                                        },
+                                        onLocate = locate,
+                                        onSettings = { showSettings = true },
+                                        onLayer = {
+                                            radarLayer = it
+                                            plainRadar = true
+                                        },
+                                    ),
+                                footInset = padding.calculateBottomPadding(),
+                                onRefused = { cannotPaint = true },
+                                status = {
+                                    LocationStatus(
+                                        state, MaterialTheme.colorScheme.onSurface, hideLocationProblem,
+                                        onLocate, inset = 0.dp,
+                                    ) {
+                                        hideLocationProblem = true
+                                    }
+                                },
+                            )
                         page == "Radar" ->
                             RadarScreen(
                                 state.settings.serverUrl,
@@ -380,6 +438,7 @@ fun WxApp(
                                 onOpenRadar = {
                                     radarLayer = null
                                     radarTime = null
+                                    plainRadar = false
                                     page = "Radar"
                                 },
                                 onFullPlumes = { page = "Plumes" },
@@ -432,6 +491,10 @@ fun WxApp(
     }
 }
 
+/** On in debug builds; elsewhere only for those who have switched it on. */
+internal fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =
+    settings.paintedMap ?: debug
+
 /** Remembers which weather server the person agreed to send their position to. */
 private class LocationConsent(context: Context) {
     private val prefs = context.getSharedPreferences("location_consent", Context.MODE_PRIVATE)
@@ -459,13 +522,14 @@ private fun LocationStatus(
     ink: Color,
     hidden: Boolean,
     onLocate: () -> Unit,
+    inset: Dp = 16.dp,
     onHide: () -> Unit,
 ) {
     val problem = state.locationError?.takeUnless { hidden }
     if (!state.locating && problem == null) return
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("location_status"),
+        Modifier.fillMaxWidth().padding(horizontal = inset).testTag("location_status"),
     ) {
         WebText(
             if (state.locating) "Finding your position…" else problem.orEmpty(),
@@ -503,7 +567,7 @@ private val destinations =
 
 /** The top rule is a horizon; a small sun stands on it over the current page. */
 @Composable
-private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
+private fun WxNavigationBar(page: String, onMap: Boolean = false, onSelect: (String) -> Unit) {
     val colors = Wx.colors
     val index = destinations.indexOfFirst { it.first == page }.coerceAtLeast(0)
     val position by animateFloatAsState(index + .5f, tween(260), label = "tab sun")
@@ -520,7 +584,7 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
                 }
                 with(metrics) { (TAB_SIZE.sp.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
             }
-        NavigationBar(containerColor = colors.paper, tonalElevation = 0.dp) {
+        NavigationBar(containerColor = if (onMap) Color.Transparent else colors.paper, tonalElevation = 0.dp) {
             destinations.forEach { (title, icon) ->
                 val selected = page == title
                 NavigationBarItem(
@@ -548,7 +612,8 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
                 )
             }
         }
-        Canvas(Modifier.matchParentSize()) {
+        // The map has no edge to stand a horizon on.
+        if (!onMap) Canvas(Modifier.matchParentSize()) {
             val line = 1.dp.toPx()
             drawRect(colors.rule, size = Size(size.width, line))
             val radius = 6.dp.toPx()

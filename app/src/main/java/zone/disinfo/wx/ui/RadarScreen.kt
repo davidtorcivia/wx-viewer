@@ -84,7 +84,7 @@ import zone.disinfo.wx.data.normalizeServerUrl
 
 private const val RADAR_LOG_TAG = "RadarScreen"
 
-private val radarOverlays =
+internal val radarOverlays =
     linkedMapOf(
         "radar" to "Radar",
         "satellite" to "Satellite",

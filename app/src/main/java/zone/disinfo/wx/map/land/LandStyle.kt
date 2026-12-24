@@ -1,0 +1,122 @@
+package zone.disinfo.wx.map.land
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import zone.disinfo.wx.map.words.Box
+import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.NameLayer
+import zone.disinfo.wx.map.words.World
+
+/**
+ * The land under the rain: `assets/land/style.json` and nothing else. White in it is bare paper,
+ * for the ink is laid over the paint as a glaze.
+ */
+internal object LandStyle {
+    const val ASSET = "land/style.json"
+    /** Sources of the app's own marks, empty in the style. */
+    const val WARNINGS = "warnings"
+    const val SPOTS = "spots"
+    const val ROOMS = "rooms"
+    const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+
+    fun read(context: Context): String =
+        context.assets.open(ASSET).use { it.readBytes().decodeToString() }
+
+    /** For the map that stands before the paint as a picture of its own: there white would be white. */
+    fun onPaper(style: String): String = style.replace("\"#ffffff\"", "\"#f4eddc\"")
+
+    /**
+     * How the names that stand at a point are lettered, taken from the style itself, so that the
+     * boxes kept free for them cannot differ from what is drawn.
+     */
+    fun names(style: String): List<NameLayer> {
+        val layers = JSONObject(style).getJSONArray("layers")
+        return (0 until layers.length()).map(layers::getJSONObject).flatMap(::names)
+    }
+
+    private fun names(layer: JSONObject): List<NameLayer> {
+        val o = layer.optJSONObject("layout") ?: return emptyList()
+        if (layer.getString("type") != "symbol" || !o.has("text-field")) return emptyList()
+        if (o.optString("symbol-placement") == "line") return emptyList()
+        val shift = o.optJSONArray("text-offset")
+        val anchor = o.optString("text-anchor", "center")
+        fun of(great: Boolean, ranks: IntRange?) =
+            NameLayer(
+                id = layer.getString("id"),
+                size = stops(o.get("text-size"), great),
+                tracking = pick(o.opt("text-letter-spacing") ?: 0, great).number(),
+                widest = o.optDouble("text-max-width", 10.0).toFloat(),
+                capitals = (pick(o.get("text-field"), great) as? JSONArray)?.optString(0) == "upcase",
+                italic = "Italic" in o.getJSONArray("text-font").getString(0),
+                dx = shift?.optDouble(0)?.toFloat() ?: 0f,
+                // From the first line's head to the middle of the one line most of them have.
+                dy = (shift?.optDouble(1)?.toFloat() ?: 0f) + if (anchor == "top") .6f else 0f,
+                left = anchor == "left",
+                ranks = ranks,
+            )
+        // The one question the style asks of a town: is its rank among the first four?
+        return if ("[\"case\",$GREAT" in o.toString()) listOf(of(true, 0..4), of(false, 5..Int.MAX_VALUE))
+        else listOf(of(true, null))
+    }
+
+    private fun pick(v: Any, great: Boolean): Any =
+        if (v is JSONArray && v.optString(0) == "case" && v.get(1).toString() == GREAT)
+            v.get(if (great) 2 else 3)
+        else v
+
+    private fun stops(v: Any, great: Boolean): (Double) -> Float {
+        if (v is Number) return { v.toFloat() }
+        val a = v as JSONArray
+        val steps =
+            (3 until a.length() step 2).map { a.getDouble(it) to pick(a.get(it + 1), great).number() }
+        return { zoom ->
+            val i = steps.indexOfLast { it.first <= zoom }
+            when (i) {
+                -1 -> steps.first().second
+                steps.lastIndex -> steps.last().second
+                else -> {
+                    val (z0, s0) = steps[i]
+                    val (z1, s1) = steps[i + 1]
+                    s0 + (s1 - s0) * ((zoom - z0) / (z1 - z0)).toFloat()
+                }
+            }
+        }
+    }
+
+    private fun Any.number() = (this as Number).toFloat()
+
+    private const val GREAT = "[\"<=\",[\"get\",\"rank\"],4]"
+    /** The sign `room` is so large, dp. */
+    private const val ROOM = 24f
+
+    /** Ground kept free of names under [boxes]: unseen signs, placed before all names. */
+    fun rooms(boxes: List<Box>, camera: Camera): String {
+        val out = StringBuilder("""{"type":"FeatureCollection","features":[""")
+        var first = true
+        for (b in boxes) {
+            val w = b.right - b.left
+            val h = b.bottom - b.top
+            if (w <= 0 || h <= 0) continue
+            val side = minOf(w, h).coerceIn(ROOM, 96f)
+            val across = kotlin.math.ceil(w / side).toInt()
+            val down = kotlin.math.ceil(h / side).toInt()
+            for (j in 0 until down) for (i in 0 until across) {
+                // The outer signs end where the box ends.
+                val x = if (across == 1) b.left + w / 2 else b.left + side / 2 + (w - side) * i / (across - 1)
+                val y = if (down == 1) b.top + h / 2 else b.top + side / 2 + (h - side) * j / (down - 1)
+                if (!first) out.append(',')
+                first = false
+                out.append(point(World.lon(camera.worldX(x, y)), World.lat(camera.worldY(x, y)), side / ROOM))
+            }
+        }
+        return out.append("]}").toString()
+    }
+
+    /** Rings at the spots the headline speaks for, longitude and latitude. */
+    fun spots(at: List<Pair<Double, Double>>): String =
+        at.joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { point(it.first, it.second, 1f) }
+
+    private fun point(lon: Double, lat: Double, size: Float) =
+        """{"type":"Feature","properties":{"size":$size},"geometry":{"type":"Point","coordinates":[$lon,$lat]}}"""
+}

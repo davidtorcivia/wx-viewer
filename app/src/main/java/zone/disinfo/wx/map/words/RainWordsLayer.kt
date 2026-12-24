@@ -109,6 +109,8 @@ fun RainHeadline(
     maxWidth: Dp = 340.dp,
     ink: Color = Color(0xff1b1a18),
     dateInk: Color = Color(0xff2b251d),
+    /** Quiet lines under the sentence, on the same bare paper. */
+    below: @Composable () -> Unit = {},
 ) {
     val h = state.headline ?: return
     val density = LocalDensity.current
@@ -154,5 +156,6 @@ fun RainHeadline(
                     lineHeight = size * 1.18f,
                 ),
         )
+        below()
     }
 }
