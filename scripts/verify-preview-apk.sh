@@ -20,6 +20,11 @@ if grep -q '^assets/benchmark-' <<< "$entries"; then
   echo "Preview contains benchmark fixture assets" >&2
   exit 1
 fi
+# Boston lies in the debug app alone: docs/scene-packs.md. The catalogue would send its people to a pack that is not there.
+if grep -q '^assets/cities/door' <<< "$entries" || unzip -p "$apk" assets/cities/catalogue.json | grep -q '"door"'; then
+  echo "Preview contains the city of the debug app" >&2
+  exit 1
+fi
 badging=$("$build_tools/aapt2" dump badging "$apk")
 printf '%s\n' "$badging" | sed -n '1,3p'
 sha256sum "$apk"
