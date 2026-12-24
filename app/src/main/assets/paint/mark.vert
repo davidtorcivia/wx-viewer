@@ -12,6 +12,7 @@ uniform vec4 u_ground;                  // place of the first square from the ne
 uniform vec4 u_turn;                    // as for the brush
 uniform vec4 u_net;                     // zw as for the brush; x: how far into the forecast, 0 to 1
 uniform vec4 u_share;                   // share of this size, of the round that has gone, minutes of a round, -1 country to 0 city to 1 street
+uniform float u_calm;                   // as for the brush: close by few marks
 uniform vec4 u_view;                    // half width and height of the picture, dp; its middle from the map's middle, dp
 uniform float u_at[6];                  // where the levels of this kind lie on the scale of rain
 uniform int u_gaps;
@@ -52,17 +53,17 @@ void main() {
         want = smoothstep(.15, 4.1, l);
         // Loose groups and rows, as a hand sets them, and not a pattern.
         float crowd = mix(.35 + 1.3 * float(dice(id >> 2, 77u).x >> 8u) / 16777216., 1., want);
-        on = smoothstep(0., .10, area * mix((.006 + .275 * want * want) * crowd / 125., (.06 + .07 * want) / 690., near) * small * small * mix(1., .3, smoothstep(0., .45, near)) - h2.x) * step(.4, l) * wet;
+        on = smoothstep(0., .10, area * mix((.006 + .275 * want * want) * crowd / 125., (.06 + .07 * want) / 690., near) * small * small * mix(1., .5, smoothstep(0., .45, near)) - h2.x) * step(.4, l) * wet;
         len = mix(24., 46., near) * (.38 + .34 * h2.y) * (.8 + .35 * want) * small;
-        half_ = mix(.42, 1.02, want) * mix(.95, .8, near) * alive * small;
+        half_ = mix(.32, .98, want) * mix(.95, .8, near) * alive * small;
     } else if (u_kind == 1) {
         want = smoothstep(.2, 4.2, l);
         bool big = h2.y < .27;
-        on = smoothstep(0., .08, area * (.22 + .62 * want) / 59. - h2.x) * step(.25, l) * snow;
+        on = smoothstep(0., .08, area * (.22 + .62 * want) / 59. * (1. - .5 * u_calm) - h2.x) * step(.25, l) * snow;
         half_ = (big ? 1.15 : .62) * (.7 + .9 * h2.z) * alive * mix(1., small, .6); len = half_ * 2.;
     } else {
         want = smoothstep(.2, 4.2, l);
-        on = smoothstep(0., .08, area * (.35 + .65 * want) / 300. - h2.x) * step(.25, l) * ice;
+        on = smoothstep(0., .08, area * (.35 + .65 * want) / 300. * (1. - .5 * u_calm) - h2.x) * step(.25, l) * ice;
         half_ = .55 * alive; len = 5.2 + 2.2 * h2.y; float a = .6 + h2.z * .5; d = vec2(cos(a), sin(a));
     }
     on *= way_.z;
