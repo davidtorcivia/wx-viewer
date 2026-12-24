@@ -31,9 +31,11 @@ internal class PaintScene(
     val running: Boolean = false,
     /** Motion is unwelcome: another scan is there at once and does not flow in. */
     val still: Boolean = false,
+    /** Height of the system's status bar, dp: there the land is printed faintly, so that its clock can be read. */
+    val bar: Float = 0f,
 ) {
     /** The same moment as another list of scans tells it. */
-    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still)
+    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar)
 
     companion object {
         /** Bare paper, until the first scan is there. */
@@ -556,9 +558,9 @@ internal class PaintPress(private val text: (String) -> String) {
 
     /**
      * The picture into the window that is current. [land]: the map's own picture (an external texture) with its matrix, 0
-     * for none. [camera]: the one that picture was drawn with.
+     * for none. [camera]: the one that picture was drawn with. [bar]: see [PaintScene].
      */
-    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette) {
+    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette, bar: Float) {
         val out = picture ?: return
         val f = PaintPlan.fit(camera, this.camera ?: camera)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -572,6 +574,8 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_paper", *palette.paper)
             put("u_hasLand", if (land == 0) 0f else 1f)
             put("u_glaze", 1f)
+            val dot = height / camera.height
+            put("u_bar", height - (bar + SOFT) * dot, height - (bar - SOFT) * dot, if (bar > 0) FAINT else 1f)
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, corners)
         GLES30.glEnableVertexAttribArray(0)
@@ -598,6 +602,9 @@ internal class PaintPress(private val text: (String) -> String) {
         /** Degrees over which the near picture fades into the national one, as in [PaintReader]. */
         private const val RIM = .06
         const val GAPS = 12
+        /** What is left of the land's ink under the system's clock, and dp over which it comes back. */
+        const val FAINT = .3f
+        private const val SOFT = 3f
         /** Where it is not said how far the server's picture reaches, it reaches everywhere. */
         private val NOWHERE = RadarBounds(-180.0, -85.0, 180.0, 85.0)
         /** Scans made ahead of the running weather. */
