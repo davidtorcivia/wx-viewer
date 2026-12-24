@@ -70,10 +70,10 @@ internal object PageCamera {
     private val COST = mapOf("frame" to .45, "life" to 1000.0, "post" to 1000.0, "soft-life" to 6.0, "hero" to 20.0, "soft" to 1.2)
 
     /**
-     * [width] x [height] of the picture's window in dp; [words] the lower edge of the words in it, 0 if they stand elsewhere; [numberWidth] and
+     * [width] x [height] of the picture's window in dp; [words] the lower edge of the words in it and [names] that of the names of places, 0 if they stand elsewhere; [numberWidth] and
      * [numberHeight] of the number at full size, 0 if it stands elsewhere; [foot] the upper edge of what covers the bottom.
      */
-    fun look(width: Double, height: Double, words: Double, numberWidth: Double, numberHeight: Double, foot: Double, scene: CameraScene): Look {
+    fun look(width: Double, height: Double, words: Double, names: Double, numberWidth: Double, numberHeight: Double, foot: Double, scene: CameraScene): Look {
         val (mx0, my0, mx1, my1) = scene.master
         val page = scene.pageWidth
         val hasNumber = numberHeight > 0
@@ -83,7 +83,8 @@ internal object PageCamera {
         val floor = max(width / (mx1 - mx0), min(scene.least ?: SMALLEST, width / page))
         val ceiling = max(floor, width / (wide ?: page))
         val lintel = if (words != 0.0) scene.lintel else null
-        val lintelAt = if (width < 340) 51.5 else if (width < 385) 50.0 else 55 * min(1.2, max(1.0, width / 600))
+        // The names of places stand on the beam and never over its edge, however far down the bar of the phone pushes them.
+        val lintelAt = max(names, if (width < 340) 51.5 else if (width < 385) 50.0 else 55 * min(1.2, max(1.0, width / 600)))
         val gap = if (words != 0.0) GAP else 0.0
         var best: Look? = null
         for (t in scene.slides) {
@@ -141,7 +142,8 @@ internal object PageCamera {
     /** At the right as on the approved sheet, or else under the words at the left; never anywhere between. */
     private fun number(width: Double, words: Double, fullWidth: Double, fullHeight: Double, foot: Double, scene: CameraScene, boxes: List<CameraBox>, at: List<DoubleArray>, s: Double, x0: Double, y0: Double): Hung? {
         val old = (scene.number.bottom - y0) * s
-        val top = words + GAP + 4
+        // By itself it keeps as far from the upper edge as from the side.
+        val top = if (words == 0.0) SIDE else words + GAP + 4
         val right = min(width - SIDE, (scene.number.right - x0) * s + if (scene.number.right < 380) 0.0 else 1e9)
         var best: Hung? = null
         for (k in SIZES) {
@@ -212,7 +214,7 @@ internal object PageLayout {
     fun place(w: PressWindow, scene: CameraScene): Placed {
         require(w.width > 0 && w.height > 0 && w.dots > 0) { "no window" }
         val over = w.words > 0
-        val look = PageCamera.look(w.width, w.height, w.words, w.numberWidth * w.numberHeight, w.numberHeight, if (over) w.foot else w.height, scene)
+        val look = PageCamera.look(w.width, w.height, w.words, if (over) w.names else 0.0, w.numberWidth * w.numberHeight, w.numberHeight, if (over) w.foot else w.height, scene)
         val s = look.scale
         val x0 = look.x0
         val y0 = look.y0

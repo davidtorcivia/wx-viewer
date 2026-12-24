@@ -173,6 +173,26 @@ class HoursTest {
         }
     }
 
+    /** Under a doorway the names of places stand on the beam, however far down the bar of the phone pushes them; with nothing above it the number keeps clear of the edge. */
+    @Test
+    fun `the names of places stay on the beam and the number off the upper edge`() {
+        val scene = Golden.door.scene
+        val beam = checkNotNull(scene.lintel)
+        for ((w, h) in listOf(320.0 to 568.0, 360.0 to 640.0, 412.0 to 725.0, 412.0 to 915.0)) for (names in listOf(43.4, 56.0, 64.0)) {
+            val foot = h - 120
+            val look = PageLayout.place(PressWindow(w, h, 2.0, names + 92, names, foot, 1.73, 116.0), scene).look
+            val low = scene.boxes.filter { it.kind == "life" }.maxOf { (it.box[3] - look.y0) * look.scale }
+            // One thing is dearer than the names: that nobody stands behind what covers the lower edge. Then the sheet hangs as low as they allow.
+            val asLowAsItMay = low >= foot - 8.01
+            val edge = (beam - look.y0) * look.scale
+            assertTrue("$w x $h, names to $names, beam to $edge, people to $low of $foot", edge >= names - if (asLowAsItMay) 1.0 else .01)
+        }
+        for ((w, h) in listOf(490.0 to 412.0, 470.0 to 360.0, 700.0 to 800.0)) {
+            val at = checkNotNull(PageLayout.place(PressWindow(w, h, 2.0, 0.0, 0.0, h, 1.73, 116.0), scene).numberTop)
+            assertTrue("$w x $h: $at", at >= 26)
+        }
+    }
+
     @Test
     fun `nobody stands behind what covers the lower edge`() {
         // The strip of hours grows, as with details open: the picture lifts everybody over it or the camera says who is lost.
