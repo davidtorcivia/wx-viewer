@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui.city
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.press.CityForecast
@@ -70,14 +71,51 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onTop: (Boolean
     val page = remember(place.id) { CityPage() }
     // Words may change under a picture; another sky is another print.
     val engine = remember(page, key(story.sky)) { SceneEngine.here(context, page) { CityForecast(story.sky) } }
-    var stop by rememberSaveable { mutableIntStateOf(0) }
-    val turn = remember(story.stops.map { it.at }) { PageTurn(story.stops, stop) }
-    LaunchedEffect(turn) { snapshotFlow { turn.stop }.collect { stop = it } }
+    // An hour that somebody looks at stays when the clock goes on; Now stays Now.
+    var looked by rememberSaveable { mutableStateOf<String?>(null) }
+    val turn = remember(story.hours.first().time, story.stops.map { it.at }) { PageTurn(story.stops, story.stops.indexOfFirst { it.key() == looked }.coerceAtLeast(0)) }
+    LaunchedEffect(turn, story) { snapshotFlow { turn.stop }.collect { looked = if (it > 0) story.stops[it].key() else null } }
     val top by rememberUpdatedState(onTop)
     LaunchedEffect(page, turn) { snapshotFlow { page.view?.run { top(light(turn.hour, page.wish)) } != WordInk.Dark }.distinctUntilChanged().collect { top(it) } }
     val motion = rememberMotion()
-    PageView(story, turn, page, doors) { LivingPlace(NoScene, place, { turn.hour }, Modifier.fillMaxSize(), motion, engine = engine) }
+    LaunchedEffect(turn, motion) {
+        // The first time of all the page shows that it can be turned.
+        val seen = context.getSharedPreferences("city_page", Context.MODE_PRIVATE)
+        if (!motion || story.stops.size < 2 || seen.getBoolean(NODDED, false)) return@LaunchedEffect
+        snapshotFlow { page.view }.first { it != null }
+        delay(1200)
+        seen.edit().putBoolean(NODDED, true).apply()
+        if (turn.place == 0f && !turn.runs) turn.nod(this)
+    }
+    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors.onRefresh)) else doors) { isSeen -> LivingPlace(NoScene, place, { turn.hour }, Modifier.fillMaxSize(), motion && isSeen, engine = engine) }
 }
+
+/** What names a stop however far the clock has gone on. */
+private fun PageStop.key() = when (this) {
+    is PageHour -> time.toString()
+    is PageDay -> day.toString()
+}
+
+/** What is to be said of the forecast itself: that a newer one is fetched, that there is none, or how old it is. */
+private fun notice(state: WxState, now: Long, onRefresh: (() -> Unit)?): PageNotice? {
+    val again = listOfNotNull(onRefresh?.let { "Try again" to it })
+    val forecast = state.forecast
+    return when {
+        state.refreshing -> PageNotice("Refreshing", emptyList())
+        state.loading -> null
+        forecast == null -> state.error?.let { PageNotice(it, again) }
+        state.cached && now - forecast.fetchedAt >= OLD -> {
+            val minutes = (now - forecast.fetchedAt) / 60_000
+            val age = if (minutes < 60) "$minutes min" else if (minutes < 48 * 60) "${minutes / 60} h" else "${minutes / (24 * 60)} days"
+            PageNotice("Saved $age ago", again)
+        }
+        else -> null
+    }
+}
+
+/** A saved forecast of so many milliseconds is still as good as a new one. */
+private const val OLD = 30 * 60_000L
+private const val NODDED = "nodded"
 
 /** The picture follows the clock in steps of so many milliseconds. */
 private const val TICK = 15 * 60_000L

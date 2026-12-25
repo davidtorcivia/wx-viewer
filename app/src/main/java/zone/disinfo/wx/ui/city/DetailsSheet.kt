@@ -1,17 +1,16 @@
 package zone.disinfo.wx.ui.city
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -19,24 +18,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
 
-/** The place of Details: the facts of [stop] on a sheet of paper over the foot of the page. */
+/** The place of Details: the facts of an hour or a day on a sheet of paper. [PageView] lays it over the foot and pulls it up; it is as high as its facts need. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BoxWithConstraintsScope.DetailsSheet(lie: PageLie, stop: PageStop, onClose: () -> Unit) {
+internal fun DetailsSheet(lie: PageLie, of: () -> PageStop, fibres: Brush?, onClose: () -> Unit) {
+    val stop = of()
     val density = LocalDensity.current
+    val scroll = rememberScrollState()
     Column(
-        Modifier.align(Alignment.BottomStart).width(lie.room.dp).heightIn(max = (lie.height * .8f).dp).background(PAPER).verticalScroll(rememberScrollState())
-            .padding(start = lie.left.dp, end = lie.left.dp, top = 20.dp, bottom = (lie.bottom + 12).dp),
+        Modifier.fillMaxWidth().semantics { paneTitle = stop.title }.drawBehind { paper(CARD, fibres); drawRect(SUMI, size = size.copy(height = this.density)) }
+            // A sheet that is wholly seen is pulled by a finger like the page.
+            .verticalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = lie.left.dp, end = lie.left.dp, top = 20.dp, bottom = 12.dp),
     ) {
         SheetHead(lie, stop.title, onClose)
-        for (fact in stop.facts) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
-            BasicText(fact.name, style = lie.style(density, 15.5f * lie.letters, 460, 20 * lie.letters).copy(SUMI))
-            BasicText(fact.says, style = lie.style(density, 15.5f * lie.letters, 600, 20 * lie.letters).copy(SUMI))
+        // What does not fit beside its name goes under it.
+        for (fact in stop.facts) FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
+            BasicText(PageLie.glued(fact.name), Modifier.padding(end = 16.dp), lie.style(density, Face.FACT, 20 * lie.letters).copy(SUMI))
+            BasicText(PageLie.glued(fact.says), style = lie.style(density, Face.VALUE, 20 * lie.letters).copy(SUMI))
         }
     }
 }
@@ -46,9 +54,11 @@ internal fun BoxWithConstraintsScope.DetailsSheet(lie: PageLie, stop: PageStop, 
 internal fun SheetHead(lie: PageLie, title: String, onClose: () -> Unit) {
     val density = LocalDensity.current
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        BasicText(title, Modifier.weight(1f).semantics { heading() }, lie.style(density, 24 * lie.letters, 580, 30 * lie.letters, -.01f).copy(SUMI))
+        // Large, but no word of it is ever broken.
+        val size = min(Face.HEAD.size * lie.letters, (lie.width - lie.panel) * .085f)
+        BasicText(PageLie.glued(title), Modifier.weight(1f).padding(end = 12.dp).semantics { heading() }, lie.style(density, Face.HEAD, size * 1.17f, size).copy(SUMI))
         Box(Modifier.heightIn(min = 48.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose), Alignment.Center) {
-            BasicText("Close", style = lie.tabStyle(density, true).copy(SUMI))
+            BasicText("Close", style = lie.style(density, Face.LINK, 20 * lie.letters).copy(SUMI))
         }
     }
 }
