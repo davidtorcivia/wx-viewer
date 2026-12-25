@@ -1,0 +1,13 @@
+{"format": 2, "sheets": [
+  {"land": "appalachia", "bytes": 2489752, "sha256": "dfe3ccd5a1806a1b2a1e506da7cd7c21a2e07323ed9364a5993360aaffa34abf"},
+  {"land": "california", "bytes": 1519736, "sha256": "d5aa092e9779b5c59adc40bea8080a3e95171187a6edc62d6cb4122fabb196d6"},
+  {"land": "florida", "bytes": 2021072, "sha256": "54d1908942ac70ab433e2bdfcc20586dca04523965fe9ac0936044c00b20cb29"},
+  {"land": "lakes", "bytes": 3767448, "sha256": "d305767d65a2aebf50c7b8d3830e3fd40fe3a6f359dcfe906b14b1d4c2417d8e"},
+  {"land": "maine", "bytes": 2586912, "sha256": "bed10c158a5d52c7047e27767c7f123b9d35b1b4cf6ea64b248d917f70a283cf"},
+  {"land": "marsh", "bytes": 3483320, "sha256": "00d41c56e9e35b7a246c7d9229387d5043d49f34459277ab8f8f93a54ee08ead"},
+  {"land": "northwest", "bytes": 2193024, "sha256": "245fc9eb4454f07c8a3604333a59576984027b0e1decdfb72aa6e4df1434fb92"},
+  {"land": "plains", "bytes": 3910920, "sha256": "ecc54e996e8ee48f743f1da711f99f60312c375b6b8d148a12c75f6b1cfe1a69"},
+  {"land": "rockies", "bytes": 3127240, "sha256": "60b4db27e648912b29a29e6a83f9a9617e72829c88f58fb5ea8e0c0ce34fdf66"},
+  {"land": "south", "bytes": 2782600, "sha256": "37e84ec654c5ecae1a3d80dad4f1dca915fb6e4a2640f7d9f4ce0e6968691d4a"},
+  {"land": "southwest", "bytes": 2848000, "sha256": "b38ce6bb7736b87462db202a968077ef12cca5d4ae8fbc8b7fdbbdaaa7b4da6e"}
+]}

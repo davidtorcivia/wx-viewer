@@ -207,7 +207,9 @@ internal object PageLayout {
         if (width <= height * 1.15) 0.0 else whole(clamp(width * .45, min(PANEL_LEAST, width * .52), 410 * large(width, height))).toDouble()
 
     /** How high the number would like to be on a page of this size. */
-    fun numberHeight(facts: CityFacts, width: Double, height: Double): Double = facts.number.height * large(width, height)
+    fun numberHeight(facts: CityFacts, width: Double, height: Double): Double = numberHeight(facts.number.height, width, height)
+
+    fun numberHeight(number: Double, width: Double, height: Double): Double = number * large(width, height)
 
     private fun large(width: Double, height: Double) = clamp(min(width, height) / 640, 1.0, 1.25)
 

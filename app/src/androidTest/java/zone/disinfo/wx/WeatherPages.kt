@@ -17,17 +17,19 @@ import zone.disinfo.wx.ui.city.pageName
  * which one it stands, and [assertShows] is red on the other one: a place that is given a city moves no test unseen.
  */
 internal enum class WeatherPage {
-    /** Of a place whose city the page can print. */
+    /** Of a place whose city the page can print, and of every place that lies in no city's circle: it has the picture of its land. */
     City,
-    /** Of every other place. */
+    /** Of a place in the circle of a city that the page cannot print yet. */
     Plain,
 }
 
-/** One with a city page, and one that is far from every city of the catalogue. CitiesTest holds both to the catalogue in the app. */
+/** One with a city page, one that is far from every city of the catalogue and has a land, and one in the circle of a city for the older press. SheetsTest holds them to the catalogues in the app. */
 internal const val BOSTON_LAT = 42.3601
 internal const val BOSTON_LON = -71.0589
 internal const val DENVER_LAT = 39.7392
 internal const val DENVER_LON = -104.9903
+internal const val LOS_ANGELES_LAT = 34.0522
+internal const val LOS_ANGELES_LON = -118.2437
 
 /** The city page shows once that its hours can be turned. Here nobody turns them. */
 internal fun cityPageHasNodded(context: Context) {

@@ -73,7 +73,7 @@ class InstrumentationContractTest(unittest.TestCase):
         phases = coverage.phases_contract
         names = instrumentation.PRESS_LANE
         source = instrumentation.source_inventory(HERE.resolve().parents[1] / 'app/src/androidTest')
-        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.', 'zone.disinfo.wx.map.screen.', 'zone.disinfo.wx.ui.city.'))}, names)
+        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.', 'zone.disinfo.wx.map.screen.', 'zone.disinfo.wx.ui.city.', 'zone.disinfo.wx.sheet.'))}, names)
         log = 'press/instrumentation.log'
         phases.validate_results('press', {log: {name: {'code': 0} for name in names}})
         for code in (-1, -2, -3, -4):
@@ -85,8 +85,8 @@ class InstrumentationContractTest(unittest.TestCase):
         root = HERE.resolve().parents[1]
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
-        # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, and the cities.
-        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
+        # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, the cities, and the settings.
+        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/**/sheet/**', 'app/src/main/assets/sheets/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
             with self.subTest(path=path):
                 self.assertIn(f"- '{path}'\n", workflow)
         script = (root / 'scripts/run-press-device.sh').read_text()
@@ -102,7 +102,7 @@ class InstrumentationContractTest(unittest.TestCase):
             adb = root / 'adb'
             adb.write_text(f'#!/bin/bash\ncase "$*" in *"am instrument"*) echo "$ANSWER";; pull*) cp "{root}/picture.jpg" "{output}/page-failed-example.jpg";; esac\n')
             adb.chmod(0o755)
-            for answer, code in (('OK (25 tests)', 0), ('OK (24 tests)', 1), ('Tests run: 25,  Failures: 1', 1)):
+            for answer, code in (('OK (31 tests)', 0), ('OK (30 tests)', 1), ('Tests run: 31,  Failures: 1', 1)):
                 env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'], ANSWER=answer)
                 run = subprocess.run(['bash', HERE.resolve().parents[1] / 'scripts/run-press-device.sh', 'app.apk', 'tests.apk', output], capture_output=True, text=True, env=env)
                 self.assertEqual(run.returncode, code, run.stderr)
@@ -138,6 +138,17 @@ class InstrumentationContractTest(unittest.TestCase):
                 self.assertIn(line, script)
         # One catalogue and one folder of packs for every build: nobody can forget a second one.
         self.assertEqual([root / 'app/src/main/assets/cities'], [f for f in root.glob('app/src/*/assets/cities')])
+
+    def test_a_preview_has_every_setting_of_its_list(self):
+        root = HERE.resolve().parents[1]
+        script = (root / 'scripts/verify-preview-apk.sh').read_text()
+        for line in ('lands=$(unzip -p "$apk" assets/sheets/catalogue.json', 'for land in plains $lands; do'):
+            with self.subTest(line=line):
+                self.assertIn(line, script)
+        self.assertEqual([root / 'app/src/main/assets/sheets'], [f for f in root.glob('app/src/*/assets/sheets')])
+        # The script reads the list line by line.
+        lines = [line for line in (root / 'app/src/main/assets/sheets/catalogue.json').read_text().splitlines() if '"land"' in line]
+        self.assertEqual(len(list((root / 'app/src/main/assets/sheets').glob('*.sheets'))), len(lines))
 
     def test_duplicate_terminal_result_fails(self):
         raw = 'INSTRUMENTATION_STATUS: class=A\nINSTRUMENTATION_STATUS: test=b\nINSTRUMENTATION_STATUS_CODE: 0\n'

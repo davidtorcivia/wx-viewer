@@ -128,8 +128,8 @@ private fun Head(lie: PageLie, lines: List<String>, onClose: () -> Unit) {
 @Composable
 private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Boolean, high: Float, risen: (Int) -> Float, onDay: (PageDay) -> Unit, head: @Composable () -> Unit) {
     val rows = remember(lie, days.size) { DayRows.of(lie, days.size) }
-    val view = page.view
-    val strokes = remember(view, days) { days.map { d -> view?.day(d.day.toEpochDay())?.let { view.strokes(it.hour.toFloat()) } } }
+    val view = page.scene
+    val strokes = remember(view, days) { days.map { d -> view?.hour(d.day.toEpochDay())?.let { view.strokes(it.toFloat()) } } }
     val seconds = if (motion && strokes.any { it != null }) rememberFall() else null
     Layout({
         head()
@@ -175,9 +175,9 @@ private fun DrawScope.card(lie: PageLie, page: CityPage, i: Int, day: Long, stro
     print(frame)
     val inner = frame.deflate(5 * density)
     val print = page.prints[day] ?: return
-    val view = page.view ?: return
+    val view = page.scene ?: return
     val broad = lie.width - lie.panel
-    val cut = view.cut(i, view.day(day) ?: return, inner.width / inner.height, broad, lie.height * print.share)
+    val cut = view.cut(i, day, inner.width / inner.height, broad, lie.height * print.share) ?: return
     val scale = inner.width / density / cut.width
     val at = inner.topLeft - Offset(cut.left, cut.top) * (scale * density)
     picture(print, inner, at, broad * scale, lie.height * scale)

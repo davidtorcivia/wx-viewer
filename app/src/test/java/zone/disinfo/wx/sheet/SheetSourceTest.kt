@@ -1,0 +1,296 @@
+package zone.disinfo.wx.sheet
+
+import android.graphics.Bitmap
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.press.CityForecast
+import zone.disinfo.wx.city.press.CityNumbers
+import zone.disinfo.wx.city.press.CityPage
+import zone.disinfo.wx.city.press.DayAt
+import zone.disinfo.wx.city.press.DayLight
+import zone.disinfo.wx.city.press.HourSky
+import zone.disinfo.wx.city.press.Hours
+import zone.disinfo.wx.city.press.PictureCase
+import zone.disinfo.wx.city.press.Pixels
+import zone.disinfo.wx.city.press.PressWindow
+import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.city.press.Wish
+import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.print.Moves
+import zone.disinfo.wx.print.ScenePress
+import zone.disinfo.wx.print.Strokes
+import zone.disinfo.wx.sheet.press.SheetKit
+import zone.disinfo.wx.sheet.press.SheetPaper
+
+/** A small land through the door that the page uses: finished pictures, the press, another hour, another weather, the days, and gone again. The chip is of paper. */
+class SheetSourceTest {
+    private val paper = SheetPaper()
+    private val made = ArrayList<Pixels>()
+    private val pictures = object : PictureCase {
+        override fun read(file: ByteArray): Pixels? = null
+        override fun bitmap(file: ByteArray): Bitmap? = null
+        override fun bitmap(picture: Pixels): Bitmap = noBitmap().also { synchronized(made) { made += picture } }
+        override fun file(picture: Pixels) = ByteArray(0)
+    }
+    private val page = CityPage()
+    private var woken = 0
+    private val open = ArrayList<SheetSource>()
+    private var opened = 0
+
+    @After
+    fun close() {
+        open.forEach { it.close() }
+        paper.close()
+    }
+
+    /** From noon: six clear hours, four of rain, a night. */
+    private fun told(first: Weather = Weather.Clear) = CityForecast(
+        Hours.of(12.0, List(6) { HourSky(first, .1, 5.0, 70.0) } + List(4) { HourSky(Weather.Rain, .6, 12.0, 60.0) } + List(38) { HourSky(Weather.Clear, 0.0, 4.0, 60.0) }, listOf(DayLight(6.0, 20.0)), day = 200),
+        days = listOf(DayAt(20_000, 0), DayAt(20_001, 24), DayAt(DayAt.EVE, 47)),
+    )
+
+    private fun source(file: ByteArray = SheetKit.sample()) = SheetSource("sample", 40.0, { opened++; SheetKit.open(file) }, page, { told() }, pictures).also { open += it }
+
+    private fun window(width: Double = 412.0, height: Double = 892.0, foot: Double = height - 140) = measure { PressWindow(width, height, 2.0, 172.0, 46.0, foot, 1.612, 78.88) }
+
+    private fun ScenePress.whole(hour: Float = 0f, step: Double = 0.0, width: Int = W, height: Int = H) {
+        until("no picture of $hour") {
+            work()
+            printBetween(hour, step, width, height)
+        }
+    }
+
+    private fun until(what: String, isDone: () -> Boolean) {
+        val end = System.nanoTime() + 60_000_000_000
+        while (!isDone()) {
+            check(System.nanoTime() < end) { what }
+            Thread.sleep(1)
+        }
+    }
+
+    @Test
+    fun beforeThePageHasASizeThereIsNoPictureAndNoFault() {
+        val s = source()
+        assertTrue(s.fills)
+        assertNull(s.still(s.still(0f)))
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        repeat(3) { press.work() }
+        assertFalse(press.print(0f, 0, W, H))
+        assertNull(page.sheet)
+        assertTrue(page.printed.isNaN())
+        woken = 0
+        page.measure = window()
+        assertTrue("whoever sleeps is woken", woken > 0)
+        press.whole()
+        assertNotNull(page.sheet)
+        assertSame(page.sheet, page.scene)
+        assertEquals(0f, page.printed, 0f)
+        assertEquals("one pack for all", 1, opened)
+    }
+
+    @Test
+    fun theFirstPictureFillsTheWindowAndChangesWithTheHour() {
+        val s = source()
+        page.measure = window()
+        val first = s.still(0f)
+        s.still(first)
+        val picture = synchronized(made) { made.first() }
+        assertEquals("the shape of the window", 412.0 / 892, picture.width.toDouble() / picture.height, .01)
+        assertEquals(first, s.still(.1f))
+        val rain = s.still(7f)
+        assertNotEquals(first, rain)
+        page.wish = Wish(Weather.Snow, 12.0, .7)
+        val snow = s.still(7f)
+        assertNotEquals(rain, snow)
+        assertEquals("under a chosen weather its own clock counts", snow, s.still(9f))
+        assertNotNull(s.still(snow))
+        page.wish = null
+        assertEquals(rain, s.still(7f))
+        page.forecast = told(Weather.Snow)
+        assertNotEquals("another forecast is another picture", rain, s.still(7f))
+        val all = (1..40).map { s.still(it / 1f) }
+        assertNull("an old look is forgotten", s.still(first))
+        assertNotNull(s.still(all.last()))
+    }
+
+    /** What the letters ask of the first hour is read before the page has the land, and that of every other hour by a worker soon after, with a press or without one: the page itself never waits for it. */
+    @Test
+    fun whatTheLettersAskIsReadBeforehand() {
+        page.measure = window()
+        for (isPressed in listOf(true, false)) {
+            val file = SheetKit.open(SheetKit.twoTrees())
+            val s = SheetSource("sample", 40.0, { file }, page, { told() }, pictures).also { open += it }
+            s.still(s.still(0f))
+            assertTrue(file.smalls.isNotEmpty())
+            val scene = checkNotNull(page.sheet)
+            scene.inks(0f, null)
+            if (isPressed) s.press({ it.run() }) {}.run { open(); whole() }
+            until("the letters' ground is not read") { file.smalls.keys == file.table.lights.map { it.plate }.toSet() + 6 }
+            for (h in 0..47) scene.inks(h.toFloat(), null)
+            s.close()
+            // One picture of the screen may still ask when the land has gone.
+            for (h in 0..47) assertTrue(scene.inks(h.toFloat(), null).words != 0 || scene.isTopPale(h.toFloat(), null))
+        }
+    }
+
+    @Test
+    fun turningTheHourGoesFromPictureToPicture() {
+        val s = source()
+        page.measure = window()
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        assertEquals(Moves.Nothing, press.moves)
+        val scene = checkNotNull(page.sheet)
+        // Slid to the rain and on into the night: every place between is printed at once or a moment later, by the same press.
+        for (k in 0..60) press.whole(k / 5f, k.toDouble())
+        assertEquals(12f, page.printed, 0f)
+        press.whole(8f, 61.0)
+        assertTrue("rain moves", press.moves == Moves.Falls || press.moves == Moves.Lives)
+        assertSame("the page is the same", scene, page.sheet)
+        page.wish = Wish(Weather.Clear, 12.0, .1)
+        assertTrue("there is something new to print", press.work())
+        press.whole(8f, 62.0)
+        assertEquals(Moves.Nothing, press.moves)
+    }
+
+    @Test
+    fun strokesFallOverAStillWhereRainFalls() {
+        val s = source()
+        assertNull("nobody knows where yet", s.strokes(7f))
+        page.measure = window()
+        s.still(s.still(0f))
+        assertNull(s.strokes(0f))
+        val rain = checkNotNull(s.strokes(7f))
+        assertEquals(1.0, rain.scale, 1e-6)
+        assertFalse(rain.snows)
+        assertEquals(Strokes.BY_DAY, rain.colour)
+        page.wish = Wish(Weather.Rain, 1.0, .7)
+        assertEquals("by night they are paler", Strokes.BY_NIGHT, checkNotNull(s.strokes(7f)).colour)
+        page.wish = Wish(Weather.Snow, 12.0, .7)
+        assertTrue(checkNotNull(s.strokes(0f)).snows)
+        page.wish = Wish(Weather.Clear, 12.0, .1)
+        assertNull(s.strokes(7f))
+    }
+
+    @Test
+    fun theDaysAreHungAndHungAgainOnlyWhereTheyChanged() {
+        val s = source()
+        page.measure = window()
+        val press = s.press({ it.run() }) {}
+        press.open()
+        press.whole()
+        until("no days") { page.prints.size == 3 }
+        val scene = checkNotNull(page.scene)
+        assertNotNull(scene.hour(20_000))
+        assertNull(scene.hour(7))
+        // The strip lies over the foot of a day's picture, so that part is not printed; of the last hour all is seen.
+        assertEquals(752f / 892, page.prints.getValue(20_001).share, .001f)
+        assertEquals(1f, page.prints.getValue(DayAt.EVE).share, 0f)
+        assertTrue(page.prints.values.all { it.printed })
+        assertNotNull(scene.cut(0, 20_000, 1.1f, 412f, 892f))
+        assertSame(scene.cut(0, 20_000, 1.1f, 412f, 892f), scene.cut(0, 20_000, 1.1f, 412f, 892f))
+        val before = page.prints.toMap()
+        // A little cloud makes another picture of today, and no other light: so tomorrow keeps the hour it had. The days hang one after another, the last hour first.
+        page.forecast = told(Weather.Few)
+        press.whole(1f)
+        until("the first day is still the old one") { page.prints[20_000] !== before[20_000] }
+        Thread.sleep(1500)
+        assertSame(before[20_001], page.prints[20_001])
+    }
+
+    /** The chip has lost everything: the page falls back to the finished picture, which is still to be had, until another press has printed. */
+    @Test
+    fun aLostChipLeavesTheStill() {
+        val s = source()
+        page.measure = window()
+        val press = s.press({ it.run() }) {}
+        press.open()
+        press.whole(7f)
+        paper.lose()
+        val next = s.press({ it.run() }) {}
+        next.open()
+        assertTrue("nothing of the press is on the glass", page.printed.isNaN())
+        val still = s.still(7f)
+        assertNotNull(s.still(still))
+        assertNotNull("rain goes on falling over it", s.strokes(7f))
+        next.whole(7f)
+        assertEquals(7f, page.printed, 0f)
+    }
+
+    @Test
+    fun aClosedLandHoldsNothingAndItsPressRefuses() {
+        page.measure = window()
+        val s = source()
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        s.close()
+        s.close()
+        assertNull(page.sheet)
+        assertTrue(page.printed.isNaN())
+        woken = 0
+        page.wish = Wish(Weather.Rain, 3.0)
+        assertEquals("it no longer listens", 0, woken)
+        assertThrows(PackRefused::class.java) { s.press({ it.run() }) {} }
+        assertThrows(ChipRefused::class.java) { press.open() }
+    }
+
+    @Test
+    fun aSlowThreadBringsNothingBack() {
+        val s = source()
+        page.measure = measure { s.close(); PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 78.88) }
+        assertThrows(PackRefused::class.java) { s.still(s.still(0f)) }
+        assertNull("a land that has gone is on the page", page.sheet)
+    }
+
+    @Test
+    fun theNextLandOfTheSamePageIsNotTakenAwayByTheOldOne() {
+        page.measure = window()
+        val old = source().also { it.still(it.still(0f)) }
+        val new = source().also { it.still(it.still(0f)) }
+        val scene = page.sheet
+        old.close()
+        assertSame(scene, page.sheet)
+        new.close()
+        assertNull(page.sheet)
+    }
+
+    /** Without a chip nobody waits for a press that never prints, and what is seen is made finer. */
+    @Test
+    fun withoutAPressTheFinishedPictureGrowsFiner() {
+        page.measure = window()
+        val s = source()
+        val first = s.still(0f)
+        s.still(first)
+        val rough = synchronized(made) { made.first().width }
+        until("never finer") { s.still(0f) != first }
+        s.still(s.still(0f))
+        assertTrue(synchronized(made) { made.last().width } > rough)
+    }
+
+    private fun measure(window: () -> PressWindow) = object : CityPage.Measure {
+        override fun window(city: CityNumbers, forecast: CityForecast): PressWindow = error("this is no city")
+        override fun window(number: Double) = window()
+    }
+
+    private companion object {
+        const val W = 206
+        const val H = 446
+
+        /** Android's own class is hollow here, and has no door that a test may use. */
+        fun noBitmap(): Bitmap = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null).let {
+            it.javaClass.getMethod("allocateInstance", Class::class.java).invoke(it, Bitmap::class.java) as Bitmap
+        }
+    }
+}

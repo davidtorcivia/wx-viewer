@@ -118,7 +118,7 @@ class OfflineCacheE2eTest {
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
         val places = listOf(
             Place("offline-strip-nyc", "NYC", 40.7128, -74.006),
-            Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON),
+            Place("offline-strip-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON),
         )
         savePlaces(places)
         scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -132,7 +132,7 @@ class OfflineCacheE2eTest {
         }
         awaitHero("68°")
         val pageTop = top()
-        for ((next, hero) in listOf("Denver" to "55°", "NYC" to "68°")) {
+        for ((next, hero) in listOf("Los Angeles" to "55°", "NYC" to "68°")) {
             name(next).performClick()
             awaitHero(hero)
             compose.waitForIdle()
@@ -145,8 +145,9 @@ class OfflineCacheE2eTest {
     @Test
     fun savedPlacesAndNamesStayOnScreenOnThePageOfACityToo() {
         val boston = Place("offline-strip-boston", "Boston", BOSTON_LAT, BOSTON_LON)
+        val angeles = Place("offline-strip-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON)
         val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
-        val places = listOf(boston, denver)
+        val places = listOf(boston, angeles, denver)
         // Old enough for the page of the city to say so, and to give what was expected of this hour instead of what was
         // measured hours ago. The plain page goes on giving the measurement, and says when it was made.
         savePlaces(places, ageMillis = 3 * 3_600_000L)
@@ -165,8 +166,11 @@ class OfflineCacheE2eTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             if (launch == 0) {
+                compose.onNodeWithText("Los Angeles", useUnmergedTree = true).performClick()
+                shows(WeatherPage.Plain, angeles, 55)
+                // The page of a land is the page of a city, and gives what was expected of this hour too.
                 compose.onNodeWithText("Denver", useUnmergedTree = true).performClick()
-                shows(WeatherPage.Plain, denver, 55)
+                shows(WeatherPage.City, denver, 48)
                 compose.onNodeWithText("Boston", useUnmergedTree = true).performClick()
                 shows(WeatherPage.City, boston, 61)
             }
@@ -242,7 +246,7 @@ class OfflineCacheE2eTest {
 
     /**
      * Each forecast is one of the moment at which it was saved, its measurement included. The first of [places] had 68
-     * degrees then and the second 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
+     * degrees then and the others 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
      */
     private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L) {
         val savedAt = System.currentTimeMillis() - ageMillis

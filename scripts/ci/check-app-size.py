@@ -15,7 +15,8 @@ Two sizes count, both in decimal megabytes:
   whether the limit is meant for Android 8 too, the owner of the app has not said yet.
 
 The scenes of the cities, assets/cities/*.pack, are counted for themselves: both sizes are those of the app without them, and
-they have limits of their own. They are packed already, so a ZIP takes off hardly anything.
+they have limits of their own. They are packed already, so a ZIP takes off hardly anything. The settings of all other places, assets/sheets/*.sheets, are counted in the
+same way, with limits of their own.
 """
 import argparse
 import re
@@ -29,10 +30,14 @@ DOWNLOAD_LIMIT = 8_000_000
 INSTALLED_LIMIT = 20_000_000  # It was 16, then 17.5. The owner on 25 December 2026: raise it as needed, the point is to keep things small.
 CITY_LIMIT = 1_000_000
 CITIES_LIMIT = 8_000_000  # It was 5, for five cities. Whose decision this is: docs/app-size.md.
+# One setting, and all of them. The director of the pictures has set these; the owner has not said yet whether they hold: docs/app-size.md.
+SETTING_LIMIT = 4_000_000
+SETTINGS_LIMIT = 32_000_000
 
 LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")
 CITY = re.compile(r"assets/cities/([^/]+)\.pack$")
+SETTING = re.compile(r"assets/sheets/([^/]+)\.sheets$")
 
 
 def kind(name):
@@ -44,6 +49,8 @@ def kind(name):
         return "resources"
     if CITY.match(name):
         return "cities"
+    if SETTING.match(name):
+        return "settings"
     if name.startswith("assets/"):
         return "assets"
     return "other"
@@ -60,7 +67,7 @@ def packed(path):
 
 def measure(path):
     path = Path(path)
-    parts, types, written_out, written_out_8, cities, sent = {}, set(), 0, 0, {}, 0
+    parts, types, written_out, written_out_8, cities, settings, sent, sent_settings = {}, set(), 0, 0, {}, {}, 0, 0
     with zipfile.ZipFile(path) as app:
         for entry in app.infolist():
             part = kind(entry.filename)
@@ -69,6 +76,10 @@ def measure(path):
             if city:
                 cities[city[1]] = entry.compress_size
                 sent += len(zlib.compress(app.read(entry), 9))
+            setting = SETTING.match(entry.filename)
+            if setting:
+                settings[setting[1]] = entry.compress_size
+                sent_settings += len(zlib.compress(app.read(entry), 9))
             library = LIBRARY.match(entry.filename)
             if library:
                 types.add(library[1])
@@ -81,9 +92,14 @@ def measure(path):
     size = path.stat().st_size
     parts["file list, alignment, signature"] = size - sum(parts.values())
     return {"name": path.name, "types": sorted(types), "parts": parts, "file": size,
-            "cities": cities, "cities_download": sent, "download": packed(path) - sent,
-            "installed": size + written_out - sum(cities.values()),
-            "installed_8": size + written_out_8 - sum(cities.values())}
+            "cities": cities, "cities_download": sent, "settings": settings, "settings_download": sent_settings,
+            "download": packed(path) - sent - sent_settings,
+            "installed": size + written_out - pictures(cities, settings),
+            "installed_8": size + written_out_8 - pictures(cities, settings)}
+
+
+def pictures(cities, settings):
+    return sum(cities.values()) + sum(settings.values())
 
 
 def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
@@ -92,26 +108,32 @@ def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
         out.append(f"{app['name']}: expected libraries for one processor type, found {app['types'] or 'none'}")
     for what, limit in (("download", download_limit), ("installed", installed_limit)):
         if app[what] > limit:
-            out.append(f"{app['name']}: {what} {app[what]:,} bytes without cities is over the limit of {limit:,}")
+            out.append(f"{app['name']}: {what} {app[what]:,} bytes without cities and settings is over the limit of {limit:,}")
     for city, size in app["cities"].items():
         if size > CITY_LIMIT:
             out.append(f"{app['name']}: the city {city}, {size:,} bytes, is over the limit of {CITY_LIMIT:,}")
     if sum(app["cities"].values()) > CITIES_LIMIT:
         out.append(f"{app['name']}: all cities, {sum(app['cities'].values()):,} bytes, are over the limit of {CITIES_LIMIT:,}; "
                    f"{heaviest(app)} is the heaviest")
+    for land, size in app["settings"].items():
+        if size > SETTING_LIMIT:
+            out.append(f"{app['name']}: the setting {land}, {size:,} bytes, is over the limit of {SETTING_LIMIT:,}")
+    if sum(app["settings"].values()) > SETTINGS_LIMIT:
+        out.append(f"{app['name']}: all settings, {sum(app['settings'].values()):,} bytes, are over the limit of {SETTINGS_LIMIT:,}; "
+                   f"{heaviest(app, 'settings')} is the heaviest")
     return out
 
 
 def warnings(app, installed_limit=INSTALLED_LIMIT):
     if app["installed_8"] <= installed_limit:
         return []
-    return [f"{app['name']}: installed on Android 8 {app['installed_8']:,} bytes without cities is over {installed_limit:,}. "
+    return [f"{app['name']}: installed on Android 8 {app['installed_8']:,} bytes without cities and settings is over {installed_limit:,}. "
             "This does not fail: the owner has to say whether the limit holds there"]
 
 
-def heaviest(app):
-    city = max(app["cities"], key=app["cities"].get)
-    return f"{city} ({app['cities'][city]:,} bytes)"
+def heaviest(app, what="cities"):
+    one = max(app[what], key=app[what].get)
+    return f"{one} ({app[what][one]:,} bytes)"
 
 
 def table(apps):
@@ -120,13 +142,15 @@ def table(apps):
     rows = [["MB", *(app["name"] for app in apps)], ["---", *("---:" for _ in apps)]]
     rows += [[part, *(mb(app["parts"].get(part, 0)) for app in apps)] for part in names]
     cities = [sum(app["cities"].values()) for app in apps]
-    rows.append([f"**download without cities** (limit {mb(DOWNLOAD_LIMIT)})", *(mb(app["download"]) for app in apps)])
-    rows.append([f"**installed without cities** (limit {mb(INSTALLED_LIMIT)})", *(mb(app["installed"]) for app in apps)])
-    rows.append(["installed without cities on Android 8 (warns only)", *(mb(app["installed_8"]) for app in apps)])
+    rows.append([f"**download without cities and settings** (limit {mb(DOWNLOAD_LIMIT)})", *(mb(app["download"]) for app in apps)])
+    rows.append([f"**installed without cities and settings** (limit {mb(INSTALLED_LIMIT)})", *(mb(app["installed"]) for app in apps)])
+    rows.append(["installed without cities and settings on Android 8 (warns only)", *(mb(app["installed_8"]) for app in apps)])
     rows.append([f"**cities** (limit {mb(CITIES_LIMIT)})", *(mb(size) for size in cities)])
     rows.append([f"heaviest city (limit {mb(CITY_LIMIT)})", *(heaviest(app) if app["cities"] else "none" for app in apps)])
-    rows.append(["download with cities", *(mb(app["download"] + app["cities_download"]) for app in apps)])
-    rows.append(["installed with cities", *(mb(app["installed"] + size) for app, size in zip(apps, cities))])
+    rows.append([f"**settings** (limit {mb(SETTINGS_LIMIT)})", *(mb(sum(app["settings"].values())) for app in apps)])
+    rows.append([f"heaviest setting (limit {mb(SETTING_LIMIT)})", *(heaviest(app, "settings") if app["settings"] else "none" for app in apps)])
+    rows.append(["download with all", *(mb(app["download"] + app["cities_download"] + app["settings_download"]) for app in apps)])
+    rows.append(["installed with all", *(mb(app["installed"] + pictures(app["cities"], app["settings"])) for app in apps)])
     return "\n".join(f"| {' | '.join(row)} |" for row in rows)
 
 

@@ -18,7 +18,7 @@ class AppSizeTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), code=300):
+    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), settings=(), code=300):
         path = self.folder / "app.apk"
         with zipfile.ZipFile(path, "w") as out:
             for kind in types:
@@ -28,6 +28,8 @@ class AppSizeTest(unittest.TestCase):
             out.writestr("assets/land.json", b"{}")
             for name, weight in cities:
                 out.writestr(f"assets/cities/{name}.pack", os.urandom(weight), zipfile.ZIP_STORED)
+            for name, weight in settings:
+                out.writestr(f"assets/sheets/{name}.sheets", os.urandom(weight), zipfile.ZIP_STORED)
         return path
 
     def gate(self, path):
@@ -56,7 +58,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(size.warnings(app), [])
         path = self.app(bytes(19_800_000), code=120_000)
         self.assertIn("Android 8", " ".join(size.warnings(size.measure(path))))
-        self.assertIn("installed without cities on Android 8", size.table([size.measure(path)]))
+        self.assertIn("installed without cities and settings on Android 8", size.table([size.measure(path)]))
         self.assertEqual(self.gate(path), 0)
         packed = size.measure(self.app(bytes(1000), packed=True))
         self.assertEqual(packed["installed_8"], packed["installed"])
@@ -90,6 +92,20 @@ class AppSizeTest(unittest.TestCase):
         path = self.app(b"so", cities=[(name, 900_000) for name in "abcdefgh"] + [("heavy", 950_000)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("heavy (950,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
+
+    def test_settings_have_limits_of_their_own_and_do_not_count_as_app_or_cities(self):
+        path = self.app(os.urandom(7_900_000), cities=[("one", 1_000_000)], settings=[(name, 4_000_000) for name in "abcdefgh"])
+        app = size.measure(path)
+        self.assertEqual(app["installed"], path.stat().st_size - 33_000_000)
+        self.assertAlmostEqual(app["download"], 7_900_000, delta=30_000)
+        self.assertEqual(app["parts"]["settings"], 32_000_000)
+        self.assertEqual(self.gate(path), 0)
+        path = self.app(b"so", settings=[("small", 10), ("great", 4_000_001)])
+        self.assertEqual(self.gate(path), 1)
+        self.assertIn("the setting great", " ".join(size.faults(size.measure(path))))
+        path = self.app(b"so", settings=[(name, 3_600_000) for name in "abcdefgh"] + [("heavy", 3_900_000)])
+        self.assertEqual(self.gate(path), 1)
+        self.assertIn("heavy (3,900,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
 
 
 if __name__ == "__main__":
