@@ -4,7 +4,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 `preview` build). Nothing on this page was measured on a phone.
 
 **Since then the painted map came in** (its paint, its land, its letters): the app without cities is now 6.61 as sent and 16.72 on the phone (arm64), 6.20 and
-13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **17.5 MB on the phone until MapLibre is replaced**; it was 16.
+13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **20 MB on the phone**; it was 16, then 17.5. The point is to keep things small, so whoever adds weight still says what weighs.
 
 **The app and its cities are counted apart.** Five scene packs are built in for now, 4.66 MB, until it is decided where they are hosted
 ([scene packs](scene-packs.md)). The tables below are the app without them.
@@ -18,7 +18,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 
 **Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
-Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.49 MB of 17.50, packed 7.16 of 8. **0.006 MB are left**, so whatever comes next must first take something away. Boston (0.71 MB) lies in the debug build alone.
+Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.51 MB of 20, packed 7.16 of 8. Boston (0.71 MB) lies in the debug build alone.
 **All six cities together would be 5.38 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
 
 ## Which file to install
@@ -31,7 +31,7 @@ Since the city's page came, the press, its pictures (0.24 MB) and the page are i
 | `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.21 | 16.58 | 47.21 |
 
 "On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.86 MB more**, for it writes the code out in any case:
-arm64 19.56, armv7 16.46 before the painted map, 20.83 and 17.73 with it: over the limit (see [the gate](#the-gate)).
+arm64 19.56, armv7 16.46 before the painted map, 20.83 and 17.73 with it, 22.13 and 19.03 with the city's page: the arm64 file is over the limit there (see [the gate](#the-gate)).
 
 Before, only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
 
@@ -112,23 +112,17 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 ## The gate
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
-over 17.5 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
+over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
 together are over 5 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
-**Open question for the owner: does the limit on the phone hold for Android 8 too?** There the app without cities is over it:
-20.83 MB (arm64) and 17.73 MB (armv7). It was over it before the files were split, too. The gate shows this in a line of its own and warns, but
-does not fail, and the limit has not been changed. Two ways out, both computed and not built:
-
-- armv7, the file for just these old phones: with its code packed it would be about 14.5 MB on every Android, instead of 12.6 and 16.5.
-- arm64: packed code gives 17.58 MB on every Android, still too much. Only leaving MapLibre out brings it under the limit. Both amounts are from before the painted map, which adds about 1 MB.
+**Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities is over it:
+22.13 MB; armv7, the file for just these old phones, is not (19.03). The gate shows this in a line of its own and warns, but
+does not fail. Packed code would bring arm64 to about 19.5 MB on every Android: computed, not built.
 
 ```sh
 bash gradlew :app:assemblePreview
 python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk
 ```
-
-**There are only 0.006 MB left on the phone, cities not counted.** The river scene, or the land and letters of the painted map (0.9 MB), go over the
-limit as long as MapLibre is in the app. Then the gate must fail; do not raise the limit without asking the owner.
 
 The goal is 4 MB to download and 6 MB on the phone. MapLibre alone is more than that on the phone, so the goal needs our own map:
 [without MapLibre](without-maplibre.md).
