@@ -69,7 +69,7 @@ class InstrumentationContractTest(unittest.TestCase):
         phases = coverage.phases_contract
         names = instrumentation.PRESS_LANE
         source = instrumentation.source_inventory(HERE.resolve().parents[1] / 'app/src/androidTest')
-        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.', 'zone.disinfo.wx.map.screen.'))}, names)
+        self.assertEqual({name for name in source if name.startswith(('zone.disinfo.wx.print.', 'zone.disinfo.wx.map.paint.', 'zone.disinfo.wx.map.screen.', 'zone.disinfo.wx.ui.city.'))}, names)
         log = 'press/instrumentation.log'
         phases.validate_results('press', {log: {name: {'code': 0} for name in names}})
         for code in (-1, -2, -3, -4):
@@ -82,7 +82,7 @@ class InstrumentationContractTest(unittest.TestCase):
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
         # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, and the cities.
-        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/debug/assets/cities/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'scripts/river/**'):
+        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/debug/assets/cities/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
             with self.subTest(path=path):
                 self.assertIn(f"- '{path}'\n", workflow)
         self.assertIn('-e press true', (root / 'scripts/run-press-device.sh').read_text())
