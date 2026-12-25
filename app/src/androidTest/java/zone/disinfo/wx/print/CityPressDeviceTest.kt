@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,9 @@ import zone.disinfo.wx.city.press.PageLayout
 import zone.disinfo.wx.city.press.PlaneShelf
 import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.city.press.PressHand
+import zone.disinfo.wx.city.press.PressLay
 import zone.disinfo.wx.city.press.PressMoment
+import zone.disinfo.wx.city.press.PressPage
 import zone.disinfo.wx.city.press.PressPrograms
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
@@ -42,7 +45,8 @@ import zone.disinfo.wx.deviceArtifactDirectory
 
 /**
  * Boston out of its pack on a real device: the chance of the chip to the last bit, six moments held against the prints of the web press, and how
- * long everything takes. Run by scripts/run-press-device.sh, in the press lane; the prints and the times are saved with it.
+ * long everything takes. And the proving city, which has clouds of its own, fronts and windows one by one, so that both long texts of the last
+ * pass run on a chip. Run by scripts/run-press-device.sh, in the press lane; the prints and the times are saved with it.
  */
 @RunWith(AndroidJUnit4::class)
 class CityPressDeviceTest {
@@ -53,8 +57,8 @@ class CityPressDeviceTest {
     @Before
     fun onlyInThePressLane() = assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
 
-    /** One city as an app would hold it. */
-    private inner class Boston(private val workers: ExecutorService) : AutoCloseable {
+    /** One city as an app would hold it. [bare]: 412 x 725 dp from the corner of the drawing, without words, as the web press printed the proving city. */
+    private inner class Boston(private val workers: ExecutorService, bytes: ByteArray = context.assets.open("cities/door.pack").use { it.readBytes() }, bare: Boolean = false) : AutoCloseable {
         val pack: CityPack
         val numbers: CityNumbers
         val shelf: PlaneShelf
@@ -62,7 +66,6 @@ class CityPressDeviceTest {
         private var moment = PressMoment(0.0)
 
         init {
-            val bytes = context.assets.open("cities/door.pack").use { it.readBytes() }
             pack = CityPack.open(bytes, CityStore.sha256(bytes))
             numbers = CityNumbers.of(pack)
             shelf = PlaneShelf(pack, numbers, planes)
@@ -70,7 +73,7 @@ class CityPressDeviceTest {
         }
 
         /** The window of the stored prints: 412 x 725 dp, with the words, the number and the strip of the web page. */
-        private val page = PageLayout.place(PressWindow(412.0, 725.0, 2.0, 172.0, 46.22, 605.0, 200.68 / 116, 116.0), CameraScene.of(numbers, numbers.example(), Company.Story)).page
+        private val page = if (bare) PressPage(PressLay(W, H, 0f, 0f, 2f, .5f), null, null, null, null) else PageLayout.place(PressWindow(412.0, 725.0, 2.0, 172.0, 46.22, 605.0, 200.68 / 116, 116.0), CameraScene.of(numbers, numbers.example(), Company.Story)).page
         val hand = PressHand(mind, shelf, AssetStock(context), { _, _ -> page }, workers) {}
 
         /** The loop knows hours, this test chosen weathers too. */
@@ -156,16 +159,26 @@ void main() {
     }
 
     @Test
-    fun theChipPrintsBostonAsTheWebPressDoes() {
+    fun theChipPrintsBostonAsTheWebPressDoes() = prints("boston", MOMENTS) { Boston(it) }
+
+    /** Its first and its last moment need the longer text of the last pass, the second the shorter one: the hand goes from one to the other and back. */
+    @Test
+    fun theChipPrintsCloudsFrontsAndWindowsAsTheWebPressDoes() {
+        val bytes = instrumentation.context.assets.open("press/proving.pack").use { it.readBytes() }
+        prints("proving", PROVING) { Boston(it, bytes, bare = true) }
+    }
+
+    /** Each of the [moments] must be as near to the stored print of it as [MEAN] and [SQUARE] say. */
+    private fun prints(city: String, moments: List<Pair<String, PressMoment>>, open: (ExecutorService) -> Boston) {
         planes.deleteRecursively()
         val workers = PlaneShelf.workers()
         val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2)
         try {
-            Boston(workers).use { boston ->
+            open(workers).use { boston ->
                 LiveStage.open { boston.press }.use { stage ->
                     stage.window(reader.surface, W, H)
                     val far = ArrayList<String>()
-                    for ((name, moment) in MOMENTS) {
+                    for ((name, moment) in moments) {
                         boston.turnTo(moment)
                         stage.shown(boston, name, reader)
                         // Those that were drawn before must all have arrived and gone.
@@ -174,16 +187,16 @@ void main() {
                         reader.empty()
                         assertTrue(stage.draw(0f, -1) == Drawn.Shown)
                         val printed = checkNotNull(picture(reader)) { "nothing arrived for $name" }
-                        File(deviceArtifactDirectory(context), "boston-$name.png").outputStream().use { printed.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                        val want = instrumentation.context.assets.open("press/boston-$name.webp").use(BitmapFactory::decodeStream)
+                        File(deviceArtifactDirectory(context), "$city-$name.png").outputStream().use { printed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        val want = instrumentation.context.assets.open("press/$city-$name.webp").use(BitmapFactory::decodeStream)
                         val (mean, worst) = difference(printed, want)
-                        say("$name: mean %.3f, worst square %.2f of 255".format(mean, worst))
+                        say("$city $name: mean %.3f, worst square %.2f of 255".format(mean, worst))
                         if (mean > MEAN || worst > SQUARE) {
                             far += "$name: mean $mean, worst square $worst"
-                            tell(name, printed)
+                            tell("$city-$name", printed)
                         }
                     }
-                    say("textures: ${boston.hand.chip.bytes} bytes, at most ${boston.hand.chip.most}")
+                    say("$city textures: ${boston.hand.chip.bytes} bytes, at most ${boston.hand.chip.most}")
                     assertTrue("$far", far.isEmpty())
                 }
             }
@@ -306,5 +319,7 @@ void main() {
             "h00" to PressMoment(0.0), "h05" to PressMoment(5.0), "h20" to PressMoment(20.0),
             "rain-13" to PressMoment(0.0, wish = Wish(Weather.Rain, 13.0, .7)), "snow-21" to PressMoment(0.0, wish = Wish(Weather.Snow, 21.0, .7)), "smoke-20" to PressMoment(0.0, wish = Wish(Weather.Smoke, 20.0, .7)),
         )
+        /** Before a front of light over the land; no cloud and no front; clouds and lit windows; rain far off; a change of weather halfway over the sheet. */
+        val PROVING = listOf(3.0, 8.5, 17.0, 19.4, 22.5, 35.0).map { "h${"%04.1f".format(Locale.ROOT, it).removeSuffix(".0").replace('.', '_')}" to PressMoment(it) }
     }
 }
