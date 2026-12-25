@@ -147,13 +147,12 @@ What an engine must keep to:
 - Let `PackRefused` come out of whatever call it happens in: the app catches it in `PackScene`. What goes wrong on the press's worker must
   come out of the next `work()`. But a broken part that is `late` (snow, storm) must not come out: go on without that sheet.
 - Read the pack's numbers with `PlainJson`, not with the phone's parser alone.
-- Put each sheet on the chip and forget it. All planes of New York together are 189 MB. Each plane's plan tells the `box` that holds anything
+- Put each sheet on the chip and forget it. All planes of a city together are 67 to 89 MB, those of the river 94. Each plane's plan tells the `box` that holds anything
   at all: room on the chip is needed for no more than that.
 - `moods()` are, in the packs of the older press, the colours of 25 hours and weathers, 12 x 26 blots each, to be laid over the first picture so that it is not always a sunny
   noon. Nothing in the app reads them now.
-- Reading needs memory of its own, reckoned from the tables: at most 63 MB for a part that Atlanta cannot do without (its people), 66 for one of
-  New York's; for late parts up to 106 MB (New York's winter). A phone that gives the app 256 MB has room for the first, and may refuse the last:
-  then New York has no snow on the ground.
+- Reading needs memory of its own, reckoned from the tables: at most 31 MB for a part of a city of the kit (Boston's), 57 for the river's storm. A phone that gives the app
+  256 MB has room for all of them.
 - Reading is one thread after the other today. On this busy computer (Java, no phone) all parts of a city took 5 to 12 s, some of them read twice. The first
   opening therefore needs the first picture and workers, and later openings the cache of the unpacked planes (`PlaneShelf`).
 - The part `told` holds small programs. The app never runs them; the engine must have them as numbers.

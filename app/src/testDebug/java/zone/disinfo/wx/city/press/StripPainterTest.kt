@@ -127,7 +127,7 @@ class StripPainterTest {
 
     @Test
     fun aPackWithoutAStripHasASky() {
-        assertNull(CityPack.open(File("src/main/assets/cities/ny.pack").readBytes()).use { StripLand.of(it) })
+        assertNull(CityPack.open(File("src/main/assets/cities/river.pack").readBytes()).use { StripLand.of(it) })
         val h = hours(december, 12.0, 12 to HourSky(Weather.Clear, 0.0), 12 to HourSky(Weather.Rain, .8))
         val bare = paint(h, land = null)
         assertTrue(differ(bare, paint(h)) > .3)
