@@ -32,6 +32,8 @@ internal class CityPack private constructor(
     /** Which of the engine's presses prints it. */
     val kind: String = table.kind
     val version: Int = table.version
+    /** The engine it was made for. */
+    val engine: Int = table.engine
     val licences: List<Licence> = table.licences
     val parts: List<Part> = table.parts
 
@@ -62,7 +64,7 @@ internal class CityPack private constructor(
     /** One block of the place: [planes] are its loads and numbers, a byte a dot; null where there is nothing. */
     class Sheet(val name: String, val width: Int, val height: Int, val planes: List<ByteArray?>)
 
-    class Table(val city: String, val name: String, val kind: String, val version: Int, val licences: List<Licence>, val parts: List<Part>)
+    class Table(val city: String, val name: String, val kind: String, val version: Int, val engine: Int, val licences: List<Licence>, val parts: List<Part>)
 
     override fun close() {
         file = null
@@ -247,7 +249,7 @@ internal class CityPack private constructor(
         /** The only format this reader knows. Another number is refused; a later minor number is read. */
         const val FORMAT = 1
         /** The engine this app has: it prints packs that ask for this one or an earlier one. */
-        const val ENGINE = 1
+        const val ENGINE = 2
 
         const val MAX_FILE = 4 shl 20
         private const val MAX_TABLE = 96 shl 10
@@ -360,7 +362,7 @@ internal class CityPack private constructor(
                 )
             }
             if (end != bytes.toLong()) no(Refusal.Length, "bytes nobody owns")
-            return Table(city!!, o.word("name") ?: city, o.word("kind").orEmpty(), (o.whole("version", 0..1_000_000_000L) ?: 0).toInt(), licences, parts)
+            return Table(city!!, o.word("name") ?: city, o.word("kind").orEmpty(), (o.whole("version", 0..1_000_000_000L) ?: 0).toInt(), engine.toInt(), licences, parts)
         }
 
         private fun JSONObject.flag(name: String) = when (opt(name)) {

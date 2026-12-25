@@ -189,7 +189,7 @@ class CitiesTest {
             assertNull(what, cities(hosted = false).open(inTheWest))
         }
         // Right checksums, but another city, another version, no pack at all, or one for a later app.
-        for (b in listOf(toy("east"), toy("west", 2), "<html>".toByteArray(), PackKit.pack(PackKit.words("numbers", "x"), city = "west") { put("engine", 2) })) {
+        for (b in listOf(toy("east"), toy("west", 2), "<html>".toByteArray(), PackKit.pack(PackKit.words("numbers", "x"), city = "west") { put("engine", CityPack.ENGINE + 1) })) {
             built["catalogue.json"] = catalogue(line(b, "west", 1, west))
             built["west.pack"] = b
             assertNull(cities(hosted = false).open(inTheWest))

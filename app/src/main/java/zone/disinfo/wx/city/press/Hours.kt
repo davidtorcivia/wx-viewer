@@ -4,7 +4,15 @@ package zone.disinfo.wx.city.press
  * What the sky does, in numbers from 0 to 1 but for [wind] in miles an hour. [lid] is a closed cover, [few] fair clouds, [fall] falling
  * snow, [lie] lying snow.
  */
-internal class Air(private val v: DoubleArray, val weather: Weather, /** 1 when a change of weather is done. */ val done: Double = 1.0, val before: Weather? = null) {
+internal class Air(
+    private val v: DoubleArray, val weather: Weather, /** 1 when a change of weather is done. */ val done: Double = 1.0, val before: Weather? = null,
+    /** How much of each weather there is, by its amount: the city's own clouds come with it. */
+    val has: Map<Weather, Double> = emptyMap(),
+    /** The front by which the weather changes just now. */
+    val front: FrontFacts? = null,
+    /** Snow that lies on the flats the city names, and nowhere else; [lie] is 0 then. */
+    val up: Double = 0.0,
+) {
     val few get() = v[0]
     val lid get() = v[1]
     val fog get() = v[2]

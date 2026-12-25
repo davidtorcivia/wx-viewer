@@ -28,6 +28,9 @@ internal class CityMind(
         facts.id, facts.seed, grain(numbers), tint(facts.seed),
         numbers.flats.mapIndexed { i, f -> PressFlat(i + 1, f.name, sheetBox(f.box, f.width, f.height, f.dots), f.slide[0].toFloat(), f.slide[1].toFloat(), f.inks) },
         numbers.figures.map { f -> PressFigure(f.name, sheetBox(f.box, f.width, f.height, f.dots), f.columns, f.rows, f.poses, f.inks) },
+        facts.master[0].toFloat(), facts.master[1].toFloat(), (facts.master[2] - facts.master[0]).toFloat(), (facts.master[3] - facts.master[1]).toFloat(),
+        numbers.panes.map { p -> PressPane(p.flat, FloatArray(4) { p.box[it].toFloat() }) },
+        numbers.skies.map { PressCloud(it.name, it.u, it.v, it.width, it.height) }, numbers.skyWidth, numbers.skyHeight, numbers.story.fronts.isNotEmpty(),
     )
 
     private val palette = FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4)
@@ -109,10 +112,10 @@ internal class CityMind(
 
     /** The ink of a whole hour. */
     private fun rule(a: Light): WordInk {
-        a.named?.words?.let { return it }
+        a.named?.words?.let { return it.head }
         val name = a.wish?.let { "${it.weather.name.lowercase()}@${whole(it.clock)}" } ?: "${whole(a.hour)}"
         // What the pack says to an hour belongs to the hours of its own example.
-        return numbers.wordInks[name].takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone)
+        return numbers.wordInks[name]?.head.takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone)
     }
 
     fun topWords(a: Light, words: WordInk = words(a)): WordInk = facts.topInk ?: if (a.band > .5) WordInk.Pale else words
@@ -202,7 +205,7 @@ internal class CityMind(
             kSnow = Colour.density(a.tone.colour(Tone.Part.snow), Colour.PURE),
             kWarm = kWarm,
             kFlake = Colour.density(Colour.mix(FLAKE, a.tone.colour(Tone.Part.snow), if (a.day > .5) 0.0 else .35), Colour.PURE),
-            words = ink, top = topWords(a, ink), falls = w.falls,
+            words = ink, number = pen.number, top = topWords(a, ink), falls = w.falls,
             moves = moving && (hasWater || w.falls || w.bolt > .45 || w.fog > 0 || w.lid > .02 || clouds.isNotEmpty() && w.wind > 0 || a.beacon.flash && numbers.lamps.any { it.beacon } || actors.any { it.moves }),
         )
     }
@@ -396,7 +399,8 @@ internal class CityMind(
             Manner.Lamp, Manner.Glass -> {
                 val dark = if (numbers.story.lamps != null) max(a.lamp, .9 * a.house) else a.lamp
                 burns = if (k.house) a.house else dark
-                if (k.manner == Manner.Glass) {
+                // Each window of its own says in row 24 of the palette whether it is lit.
+                if (k.panes) burns = 0.0 else if (k.manner == Manner.Glass) {
                     val (from, until, again) = k.window!!
                     val clock = if (a.clock < 4) a.clock + 24 else a.clock
                     // Somebody puts the light out or on: it takes a few minutes.
@@ -419,6 +423,7 @@ internal class CityMind(
                 darkens = wood.darkens
             }
         }
+        if (k.panes) kind = PaletteDots.PANE_KIND
         if (k.veil) {
             kind = 9
             load = burns

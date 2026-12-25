@@ -71,6 +71,7 @@ public class GLES30 extends GLES20 {
     public static void glUniform1f(int a, float b) { to("uniform1f", a, b); }
     public static void glUniform1i(int a, int b) { to("uniform1i", a, b); }
     public static void glUniform1iv(int a, int n, int[] v, int from) { to("uniform1iv", a, java.util.Arrays.copyOfRange(v, from, from + n)); }
+    public static void glUniform2i(int a, int b, int c) { to("uniform2i", a, b, c); }
     public static void glUniform2f(int a, float b, float c) { to("uniform2f", a, b, c); }
     public static void glUniform3fv(int a, int n, float[] v, int from) { to("uniform3fv", a, java.util.Arrays.copyOfRange(v, from, from + n * 3)); }
     public static void glUniform4f(int a, float b, float c, float d, float e) { to("uniform4f", a, b, c, d, e); }

@@ -20,8 +20,9 @@ internal object Colour {
 
     private fun written(v: Double): Double = 255 * (if (v <= 0) 0.0 else if (v <= .0031308) 12.92 * v else 1.055 * v.pow(1 / 2.4) - .055)
 
-    /** The colour `#rrggbb`; null if it is none. */
+    /** The colour `#rrggbb` or `#rgb`; null if it is none. */
     fun written(text: String): DoubleArray? {
+        if (text.length == 4) return written(text.flatMap { listOf(it, it) }.drop(1).joinToString(""))
         if (text.length != 7 || text[0] != '#' || (1..6).any { text[it].digitToIntOrNull(16) == null }) return null
         return DoubleArray(3) { text.substring(it * 2 + 1, it * 2 + 3).toInt(16).toDouble() }
     }

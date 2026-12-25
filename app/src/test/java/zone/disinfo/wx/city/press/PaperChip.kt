@@ -63,6 +63,9 @@ internal class PaperChip(private val to: File? = null) : GLES30.Paper, AutoClose
     /** Pictures that went to the glass. */
     var pictures = 0
         private set
+    /** The text that printed the last of them. */
+    var printed = ""
+        private set
     /** Pictures that went over another on the glass, and how strong the last was. */
     var overs = 0
         private set
@@ -93,6 +96,9 @@ internal class PaperChip(private val to: File? = null) : GLES30.Paper, AutoClose
         lines?.close()
         blobs?.close()
     }
+
+    /** Every shader that the chip has been given. */
+    fun texts(): Collection<String> = texts.values
 
     /** The picture that is on the glass now gets this name. */
     fun name(picture: String) {
@@ -218,6 +224,7 @@ internal class PaperChip(private val to: File? = null) : GLES30.Paper, AutoClose
         }
         if (glass && !over) {
             pictures++
+            printed = text
             isMixed = false
             said.clear()
             said += told

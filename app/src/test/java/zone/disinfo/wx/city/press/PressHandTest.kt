@@ -128,6 +128,18 @@ class PressHandTest {
         for (text in programs) assertFalse(Regex("^#(ifdef|else|endif)", RegexOption.MULTILINE).containsMatchIn(text))
     }
 
+    /** What Boston gives to the chip and binds there has nothing of later engines in it. */
+    @Test
+    fun aCityWithoutCloudsAndFrontsOfItsOwnHasSevenProgramsAndNoMore() {
+        val hand = hand()
+        hand.open()
+        hand.printed()
+        assertEquals(PressPrograms.FRAME, paper.printed)
+        assertEquals(7, paper.texts().count { "void main" in it && "gl_Position" !in it })
+        assertTrue(paper.texts().none { "PANES" in it || "MORE" in it || "uniform sampler2D sk" in it || "uniform sampler2D pm" in it })
+        assertTrue(listOf("pm", "sk", "nk", "nf", "skz", "corner").none(paper.said::containsKey))
+    }
+
     @Test
     fun aLaidPageIsSevenSheetsAndWhoIsInThePicture() {
         hand().apply { open() }.printed()

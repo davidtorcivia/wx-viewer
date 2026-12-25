@@ -22,11 +22,33 @@ internal class PressCity(
     val flats: List<PressFlat>,
     /** People, animals, plants, boats. [FigureAt.figure] is the place in this list. */
     val figures: List<PressFigure>,
+    /** `corner`: the upper left corner of the whole sheet, in units, and its [width] and [height]. */
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val width: Float = 0f,
+    val height: Float = 0f,
+    /** Windows one by one: they have the numbers 1, 2 .. in the picture `pm` and in row 24 of the palette. */
+    val panes: List<PressPane> = emptyList(),
+    /** Clouds that the city has cut itself, on one sheet, `sk`, of [cloudWidth] x [cloudHeight] dots. */
+    val clouds: List<PressCloud> = emptyList(),
+    val cloudWidth: Int = 0,
+    val cloudHeight: Int = 0,
+    /** A line may go over the sheet with another light behind it. */
+    val hasFronts: Boolean = false,
 ) {
+    /** It has pictures that need the longer text of the last pass. */
+    val hasMore: Boolean get() = clouds.isNotEmpty() || hasFronts
+
     companion object {
         const val GRAIN_ROWS = 256
     }
 }
+
+/** A window at rest: the number of its flat, and its box in units. */
+internal class PressPane(val flat: Int, val box: FloatArray)
+
+/** Where the planes of a cloud lie on the sheet of all, in dots. */
+internal class PressCloud(val name: String, val u: Int, val v: Int, val width: Int, val height: Int)
 
 /** One layer of the place. */
 internal class PressFlat(
@@ -147,10 +169,24 @@ internal class PressFrame(
     val falls: Boolean,
     /** Anything at all would look different a step later. False: with this hour, one print is enough. */
     val moves: Boolean,
+    /** The big number, where it has another ink than the [words]. */
+    val number: WordInk = words,
+    /** `nk`: how many of the city's own clouds are in row 4 of the palette, 8 dots each, and whether one of them lies before the land. */
+    val skies: Int = 0,
+    val skiesOverLand: Boolean = false,
+    /** `nf`: how many fronts are in row 4 from dot 108 on, 3 dots each, and whether the first divides two weathers. */
+    val fronts: Int = 0,
+    val frontOfWeather: Boolean = false,
 ) {
+    /** It needs the longer text of the last pass. */
+    val hasMore: Boolean get() = skies > 0 || fronts > 0
+
     companion object {
         const val PALETTE_WIDTH = 256
         const val PALETTE_HEIGHT = 25
+        /** Clouds of the city's own and fronts, at most, in one picture. */
+        const val SKIES = 12
+        const val FRONTS = 4
         /** Points of lightning, at most. */
         const val BOLT = 30
     }
@@ -199,6 +235,9 @@ internal interface PressPlanes : AutoCloseable {
 
     /** Null: the pack cannot give it, and the picture goes on without it (only sheets for some weathers may be missing). */
     fun figure(figure: Int): PressBlock?
+
+    /** A cloud of the city's own by its place in [PressCity.clouds]: A0 how far it is to its edge, A1 load of the body, A2 of the second ink. Null as above. */
+    fun cloud(cloud: Int): PressBlock? = null
 }
 
 /** The weathers a press knows; the names in packs are the same in small letters. */

@@ -21,6 +21,7 @@ internal class PressChip {
         fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
         fun one(name: String, v: Int) = GLES30.glUniform1i(at(name), v)
         fun one(name: String, v: Float) = GLES30.glUniform1f(at(name), v)
+        fun two(name: String, a: Int, b: Int) = GLES30.glUniform2i(at(name), a, b)
         fun two(name: String, a: Float, b: Float) = GLES30.glUniform2f(at(name), a, b)
         fun three(name: String, v: FloatArray, count: Int = 1) = GLES30.glUniform3fv(at(name), count, v, 0)
         fun four(name: String, a: Float, b: Float, c: Float, d: Float) = GLES30.glUniform4f(at(name), a, b, c, d)
@@ -86,6 +87,9 @@ internal class PressChip {
         transfer.put(data).flip()
         return texture(w, h, GLES30.GL_R8, transfer, smooth, wrap)
     }
+
+    /** Four bytes a dot, read softly. */
+    fun colours(w: Int, h: Int, data: ByteBuffer): Texture = texture(w, h, GLES30.GL_RGBA8, data, true, GLES30.GL_CLAMP_TO_EDGE)
 
     fun numbers(w: Int, h: Int, data: FloatArray): Texture = texture(w, h, GLES30.GL_RGBA32F, floats(data), false, GLES30.GL_CLAMP_TO_EDGE)
 

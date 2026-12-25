@@ -53,6 +53,9 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
         for (f in numbers.figures) sizeOf[FIGURE + f.name]?.let {
             if (it.width != f.width * f.columns || it.height != f.height * f.rows) throw PackRefused(Refusal.Table, "the figure ${f.name} is ${it.width} x ${it.height}")
         }
+        for (s in numbers.skies) sizeOf[SKY + s.name]?.let {
+            if (it.width != s.width || it.height != s.height) throw PackRefused(Refusal.Table, "the cloud ${s.name} is ${it.width} x ${it.height}")
+        }
     }
 
     /** How many blocks came from where: for the log. */
@@ -67,17 +70,20 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
 
     override fun flat(number: Int): PressBlock = block(FLAT + numbers.flats[number - 1].name)
 
-    override fun figure(figure: Int): PressBlock? {
-        val name = FIGURE + numbers.figures[figure].name
+    override fun figure(figure: Int): PressBlock? = notNeeded(FIGURE + numbers.figures[figure].name)
+
+    /** The city goes on without somebody, or a cloud, that only comes in some weather: null if the pack cannot give it and does not say that it must. */
+    private fun notNeeded(name: String): PressBlock? {
         val part = partOf[name] ?: return null
         return try {
             block(name)
         } catch (e: PackRefused) {
-            // The city goes on without somebody who only comes in some weather.
             if (part.must || e.why == Refusal.Closed) throw e
             null
         }
     }
+
+    override fun cloud(cloud: Int): PressBlock? = notNeeded(SKY + numbers.skies[cloud].name)
 
     /** A layer of the strip of hours; null if the pack has none of that name. */
     fun strip(name: String): PressBlock? = (STRIP + name).let { if (it in partOf) block(it) else null }
@@ -178,6 +184,7 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
         private const val FLAT = "place."
         private const val FIGURE = "people."
         private const val STRIP = "strip."
+        private const val SKY = "sky."
         /** In the cache folder, all cities together. */
         const val MAX_BYTES = 16_000_000L
         private val SHA = Regex("[0-9a-f]{64}")

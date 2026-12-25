@@ -41,6 +41,8 @@ internal class CityCast(private val numbers: CityNumbers) {
     private fun byWeather(weather: Weather, wish: Wish?, company: Company): Weather? = if (wish != null) wish.weather else if (company == Company.Weather) weather else null
 
     private fun Person.isThere(hour: Double, clock: Double, weather: Weather?): Boolean {
+        // The windows of a house tell who is at home; until the mind knows them, nobody is.
+        if (window != null) return false
         if (weathers == null) return weather == null && hour >= from && hour <= to
         if (weather == null || weather !in weathers) return false
         val c = if (from <= to || clock >= from) clock else clock + 24
@@ -119,6 +121,7 @@ internal class CityCast(private val numbers: CityNumbers) {
         for (p in numbers.story.people) {
             val i = figureOf[p.who] ?: continue
             when {
+                p.window != null -> Unit
                 p.weathers == null -> if (wish == null && company == Company.Story) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
                 wish != null -> {
                     if (p.isThere(hour, wish.clock, wish.weather)) put(i, 0.0)

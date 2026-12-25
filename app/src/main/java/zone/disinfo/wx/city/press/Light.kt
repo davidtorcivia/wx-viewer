@@ -174,6 +174,11 @@ internal class Light(
     /** What it says about the one that has the [name]. */
     val named: OwnLight?,
     val wish: Wish?,
+    /**
+     * While a change of weather goes over the sheet as a front: the light before it and the light behind it, each whole; else empty. What belongs to the whole
+     * sheet (wind, the ink of the words, who is there, clouds) is in this light itself.
+     */
+    val sides: List<Light> = emptyList(),
 ) {
     /** The city's own colour of an ink, each light by its share; null where none of them names it. */
     fun said(key: String): Said? = said(own) { it.ink(key) }
@@ -216,8 +221,8 @@ internal class Light(
     }
 }
 
-/** The ink of the words at a moment. [sure]: 0 where it turns, 1 from 18 minutes on. */
-internal class Pen(val ink: WordInk, val sure: Double)
+/** The ink of the words at a moment, and that of the large number. [sure]: 0 where it turns, 1 from 18 minutes on. */
+internal class Pen(val ink: WordInk, val sure: Double, val number: WordInk = ink, val numberSure: Double = sure)
 
 /** `LIGHTS.at` of the kit: the light of any moment, by rule and by the few numbers of the city's own. */
 internal class CityLight(private val numbers: CityNumbers) {
@@ -370,7 +375,7 @@ internal class OwnLight(
     /** By the key of an ink, or by the last word of it. OKLab. */
     private val inks: Map<String, DoubleArray>,
     val band: DoubleArray?,
-    val words: WordInk?,
+    val words: WordInks?,
 ) {
     fun ink(key: String): DoubleArray? = inks[key] ?: inks[key.substringAfterLast('.')]
 

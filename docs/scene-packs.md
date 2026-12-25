@@ -55,6 +55,11 @@ The SHA-256 and size of the whole file come first, then the first 32 bytes, then
 room made. Each part has a checksum of its own, checked when it is read, so a broken late part (snow, storm) spoils only itself.
 A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
 
+`CityPack.ENGINE` is 2. A pack asks for engine 2 if it has clouds of its own (`skies`, the parts `sky.<name>`), fronts, windows one by one (`panes`), lights by names
+of its own or snow on some flats only. Boston asks for 1. `CityNumbers` reads all of it and refuses what makes no sense; **the mind does not use it yet, so an engine 2
+pack would be printed without these things: none may go into the app before it does.** `ProvingTest` reads a small city that has each of them once, `proving.pack`:
+a test resource, and never part of the app.
+
 All JSON, the table of a pack as well as a catalogue, must be written exactly as RFC 8259 says: words in double quotes, no comments, nothing
 behind the end. `PlainJson` walks through it before the phone's own parser sees it, because that one takes much more and calls itself for
 every bracket, and in single quotes or comments a bracket can hide from whoever only counts.
@@ -166,6 +171,9 @@ All of it takes about .6 s for two days on this computer (Java, warm, three dots
 `city/press/PressHand.kt` prints a city with OpenGL ES 3 (`PressPrograms.kt`, the kit's shaders). It is a `ScenePress`; the mind says what, `PlaneShelf`
 gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. Those five pictures (235,158 bytes) lie once in the app's own
 assets, `press/`.
+
+The last pass has four editions of one text (`PressPrograms.frame`): plain, with windows one by one, with clouds and fronts of the city's own, with both. A chip only gets
+the lines that its city needs, and the long one only prints while there is such a cloud or front; Boston has the plain one alone.
 
 No phone and no emulator is needed to see whether it prints right. The app's own press runs in a JVM test on a chip of paper (`PaperChip`), which counts
 textures, refuses what a chip would print wrong, and writes every call down; Chromium then does the same calls with WebGL 2, which is OpenGL ES 3.0:

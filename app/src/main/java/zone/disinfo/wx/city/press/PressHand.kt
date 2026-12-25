@@ -3,6 +3,7 @@ package zone.disinfo.wx.city.press
 import android.opengl.GLES30
 import android.util.Log
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import zone.disinfo.wx.print.ChipRefused
@@ -82,11 +83,18 @@ internal class PressHand(
     private lateinit var paper: PressChip.Program
     private lateinit var figure: PressChip.Program
     private lateinit var frame: PressChip.Program
+    /** The last pass for a picture with a front or a cloud of the city's own. Only a city that has any has this program: Boston pays nothing for it. */
+    private var more: PressChip.Program? = null
     private lateinit var over: PressChip.Program
     private lateinit var nothing: PressChip.Texture
     private lateinit var palette: PressChip.Texture
     private var sky: Ask<Map<String, Grey>>? = null
     private lateinit var clouds: Map<String, PressChip.Texture>
+    /** The city's own clouds, and which window is where, for the slide of the camera [panesAt]. */
+    private var cuts: Ask<ByteBuffer>? = null
+    private var cutClouds: PressChip.Texture? = null
+    private var panes: PressChip.Texture? = null
+    private var panesAt = Float.NaN
     /** The one tile that every picture needs. */
     private lateinit var fleck: PressChip.Texture
 
@@ -162,7 +170,8 @@ internal class PressHand(
         // The reading and the chip's own compilers may begin while the window is still coming.
         flatsAhead()
         sky = Ask { stock.clouds() }
-        for (i in 0..PROGRAMS) opening?.next()
+        if (city.clouds.isNotEmpty()) cuts = Ask { cloudSheet(city, planes) }
+        for (i in 0..if (city.hasMore) PROGRAMS + 1 else PROGRAMS) opening?.next()
     }
 
     private fun opening() = iterator<Pace> {
@@ -176,17 +185,23 @@ internal class PressHand(
         yield(Pace.More)
         figure = chip.program("FIGURE", PressPrograms.FOLK, PressPrograms.FIGURE)
         yield(Pace.More)
-        frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.FRAME)
+        frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.frame(more = false, panes = city.panes.isNotEmpty()))
         yield(Pace.More)
+        if (city.hasMore) {
+            more = chip.program("MORE", PressPrograms.WHOLE, PressPrograms.frame(more = true, panes = city.panes.isNotEmpty()))
+            yield(Pace.More)
+        }
         over = chip.program("OVER", PressPrograms.WHOLE, PressPrograms.OVER)
         nothing = chip.grey(1, 1, ByteArray(1), false)
         palette = chip.numbers(PressFrame.PALETTE_WIDTH, PressFrame.PALETTE_HEIGHT, FloatArray(inks.capacity()))
         yield(Pace.More)
-        for (p in listOf(loads, numbers, grain, paper, figure, frame, over)) {
+        for (p in listOfNotNull(loads, numbers, grain, paper, figure, frame, more, over)) {
             chip.finish(p)
             yield(Pace.More)
         }
         told("programs")
+        cuts?.let { ask -> cutClouds = chip.colours(city.cloudWidth, city.cloudHeight, got(ask)) }
+        cuts = null
     }
 
     private suspend fun <T> SequenceScope<Pace>.got(ask: Ask<T>): T {
@@ -217,6 +232,7 @@ internal class PressHand(
         fun done(vararg t: PressChip.Texture) = t.forEach { chip.free(it); passing -= it }
         val tiles = Ask { stock.grain() }
         val hairs = Ask { stock.hairs(city.seed) }
+        val windows = if (city.panes.isEmpty() || panesAt == lay.slide) null else Ask { paneMap(city, lay.slide) }
 
         val a = List(3) { forNow(chip.sheet(w, h)) }
         val ids = List(2) { forNow(chip.sheet(w, h)) }
@@ -300,6 +316,12 @@ internal class PressHand(
         done(*passing.toTypedArray())
         sky?.let { ask -> clouds = got(ask).mapValues { (_, it) -> repeating(it) } }
         sky = null
+        windows?.let { ask ->
+            val map = got(ask)
+            panes?.let(chip::free)
+            panes = chip.grey(map.width, map.height, map.bytes, false)
+            panesAt = lay.slide
+        }
         chip.rest()
         sheets(2)
         standing = null
@@ -440,7 +462,7 @@ internal class PressHand(
         missed = p.figures.mapNotNullTo(HashSet()) { f -> f.figure.takeIf { it in hidden || !shows(it) } }
         last = moment
         moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing
-        sort = (if (p.wx1[2] > 0) 1 else 0) + (if (p.wx1[3] > 0) 2 else 0) + (if (p.wx1[1] > .02f) 4 else 0) + (if (p.nl > 0) 8 else 0)
+        sort = (if (p.wx1[2] > 0) 1 else 0) + (if (p.wx1[3] > 0) 2 else 0) + (if (p.wx1[1] > .02f) 4 else 0) + (if (p.nl > 0) 8 else 0) + (if (p.hasMore) 16 else 0)
         if (!hasPrinted) told("the first picture")
         hasPrinted = true
         return true
@@ -594,7 +616,7 @@ internal class PressHand(
     }
 
     private fun frame(on: Laid, f: PressFrame) {
-        val p = frame
+        val p = if (f.hasMore) checkNotNull(more) { "a cloud or a front in a city without any" } else frame
         chip.use(p)
         chip.bind(p, "A2", on.a); chip.bind(p, "B2", on.b); chip.bind(p, "I2", on.i); chip.bind(p, "J2", on.j)
         chip.bind(p, "FA", on.folk); chip.bind(p, "FB", on.folkInks); chip.bind(p, "pap", on.paper); chip.bind(p, "pal", palette)
@@ -614,6 +636,16 @@ internal class PressHand(
         p.three("paper", f.paper); p.three("Kband", f.kBand); p.three("Kcl_", f.kCl); p.three("Kcs_", f.kCs); p.three("Ksun", f.kSun)
         p.three("Kmoon", f.kMoon); p.three("Kfog_", f.kFog); p.three("Kline_", f.kLine); p.three("Ksnow_", f.kSnow); p.three("Kwarm", f.kWarm)
         p.three("Kflake_", f.kFlake)
+        if (city.panes.isNotEmpty()) {
+            chip.bind(p, "pm", panes ?: nothing)
+            p.two("corner", city.left, city.top)
+        }
+        if (f.hasMore) {
+            chip.bind(p, "sk", cutClouds ?: nothing)
+            p.two("nk", f.skies, if (f.skiesOverLand) 1 else 0)
+            p.two("nf", f.fronts, if (f.frontOfWeather) 1 else 0)
+            p.two("skz", 1f / maxOf(1, city.cloudWidth), 1f / maxOf(1, city.cloudHeight))
+        }
         chip.draw()
     }
 
