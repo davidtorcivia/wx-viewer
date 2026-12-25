@@ -199,14 +199,7 @@ class ProvingTest {
             }
             fail("$path was taken")
         }
-        later("city.hold", "city.hold", 14)
-        later("city.topInk", "city.topInk", "beam.beam")
         later("city.snow.light", "city.snow.light", 1)
-        for ((word, value) in listOf("temp" to JSONArray("[-9,2]"), "wide" to 500, "throws" to JSONArray("[1,0.2]"), "inside" to .4)) later("people[0].$word", "story.people.0.$word", value)
-        later("fronts[0].cast", "story.fronts.0.cast", 1)
-        later("inks[4].as", "inks.4.as", "cast")
-        later("inks[7].lit", "inks.7.lit", "#ffffff") { getJSONArray("inks").getJSONObject(7).put("veil", 1) }
-        later("inks[21].takes", "inks.21.takes", .4)
         later("lamps[0].strong", "lamps.0.strong", 1)
         // The same words where they say what this press does anyway.
         CityNumbers.read(changed {
@@ -215,6 +208,25 @@ class ProvingTest {
             getJSONArray("inks").getJSONObject(10).put("own", .9)
             put("light", JSONObject("""{"noon":{"band":"#223344"}}"""))
         })
+    }
+
+    /** The words of the third engine: a room lit from inside, a figure for each warmth and width, the names of places on a beam. */
+    @Test
+    fun theWordsOfTheThirdEngineAreRead() {
+        val n = CityNumbers.read(changed {
+            getJSONObject("city").put("hold", 14).put("topInk", "mid.line")
+            getJSONObject("story").getJSONArray("people").getJSONObject(0).put("temp", JSONArray("[-9,2]")).put("wide", 500).put("throws", JSONArray("[1,0.2]")).put("inside", .4)
+            getJSONObject("story").getJSONArray("fronts").put(JSONObject("""{"on":["foot"],"light":"lamp","cast":"glow","hours":[[1,0],[2,1]],"a":0.5}"""))
+            getJSONArray("inks").getJSONObject(4).put("as", "cast").put("key", "foot.glow")
+            getJSONArray("inks").getJSONObject(7).put("lit", "#ffffff").put("veil", 1)
+        })
+        assertEquals(14.0, n.city.hold)
+        assertEquals("mid.line", n.city.topOn)
+        val p = n.story.people[0]
+        assertEquals(listOf(-9.0, 2.0, 500.0, 1.0, .2, .4), listOf(p.temp!!.start, p.temp.endInclusive, p.wide, p.throwsX, p.throwsY, p.inside))
+        assertEquals("glow", n.story.fronts.last().cast)
+        assertEquals(Manner.Cast, n.inks[4].manner)
+        assertNotNull(n.inks[7].lit)
     }
 
     /** What a city may say to a press of the fourth engine: each word goes where the last pass looks for it, and says nothing where the city is silent. */

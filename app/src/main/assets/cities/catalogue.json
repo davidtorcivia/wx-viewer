@@ -1,5 +1,5 @@
 {"format": 1, "cities": [
-  {"city": "atl", "name": "Atlanta", "kind": "porch", "version": 2, "engine": 1, "format": 1, "bytes": 998495, "sha256": "24054438b84d4934a89b305bddfdfbe4b14d8168d79036b1ccc69f35c551569e", "lat": 33.749, "lon": -84.388, "km": 60},
+  {"city": "atl", "name": "Atlanta", "kind": "kit", "version": 3, "engine": 3, "format": 1, "bytes": 976043, "sha256": "6dab49c7f8a7c687dfceb2c4b681e5fb3fbd0553276a531b1eaab6310c649b5c", "lat": 33.749, "lon": -84.388, "km": 60},
   {"city": "aug", "name": "Augusta", "kind": "canal", "version": 2, "engine": 1, "format": 1, "bytes": 837914, "sha256": "985df0d89c43be4d8e0d5ac637db4cb6435c04d648ffeabb7292f73ebfdfe35d", "lat": 33.474, "lon": -81.975, "km": 40},
   {"city": "door", "name": "Boston", "kind": "kit", "version": 15, "engine": 1, "format": 1, "bytes": 715957, "sha256": "521d63f25f853691a0d2b61f638938bc444bf550bbc8c53ed87b04de67f86183", "lat": 42.355, "lon": -71.07, "km": 40},
   {"city": "la", "name": "Los Angeles", "kind": "hill", "version": 2, "engine": 1, "format": 1, "bytes": 990219, "sha256": "d8885b99091da36cac3b9c42cb149ff67ed4b8888cdf8ea4ccb33a6aad04c35c", "lat": 34.052, "lon": -118.244, "km": 80},

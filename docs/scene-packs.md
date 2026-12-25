@@ -6,7 +6,7 @@ screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
 **State on 25 December 2026.** Six packs are built into the app and read by it, in every build alike. A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston was the first such city, New York is the second.** The other four, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
+([the switch](painted-map.md)). **Boston was the first such city, New York and Atlanta follow.** The other three, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
 keep the river. No city lies around Denver, so it has the plain page. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
 
 ## What is in a pack
@@ -57,8 +57,7 @@ room made. Each part has a checksum of its own, checked when it is read, so a br
 A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
 
 **The words of a city that this press does not print yet.** The kit is ahead of the app. Each word that it knows and the app does not changes the picture, so a pack that uses one is refused
-by its name (`Newer`), and is not printed without it. The list stands in `CityNumbers.refuseLater`, and `ProvingTest` holds every name of it: `city.hold`, `city.topInk` as the name of an ink, `city.snow.light`; `temp`, `wide`, `throws`
-and `inside` of a person; fronts with `cast`; `as: cast`, `lit` with `veil` and `takes` with `wet` of an ink; `strong` of a lamp. Whoever teaches the press one of them takes it out there, with a test against the web press.
+by its name (`Newer`), and is not printed without it. The list stands in `CityNumbers.refuseLater`, and `ProvingTest` holds every name of it: `city.snow.light` and `strong` of a lamp. Whoever teaches the press one of them takes it out there, with a test against the web press.
 What the kit learns after these belongs under engine 5: an unknown word that is not in this list is still passed over in silence.
 
 A city with windows one by one may be at most 2,048 units wide and high, and its windows together no larger than its sheet: which window is nearest is drawn at two dots a unit.
@@ -228,7 +227,8 @@ node scripts/cities/proof.js end <folder> <prints> <where to put the app's print
 ```
 
 New York was held so on 25 December 2026 on pages of 412 x 892, 360 x 640, 412 x 1100 and 800 x 640 dp at two dots: thirteen moments, day and night, storm with its shafts of rain, thunder, snow, fog, still and moving. Mean at most .002 of 255, the worst square .34.
-No device has printed it yet.
+Atlanta likewise, sixteen moments on 412 x 892, 360 x 640 and 412 x 1100 dp, among them the lamp that throws the light of a window on the boards: mean at most .001, the worst square .39.
+No device has printed them yet.
 
 `KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.

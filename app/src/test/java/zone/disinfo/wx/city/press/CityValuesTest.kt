@@ -86,6 +86,12 @@ class CityValuesTest {
 
                 val rows = o.getJSONObject("rows")
                 fun row(y: Int, from: Int) = near("$at row $y", rows.getJSONArray("$y"), p.palette, (y * PressFrame.PALETTE_WIDTH + from) * 4)
+                // Two clocks which the web press always tells and the app only while somebody asks for them: that of what falls, and that of the steam.
+                rows.getJSONArray("4").let { l ->
+                    val air = o.getJSONArray("W")
+                    if (FALLS.all { air.getDouble(it) == 0.0 } && here["nf"]!![1] == 0f) l.put(PaletteDots.FALL_CLOCK * 4, 0)
+                    if (l.getDouble(PaletteDots.HAND * 4 + 2) == 0.0) l.put(PaletteDots.HAND * 4 + 3, 0)
+                }
                 for (y in 0..2) row(y, 1)
                 row(4, 0)
                 if (rows.has("5")) for (y in 5..6) row(y, 1)
@@ -102,6 +108,8 @@ class CityValuesTest {
     }
 
     private companion object {
+        /** Rain, drizzle and snow in the weather that kit_golden.js writes down. */
+        val FALLS = listOf(3, 4, 6)
         val LISTS = setOf("lp", "lq", "lc", "bz", "cw", "ci", "fd")
     }
 }

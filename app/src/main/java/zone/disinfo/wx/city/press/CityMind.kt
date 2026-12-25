@@ -578,7 +578,7 @@ internal class CityMind(
         val steam = story.steam
         val rises = if (steam == null) 0.0 else if (told) steam.hours.maxOfOrNull { (from, to) -> soft(from - .25, from + .25, a.hour) * (1 - soft(to - .25, to + .25, a.hour)) } ?: 0.0
         else steam.weathers.maxOfOrNull { (air.has[it] ?: 0.0) * (1 - soft(9.5, 11.0, a.clock)) * soft(4.0, 5.0, a.clock) } ?: 0.0
-        lay(PaletteDots.HAND, (if (facts.wipesItself) 1.0 else 0.0) + if (facts.snowIsCut) 2.0 else 0.0, if (facts.fogTakesLines) 1.0 else 0.0, rises, if (steam != null) floor(step / 4) * .37 else 0.0)
+        lay(PaletteDots.HAND, (if (facts.wipesItself) 1.0 else 0.0) + if (facts.snowIsCut) 2.0 else 0.0, if (facts.fogTakesLines) 1.0 else 0.0, rises, if (rises > 0) floor(step / 4) * .37 else 0.0)
         if (steam != null) {
             lay(PaletteDots.HAND + 1, steam.at[0], steam.at[1] + off(steam.on, slide), if (air.wind < 7) .34 else if (air.wind < 20) 1.1 else 2.6, numbers.flats.indexOfFirst { it.name == steam.on }.let { if (it < 0) 99.0 else it + 1.0 })
             lay(PaletteDots.HAND + 2, Colour.density(steam.colour) + steam.length.toFloat())

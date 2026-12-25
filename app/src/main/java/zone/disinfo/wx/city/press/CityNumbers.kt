@@ -124,22 +124,8 @@ internal class CityNumbers(
          * would hear of it. So such a pack is refused by name. Whoever teaches the press one of them takes it out here, with a test against the web press.
          */
         private fun refuseLater(all: Told) {
-            fun Told.no(vararg names: String) = names.forEach { if (has(it)) later(it) }
             fun Told.each(name: String, of: Told.() -> Unit) = if (has(name)) list(name, 0..Int.MAX_VALUE).forEach(of) else Unit
-            all.one("city").run {
-                no("hold")
-                if (wordOr("topInk").let { n -> n != null && WordInk.entries.none { it.name.lowercase() == n } }) later("topInk")
-                oneOr("snow")?.run { if (!isNo("light")) later("light") }
-            }
-            all.one("story").run {
-                each("people") { no("temp", "wide", "throws", "inside") }
-                each("fronts") { no("cast") }
-            }
-            all.each("inks") {
-                if (wordOr("as") == "cast") later("as")
-                if (!isNo("veil")) no("lit")
-                if (wordOr("as") == "wet") no("takes")
-            }
+            all.one("city").oneOr("snow")?.run { if (!isNo("light")) later("light") }
             all.each("lamps") { if (!isNo("strong")) later("strong") }
         }
 
