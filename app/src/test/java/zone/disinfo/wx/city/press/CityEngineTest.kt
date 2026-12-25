@@ -33,7 +33,7 @@ import zone.disinfo.wx.print.SceneEngine
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.print.SceneSource
 
-/** The five cities that are in the app were drawn for another press. The engine says so at once, and the river stays. */
+/** Five of the cities that are in the app were drawn for another press. The engine says so at once, and the river stays. */
 class CityEngineTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -62,7 +62,7 @@ class CityEngineTest {
         override fun close() = error("The river is never closed")
     }
 
-    private val packs = PackKit.assets.listFiles { f -> f.name.endsWith(".pack") }!!.sortedBy { it.name }
+    private val packs = PackKit.assets.listFiles { f -> f.name.endsWith(".pack") && f.name != "door.pack" }!!.sortedBy { it.name }
 
     @Test
     fun theOlderCitiesAreRefusedBeforeAnythingOfThemIsRead() {

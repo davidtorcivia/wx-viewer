@@ -14,7 +14,7 @@ UI renderers consume typed data in original NOAA units (Fahrenheit, mph, inches)
 
 The source's temperature palette is computed in OKLCH and converted to sRGB in the app. Fonts are bundled, charts render with Compose Canvas, and lists are lazy. Source history and hourly/daily endpoints remain separate so optional data does not block the first forecast paint.
 
-`Cities` picks the scene of a place on the phone itself, from packs built into the app or, once an address is set, fetched from a host; [scene packs](scene-packs.md) has the rules. The press that prints them stands behind `SceneEngine.here`. Only a debug screen uses it, with Boston, which only the debug build carries; no page of the app shows a city yet.
+`Cities` picks the scene of a place on the phone itself, from packs built into the app or, once an address is set, fetched from a host; [scene packs](scene-packs.md) has the rules. The press that prints them stands behind `SceneEngine.here`. Boston is the first city it prints: its weather page (`ui/city`) shows it, where the painted pages are switched on.
 
 `NativeRadarNowcast` renders bounded Mercator-resampled bitmaps on a background dispatcher using the server's MRMS reflectivity, mean-motion and palette PNGs. The native map receives them through an `ImageSource`; it does not embed a webpage or run JavaScript. Memory and response sizes are capped. A scan without motion or fresh coverage is not presented as a valid extrapolation.
 

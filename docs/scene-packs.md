@@ -4,10 +4,10 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and small f
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. The press for cities of the kit is
-here, behind `SceneEngine.here`, and a place whose city it can print has a page of its own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on; **that page is being made**. The five are drawn for an older press and have no kit numbers: the
-engine says so and their places keep the river. The first city that can be printed is Boston. It lies in the *debug* build alone, on a debug screen of
-its own ([Boston](#boston-in-the-debug-app)). With it in the pack, a place in Boston opens as that page in the debug build. Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
+**State on 25 December 2026.** Six packs are built into the app and read by it, in every build alike. A place whose city the press of the kit can print has a page of its
+own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
+([the switch](painted-map.md)). **Boston is the first such city.** The other five, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
+keep the river. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
 
 ## What is in a pack
 
@@ -196,6 +196,7 @@ node scripts/cities/proof.js end <folder> <prints of the web press> <where to pu
 
 The job `proof` of `.github/workflows/press.yml` does this with four prints of half the width, which lie in `scripts/cities/prints/` (`PRESS_WIDTH=412`), and fails over a mean of .5 or a
 square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: the kit's `golden.js` with `prints dots=1 at=4.66,20,snow@21,thunder@15`.
+They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then `scripts/cities/press_golden.js`) and with the prints of `CityPressDeviceTest`: all are made from the same pack, now version 15, or none.
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
@@ -204,15 +205,14 @@ This proves formulas, layout, planes, camera and light. It does not prove a phon
 of a sine, which every chip rounds its own way. `ChanceTest` holds the numbers against those of the web press, and `CityPressDeviceTest` asks the chip for them bit
 by bit. The river's shaders (`LiveShaders`) have the same chance; its web page has not, so its stars and the strokes on its water lie elsewhere than in the finished pictures.
 
-## Boston in the debug app
+## Boston
 
-Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
-all thirteen weathers. Date, headline, line and number stand where the page will have them, in the press's inks; the screen is a proof, not a page.
+The pack is `app/src/main/assets/cities/door.pack` (version 15, 715,957 bytes), with its entry in the one catalogue: 40 km around 42.355, -71.07. It came into the shipped app on 25 December 2026, when
+its owner had approved it; until then it lay in the debug build. It is found, measured and opened through `Cities` as every other city. `scripts/verify-preview-apk.sh` refuses a preview in which a
+city is missing, is another than its catalogue tells, or is not in the catalogue, and one that carries the proving city or the prints of the device tests. No build has a catalogue of its own any more; `CitiesTest` says so.
 
-The pack is `app/src/debug/assets/cities/door.pack` (version 15, 715,957 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
-entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
-preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does. It stays so for now because all six cities
-together would be 5.38 MB, over the limit of 5 MB.
+In the debug app hold a finger on the icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
+all thirteen weathers. Date, headline, line and number stand where the page has them, in the press's inks; the screen is a proof, not the page.
 
 ## A new or changed city
 
@@ -223,7 +223,7 @@ node scripts/cities/golden.js <folder of the kit with unpack.js> > app/src/test/
 
 The first checks the packs, copies them and writes the catalogue; a changed pack needs a higher version. A new city needs its circle by hand.
 The second notes what the kit's own reader finds in them, and `CityPackTest` compares the app's reader with that.
-Limits: 1.0 MB a city, 5 MB together. The [size gate](app-size.md) holds them.
+Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
 
 ## From built in to hosted
 
@@ -237,7 +237,7 @@ Limits: 1.0 MB a city, 5 MB together. The [size gate](app-size.md) holds them.
 
 ## What was tested, and what was not
 
-Tested on a computer, with `CityPackTest`, `CityStoreTest`, `CityFetcherTest`, `CitiesTest`, `CitySceneTest` and `SceneChangeTest`: all planes and words of all five packs
+Tested on a computer, with `CityPackTest`, `CityStoreTest`, `CityFetcherTest`, `CitiesTest`, `CitySceneTest` and `SceneChangeTest`: all planes and words of all six packs
 are those the kit's reader finds, part by part by SHA-256; broken, cut, foreign, newer and hostile files; interrupted, resumed, cancelled, cleared, wrong and
 endless downloads; packs that break only when they are read; a full disk; two and fifty asking at once; what is thrown out; the order of the change on the screen.
 `CityEngineTest` spoils everything behind the table of each of the five older packs and still gets a plain null, and the river stays at their places; `CitySourceTest` takes Boston from

@@ -17,7 +17,7 @@ import zone.disinfo.wx.city.Refusal
 
 /** The strip of hours with the land of Boston: whatever the hours bring, in every season, and with a pack that has none. */
 class StripPainterTest {
-    private val pack = File("src/debug/assets/cities/door.pack").readBytes().let { CityPack.open(it, CityStore.sha256(it)) }
+    private val pack = File("src/main/assets/cities/door.pack").readBytes().let { CityPack.open(it, CityStore.sha256(it)) }
     private val numbers = CityNumbers.of(pack)
     private val boston = checkNotNull(StripLand.of(pack))
 

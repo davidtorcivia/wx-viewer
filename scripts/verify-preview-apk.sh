@@ -20,9 +20,23 @@ if grep -q '^assets/benchmark-' <<< "$entries"; then
   echo "Preview contains benchmark fixture assets" >&2
   exit 1
 fi
-# Boston lies in the debug app alone: docs/scene-packs.md. The catalogue would send its people to a pack that is not there.
-if grep -q '^assets/cities/door' <<< "$entries" || unzip -p "$apk" assets/cities/catalogue.json | grep -q '"door"'; then
-  echo "Preview contains the city of the debug app" >&2
+# Every city of the catalogue is in the file as the catalogue tells it, Boston among them, and no pack is there that it does not name.
+cities=$(unzip -p "$apk" assets/cities/catalogue.json | grep -oE '"city": *"[a-z]+"' | grep -oE '[a-z]+"$' | tr -d '"')
+for city in door $cities; do
+  told=$(unzip -p "$apk" assets/cities/catalogue.json | grep -E "\"city\": *\"$city\"" | grep -oE '"sha256": *"[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' || true)
+  here=$(unzip -p "$apk" "assets/cities/$city.pack" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+  if [ -z "$told" ] || [ "$told" != "$here" ]; then
+    echo "Preview does not carry the city $city as its catalogue tells it" >&2
+    exit 1
+  fi
+done
+if [ "$(grep -c '^assets/cities/.*\.pack$' <<< "$entries")" != "$(wc -w <<< "$cities")" ]; then
+  echo "Preview contains a city that its catalogue does not name" >&2
+  exit 1
+fi
+# The proving city and the prints it is held against lie with the device tests.
+if grep -qE '^assets/press/(proving|boston)|proving[^/]*\.pack$' <<< "$entries"; then
+  echo "Preview contains what belongs to the tests" >&2
   exit 1
 fi
 badging=$("$build_tools/aapt2" dump badging "$apk")

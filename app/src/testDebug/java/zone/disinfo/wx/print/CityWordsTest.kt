@@ -10,7 +10,7 @@ import zone.disinfo.wx.city.press.Weather
 
 /** The debug screen says word for word what the web page of Boston says. */
 class CityWordsTest {
-    private val numbers = CityPack.open(File("src/debug/assets/cities/door.pack").readBytes()).use(CityNumbers::of)
+    private val numbers = CityPack.open(File("src/main/assets/cities/door.pack").readBytes()).use(CityNumbers::of)
     private val words = CityWords(numbers, numbers.example())
 
     /** The page is measured once for all: whoever can be chosen must have been measured, or "Snow on the ground" gets a line that nobody left room for. */

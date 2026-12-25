@@ -9,7 +9,7 @@ import zone.disinfo.wx.city.CityStore
 
 /** Who comes to the boathouse in Boston, in every weather and warmth. */
 class CityCastTest {
-    private val numbers by lazy { File("src/debug/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) } }
+    private val numbers by lazy { File("src/main/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) } }
     private val cast by lazy { CityCast(numbers) }
 
     /** A day of one weather from midnight on. */

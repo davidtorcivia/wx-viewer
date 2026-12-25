@@ -8,8 +8,6 @@ on:
       - 'app/src/**/print/**'
       - 'app/src/**/city/**'
       - 'app/src/main/assets/cities/**'
-      # Boston, which only the debug app has.
-      - 'app/src/debug/assets/cities/**'
       # The painted map: its paint, its words and its page, which is opened as a whole.
       - 'app/src/**/map/**'
       - 'app/src/main/assets/land/**'

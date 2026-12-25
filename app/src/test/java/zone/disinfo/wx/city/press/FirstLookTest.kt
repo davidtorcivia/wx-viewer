@@ -39,7 +39,7 @@ class FirstLookTest {
 
     @Test
     fun `the pack brings a picture for whatever weather and hour comes`() {
-        val pack = CityPack.open(File("src/debug/assets/cities/door.pack").readBytes())
+        val pack = CityPack.open(File("src/main/assets/cities/door.pack").readBytes())
         val names = ArrayList<String>()
         pack.use { p -> p.pictures("looks") { about, _ -> names += about.name } }
         assertEquals(35, names.size)

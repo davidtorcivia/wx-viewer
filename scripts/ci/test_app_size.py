@@ -73,12 +73,12 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(self.gate(self.app(b"so", types=())), 1)
 
     def test_cities_have_limits_of_their_own_and_do_not_count_as_app(self):
-        five = [(name, 1_000_000) for name in "abcde"]
-        path = self.app(os.urandom(7_900_000), cities=five)
+        eight = [(name, 1_000_000) for name in "abcdefgh"]
+        path = self.app(os.urandom(7_900_000), cities=eight)
         app = size.measure(path)
-        self.assertEqual(app["installed"], path.stat().st_size - 5_000_000)
+        self.assertEqual(app["installed"], path.stat().st_size - 8_000_000)
         self.assertAlmostEqual(app["download"], 7_900_000, delta=20_000)
-        self.assertEqual(app["parts"]["cities"], 5_000_000)
+        self.assertEqual(app["parts"]["cities"], 8_000_000)
         self.assertEqual(self.gate(path), 0)
 
     def test_one_city_over_its_limit_fails(self):
@@ -87,7 +87,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertIn("great", " ".join(size.faults(size.measure(path))))
 
     def test_all_cities_over_their_limit_fail_and_the_heaviest_is_named(self):
-        path = self.app(b"so", cities=[(name, 900_000) for name in "abcde"] + [("heavy", 950_000)])
+        path = self.app(b"so", cities=[(name, 900_000) for name in "abcdefgh"] + [("heavy", 950_000)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("heavy (950,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
 

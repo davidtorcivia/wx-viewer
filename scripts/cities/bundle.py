@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parents[2] / "app/src/main/assets/cities"
-CITY_LIMIT, ALL_LIMIT = 1_000_000, 5_000_000  # docs/scene-packs.md
+CITY_LIMIT, ALL_LIMIT = 1_000_000, 8_000_000  # docs/app-size.md
 
 
 def main(argv=None):

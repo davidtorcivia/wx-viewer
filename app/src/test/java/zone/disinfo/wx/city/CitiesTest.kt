@@ -107,7 +107,7 @@ class CitiesTest {
                 for (l in p.licences) assertTrue("$l", l.what in licences && l.licence in licences)
             }
         }
-        assertTrue(catalogue.entries.sumOf { it.bytes } <= 5_000_000)
+        assertTrue(catalogue.entries.sumOf { it.bytes } <= 8_000_000)
     }
 
     @Test
@@ -118,7 +118,25 @@ class CitiesTest {
         assertEquals("atl", at(33.95, -84.55)) // Marietta
         assertEquals("aug", at(33.47, -82.01))
         assertEquals("ny", at(40.65, -73.95)) // Brooklyn
+        assertEquals("door", at(42.37, -71.11)) // Cambridge
         for ((lat, lon) in listOf(39.95 to -75.17, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
+    }
+
+    /** Boston comes through the same door as every city, out of the files of the app itself: every build has these and no others. */
+    @Test
+    fun bostonIsFoundAndSoundInTheAppItself() = runBlocking {
+        val cities = Cities({ File(PackKit.assets, it).inputStream() }, store, null, scope)
+        val pack = cities.open(place("Boston", 42.355, -71.07))
+        assertNotNull(pack)
+        assertEquals("Boston" to "kit", pack!!.name to pack.kind)
+        pack.close()
+        assertEquals("kit", cities.kind(place("Boston", 42.355, -71.07)))
+        assertEquals("four metres on it is still Boston", "kit", cities.kind(place("Here", 42.35504, -71.07)))
+        assertEquals("made for the older press", "city", cities.kind(place("New York", 40.71, -74.0)))
+        // Worcester is 63 km away.
+        assertNull(cities.open(place("Worcester", 42.263, -71.802)))
+        assertNull(cities.kind(place("Worcester", 42.263, -71.802)))
+        assertEquals("no build has cities of its own", listOf("main"), File("src").list()!!.filter { File("src/$it/assets/cities").exists() })
     }
 
     /* Which city */

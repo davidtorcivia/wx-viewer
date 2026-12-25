@@ -28,7 +28,7 @@ from pathlib import Path
 DOWNLOAD_LIMIT = 8_000_000
 INSTALLED_LIMIT = 20_000_000  # It was 16, then 17.5. The owner on 25 December 2026: raise it as needed, the point is to keep things small.
 CITY_LIMIT = 1_000_000
-CITIES_LIMIT = 5_000_000
+CITIES_LIMIT = 8_000_000  # It was 5, for five cities. Whose decision this is: docs/app-size.md.
 
 LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")

@@ -32,7 +32,7 @@ class CitySourceTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private val paper = PaperChip()
-    private val file = File("src/debug/assets/cities/door.pack").readBytes()
+    private val file = File("src/main/assets/cities/door.pack").readBytes()
     private val stock = object : PressStock {
         private fun empty(w: Int, h: Int) = Grey(w, h, ByteArray(w * h))
         override fun grain() = mapOf("tS" to empty(512, 4096)) + listOf("tK", "tF", "tQ", "tB", "tG").associateWith { empty(512, 512) } + ("tD" to empty(1024, 1024))

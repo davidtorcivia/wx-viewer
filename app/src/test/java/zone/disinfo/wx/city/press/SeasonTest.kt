@@ -36,7 +36,7 @@ class SeasonTest {
 
     @Test
     fun whereLeavesLieInAutumnTheGroundIsPrintedInSummer() {
-        val numbers = File("src/debug/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) }
+        val numbers = File("src/main/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) }
         val page = Golden.door.page(Golden.door.sizes.first()).page
         fun inks(day: Int): (Int) -> List<Float> {
             val hours = Hours(12.0, listOf(Spell(0.0, Weather.Rain)), listOf(DayLight(6.0, 18.0)), day = day)

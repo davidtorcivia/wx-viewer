@@ -11,7 +11,7 @@ import zone.disinfo.wx.city.CityStore
 import java.io.File
 
 class CityDaysTest {
-    private val numbers by lazy { File("src/debug/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) } }
+    private val numbers by lazy { File("src/main/assets/cities/door.pack").readBytes().let { CityNumbers.of(CityPack.open(it, CityStore.sha256(it))) } }
 
     /** From 2 PM on, ten days. */
     private fun hours(weather: (Int) -> Weather) = Hours.of(14.0, List(10 * 24) { HourSky(weather(it), .6, 6.0) }, List(11) { DayLight(6.8, 18.1) }, emptyList(), 0.0, 290)

@@ -82,7 +82,7 @@ class InstrumentationContractTest(unittest.TestCase):
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
         # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, and the cities.
-        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/debug/assets/cities/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
+        for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
             with self.subTest(path=path):
                 self.assertIn(f"- '{path}'\n", workflow)
         script = (root / 'scripts/run-press-device.sh').read_text()
@@ -105,9 +105,14 @@ class InstrumentationContractTest(unittest.TestCase):
         self.assertEqual(4, len(list(prints.glob('*.webp'))))
         self.assertTrue((prints / 'stock/hairs.webp').is_file())
 
-    def test_a_preview_has_no_city_that_is_not_shown(self):
-        script = (HERE.resolve().parents[1] / 'scripts/verify-preview-apk.sh').read_text()
-        self.assertIn("grep -q '^assets/cities/door'", script)
+    def test_a_preview_has_every_city_of_its_catalogue_and_nothing_of_the_tests(self):
+        root = HERE.resolve().parents[1]
+        script = (root / 'scripts/verify-preview-apk.sh').read_text()
+        for line in ('cities=$(unzip -p "$apk" assets/cities/catalogue.json', 'for city in door $cities; do', '^assets/press/(proving|boston)'):
+            with self.subTest(line=line):
+                self.assertIn(line, script)
+        # One catalogue and one folder of packs for every build: nobody can forget a second one.
+        self.assertEqual([root / 'app/src/main/assets/cities'], [f for f in root.glob('app/src/*/assets/cities')])
 
     def test_duplicate_terminal_result_fails(self):
         raw = 'INSTRUMENTATION_STATUS: class=A\nINSTRUMENTATION_STATUS: test=b\nINSTRUMENTATION_STATUS_CODE: 0\n'

@@ -12,7 +12,7 @@ import org.json.JSONObject
 /** Writes packs for the tests: real ones with another table, and small ones of their own. */
 internal object PackKit {
     val assets = File("src/main/assets/cities")
-    val cities = listOf("atl", "aug", "la", "ny", "river")
+    val cities = listOf("atl", "aug", "door", "la", "ny", "river")
 
     fun file(city: String): ByteArray = File(assets, "$city.pack").readBytes()
 

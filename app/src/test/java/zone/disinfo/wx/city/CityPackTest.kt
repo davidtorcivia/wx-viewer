@@ -164,6 +164,12 @@ class CityPackTest {
             table("a box of three numbers") { plane().put("b", JSONArray(listOf(0, 0, 1))) }
             table("a box of five numbers") { plane().put("b", JSONArray(listOf(0, 0, 1, 1, 1))) }
             table("a box in words") { plane().put("b", "all") }
+            table("another order") { parts().first { it.getString("type") == "sheets" }.put("order", JSONArray(listOf(0, 1, 2))) }
+            // A pack of the kit has finished looks in their place.
+            if (PackKit.table(b).parts().none { it.getString("type") == "moods" }) {
+                assertEquals("door", city)
+                continue
+            }
             fun JSONObject.moods() = parts().first { it.getString("type") == "moods" }
             fun mood(what: String, one: List<Any>) = table(what) { moods().put("list", JSONArray().put(JSONArray(one))) }
             mood("a mood at 99 o'clock", listOf("clear", 99))
@@ -174,7 +180,6 @@ class CityPackTest {
             table("an empty list of moods") { moods().put("list", JSONArray()) }
             table("65 moods") { moods().put("list", JSONArray(List(65) { JSONArray(listOf("clear", 1)) })) }
             table("moods 65 wide") { moods().put("w", 65) }
-            table("another order") { parts().first { it.getString("type") == "sheets" }.put("order", JSONArray(listOf(0, 1, 2))) }
         }
     }
 

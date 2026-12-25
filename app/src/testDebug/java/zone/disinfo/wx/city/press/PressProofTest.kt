@@ -27,7 +27,7 @@ class PressProofTest {
     }
 
     private val city = if (proof != null && System.getenv("PRESS_CITY") == "sample") Golden.sample else Golden.door
-    private val pack = File(System.getenv("PRESS_PACK")?.takeIf { proof != null } ?: "src/debug/assets/cities/door.pack").readBytes()
+    private val pack = File(System.getenv("PRESS_PACK")?.takeIf { proof != null } ?: "src/main/assets/cities/door.pack").readBytes()
 
     /** Prints [names] one after another as the loop does; each is whole before its name is said. */
     private fun print(paper: PaperChip, page: PressPage, names: List<String>): PressHand {
