@@ -2,6 +2,7 @@ package zone.disinfo.wx.ui.city
 
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -19,8 +20,11 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,15 +70,22 @@ internal fun DrawScope.paper(colour: Color, fibres: Brush?, from: Offset = Offse
 /**
  * Prints whatever letters stand here in one ink, whatever colour they have: [ink] on the picture, [onPaper] where the wall of the days has come in, [edge] pixels from
  * the right end of the page. So letters turn with the sky and are cut by the edge of the paper without being composed again.
- * [left]: where on the page this stands, [page] how wide the page is, in pixels.
+ * [left]: where on the page this stands, [page] how wide the page is, in pixels. Its sheet is cut at its edges, so it is [RIM] larger all round than what stands on it: the feet of the
+ * last line and round figures reach over their own bounds.
  */
 internal fun Modifier.inked(ink: () -> Color, onPaper: Color, left: Float, page: Float, edge: () -> Float): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    layout { measurable, constraints ->
+        val rim = RIM.roundToPx()
+        val sheet = measurable.measure(constraints.offset(2 * rim, 2 * rim))
+        layout(sheet.width - 2 * rim, sheet.height - 2 * rim) { sheet.place(-rim, -rim) }
+    }.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
-        val cut = (page - edge() - left).coerceIn(0f, size.width)
+        val cut = (page - edge() - left + RIM.toPx()).coerceIn(0f, size.width)
         if (cut > 0) drawRect(ink(), size = Size(cut, size.height), blendMode = BlendMode.SrcIn)
         if (cut < size.width) drawRect(onPaper, Offset(cut, 0f), Size(max(0f, size.width - cut), size.height), blendMode = BlendMode.SrcIn)
-    }
+    }.padding(RIM)
+
+private val RIM = 6.dp
 
 /** A row that can be pulled goes softly out at the ends that hide more of it. */
 internal fun Modifier.fading(before: () -> Boolean, after: () -> Boolean, soft: Float): Modifier =

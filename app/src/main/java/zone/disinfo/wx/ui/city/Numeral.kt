@@ -2,6 +2,7 @@ package zone.disinfo.wx.ui.city
 
 import android.content.Context
 import androidx.compose.ui.graphics.Path
+import kotlin.math.hypot
 import org.json.JSONObject
 
 /** The drawn figures of the big number, as the web page has them. Everything is told in shares of their height. */
@@ -45,7 +46,8 @@ internal class Numeral(text: String) {
         lay(value) { f, x ->
             for (o in f.outlines) {
                 path.moveTo((x + o[0]) * high, o[1] * high)
-                for (i in 2 until o.size step 2) path.lineTo((x + o[i]) * high, o[i + 1] * high)
+                val c = curves(o)
+                for (i in c.indices step 6) path.cubicTo((x + c[i]) * high, c[i + 1] * high, (x + c[i + 2]) * high, c[i + 3] * high, (x + c[i + 4]) * high, c[i + 5] * high)
                 path.close()
             }
         }
@@ -53,6 +55,51 @@ internal class Numeral(text: String) {
 
     companion object {
         private const val HIGH = 100f
+        /** The cosine of the bend from which on a point is a corner. */
+        private const val CORNER = .91f
+        /** So many times longer than its neighbour a side is a straight stroke. */
+        private const val STRAIGHT = 2.6f
+
+        /**
+         * The outline through these points (x, y, x, y ..) as curves, six numbers each: two handles and the end. The points stand close enough for a number of 70 dp; a larger one would
+         * show their sides. Corners stay corners and straight strokes straight.
+         */
+        fun curves(o: FloatArray): FloatArray {
+            val n = o.size / 2
+            val long = FloatArray(n)
+            val dx = FloatArray(n)
+            val dy = FloatArray(n)
+            // Side i goes from point i to the next one.
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                val x = o[2 * j] - o[2 * i]
+                val y = o[2 * j + 1] - o[2 * i + 1]
+                long[i] = hypot(x, y).coerceAtLeast(1e-6f)
+                dx[i] = x / long[i]
+                dy[i] = y / long[i]
+            }
+            /** The way of the outline at point i, as side [side] sees it. */
+            fun way(i: Int, side: Int): Pair<Float, Float> {
+                val a = (i + n - 1) % n
+                if (dx[a] * dx[i] + dy[a] * dy[i] < CORNER) return dx[side] to dy[side]
+                if (long[a] > STRAIGHT * long[i]) return dx[a] to dy[a]
+                if (long[i] > STRAIGHT * long[a]) return dx[i] to dy[i]
+                // That of a circle through the point and its two neighbours.
+                val x = dx[a] * long[i] + dx[i] * long[a]
+                val y = dy[a] * long[i] + dy[i] * long[a]
+                return hypot(x, y).let { x / it to y / it }
+            }
+            val out = FloatArray(n * 6)
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                val (ax, ay) = way(i, i)
+                val (bx, by) = way(j, i)
+                val h = long[i] / 3
+                floatArrayOf(o[2 * i] + ax * h, o[2 * i + 1] + ay * h, o[2 * j] - bx * h, o[2 * j + 1] - by * h, o[2 * j], o[2 * j + 1]).copyInto(out, i * 6)
+            }
+            return out
+        }
+
         /** The room before the degree sign, by the figure it follows. */
         private val DEGREE = mapOf('0' to 4f, '1' to 7f, '2' to 6f, '3' to 6f, '4' to 6f, '5' to 7f, '6' to 9f, '7' to 6.5f, '8' to 5.5f, '9' to 4.5f)
 

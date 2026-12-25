@@ -117,17 +117,20 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
     val measurer = rememberTextMeasurer(0)
     val isTold = story.stops.size > 1
     val letters = remember(lie, story, density) { if (isTold) letters(lie, story, measurer, density) else StripLetters(emptyList(), emptyList()) }
-    var printed by remember { mutableStateOf(emptyList<ImageBitmap>()) }
+    var printed by remember { mutableStateOf(emptyList<ImageBitmap?>()) }
     LaunchedEffect(painter, isTold, density.density) {
         // Nobody has forecast a sky: bare paper.
         if (!isTold || painter == null) return@LaunchedEffect
-        val pieces = ArrayList<ImageBitmap>()
-        for (left in 0 until painter.wide step PIECE) {
-            pieces += withContext(Dispatchers.Default) { painter.paint(left, min(PIECE, painter.wide - left), density.density).let(PictureCase.System::bitmap)?.asImageBitmap() } ?: return@LaunchedEffect
-            // The first strip comes piece by piece, a new one at once.
-            if (printed.size < pieces.size) printed = pieces.toList()
+        val pieces = arrayOfNulls<ImageBitmap>((painter.wide + PIECE - 1) / PIECE)
+        val isFirst = printed.isEmpty()
+        val seen = StripAxis.x(turn.hour) + lie.room / 2
+        for (i in pieces.indices.sortedBy { abs((it + .5f) * PIECE - seen) }) {
+            val left = i * PIECE
+            pieces[i] = withContext(Dispatchers.Default) { painter.paint(left, min(PIECE, painter.wide - left), density.density).let(PictureCase.System::bitmap)?.asImageBitmap() } ?: return@LaunchedEffect
+            // The first strip comes piece by piece, what is seen before the rest; a new one at once.
+            if (isFirst) printed = pieces.toList()
         }
-        printed = pieces
+        printed = pieces.toList()
     }
     fun from() = StripAxis.PIN - StripAxis.x(turn.hour)
     LaunchedEffect(letters, turn, moving) {
@@ -158,7 +161,7 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
             drawRect(BARE)
             printed.forEachIndexed { i, p ->
                 val x = left + i * PIECE * dp
-                if (x < size.width && x + p.width > 0) drawImage(p, Offset(x.roundToInt().toFloat(), up.toFloat()))
+                if (p != null && x < size.width && x + p.width > 0) drawImage(p, Offset(x.roundToInt().toFloat(), up.toFloat()))
             }
             if (lie.rows != FootRows.Fold) drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - soft * dp, size.height), blendMode = BlendMode.DstIn)
         }
