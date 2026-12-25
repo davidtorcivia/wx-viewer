@@ -197,7 +197,7 @@ data class AppSettings(
     /** Separate explicit opt-in; the Android background permission is also required. */
     val backgroundLocationEnabled: Boolean = false,
     val alerts: AlertSettings = AlertSettings(),
-    /** The Radar page as one painted map. Null until chosen: then the kind of build decides. */
+    /** The painted app: the Radar page as one map, the weather of a place with a city as its living picture. Null until chosen: then the kind of build decides. */
     val paintedMap: Boolean? = null,
 ) {
     val displayUnits: DisplayUnits

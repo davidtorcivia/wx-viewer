@@ -217,10 +217,10 @@ fun SettingsScreen(
                 Note("Sky: light while the sun is up at your place, dark after it sets.")
             }
             Column {
-                SectionHeading("Radar", rule = true)
+                SectionHeading("Pages", rule = true)
                 SwitchRow(
-                    "Painted map",
-                    "The Radar page as one map, with the rain in wet paint. The other maps are behind its © sign.",
+                    "Painted pages",
+                    "Radar as one map, with the rain in wet paint; its other maps are behind the © sign. Weather as a living picture, for places that have one.",
                     paintedMapWanted(settings),
                     {
                         onPaint()

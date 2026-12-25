@@ -97,10 +97,11 @@ internal class SceneChange(private val river: SceneSource, waits: Boolean = fals
 /**
  * The scene of [place]: its city if it has one that [engine] can print, else the [river]. While that is not known yet, nothing is
  * shown; from then on one scene gives way to the next. See [LivingScene] for the rest. Without an [engine] every place shows the river.
+ * A page that has nothing to show but cities gives [NoScene] as its river.
  */
 @Composable
 internal fun LivingPlace(
-    river: RiverSource,
+    river: SceneSource,
     place: Place?,
     hour: () -> Float,
     modifier: Modifier = Modifier,

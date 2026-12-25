@@ -14,7 +14,7 @@ const fs = require('fs'), path = require('path');
 let pw;
 try { pw = require('playwright'); } catch { pw = require('/opt/node-tools/node_modules/playwright'); }
 const [, , step, calls, prints, out] = process.argv;
-const ASSETS = path.join(__dirname, '../../app/src/debug/assets/press');
+const ASSETS = path.join(__dirname, '../../app/src/main/assets/press');
 const MEAN = .5, SQUARE = 6;
 
 /* These two run in the page. A picture as plain bytes, one a dot. */

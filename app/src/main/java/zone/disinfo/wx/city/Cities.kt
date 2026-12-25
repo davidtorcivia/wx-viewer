@@ -123,6 +123,15 @@ internal class Cities(
         catalogue().near(place)?.let { open(it.city) }
     }
 
+    /** What kinds packs are of, by checksum. */
+    private val kinds = ConcurrentHashMap<String, String>()
+
+    /** The [CityPack.kind] of the pack that [open] would give, or null. A pack is opened once to be asked, and then remembered. */
+    suspend fun kind(place: Place): String? = withContext(Dispatchers.IO) {
+        val entry = catalogue().near(place) ?: return@withContext null
+        kinds[entry.sha256]?.takeIf { entry.sha256 !in broken } ?: open(entry.city)?.use { pack -> pack.kind.also { kinds[pack.sha256] = it } }
+    }
+
     /** The newest sound pack of [city], wherever it lies. A spoilt one is thrown away and the next older one is taken. */
     fun open(city: String): CityPack? {
         val ours = own[city]?.takeIf { it.readable }

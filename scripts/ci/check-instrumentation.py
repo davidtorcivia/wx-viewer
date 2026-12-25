@@ -40,6 +40,11 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#closeByTheEdgeOfTheRainIsClearAndNoStormRuns',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns',
+    # The weather page of a place with a city, in the app itself.
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#aFingerTurnsTheHoursOfBostonAndThenItsDays',
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#detailsAndTenDaysOpenAndClose',
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#fromRadarOnePageComesBackAndAnotherPlaceHasTheOldOne',
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#withoutAForecastThereIsThePictureAndThePhoneMayTurn',
 }
 
 def source_inventory(root):

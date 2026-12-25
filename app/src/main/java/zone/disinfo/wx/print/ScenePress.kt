@@ -87,6 +87,17 @@ internal interface SceneSource : AutoCloseable {
     override fun close() = Unit
 }
 
+/** Nothing at all: the bare page. For places that have a city, where no other scene may stand in for it. */
+internal object NoScene : SceneSource {
+    override fun still(hour: Float): Int = 0
+
+    override fun still(number: Int): Bitmap? = null
+
+    override fun press(worker: Executor, wake: () -> Unit): ScenePress = throw ChipRefused("There is no scene")
+
+    override val fills: Boolean get() = true
+}
+
 /**
  * The shared engine, once it is here. It takes [CityPack] over and closes it with the scene; null if it cannot print it. It is
  * called on a worker and may take its time and read, and it may throw as [SceneSource] does; then the pack is closed for it.

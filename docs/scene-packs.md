@@ -5,9 +5,9 @@ from it on the phone. This page says how the app gets, checks, keeps and hands o
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
 **State on 24 December 2026.** Five packs, version 2 of each city, are built into the app and read by it. The press for cities of the kit is
-here, behind `SceneEngine.here`, but **no page of the app shows a city yet**. The five are drawn for an older press and have no kit numbers: the
+here, behind `SceneEngine.here`, and a place whose city it can print has a page of its own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on; **that page is being made**. The five are drawn for an older press and have no kit numbers: the
 engine says so and their places keep the river. The first city that can be printed is Boston. It lies in the *debug* build alone, on a debug screen of
-its own ([Boston](#boston-in-the-debug-app)). Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
+its own ([Boston](#boston-in-the-debug-app)). With it in the pack, a place in Boston opens as that page in the debug build. Nothing is downloaded. No phone and no emulator has printed a city or opened that screen.
 
 ## What is in a pack
 
@@ -148,11 +148,24 @@ What an engine must keep to:
 - The part `told` holds small programs. The app never runs them; the engine must have them as numbers.
 - The words in `Cities.txt` (licences) must be shown to people once cities are.
 
+### The strip of hours
+
+Under the city lies a strip with the hours, 60 dp high; `StripAxis` says where an hour lies on it. `StripPainter` paints it on a worker, in pieces that fit each other and are the same every time.
+
+- **Nothing in it comes from a table.** Every dp stands in the light the press has at its hour (`CityLight`) and in its weather. Suns hang where the days of these `Hours` have them,
+  a moon only where one is told, neither behind a closed cover. Rain, snow, fog, lightning, windows by the clock, boats by clock, weather and warmth.
+- **The land is the city's**: the parts `strip` and `sheets/strip` of its pack (`StripLand`; the kit's `CONTRACT.md` says how one is drawn, `PACK.md` how it is written). A band that goes round, in layers,
+  with colours of noon. Leaves turn and fall by the day of the year in `Hours.day`; without one it is summer. An hour keeps its houses while the day goes on.
+- **A pack without them**, or with broken ones, has sky and weather on the strip, and no water.
+- After `Hours.until` the colour runs out into bare paper; `StripPainter.wide` is the width with it.
+
+All of it takes about .6 s for two days on this computer (Java, warm, three dots a dp), three times that the first time. On a phone it was not timed.
+
 ## The hand of the press, and how it is proved
 
 `city/press/PressHand.kt` prints a city with OpenGL ES 3 (`PressPrograms.kt`, the kit's shaders). It is a `ScenePress`; the mind says what, `PlaneShelf`
-gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. Those five pictures (235,158 bytes) lie in the *debug* assets, `press/`: whoever puts a city on a page
-moves them to `main`.
+gives the wood, `AssetStock` the grain, clouds and hairs, which are the same for all cities. Those five pictures (235,158 bytes) lie once in the app's own
+assets, `press/`.
 
 No phone and no emulator is needed to see whether it prints right. The app's own press runs in a JVM test on a chip of paper (`PaperChip`), which counts
 textures, refuses what a chip would print wrong, and writes every call down; Chromium then does the same calls with WebGL 2, which is OpenGL ES 3.0:
@@ -178,10 +191,10 @@ by bit. The river's shaders (`LiveShaders`) have the same chance; its web page h
 Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
 all thirteen weathers. Date, headline, line and number stand where the page will have them, in the press's inks; the screen is a proof, not a page.
 
-The pack is `app/src/debug/assets/cities/door.pack` (version 6, 672,052 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
+The pack is `app/src/debug/assets/cities/door.pack` (version 9, 714,632 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
 entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
-preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does, and, as long as no page of the app shows a city of the kit, one with the pictures of `assets/press/` too. It stays so for now because all six cities
-together would be 5.33 MB, over the limit of 5 MB.
+preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does. It stays so for now because all six cities
+together would be 5.38 MB, over the limit of 5 MB.
 
 ## A new or changed city
 

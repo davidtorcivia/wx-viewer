@@ -79,6 +79,9 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
         }
     }
 
+    /** A layer of the strip of hours; null if the pack has none of that name. */
+    fun strip(name: String): PressBlock? = (STRIP + name).let { if (it in partOf) block(it) else null }
+
     private fun block(name: String): PressBlock {
         val part = partOf.getValue(name)
         stored(name)?.let { return it }
@@ -174,6 +177,7 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
     companion object {
         private const val FLAT = "place."
         private const val FIGURE = "people."
+        private const val STRIP = "strip."
         /** In the cache folder, all cities together. */
         const val MAX_BYTES = 16_000_000L
         private val SHA = Regex("[0-9a-f]{64}")

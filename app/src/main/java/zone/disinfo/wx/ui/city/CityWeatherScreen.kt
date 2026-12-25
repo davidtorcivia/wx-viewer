@@ -1,0 +1,146 @@
+package zone.disinfo.wx.ui.city
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import zone.disinfo.wx.WxState
+import zone.disinfo.wx.city.Cities
+import zone.disinfo.wx.city.press.CityForecast
+import zone.disinfo.wx.city.press.CityNumbers
+import zone.disinfo.wx.city.press.CityPage
+import zone.disinfo.wx.city.press.DayAt
+import zone.disinfo.wx.city.press.Hours
+import zone.disinfo.wx.city.press.WordInk
+import zone.disinfo.wx.data.OfficialAlert
+import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.print.LivingPlace
+import zone.disinfo.wx.print.NoScene
+import zone.disinfo.wx.print.SceneEngine
+import zone.disinfo.wx.ui.WarningCard
+import zone.disinfo.wx.ui.land.rememberMotion
+import zone.disinfo.wx.ui.severityRank
+
+/** Whether [place] has a city that this page can show. Null for the moment in which nobody knows yet. */
+@Composable
+internal fun hasCityPage(place: Place?): Boolean? {
+    val cities = Cities.of(LocalContext.current)
+    val answer by produceState<Pair<Place, Boolean>?>(null, place?.lat, place?.lon) {
+        // Again when a pack has come, and when one has turned out to be broken.
+        if (place != null) cities.arrived.collect { value = place to (cities.kind(place) == CityNumbers.KIND) }
+    }
+    if (place == null) return false
+    return answer?.takeIf { (of) -> of.lat == place.lat && of.lon == place.lon }?.second
+}
+
+/** The weather of a place that has a city: the page around its living picture, and the forecast in it. [onTop]: whether the names stand in pale letters. */
+@Composable
+internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onTop: (Boolean) -> Unit) {
+    val place = doors.here
+    val context = LocalContext.current
+    val units = state.settings.displayUnits
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(TICK - value % TICK)
+            value = System.currentTimeMillis()
+        }
+    }
+    val story = remember(place, state.forecast, state.rainNowcast, state.warnings, units, now) { pageStory(place, state.forecast, state.rainNowcast, state.warnings, units, now) }
+    val page = remember(place.id) { CityPage() }
+    // Words may change under a picture; another sky goes into the city that is there.
+    val told = remember(page, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky, days = days(story)) }
+    val newest by rememberUpdatedState(told)
+    val engine = remember(page) { SceneEngine.here(context, page) { newest } }
+    LaunchedEffect(page, told) { page.forecast = told }
+    // An hour that somebody looks at stays when the clock goes on; Now stays Now.
+    var looked by rememberSaveable { mutableStateOf<String?>(null) }
+    val turn = remember(story.hours.first().time, story.stops.map { it.at }) { PageTurn(story.stops, story.stops.indexOfFirst { it.key() == looked }.coerceAtLeast(0)) }
+    LaunchedEffect(turn, story) { snapshotFlow { turn.stop }.collect { looked = if (it > 0) story.stops[it].key() else null } }
+    val top by rememberUpdatedState(onTop)
+    LaunchedEffect(page, turn) { snapshotFlow { page.view?.run { top(light(turn.glass { day(it.day.toEpochDay())?.hour }, page.wish)) } != WordInk.Dark }.distinctUntilChanged().collect { top(it) } }
+    val motion = rememberMotion()
+    LaunchedEffect(turn, motion) {
+        // The first time of all the page shows that it can be turned.
+        val seen = context.getSharedPreferences("city_page", Context.MODE_PRIVATE)
+        if (!motion || story.stops.size < 2 || seen.getBoolean(NODDED, false)) return@LaunchedEffect
+        snapshotFlow { page.view }.first { it != null }
+        delay(1200)
+        seen.edit().putBoolean(NODDED, true).apply()
+        if (turn.place == 0f && !turn.runs) turn.nod(this)
+    }
+    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors.onRefresh)) else doors) { hour, isSeen -> LivingPlace(NoScene, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine) }
+}
+
+/** All of Ten days, and the last hour, over which the wall of the days comes in. */
+internal fun days(story: PageStory) = story.days.map { DayAt(it.day.toEpochDay(), it.at.coerceAtLeast(0)) } + if (story.stops.size > story.hours.size) listOf(DayAt(DayAt.EVE, story.hours.last().at)) else emptyList()
+
+/** What names a stop however far the clock has gone on. */
+private fun PageStop.key() = when (this) {
+    is PageHour -> time.toString()
+    is PageDay -> day.toString()
+}
+
+/** What is to be said of the forecast itself: that a newer one is fetched, that there is none, or how old it is. */
+private fun notice(state: WxState, now: Long, onRefresh: (() -> Unit)?): PageNotice? {
+    val again = listOfNotNull(onRefresh?.let { "Try again" to it })
+    val forecast = state.forecast
+    return when {
+        state.refreshing -> PageNotice("Refreshing", emptyList())
+        state.loading -> null
+        forecast == null -> state.error?.let { PageNotice(it, again) }
+        state.cached && now - forecast.fetchedAt >= OLD -> {
+            val minutes = (now - forecast.fetchedAt) / 60_000
+            val age = if (minutes < 60) "$minutes min" else if (minutes < 48 * 60) "${minutes / 60} h" else "${minutes / (24 * 60)} days"
+            PageNotice("Saved $age ago", again)
+        }
+        else -> null
+    }
+}
+
+/** A saved forecast of so many milliseconds is still as good as a new one. */
+private const val OLD = 30 * 60_000L
+private const val NODDED = "nodded"
+
+/** The picture follows the clock in steps of so many milliseconds. */
+private const val TICK = 15 * 60_000L
+
+/** All that the press makes of [sky]. */
+private fun key(sky: Hours) = listOf(sky.start, sky.gone, sky.spells.map { listOf(it.from, it.weather, it.amount, it.wind) }, sky.days.map { listOf(it.sunrise, it.sunset) }, sky.nights.map { listOf(it.age, it.from, it.to) })
+
+/** The full text of the warnings in force, over the page of Alerts: the old weather page, which has it, is not there for a place with a city. */
+@Composable
+internal fun WarningTexts(state: WxState, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val now = System.currentTimeMillis()
+    val inForce = state.warnings.filter { w: OfficialAlert -> w.expiresAt == null || w.expiresAt > now }.sortedBy(::severityRank)
+    if (inForce.isEmpty()) LaunchedEffect(Unit) { onClose() }
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (warning in inForce) WarningCard(warning, state.forecast?.timeZone ?: ZoneId.systemDefault().id, state.settings.displayUnits, now)
+    }
+}

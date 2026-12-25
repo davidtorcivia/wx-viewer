@@ -18,8 +18,8 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 
 **Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
-The press of the cities and most of the reader are not in it yet, because no page calls them: only a debug screen does. Boston (0.52 MB) lies in the debug build alone.
-**All six cities together would be 5.18 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
+Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.45 MB of 17.50, packed 7.14 of 8. **0.05 MB are left.** Boston (0.71 MB) lies in the debug build alone.
+**All six cities together would be 5.38 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
 
 ## Which file to install
 
@@ -107,7 +107,7 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 | MapLibre's compass, pins and location dot, never shown | 57 / 57 | | they stay: its code names them, and the shrinker does not obey `tools:discard` for such pictures |
 | Our typeface | 107 / 107 | | needed as it is: names of places in all Latin alphabets, all weights |
 | Keep rules | | | we have none. MapLibre's own keep its map objects and parts of Gson, at most 0.1 MB; its library calls them by name |
-| Our own dead code | | | the shrinker leaves it out. The press and the river are not in this file yet: only debug builds show them |
+| Our own dead code | | | the shrinker leaves it out. The press of the river is not in this file: only debug builds show it |
 
 ## The gate
 

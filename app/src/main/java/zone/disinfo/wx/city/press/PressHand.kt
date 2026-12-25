@@ -23,7 +23,7 @@ import zone.disinfo.wx.print.ScenePress
  * One object belongs to one thread and to the context that is current there. Losing the context takes everything with it.
  */
 internal class PressHand(
-    private val mind: PressMind,
+    private var mind: PressMind,
     private val planes: PressPlanes,
     private val stock: PressStock,
     private val page: (width: Int, height: Int) -> PressPage,
@@ -136,8 +136,13 @@ internal class PressHand(
 
     private var hold: Hold? = null
     private var fade: Fade? = null
+    /** Who belongs into the picture on the glass, and who into one that is printed aside. Both lie here together. */
+    private var hosts = NOBODY
+    private var guests = NOBODY
+    private var company = NOBODY
     /** What was printed last, and who should have been in it and was not. */
     private var last: PressMoment? = null
+    private var seat: PressPage? = null
     private var missed: Set<Int> = emptySet()
 
     override val hurries: Boolean get() = hold != null || fade != null
@@ -402,9 +407,10 @@ internal class PressHand(
         val before = last
         if (hold?.from?.wish?.weather == moment.wish?.weather || bench.isTight) hold = null
         if (hold == null && before != null && before.wish?.weather != moment.wish?.weather && !bench.isTight) hold = Hold(before, nanos())
+        seat = page
         val needs = mind.needs(moment)
         val old = hold?.let { mind.needs(it.from) }
-        bench.turnTo(if (old == null) needs else hold!!.needs(old, needs))
+        turnTo(if (old == null) needs else hold!!.needs(old, needs))
         if (!page.lay.same(wanted)) begin(page.lay)
         val on = laid
         if (laying != null || opening != null || on == null) return false
@@ -420,7 +426,7 @@ internal class PressHand(
             }
             if (moment.moving) goOver(on, PressMoment(h.from.hour, moment.step, true, h.from.wish), page, emptySet(), CHANGE)
             hold = null
-            bench.turnTo(needs)
+            turnTo(needs)
             missed = emptySet()
         }
         val p = mind.frame(moment, page)
@@ -438,6 +444,62 @@ internal class PressHand(
         if (!hasPrinted) told("the first picture")
         hasPrinted = true
         return true
+    }
+
+    private fun turnTo(needs: PressNeeds) {
+        if (needs !== hosts) {
+            hosts = needs
+            company = if (guests === NOBODY) needs else PressNeeds(needs.now + guests.now.filter { it !in needs.now }, needs.next.filter { it !in guests.now })
+        }
+        bench.turnTo(company)
+    }
+
+    /** Asks for the people of a picture that is to be printed [aside]; null: of none any more. */
+    private fun invite(who: PressNeeds?) {
+        val now = who ?: NOBODY
+        if (now === guests || now.now == guests.now) return
+        guests = now
+        hosts.let { hosts = NOBODY; turnTo(it) }
+        fetch()
+    }
+
+    /** Whether there is time and memory for a picture that is not for the glass. */
+    val hasTime: Boolean get() = hasPrinted && laying == null && opening == null && !hurries && !isTight
+
+    /** Only the picture on the glass is printed from now on: see [spare]. */
+    val isTight: Boolean get() = bench.isTight
+
+    /**
+     * Prints [moment] into a sheet of its own and asks for it back; the glass keeps what it has. Null: the place is not laid for this [page], or somebody who
+     * belongs into the picture is still on his way: then once more after the next [work]. The page must have the same lie as the glass, or all would be laid anew.
+     */
+    fun aside(moment: PressMoment, page: PressPage): PressChip.Reading? {
+        val on = laid
+        if (!hasTime || on == null || !page.lay.same(on.lay)) return null
+        val needs = mind.needs(moment)
+        invite(needs)
+        if (needs.now.any { !shows(it) }) return null
+        val sheet = chip.sheet(on.lay.width, on.lay.height)
+        print(on, mind.frame(moment, page), emptySet(), 0, sheet)
+        return chip.read(on.lay.width, on.lay.height).also { chip.free(sheet) }
+    }
+
+    /** No more pictures aside: who came for them may go. */
+    fun asideDone() = invite(null)
+
+    /** Another forecast for the same city: what stands on the glass goes over into its picture. */
+    fun think(mind: PressMind) {
+        val before = last
+        val on = laid
+        val page = seat
+        if (before != null && on != null && page != null && hasTime && before.moving) goOver(on, before, page, emptySet(), CHANGE)
+        this.mind = mind
+        hold = null
+        missed = emptySet()
+        guests = NOBODY
+        hosts = NOBODY
+        // Another mind counts its inks from the beginning.
+        turn = Int.MIN_VALUE
     }
 
     /** The picture [p] without the [hidden], and what still goes over it. */
@@ -565,6 +627,7 @@ internal class PressHand(
 
     companion object {
         const val TAG = "CityPress"
+        private val NOBODY = PressNeeds(emptyList(), emptyList())
         /** Flats, and people, that are read at a time, or have been read and are not on the chip yet. */
         private const val AHEAD = 2
         private const val PROGRAMS = 6
