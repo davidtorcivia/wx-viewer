@@ -18,6 +18,7 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.WeatherHour
 import zone.disinfo.wx.ui.observationRow
+import zone.disinfo.wx.ui.PrecipPeriod
 import zone.disinfo.wx.ui.precipPeriods
 import zone.disinfo.wx.ui.severityRank
 
@@ -90,23 +91,26 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     val dayWords = DayWords(words, hours, zone, units)
     val warning = warning(warnings, now, zone, words)
     val chances = forecast?.let(::precipPeriods).orEmpty()
+    fun part(of: PrecipPeriod) = if (now in of.startMillis until of.endMillis || of.date == today) if (of.night) "tonight" else "today" else PageWords.name(of.date) + if (of.night) " night" else ""
     return PageStory(
         pageName(place),
         Hours.of(clock, all.map { it.sky }, suns, SunDays.moons(place, origin, clock, suns), gone, start.dayOfYear),
         hours.map { h ->
             val at = Instant.ofEpochMilli(h.time).atZone(zone)
+            val before = at.minusHours(1)
             val moment = if (h.at == 0) now else h.time
             val day = PageWords.name(at.toLocalDate())
             val number = h.told?.tempF?.let { units.toTemp(it).roundToInt() }
             val label = words.label(h.time)
-            val date = if (h.at == 0) null else "$day, $label"
+            // In autumn one hour comes twice.
+            val date = if (h.at == 0) null else "$day, $label${if (before.hour == at.hour) " again" else ""}"
             val said = words.hour(h.at)
             val then = hours.drop(h.at + 1).takeWhile { it.told != null }.firstOrNull { it.sky.weather != h.sky.weather }
             val sun = turns.firstOrNull { it.time > moment }?.takeIf { it.time - moment < 24 * HOUR }
             PageHour(
-                h.at, h.time, if (h.at == 0) "Now" else label, if (h.at > 0 && at.toLocalTime() == LocalTime.MIDNIGHT) day else null, date, said.headline, said.line, number,
+                h.at, h.time, if (h.at == 0) "Now" else label, at.hour, if (h.at > 0 && before.toLocalDate() != at.toLocalDate()) day else null, date, said.headline, said.line, number,
                 listOfNotNull(if (h.at == 0) "Now" else null, "$day ${words.label(moment)}", number?.let { "$it°" }).joinToString(", "),
-                PageFacts.hour(h, chances.find { h.time >= it.startMillis && h.time < it.endMillis }, then?.let { it to words.clock(it.turns ?: it.time) }, sun?.let { it to words.clock(it.time) }, units),
+                PageFacts.hour(h, chances.find { h.time >= it.startMillis && h.time < it.endMillis }?.takeUnless { words.fallsSoon(h.at) }?.let { it to part(it) }, then?.let { it to words.clock(it.turns ?: it.time) }, sun?.let { it to words.clock(it.time) }, units),
                 PageSpoken.of(date ?: "Now", number?.let { "$it°" }, listOfNotNull(warning?.says?.takeIf { h.at == 0 }, said.headline.joinToString(" "), said.line)),
             )
         },
@@ -128,10 +132,10 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     )
 }
 
-/** Now: what was measured goes before what was expected, as long as it is of this hour; a value that nobody measured stays that of the forecast. */
+/** Now: what was measured goes before what was expected, as long as it is of this hour; a value that nobody measured stays that of the forecast. No station measures how likely thunder is. */
 private fun present(row: WeatherHour?, forecast: Forecast?, now: Long): WeatherHour? {
     val fresh = forecast?.observation?.takeIf { now - it.timeMillis < OLD }
-    return (if (fresh == null) row else observationRow(forecast.copy(hours = listOfNotNull(row)), now))?.takeIf(::says)
+    return (if (fresh == null) row else observationRow(forecast.copy(hours = listOfNotNull(row)), now)?.let { it.copy(thunder = it.thunder ?: row?.thunder) })?.takeIf(::says)
 }
 
 /** Whether an hour says anything of what the page speaks of. */

@@ -30,6 +30,8 @@ internal class PageHour(
     val time: Long,
     /** On the strip: "Now", "3 PM", "15:00". */
     val label: String,
+    /** The hour of the clock of the place, 0 to 23. On the day on which the clocks go back one of them comes twice. */
+    val clock: Int,
     /** The day that begins with this hour, "Thursday", for its name on the strip. */
     val begins: String?,
     override val date: String?,

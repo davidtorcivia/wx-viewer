@@ -5,6 +5,7 @@ import kotlin.math.cos
 import kotlin.math.sqrt
 import zone.disinfo.wx.city.press.HourSky
 import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.WeatherDay
 import zone.disinfo.wx.data.WeatherHour
 import zone.disinfo.wx.ui.feelsLike
@@ -42,6 +43,9 @@ internal object SkyRule {
     val FALLS = setOf(Weather.Drizzle, Weather.Rain, Weather.Thunder, Weather.Snow, Weather.Ice)
     private val CLOUDS = listOf(Weather.Clear, Weather.Few, Weather.Overcast)
 
+    /** Kinds that only the radar names. The air at the ground may be a degree or two above freezing under them. */
+    private val FROZEN = setOf(PrecipKind.SLEET.label, PrecipKind.FREEZING_RAIN.label)
+
     private const val CLEAR = 12.0
     const val CLOSED = 70.0
 
@@ -72,8 +76,14 @@ internal object SkyRule {
         val deep = deep(told)
         return told.mapIndexed { i, h ->
             val weather = if (sky[i] in OPEN && deep[i] >= SHOWS) Weather.Snowy else sky[i]
-            if (h == null || weather == null) null else HourSky(weather, amount(weather, h, clouds[i]), h.windMph, h.tempF)
+            if (h == null || weather == null) null else HourSky(weather, if (weather == Weather.Fog) fog(sky, i) else amount(weather, h, clouds[i]), h.windMph, h.tempF)
         }
+    }
+
+    /** Fog goes as it does in the morning: thinner for its last two hours. */
+    private fun fog(sky: List<Weather?>, i: Int): Double {
+        fun ends(j: Int) = sky.getOrNull(j).let { it != null && it != Weather.Fog }
+        return if (ends(i + 1)) .45 else if (ends(i + 2)) .7 else .85
     }
 
     private val OPEN = setOf(Weather.Clear, Weather.Few)
@@ -83,6 +93,7 @@ internal object SkyRule {
     private fun alone(h: WeatherHour, cloud: Double?, night: Boolean): Weather {
         val temperature = h.tempF
         if (wetHour(h)) return when {
+            h.text in FROZEN && (temperature ?: 32.0) < 40 -> Weather.Ice
             h.snowy == true && (temperature ?: 0.0) < 40 -> Weather.Snow
             // Freezing, and of what kind it is nobody says: seldom anything but snow.
             h.snowy == null && temperature != null && temperature <= 32 -> Weather.Snow
@@ -126,7 +137,6 @@ internal object SkyRule {
             Weather.Snow -> (h.snowIn ?: (inches * 10)) / .8
             Weather.Drizzle -> .3 + inches * 20
             Weather.Ice -> .4 + inches * 6
-            Weather.Fog -> .8
             Weather.Wind -> .5
             else -> .6
         }.coerceIn(0.0, 1.0)
@@ -184,13 +194,16 @@ internal object SkyRule {
         val amount = when (weather) {
             Weather.Clear, Weather.Few -> (d.cloud ?: 30.0) / 100
             Weather.Overcast -> ((d.cloud ?: 85.0) - 50) / 50
-            Weather.Rain -> .25 + .5 * (d.precipIn ?: .3)
+            Weather.Rain -> .4 + .6 * (d.precipIn ?: .3)
             Weather.Snow -> .3 + .1 * (d.snowIn ?: 2.0)
             else -> .6
         }
         return HourSky(weather, amount.coerceIn(0.0, 1.0), wind, d.highF)
     }
 
-    /** Whether snow is a part of what falls on this day, by the limit of the old page. */
-    fun snow(d: WeatherDay) = d.precipType == "snow" || (d.snowIn ?: 0.0) >= .1
+    /** Whether what falls on this day is snow: the forecast calls it that, or most of its water is. Ten inches of snow are one of water. */
+    fun snow(d: WeatherDay) = d.precipType == "snow" || flakes(d) && (d.highF ?: 32.0) < 45 && (d.snowIn ?: 0.0) / 10 * 2 > (d.precipIn ?: 0.0)
+
+    /** Whether some snow is forecast at all. */
+    fun flakes(d: WeatherDay) = (d.snowIn ?: 0.0) >= .1
 }

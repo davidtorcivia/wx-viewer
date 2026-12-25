@@ -8,7 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.city.press.StripAxis
 import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.data.Observation
 import zone.disinfo.wx.data.OfficialAlert
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.Units
 import zone.disinfo.wx.data.WeatherDay
 
@@ -72,8 +74,48 @@ class PageStoryTest {
         )
         val story = pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, BostonDays.NOW + shift)
         assertEquals(listOf("12 AM", "1 AM", "1 AM", "2 AM"), story.hours.subList(10, 14).map { it.label })
+        assertEquals(listOf("Sunday, 12 AM", "Sunday, 1 AM", "Sunday, 1 AM again", "Sunday, 2 AM"), story.hours.subList(10, 14).map { it.date })
+        assertEquals(listOf(0, 1, 1, 2), story.hours.subList(10, 14).map { it.clock })
+        assertEquals("each midnight begins its day, and nothing else does", listOf(10 to "Sunday", 35 to "Monday"), story.hours.filter { it.begins != null }.map { it.at to it.begins })
         assertEquals("noon comes an hour later", 23, story.days[1].at)
         assertEquals("and so does the sun", 6.46 + 1, story.sky.light(23.0).sunrise, .1)
+    }
+
+    /** The radar says what falls; a thermometer two degrees above freezing does not make rain of it. */
+    @Test
+    fun whatTheRadarCallsIceIsIce() {
+        for (kind in listOf(PrecipKind.SLEET, PrecipKind.FREEZING_RAIN)) for (t in listOf(31.0, 33.0, 35.0)) {
+            val forecast = BostonDays.FORECAST.copy(observation = null, hours = BostonDays.FORECAST.hours.map { it.copy(tempF = t, dewpointF = t - 4) })
+            val story = pageStory(BostonDays.PLACE, forecast, WordDays.radar(BostonDays.NOW, -2..100, kind = kind), emptyList(), Units.IMPERIAL, BostonDays.NOW)
+            assertEquals("$kind at $t", Weather.Ice, story.sky.air(0.0).weather)
+            assertTrue("$kind at $t: ${story.hours[0].headline}", story.hours[0].headline[0].startsWith(if (kind == PrecipKind.SLEET) "Sleet" else "Freezing rain"))
+        }
+    }
+
+    /** No station tells the chance of thunder: it is that of the forecast for this hour. */
+    @Test
+    fun aStormStaysAStormWhenAStationHasMeasuredIt() {
+        val hours = BostonDays.FORECAST.hours.map { it.copy(tempF = 80.0, precipIn = .4, reflectivityDbz = 45.0, thunder = 70.0) }
+        val forecast = BostonDays.FORECAST.copy(observation = Observation(BostonDays.NOW, 78.0, 70.0, 12.0, 25.0, cloud = 100.0, precipIn = .3), hours = hours)
+        val story = pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, BostonDays.NOW)
+        assertEquals(Weather.Thunder, story.sky.air(0.0).weather)
+        assertEquals("Thunderstorms", story.hours[0].headline[0])
+        assertEquals(78, story.hours[0].number)
+    }
+
+    @Test
+    fun aTraceOfSnowMakesNoSnowDay() {
+        fun day(high: Double, rain: Double, snow: Double, type: String? = "rain") = WeatherDay("", high, high - 10, 80.0, rain, snow, 8.0, 12.0, 100.0, type)
+        assertEquals(Weather.Rain, SkyRule.day(day(44.0, .8, .2)).weather)
+        assertEquals("six tenths of the water are snow", Weather.Snow, SkyRule.day(day(33.0, .5, 3.0, null)).weather)
+        assertEquals(Weather.Rain, SkyRule.day(day(52.0, .3, 2.0, null)).weather)
+        assertEquals(Weather.Snow, SkyRule.day(day(36.0, .1, .5, "snow")).weather)
+    }
+
+    @Test
+    fun fogGrowsThinBeforeItGoes() {
+        val sky = story().sky
+        assertEquals(listOf(.85, .85, .7, .45), (16..19).map { h -> sky.spells.last { it.from <= h }.amount })
     }
 
     @Test
