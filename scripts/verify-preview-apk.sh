@@ -21,7 +21,7 @@ if grep -q '^assets/benchmark-' <<< "$entries"; then
   exit 1
 fi
 # Every city of the catalogue is in the file as the catalogue tells it, Boston among them, and no pack is there that it does not name.
-cities=$(unzip -p "$apk" assets/cities/catalogue.json | grep -oE '"city": *"[a-z]+"' | grep -oE '[a-z]+"$' | tr -d '"')
+cities=$(unzip -p "$apk" assets/cities/catalogue.json | grep -oE '"city": *"[a-z0-9_-]+"' | grep -oE '[a-z0-9_-]+"$' | tr -d '"')
 for city in door $cities; do
   told=$(unzip -p "$apk" assets/cities/catalogue.json | grep -E "\"city\": *\"$city\"" | grep -oE '"sha256": *"[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' || true)
   here=$(unzip -p "$apk" "assets/cities/$city.pack" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
