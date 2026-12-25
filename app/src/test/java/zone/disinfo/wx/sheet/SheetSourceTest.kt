@@ -181,10 +181,11 @@ class SheetSourceTest {
         assertNotNull(scene.cut(0, 20_000, 1.1f, 412f, 892f))
         assertSame(scene.cut(0, 20_000, 1.1f, 412f, 892f), scene.cut(0, 20_000, 1.1f, 412f, 892f))
         val before = page.prints.toMap()
-        page.forecast = told(Weather.Overcast)
+        // A little cloud makes another picture of today, and no other light: so tomorrow keeps the hour it had. The days hang one after another, the last hour first.
+        page.forecast = told(Weather.Few)
         press.whole(1f)
         until("the first day is still the old one") { page.prints[20_000] !== before[20_000] }
-        Thread.sleep(100)
+        Thread.sleep(1500)
         assertSame(before[20_001], page.prints[20_001])
     }
 

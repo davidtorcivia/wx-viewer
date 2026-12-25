@@ -33,6 +33,12 @@ PRESS_LANE = {
     'zone.disinfo.wx.print.CityPressDeviceTest#theTimesOfBostonAreTold',
     'zone.disinfo.wx.print.CityScreenDeviceTest#bostonComesThroughTheDoorAndRainNeverStands',
     'zone.disinfo.wx.print.CityScreenDeviceTest#aFingerTurnsTheHoursAndEveryWeatherIsPrinted',
+    # The settings of places without a city, on the chip.
+    'zone.disinfo.wx.sheet.SheetPressDeviceTest#aSheetOpensAndLives',
+    'zone.disinfo.wx.sheet.SheetPressDeviceTest#rainAndWindMove',
+    'zone.disinfo.wx.sheet.SheetPressDeviceTest#theHoursTurnFromPictureToPicture',
+    'zone.disinfo.wx.sheet.SheetPressDeviceTest#aLostChipGivesTheFinishedPicture',
+    'zone.disinfo.wx.sheet.SheetPressDeviceTest#memoryStaysUnderTheLimit',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipPaintsWetWhereTheReaderSaysWet',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#landAndPaintComeInOnePictureAndComeBackFromTheBackground',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#aGlassThatStaysEmptyIsPartedAndTheMapIsStillThere',
@@ -44,7 +50,8 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#closeByTheEdgeOfTheRainIsClearAndNoStormRuns',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns',
-    # The weather page of a place with a city, in the app itself.
+    # The weather page of a place with a city, and of one with a land, in the app itself.
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#aPlaceWithoutACityHasItsLandAndAllThatACityHas',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#aFingerTurnsTheHoursOfBostonAndThenItsDays',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#detailsAndTenDaysOpenAndClose',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#fromRadarOnePageComesBackAndAnotherPlaceHasTheOldOne',

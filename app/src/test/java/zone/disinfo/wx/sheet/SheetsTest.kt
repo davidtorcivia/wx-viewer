@@ -4,12 +4,18 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.CityStore
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
@@ -19,10 +25,12 @@ import zone.disinfo.wx.city.press.HourSky
 import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.sheet.press.SheetKit
 import zone.disinfo.wx.sheet.press.SheetPaper
 import zone.disinfo.wx.sheet.press.SheetReader
+import zone.disinfo.wx.ui.city.landOf
 
 /** The settings that are built into the app, and what becomes of a place whose setting is missing or broken: it has the page it always had. */
 class SheetsTest {
@@ -68,6 +76,24 @@ class SheetsTest {
         assertNull(sheets.land(39.0, -98.0))
         assertEquals("maine", sheets.land(44.3, -68.2))
     }
+
+    /** The circle of a city is its own, whether the page can print it or not. */
+    @Test
+    fun aPlaceHasASettingOnlyOutsideTheCirclesOfTheCities() {
+        val scope = CoroutineScope(Job())
+        val cities = Cities({ File("src/main/assets/cities", it).inputStream() }, CityStore(temporary.root), null, scope)
+        val sheets = Sheets(::asset)
+        fun land(name: String, lat: Double, lon: Double) = landOf(Place(name, name, lat, lon), cities, sheets)
+        for ((name, at) in mapOf("Boston" to (42.3601 to -71.0589), "New York" to (40.7128 to -74.006), "Los Angeles" to (34.0522 to -118.2437), "Atlanta" to (33.749 to -84.388), "Augusta" to (33.474 to -81.975))) {
+            assertNull(name, land(name, at.first, at.second))
+        }
+        assertEquals("rockies", land("Denver", 39.7392, -104.9903))
+        assertEquals("southwest", land("Marfa", 30.309, -104.021))
+        assertNotNull(land("Worcester", 42.263, -71.802))
+        scope.cancel()
+    }
+
+    @get:Rule val temporary = TemporaryFolder()
 
     private val page = CityPage().apply {
         measure = object : CityPage.Measure {

@@ -8,6 +8,10 @@ on:
       - 'app/src/**/print/**'
       - 'app/src/**/city/**'
       - 'app/src/main/assets/cities/**'
+      # The settings of all other places.
+      - 'app/src/**/sheet/**'
+      - 'app/src/main/assets/sheets/**'
+      - 'scripts/sheets/**'
       # The painted map: its paint, its words and its page, which is opened as a whole.
       - 'app/src/**/map/**'
       - 'app/src/main/assets/land/**'
@@ -75,7 +79,7 @@ jobs:
     name: press
     # The runner and emulator pair that android.yml pins, for Mesa graphics.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1

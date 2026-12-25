@@ -69,8 +69,10 @@ class CityWeatherDeviceTest {
 
     private val server = "https://city-page-e2e.invalid"
     private val boston = Place("city-page-boston", "Boston, MA", 42.355, -71.07)
-    /** No city of the kit is near. */
-    private val far = Place("city-page-far", "Marfa, TX", 30.309, -104.021)
+    /** In the circle of a city that the page cannot print yet. */
+    private val far = Place("city-page-far", "Los Angeles, CA", 34.052, -118.244)
+    /** No city is near: it has the page of its land. */
+    private val desert = Place("city-page-desert", "Marfa, TX", 30.309, -104.021)
     private var before: AppSettings? = null
     private var scale = ""
 
@@ -83,7 +85,7 @@ class CityWeatherDeviceTest {
         scale = shell("settings get global animator_duration_scale")
         shell("settings put global animator_duration_scale 1")
         before = SettingsStore(context).load()
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(boston, far), paintedMap = true))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(boston, far, desert), paintedMap = true))
         // The page shows once that it can be turned; here nobody but the finger turns it.
         context.getSharedPreferences("city_page", Context.MODE_PRIVATE).edit().putBoolean("nodded", true).commit()
         DisplayCache.initialize(context)
@@ -194,6 +196,43 @@ class CityWeatherDeviceTest {
         saysNow()
     }
 
+    /** Far from every city: the same page round the land of the place, with the same doors. */
+    @Test
+    fun aPlaceWithoutACityHasItsLandAndAllThatACityHas() = app {
+        saysNow()
+        printed()
+        val prints = prints()
+        press(desert.name.substringBefore(','))
+        called = desert.name.substringBefore(',')
+        val now = saysNow()
+        assertTrue("no temperature in: $now", '°' in now || "degrees" in now)
+        printed(prints)
+        look("land")
+        val wide = room().width()
+        val high = room().height()
+        stroke(wide * .8f, high * .5f, wide * .25f, high * .5f)
+        await("the page does not turn") { stop() > 0 }
+        rested()
+        assertNotEquals("another hour says the same", now, saysNow())
+        look("land-turned")
+        press(TEN)
+        val days = days()
+        assertTrue("only $days", days.size in 7..10)
+        Thread.sleep(3000)
+        look("land-days")
+        press(days.last())
+        await("the last day is not reached") { hours()?.rangeInfo?.let { it.current == it.max } == true }
+        press(NOW)
+        await("Now does not lead back") { rested() == 0 }
+        press(DETAILS)
+        await("the word does not open Details") { isDetails(true) }
+        press(CLOSE)
+        await("its Close does not close Details") { isDetails(false) }
+        press("Boston")
+        called = "Boston"
+        saysNow()
+    }
+
     @Test
     fun withoutAForecastThereIsThePictureAndThePhoneMayTurn() = app(isTold = false) { app ->
         await("no page") { page() != null }
@@ -235,7 +274,7 @@ class CityWeatherDeviceTest {
     }
 
     private fun app(isTold: Boolean = true, what: (ActivityScenario<MainActivity>) -> Unit) {
-        if (isTold) save(boston, far)
+        if (isTold) save(boston, far, desert)
         // The log is not wiped: the lane reads the times of all tests out of it at the end.
         begun = System.currentTimeMillis()
         ActivityScenario.launch(MainActivity::class.java).use { app ->
@@ -290,10 +329,13 @@ class CityWeatherDeviceTest {
     private fun isDetails(open: Boolean): Boolean = everything().let { (if (open) CLOSE else DETAILS) in it && (if (open) DETAILS else CLOSE) !in it && ("Wind" in it) == open }
 
     /** The page of Boston; the name in the row of places is a text. The old page has nothing that is called so. */
-    private fun page(): AccessibilityNodeInfo? = find { it.contentDescription?.toString() == "Boston" }
+    private fun page(): AccessibilityNodeInfo? = find { it.contentDescription?.toString() == called }
+
+    /** Whose page is looked for. */
+    private var called = "Boston"
 
     /** The hours of the page, one thing with a value. As long as there is no forecast it has none. */
-    private fun hours(): AccessibilityNodeInfo? = find { it.rangeInfo != null && it.contentDescription?.toString() == "Boston" }
+    private fun hours(): AccessibilityNodeInfo? = find { it.rangeInfo != null && it.contentDescription?.toString() == called }
 
     private fun stop(): Int = hours()?.rangeInfo?.current?.toInt() ?: -1
 
@@ -357,7 +399,7 @@ class CityWeatherDeviceTest {
     private var begun = 0L
 
     /** Only what the log holds from this app's start on: it is a ring, so lines of before may go while one waits. */
-    private fun prints() = shell("logcat -d -T ${begun / 1000}.${(begun % 1000).toString().padStart(3, '0')} -s CityPress:I").lines().count { "the first picture after" in it }
+    private fun prints() = shell("logcat -d -T ${begun / 1000}.${(begun % 1000).toString().padStart(3, '0')} -s CityPress:I SheetPress:I").lines().count { "the first picture after" in it || " lives after " in it }
 
     private fun printed(more: Int = 0) = await("the press does not print", 180) { prints() > more }
 

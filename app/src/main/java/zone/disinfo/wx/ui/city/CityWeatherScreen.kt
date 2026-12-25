@@ -63,10 +63,16 @@ internal fun hasCityPage(place: Place): Boolean = hasCity(place) || landOf(place
 /** The land whose sheets [place] gets where it has no city; null if there is none. Asked again when one has turned out to be broken. */
 @Composable
 private fun landOf(place: Place): String? {
-    val sheets = Sheets.of(LocalContext.current)
+    val context = LocalContext.current
+    val sheets = Sheets.of(context)
+    val cities = Cities.of(context)
     val arrived by sheets.arrived.collectAsState()
-    return remember(place.lat, place.lon, arrived) { sheets.land(place.lat, place.lon) }
+    val packs by cities.arrived.collectAsState()
+    return remember(place.lat, place.lon, arrived, packs) { landOf(place, cities, sheets) }
 }
+
+/** The circle of a city is its own, also of one that the page cannot print yet: such a place keeps the page it has. */
+internal fun landOf(place: Place, cities: Cities, sheets: Sheets): String? = if (cities.kind(place) != null) null else sheets.land(place.lat, place.lon)
 
 @Composable
 private fun hasCity(place: Place): Boolean {
