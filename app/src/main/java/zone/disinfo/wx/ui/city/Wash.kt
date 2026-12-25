@@ -63,7 +63,7 @@ internal object Wash {
                 // The brush leaves the paper unevenly: long tears, short ones in them, and grains of dry paper between.
                 val torn = (cloud(3f, y * .043f, 11) - .5f) * 26 + (cloud(5f, y * .13f, 13) - .5f) * 11 + (cloud(x * .12f, y * .55f, 15) - .5f) * 9
                 val end = (last - x - 4 + torn) / 24f
-                dots[y * width + x] = dot(pigment, strength.coerceIn(.12f, 1f) * shore * smooth(end), night)
+                dots[y * width + x] = dot(pigment, strength.coerceIn(.12f, 1f) * shore * smooth(end) * smooth((last - x) / 7f), night)
             }
         }
         return dots
@@ -87,13 +87,13 @@ internal object Wash {
             val at = x + (y - height * .2f) * .13f + (cloud(y * .07f, x * .03f, seed) - .5f) * minOf(18f, broad * .42f) + (cloud(y * .3f, x * .12f, seed + 1) - .5f) * minOf(7f, broad * .2f)
             val side = smooth((at - left + soft / 2) / (soft * 1.5f)) * smooth((right + soft / 2 - at) / (soft * 1.5f))
             if (side <= 0) continue
-            val thread = cloud(along * .45f, y * .02f, seed + 3)
-            val fine = cloud(along * 1.2f, y * .035f, seed + 4)
+            val thread = cloud(along * .6f, y * .018f, seed + 3)
+            val fine = cloud(along * 1.7f, y * .04f, seed + 4)
             val foot = height * (.64f + .08f * minOf(1f, inches.toFloat() / .8f) + (thread - .5f) * .34f + (fine - .5f) * .12f)
             val fall = smooth((foot - y) / (foot - height * .1f)).pow(.85f)
-            var deep = side * fall * (.26f + .86f * strong) * (.62f + .46f * thread + .36f * fine)
+            var deep = side * fall * (.26f + .86f * strong) * (.3f + .75f * thread + .55f * fine) * (.45f + .55f * smooth(y / (height * .12f)))
             deep *= 1 + (cloud(x * .06f, y * .05f, seed + 5) - .5f) * .8f + (cloud(x * .9f, y * .9f, seed + 6) - .5f) * .25f
-            dots[y * width + x] = thin(deep.coerceIn(0f, .85f))
+            dots[y * width + x] = thin(deep.coerceIn(0f, .9f))
         }
         return dots
     }
@@ -114,12 +114,12 @@ internal object Wash {
         return a shl 24 or mix(16) or mix(8) or mix(0)
     }
 
-    /** Green water, never so deep that nothing is seen through it: of white paper it takes most of the red, half of the blue and little of the green. */
+    /** Green water, pale where it is thin, and never so deep that nothing is seen through it. */
     private fun thin(deep: Float): Int {
-        if (deep <= .004f) return 0
-        val red = exp(-1.89f * deep)
-        fun left(take: Float) = ((exp(-take * deep) - red) / (1 - red) * 255).roundToInt()
-        return ((1 - red) * 255).roundToInt() shl 24 or (0x12 shl 16) or (left(.83f) shl 8) or left(1.27f)
+        val a = (255 * .84f * (1 - exp(-1.9f * deep))).roundToInt()
+        if (a <= 0) return 0
+        fun mix(from: Int, to: Int) = (from + (to - from) * deep).roundToInt()
+        return a shl 24 or (mix(0x6f, 0x16) shl 16) or (mix(0x9c, 0x4c) shl 8) or mix(0x7a, 0x2c)
     }
 
     private fun smooth(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }

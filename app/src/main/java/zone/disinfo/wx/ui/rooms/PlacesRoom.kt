@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -233,9 +234,9 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
                 val high = (if (frame.width > 200) if (frame.height > 250) 62 else 50 else if (frame.width > 136) 40 else 32).dp.toPx()
                 val path = numeral.path(degrees, high)
                 val left = inside.width - 8.dp.toPx() - numeral.width(degrees) * high
-                val pale = if (picture == null) dark else isDark(picture, inside, Rect(left, 8.dp.toPx(), inside.width - 8.dp.toPx(), 8.dp.toPx() + high))
+                val (pale, mixed) = if (picture == null) dark to false else behind(picture, inside, Rect(left, 8.dp.toPx(), inside.width - 8.dp.toPx(), 8.dp.toPx() + high))
                 translate(rim + left, rim + 8.dp.toPx()) {
-                    drawPath(path, if (pale) SUMI else PAPER, .2f, Stroke(2.dp.toPx()))
+                    drawPath(path, if (pale) SUMI else PAPER, if (mixed) .6f else .2f, Stroke((if (mixed) 4 else 2).dp.toPx(), join = StrokeJoin.Round))
                     drawPath(path, if (pale) PAPER else SUMI)
                 }
             }
@@ -245,18 +246,18 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
     }
 }
 
-/** Whether the picture is dark behind the degrees, which stand at [place] of a frame [inside] large. */
-private fun isDark(picture: Bitmap, inside: Size, place: Rect): Boolean {
+/** Whether the picture is dark behind the degrees, which stand at [place] of a frame [inside] large, and whether it is both dark and light there. */
+private fun behind(picture: Bitmap, inside: Size, place: Rect): Pair<Boolean, Boolean> {
     val (x, y, right) = crop(picture.width to picture.height, inside.width to inside.height)
     val scale = (right - x) / inside.width
-    var light = 0
+    val lights = ArrayList<Int>()
     for (i in 0 until 6) for (j in 0 until 4) {
         val c = picture.getPixel(
             (x + (place.left + place.width * (i + .5f) / 6) * scale).toInt().coerceIn(0, picture.width - 1), (y + (place.top + place.height * (j + .5f) / 4) * scale).toInt().coerceIn(0, picture.height - 1),
         )
-        light += (c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)
+        lights += ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
     }
-    return light < 24 * 10 * MIDDLE
+    return (lights.average() < MIDDLE) to (lights.min() < MIDDLE - 40 && lights.max() > MIDDLE + 40)
 }
 
 /** Dark letters and pale ones are read equally well on a grey as light as this. */

@@ -67,7 +67,10 @@ internal suspend fun roomStill(context: Context, place: Place, sky: Hours): Bitm
         try {
             if (cities.kind(place) == CityNumbers.KIND) cities.open(place)?.use { pack ->
                 val numbers = CityNumbers.of(pack)
-                FinishedLooks.of(pack, numbers, PictureCase.System)?.at(CityLight(numbers).at(sky, 0.0))?.let(PictureCase.System::bitmap)
+                FinishedLooks.of(pack, numbers, PictureCase.System)?.at(CityLight(numbers).at(sky, 0.0))?.let(PictureCase.System::bitmap)?.let {
+                    // Under the scene lies the ground of the page's words and hours, which hangs on no wall.
+                    Bitmap.createBitmap(it, 0, 0, it.width, it.height * 3 / 4)
+                }
             } else landOf(place, cities, sheets)?.let { land ->
                 val forecast = CityForecast(sky)
                 sheets.source(land, place.lat, CityPage().also { it.measure = WALL_PAGE }) { forecast }.run {

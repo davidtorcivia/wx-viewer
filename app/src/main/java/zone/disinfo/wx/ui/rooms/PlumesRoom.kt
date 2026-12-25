@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -247,8 +249,11 @@ private fun Subjects(at: RoomLie, modifier: Modifier, subjects: List<Subject>, c
         for (subject in subjects) {
             val isChosen = subject == chosen
             val ink = at.ink
+            // The chosen one stands whole on a narrow page.
+            val whole = remember { BringIntoViewRequester() }
+            LaunchedEffect(isChosen) { if (isChosen) whole.bringIntoView() }
             Box(
-                Modifier.height(high.dp).selectable(isChosen, remember { MutableInteractionSource() }, null, role = Role.Tab) { onChoose(subject) }.testTag("plume_subject_${subject.of.api}").padding(horizontal = 10.dp)
+                Modifier.bringIntoViewRequester(whole).height(high.dp).selectable(isChosen, remember { MutableInteractionSource() }, null, role = Role.Tab) { onChoose(subject) }.testTag("plume_subject_${subject.of.api}").padding(horizontal = 10.dp)
                     .drawBehind { if (isChosen) drawRect(ink, Offset(0f, size.height * .78f), Size(size.width, 2.dp.toPx())) },
                 Alignment.Center,
             ) { RoomText(subject.word, at, if (isChosen) Face.HERE else Face.PLACE, lines = 1) }
