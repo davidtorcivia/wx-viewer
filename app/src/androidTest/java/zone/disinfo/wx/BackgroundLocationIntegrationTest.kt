@@ -66,13 +66,14 @@ class BackgroundLocationIntegrationTest {
                 Place(
                     "here",
                     "Current location",
-                    40.7128,
-                    -74.006,
+                    PUEBLO_LAT,
+                    PUEBLO_LON,
                     true,
                     System.currentTimeMillis(),
                 ),
             locationEnabled = true,
             backgroundLocationEnabled = background,
+            paintedMap = false,
             alerts =
                 AlertSettings(
                     enabled = true,

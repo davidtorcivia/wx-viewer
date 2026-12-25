@@ -117,7 +117,7 @@ class WeatherAppE2eTest {
                         "https://wx-unknown-e2e.invalid"
                     else if (testName.methodName.startsWith("dryLive")) "https://wx-dry-e2e.invalid"
                     else "https://wx-e2e.invalid",
-                currentPlace = Place("here", "Current location", 40.7128, -74.006, true, now),
+                currentPlace = Place("here", "Current location", PUEBLO_LAT, PUEBLO_LON, true, now),
                 locationEnabled = true,
                 // Its radar journeys are those of the radar in colors.
                 paintedMap = false,
@@ -496,7 +496,7 @@ class WeatherAppE2eTest {
                                     if (unknown) "unrecognized future phase" else "freezing rain",
                                 ),
                     )
-            val key = fixtureSettings.serverUrl + "|nowcast|lat=40.7128&lon=-74.0060"
+            val key = fixtureSettings.serverUrl + "|nowcast|lat=38.2544&lon=-104.6091"
             RainRequestCache.shared.get(key) { RainNowcastParser.parse(body.toString(), now) }
         }
 

@@ -202,15 +202,15 @@ class CityPackTest {
 
     @Test
     fun singleDotsAreLaidInAfterGrowingAndStayInsideTheirSheet() {
-        val b = PackKit.file("atl")
+        val b = PackKit.file("river")
         fun planes(b: ByteArray) = HashMap<String, ByteArray>().also { all ->
-            CityPack.open(b).sheets(listOf("sheets/tree"), Long.MAX_VALUE) { s -> s.planes.forEachIndexed { k, p -> if (p != null) all["${s.name}:$k"] = p } }
+            CityPack.open(b).sheets(listOf("sheets/place"), Long.MAX_VALUE) { s -> s.planes.forEachIndexed { k, p -> if (p != null) all["${s.name}:$k"] = p } }
         }
-        fun with(text: String) = rebuilt(b) { id, old -> if (id == "dots/tree") text else old }
-        val told = JSONObject(CityPack.open(b).text("dots/tree"))
+        fun with(text: String) = rebuilt(b) { id, old -> if (id == "dots/place") text else old }
+        val told = JSONObject(CityPack.open(b).text("dots/place"))
         val right = planes(b)
         val bare = planes(with("{}"))
-        val sheets = CityPack.open(b).parts.first { it.id == "sheets/tree" }.sheets.associateBy { it.name }
+        val sheets = CityPack.open(b).parts.first { it.id == "sheets/place" }.sheets.associateBy { it.name }
         assertEquals(right.keys, bare.keys)
         var changed = 0
         for ((name, plane) in right) {
@@ -238,7 +238,7 @@ class CityPackTest {
 
     @Test
     fun boxesHoldEverythingAndAnOlderPackHasNone() {
-        for (city in listOf("river", "la")) {
+        for (city in listOf("river", "door")) {
             val b = PackKit.file(city)
             val pack = CityPack.open(b)
             val part = pack.parts.filter { it.kind == CityPack.Kind.Sheets }.minBy { it.size }
@@ -260,7 +260,7 @@ class CityPackTest {
 
     @Test
     fun piecesStayInsideTheirSheetAndAreNoMoreThanOne() {
-        val b = PackKit.file("la")
+        val b = PackKit.file("river")
         fun piece(o: JSONObject): JSONArray = o.parts().filter { it.getString("type") == "sheets" }.flatMap { s -> s.getJSONArray("sheets").all<JSONObject>()!! }
             .flatMap { s -> s.getJSONArray("p").let { p -> (0..2).mapNotNull { p.optJSONObject(it) } } }
             .firstNotNullOf { p -> p.optJSONArray("r")?.optJSONObject(0)?.optJSONArray("c") }
@@ -316,7 +316,7 @@ class CityPackTest {
 
     @Test
     fun rubbishWithARightChecksumEndsInARefusalOrInDots() {
-        for (city in listOf("river", "atl")) {
+        for (city in listOf("river", "door")) {
             val b = PackKit.file(city)
             val pack = CityPack.open(b)
             val part = pack.parts.filter { it.kind == CityPack.Kind.Sheets }.minBy { it.size }
@@ -356,7 +356,7 @@ class CityPackTest {
         refused("larger than told", Refusal.Damaged) { soft(412, 3000).pictures("sky") { _, _ -> } }
         refused("over the end", Refusal.Table) { soft(412, 300) { put("len", 41) } }
         assertNull("a pack without a first picture", CityPack.open(PackKit.pack(PackKit.words("numbers", "1"))).first())
-        assertEquals(206 to 446, CityPack.webpSize(CityPack.open(PackKit.file("la")).first()!!))
+        assertEquals(206 to 446, CityPack.webpSize(CityPack.open(PackKit.file("river")).first()!!))
     }
 
     @Test

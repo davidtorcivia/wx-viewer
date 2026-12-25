@@ -50,7 +50,7 @@ internal object FirstPicture {
      * [picture] as it lies in a window of [width] x [height] dp, at [place] (left, top, right, bottom in dp), for the whole window. The old page
      * of a city is narrower than a wide window: beside it its own colours go on softly.
      */
-    fun fill(picture: Pixels, width: Double, height: Double, place: FloatArray): Pixels {
+    fun fill(picture: Pixels, width: Double, height: Double, place: FloatArray, /** Only its colours, nothing that stands anywhere. */ isSoft: Boolean = false): Pixels {
         val dots = min(picture.width / (place[2] - place[0]).toDouble(), WIDEST / max(width, height))
         val w = max(1, (width * dots).roundToInt())
         val h = max(1, (height * dots).roundToInt())
@@ -63,7 +63,7 @@ internal object FirstPicture {
             val u = (x + .5) * dx - place[0] * dots * dx
             val v = (y + .5) * dy - place[1] * dots * dy
             val beyond = max(max(-u, u - picture.width), max(-v, v - picture.height)) / picture.width
-            val soft = clamp((beyond - EDGE) / SOFT, 0.0, 1.0)
+            val soft = if (isSoft) 1.0 else clamp((beyond - EDGE) / SOFT, 0.0, 1.0)
             var c = 255 shl 24
             for (j in 0..2) {
                 val near = if (soft < 1) at(picture.width, picture.height, u - .5, v - .5) { (picture.dots[it] shr (16 - 8 * j) and 255).toDouble() } else 0.0

@@ -104,7 +104,7 @@ internal object SheetSkyline {
     /** What the painter of the strip must know of a city, of a land that is none: only from where its wind blows. */
     fun numbers(land: String, fromRight: Boolean): CityNumbers = CityNumbers(
         CityFacts(
-            land, land, emptyList(), null, false, doubleArrayOf(0.0, 0.0, 412.0, 756.0), doubleArrayOf(0.0, 0.0, 412.0, 756.0), 400.0, 6.0, 20.0, 0.0, 1, SunFacts(40.0, 370.0, 120.0, 9.0),
+            land, land, emptyList(), null, null, false, doubleArrayOf(0.0, 0.0, 412.0, 756.0), doubleArrayOf(0.0, 0.0, 412.0, 756.0), 400.0, 6.0, 20.0, 0.0, 1, SunFacts(40.0, 370.0, 120.0, 9.0),
             MoonFacts(MoonNight(.5, 19.0, 30.0), 8.0, listOf(doubleArrayOf(40.0, 300.0), doubleArrayOf(206.0, 80.0))), emptyList(), fromRight, null, NumberFacts(SheetCamera.NUMBER, 386.0, 300.0, null),
             .5, null, null, null, null, emptyList(), null, emptyList(),
         ),

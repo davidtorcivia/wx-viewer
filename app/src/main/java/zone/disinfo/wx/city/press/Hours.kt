@@ -12,6 +12,8 @@ internal class Air(
     val front: FrontFacts? = null,
     /** Snow that lies on the flats the city names, and nowhere else; [lie] is 0 then. */
     val up: Double = 0.0,
+    /** The snow that falls there, as far as it gives the page its light. */
+    val far: Double = 0.0,
 ) {
     val few get() = v[0]
     val lid get() = v[1]
@@ -56,7 +58,7 @@ internal class Air(
                 high = maxOf(high, mix(a[1], b[1], clamp((hour - a[0]) / (b[0] - a[0]).let { if (it == 0.0) 1.0 else it })))
             }
         }
-        return Air(o, weather, done, before, has, front, high)
+        return Air(o, weather, done, before, has, front, high, if (isHigh && city.hasSnowLight) fall else 0.0)
     }
 
     companion object {

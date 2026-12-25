@@ -3,3 +3,4 @@ The scenes of the cities (assets/cities/*.pack). Every pack holds these lines it
 - drawing, blocks, numbers and words of this city: made for this app, all rights with its owner
 - letters and numerals: not in the pack, the app holds them (Texturina): SIL Open Font License 1.1 (Texturina-OFL.txt)
 - places drawn after OpenStreetMap: (c) OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)
+- The outlines of the towers of Atlanta behind the trees (flat city, heights and widths of buildings): Open Database License (ODbL) 1.0

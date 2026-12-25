@@ -33,6 +33,7 @@ public class GLES30 extends GLES20 {
     public static int glCheckFramebufferStatus(int a) { return paper == null ? GL_FRAMEBUFFER_COMPLETE : paper.call("checkFramebufferStatus", a); }
     public static int glClientWaitSync(long a, int b, long c) { return paper == null ? GL_ALREADY_SIGNALED : paper.call("clientWaitSync", (int) a, b, (int) c); }
     public static void glClearBufferfv(int a, int b, float[] v, int from) { to("clearBufferfv", a, b, v); }
+    public static void glColorMask(boolean a, boolean b, boolean c, boolean d) { to("colorMask", a ? 1 : 0, b ? 1 : 0, c ? 1 : 0, d ? 1 : 0); }
     public static void glCompileShader(int a) { to("compileShader", a); }
     public static int glCreateProgram() { return to("createProgram"); }
     public static int glCreateShader(int a) { return to("createShader", a); }

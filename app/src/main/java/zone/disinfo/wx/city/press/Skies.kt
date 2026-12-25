@@ -24,6 +24,18 @@ internal object PaletteDots {
     /** Fronts, [FRONT] dots each. */
     const val FRONTS = 108
     const val FRONT = 3
+    /**
+     * What falls and what every city may say for itself: the ink of the strokes | how close they stand | the low sun in a wet street and its colour | shafts of rain and how it falls
+     * between them | the clock of all that falls | how sky, snow, fog and steam are laid, where the steam rises, its ink | stars, one a dot | seams, rims, depth of the strokes.
+     */
+    const val RAIN = 160
+    const val STROKES = 161
+    const val LOW_SUN = 162
+    const val SHAFTS = 164
+    const val FALL_CLOCK = 166
+    const val HAND = 167
+    const val STARS = 170
+    const val SEAMS = 182
     /** Drawing line and bare paper by flat, and the same behind a change of weather. */
     const val LINES = 200
     const val BARES = 230
@@ -36,6 +48,10 @@ internal object PaletteDots {
     const val PANES = 24
     /** Kind of an ink that asks which window it is. */
     const val PANE_KIND = 10
+    /** Kind of an ink that is not printed: its load says how far the light of a lamp has come. */
+    const val CAST_KIND = 12
+    /** Kind of a lit pane that has a colour of its own. */
+    const val OWN_VEIL_KIND = 11
 }
 
 /** A cloud of the city's own at one moment, [SKIES.at] of the kit. */
@@ -63,7 +79,7 @@ internal class FrontNow(
 internal class PaneNow(val on: Double, val how: Lit = Lit.Plain, val colour: DoubleArray? = null)
 
 /** Which of the city's own clouds and fronts there are in a light, and how: `SKIES.at` and `FRONTS.at` of the kit. */
-internal class CitySkies(private val numbers: CityNumbers) {
+internal class CitySkies(private val numbers: CityNumbers, private val windows: CityWindows) {
     private val story = numbers.story
     private val flatOf = numbers.flats.withIndex().associate { it.value.name to it.index + 1 }
     /** The key of an ink of a cloud, as a light may name it. */
@@ -92,7 +108,7 @@ internal class CitySkies(private val numbers: CityNumbers) {
     }
 
     /** From back to front; what is too much is left out. */
-    fun clouds(a: Light, step: Double): List<CloudNow> {
+    fun clouds(a: Light, step: Double, slide: Double = 1.0): List<CloudNow> {
         if (story.clouds.isEmpty()) return emptyList()
         val out = ArrayList<CloudNow>()
         for ((i, k) in story.clouds.withIndex()) {
@@ -118,9 +134,10 @@ internal class CitySkies(private val numbers: CityNumbers) {
                 Colour.density(told?.get(which) ?: tone(a, paint, unsaid, flat?.depth ?: IN_THE_SKY).let { a.said(keys[i][which])?.over(it) ?: it }, dots, dot * 4)
                 dots[dot * 4 + 3] = last.toFloat()
             }
-            put(0, sky.box[0] + at[0] + (flat?.slide?.get(0) ?: 0.0) + k.drift * step, sky.box[1] + at[1] + (flat?.slide?.get(1) ?: 0.0), 1 / k.size, strength)
+            fun moved(i: Int) = sky.box[i] + at[i] + (flat?.slide?.get(i) ?: 0.0) * slide + (k.tall?.get(i) ?: 0.0) * (1 - slide)
+            put(0, moved(0) + k.drift * step, moved(1), 1 / k.size, strength)
             put(1, sky.u.toDouble(), sky.v.toDouble(), sky.box[2] - sky.box[0], sky.box[3] - sky.box[1])
-            put(2, sky.dots, over.toDouble(), 2 * sky.reach * k.size * 1.0039, (sky.run or (if (k.prints) 16 else 0) or (if (sky.cut) 32 else 0)).toDouble())
+            put(2, sky.dots, over.toDouble(), 2 * sky.reach * k.size * 1.0039, (sky.run or (if (k.prints) 16 else 0) or (if (sky.cut) 32 else 0) or PLAIN[k.plain]).toDouble())
             k.bank?.let { put(3, gone, if (it.fromRight) -1.0 else 1.0, it.rise, it.soft) }
             ink(4, 0, k.body, Tone.Part.cl, k.tear?.let { wayAt(it, v, hold = true)!![0] } ?: WHOLE)
             ink(5, 1, k.shade, Tone.Part.cs, k.shadeLoad)
@@ -159,23 +176,48 @@ internal class CitySkies(private val numbers: CityNumbers) {
     }
 
     /** The one that divides two weathers, if it passes now, and then those of light. */
-    fun fronts(a: Light): List<FrontNow> {
+    fun fronts(a: Light, slide: Double = 1.0): List<FrontNow> {
         if (story.fronts.isEmpty()) return emptyList()
         val out = ArrayList<FrontNow>()
         for ((i, f) in story.fronts.withIndex()) {
+            if (f.cast != null) {
+                burns(a, f).takeIf { it >= .01 }?.let { out += FrontNow(i, f, castDots(f, it) ?: return@let) }
+                continue
+            }
             if (f.at != null) {
                 if (a.sides.isEmpty() || a.air.front !== f) continue
                 out.add(0, FrontNow(i, f, frontDots(f, i, wayAt(f.line, a.hour, hold = true)!!, 1.0), f.rim?.let { Colour.density(it.colour) + it.width.toFloat() }))
                 continue
             }
             val line = wayAt(f.line, way(a, f.cue) ?: continue, hold = false) ?: continue
+            // Where the land goes with the page, the line goes with the first flat it changes.
+            if (numbers.city.moves) numbers.flats.find { it.name == f.on.firstOrNull() }?.slide?.let { d -> for (k in line.indices) line[k] += d[k % 2] * slide }
             val strength = f.strength * if (f.sky) (1 - a.air.lid) * (1 - a.air.fog) * (1 - a.air.smoke) else 1.0
             if (strength >= .01) out += FrontNow(i, f, frontDots(f, i, line, strength))
         }
         return if (out.size > PressFrame.FRONTS) out.subList(0, PressFrame.FRONTS) else out
     }
 
+    /** How strongly the lamp of a room burns: in its hours of the story, or as a window does, or with the lamps of the house. */
+    private fun burns(a: Light, f: FrontFacts): Double {
+        val told = a.story != null
+        if (f.cue.story != null && f.cue.story != told) return 0.0
+        return f.strength * when {
+            f.hours != null -> if (told) wayAt(f.hours, a.hour, hold = false)?.get(0) ?: 0.0 else 0.0
+            f.pane != null -> windows.of(f.pane, a)?.on ?: 0.0
+            else -> a.house
+        }
+    }
+
+    /** Such a front has no line: its third dot says which ink is drawn where the light falls, and that it is one. Null: there is no such ink. */
+    private fun castDots(f: FrontFacts, strength: Double): FloatArray? {
+        val ink = numbers.inks.indexOfFirst { it.manner == Manner.Cast && it.key.substringAfterLast('.') == f.cast }
+        return if (ink < 0) null else FloatArray(PaletteDots.FRONT * 4).also { it[3] = strength.toFloat(); it[10] = ink + 1f; it[11] = 1f }
+    }
+
     private companion object {
+        /** Manner of a cloud that is `plain`. */
+        val PLAIN = intArrayOf(0, 64, 192)
         val INKS = listOf("body", "shade", "edge")
         val WHERE_DRAWN = doubleArrayOf(0.0, 0.0, 1.0)
         val LAMP = Colour.lab("#f0b95e")

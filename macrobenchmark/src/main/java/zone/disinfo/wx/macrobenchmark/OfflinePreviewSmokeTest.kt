@@ -50,7 +50,7 @@ class OfflinePreviewSmokeTest {
         check(activities.none { it.name.contains("BenchmarkFixture") }) {
             "Fixture entrypoint leaked into preview"
         }
-        val firstName = args.getString("wxFirstPlace") ?: "NYC"
+        val firstName = args.getString("wxFirstPlace") ?: "Denver"
         val secondName = args.getString("wxSecondPlace") ?: "Boston"
         val firstTemperature = args.getString("wxFirstTemperature") ?: "68°"
         val secondTemperature = args.getString("wxSecondTemperature") ?: "55°"

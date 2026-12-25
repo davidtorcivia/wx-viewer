@@ -49,16 +49,15 @@ python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm
 **6. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
 
 ### A new version of a city that is there
-The same command; without `--lat --lon --km` it keeps its circle. The version must be higher; the kit counts it up with every build. Two things differ:
+The same command; without `--lat --lon --km` it keeps its circle. The version must be higher; the kit counts it up with every build. Three things differ:
 - **Boston** (`door`) is what the press itself is proved with. A new pack of it needs new prints and numbers from the web press in the same commit: [scene-packs.md](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved).
-- **Atlanta, Augusta, Los Angeles, New York and the river** are packs of an older press, and some tests use them as such: `CityPackTest` takes Atlanta and Los Angeles apart. When a pack of the kit takes the place of one,
-  give those tests another pack of the older kind, in the end the river. Do not take the test away.
+- **A city that asks for engine 2 or more** needs new numbers of the web press in the same commit, `values-<city>.json.gz`: `CityValuesTest` says so if they are missing or of another pack ([how](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved)).
+- **The river** is a pack of an older press. `CityPackTest` takes it apart for what only such packs have, so it must stay what it is.
 
 ## When it says no
 | it says | then |
 | --- | --- |
-| `.. is for a later press` | the city uses a word that the kit knows and the app does not (only the first such word is told). Two ways: draw it without that word, or teach the app's press first (`CityNumbers.refuseLater`, with a test against the web press). Never delete the refusal alone: the city would be printed wrong, and nobody would hear of it |
-| `needs engine 3` | the same: `CityPack.ENGINE` is what this app can print |
+| `needs engine 5` | the city uses a word that the kit knows and the app does not. Two ways: draw it without that word, or teach the app's press first, with a test against the web press (`CityValuesTest`), and then raise `CityPack.ENGINE`. Never raise the number alone: the city would be printed wrong, and nobody would hear of it |
 | `Table: numbers.city.moon.path` | the moon's way has two points, or more of which each says when the moon is there: `[x, y, share of its time, 0 to 1]`. The web press takes others without a word and uses only two of them |
 | `Table: ..` | this number is not as `CityNumbers` needs it; the name says where in the city it stands |
 | `over the limit` | make the pack lighter. The limits are the owner's: 1.0 MB a city, 8 MB together |
@@ -67,7 +66,7 @@ The same command; without `--lat --lon --km` it keeps its circle. The version mu
 | `The tests .. fail with it` | read the test. It is right until the owner says otherwise |
 
 **Try the pack early**, with step 1, as soon as the land stands and long before the city is beautiful. On 25 December 2026 ten packs made with the kit were tried. Three opened. Three were refused for words that
-only a later press knows (Atlanta, Los Angeles and New York as they were drawn anew), four for the way of the moon.
+only a later press knew (Atlanta, Los Angeles and New York as they were drawn anew), four for the way of the moon.
 
 ## Done means
 1. Step 3 ended without a word under "wrong", and nothing is left under "missing".

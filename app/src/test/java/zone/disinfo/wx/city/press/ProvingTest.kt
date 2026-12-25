@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,7 +50,7 @@ class ProvingTest {
     @Test
     fun thePackAsksForTheSecondEngine() {
         assertEquals(2, pack.engine)
-        assertEquals(2, CityPack.ENGINE)
+        assertEquals(4, CityPack.ENGINE)
     }
 
     @Test
@@ -179,47 +180,80 @@ class ProvingTest {
         refused("more windows than wall") { getJSONArray("panes").let { p -> for (i in 0..1) p.getJSONObject(i).put("box", JSONArray("[-120,-60,560,461]")) } }
     }
 
-    /** What the kit has learned since is refused, and not printed as if nobody had said it. */
+    /** Words of the kit where they say what every city has anyway. */
     @Test
-    fun whatOnlyALaterPressPrintsIsRefusedByName() {
-        fun later(where: String, path: String, value: Any) {
-            val keys = path.split('.')
-            try {
-                CityNumbers.read(changed {
-                    var at: Any = this
-                    for (k in keys.dropLast(1)) at = (at as? JSONObject)?.let { it.opt(k) ?: JSONObject().also { n -> it.put(k, n) } } ?: (at as JSONArray).get(k.toInt())
-                    (at as JSONObject).put(keys.last(), value)
-                })
-            } catch (e: PackRefused) {
-                assertEquals("$path, ${e.message}", Refusal.Newer, e.why)
-                assertTrue("${e.message} says $where", where in e.message!!)
-                return
-            }
-            fail("$path was taken")
-        }
-        for ((word, value) in listOf("strokes" to JSONArray("[1,1,1]"), "slant" to 0, "wipe" to 1, "snowflat" to 1, "fogline" to 1, "slides" to JSONArray("[0,0.5]"))) later("city.$word", "city.$word", value)
-        later("city.moon.fog", "city.moon.fog", 0)
-        later("light.noon.rain", "light.noon.rain", "#223344")
-        later("light.h7.band", "light.h7.band", 0)
-        for (word in listOf("low", "shafts", "steam", "stars")) later("story.$word", "story.$word", JSONObject())
-        later("story.lights", "story.lights", JSONArray("[[1,2,\"noon\",0.2]]"))
-        later("story.windows.big", "story.windows.big", JSONArray("[\"B\",\"hall\",[1,2,\"x\"]]"))
-        later("clouds[1].plain", "story.clouds.1.plain", 2)
-        later("clouds[0].tall", "story.clouds.0.tall", JSONArray("[0,9]"))
-        later("people[0].tall", "story.people.0.tall", JSONArray("[0,9]"))
-        for (word in listOf("plain", "unlit")) later("flats[2].$word", "flats.2.$word", 1)
-        later("lamps[0].soft", "lamps.0.soft", 1)
-        later("lamps[0].hours", "lamps.0.hours", JSONArray("[[1,2]]"))
-        for (word in listOf("ground", "matt")) later("inks[4].$word", "inks.4.$word", 1)
-        later("inks[21].takes", "inks.21.takes", .4)
-        later("inks[10].own", "inks.10.own", 1)
-        // The same words where they say what this press does anyway.
+    fun aWordThatSaysNothingNewIsTaken() {
         CityNumbers.read(changed {
             getJSONObject("city").put("slides", JSONArray("[1]"))
             getJSONArray("flats").getJSONObject(0).put("plain", 0)
             getJSONArray("inks").getJSONObject(10).put("own", .9)
             put("light", JSONObject("""{"noon":{"band":"#223344"}}"""))
         })
+    }
+
+    /** The words of the third engine: a room lit from inside, a figure for each warmth and width, the names of places on a beam. */
+    @Test
+    fun theWordsOfTheThirdEngineAreRead() {
+        val n = CityNumbers.read(changed {
+            getJSONObject("city").put("hold", 14).put("topInk", "mid.line")
+            getJSONObject("story").getJSONArray("people").getJSONObject(0).put("temp", JSONArray("[-9,2]")).put("wide", 500).put("throws", JSONArray("[1,0.2]")).put("inside", .4)
+            getJSONObject("story").getJSONArray("fronts").put(JSONObject("""{"on":["foot"],"light":"lamp","cast":"glow","hours":[[1,0],[2,1]],"a":0.5}"""))
+            getJSONArray("inks").getJSONObject(4).put("as", "cast").put("key", "foot.glow")
+            getJSONArray("inks").getJSONObject(7).put("lit", "#ffffff").put("veil", 1)
+        })
+        assertEquals(14.0, n.city.hold)
+        assertEquals("mid.line", n.city.topOn)
+        val p = n.story.people[0]
+        assertEquals(listOf(-9.0, 2.0, 500.0, 1.0, .2, .4), listOf(p.temp!!.start, p.temp.endInclusive, p.wide, p.throwsX, p.throwsY, p.inside))
+        assertEquals("glow", n.story.fronts.last().cast)
+        assertEquals(Manner.Cast, n.inks[4].manner)
+        assertNotNull(n.inks[7].lit)
+    }
+
+    /** What a city may say to a press of the fourth engine: each word goes where the last pass looks for it, and says nothing where the city is silent. */
+    @Test
+    fun theWordsOfTheFourthEngineAreRead() {
+        val n = CityNumbers.read(changed {
+            getJSONObject("city").put("strokes", JSONArray("[0,0.45,1.1,1.7]")).put("slant", .24).put("wipe", 1).put("snowflat", 1).put("fogline", 1).put("seam", 1).put("rimless", 1).put("slides", JSONArray("[0,0.5,1]"))
+                .getJSONObject("moon").put("fog", 2.6)
+            put("light", JSONObject("""{"noon":{"rain":"#223344","band":0}}"""))
+            put("words", JSONObject("""{"0":{},"days":{},"ten":{},"wx":{}}"""))
+            getJSONObject("story").put("low", JSONObject("""{"at":[[5,100,0],[7,140,1]],"lean":0.3}""")).put("shafts", JSONObject("""{"at":[[1,10,20,30,40,0.5],[3,50,60,70,80]],"rest":0.2,"wx":[1,2,3,4]}"""))
+                .put("steam", JSONObject("""{"at":[7,8],"on":"mid","hours":[[1,2]],"wx":["clear"]}""")).put("stars", JSONArray("[[1,2,3],[4,5,6,0.5]]")).put("lights", JSONArray("[[1,2,\"noon\",0.2]]"))
+            getJSONObject("story").getJSONArray("clouds").getJSONObject(1).put("plain", 2).put("tall", JSONArray("[0,9]"))
+            getJSONObject("story").getJSONArray("people").getJSONObject(0).put("tall", JSONArray("[0,9]"))
+            getJSONArray("flats").getJSONObject(1).put("plain", 2).put("unlit", 1)
+            getJSONArray("inks").getJSONObject(4).put("ground", 1)
+            getJSONArray("inks").getJSONObject(5).put("matt", 1)
+            getJSONArray("inks").getJSONObject(10).put("own", 1)
+        })
+        val c = n.city
+        assertArrayEquals(doubleArrayOf(0.0, .45, 1.1, 1.7, 0.0), c.strokes, 0.0)
+        assertEquals(listOf(.24, 2.6), listOf(c.slant, c.moon.fog))
+        assertTrue(c.wipesItself && c.snowIsCut && c.fogTakesLines && c.hasSeams && c.isRimless && c.moves)
+        assertEquals(listOf(0.0, .5, 1.0), c.slides)
+        assertEquals(1.0, n.inks[10].own, 0.0)
+        assertEquals(listOf(true, true), listOf(n.inks[4].isGround, n.inks[5].isMatt))
+        assertEquals(2 to true, n.flats[1].plain to n.flats[1].isUnlit)
+        assertEquals(2, n.story.clouds[1].plain)
+        assertEquals(9.0, n.story.people[0].tall!![1], 0.0)
+        assertEquals(.2, n.story.lights.single().soft, 0.0)
+        assertEquals(listOf(1.0, .5), n.story.stars.map { it[3] })
+        assertEquals(listOf(10.0, 20.0, 30.0, 40.0, .5), n.story.shafts!!.at[0].drop(1))
+        assertEquals(0.0, n.story.shafts!!.at[1][5], 0.0)
+        // And silent it is as it was.
+        assertNull(numbers.city.strokes)
+        assertEquals(listOf(.55, .7), listOf(numbers.city.slant, numbers.city.moon.fog))
+        assertFalse(numbers.city.run { wipesItself || snowIsCut || fogTakesLines || hasSeams || isRimless || moves })
+
+        val p = CityMind(n, n.example(), Company.Story).frame(PressMoment(6.0), page)
+        fun dot(x: Int) = row(p, PaletteDots.ROW, x, 1).toList()
+        assertEquals(listOf(0f, .45f, 1.1f, 1.7f), dot(PaletteDots.STROKES))
+        assertEquals(listOf(120f, .5f, .3f, 0f), dot(PaletteDots.LOW_SUN))
+        assertEquals(listOf(3f, 1f, 0f, 0f), dot(PaletteDots.HAND))
+        assertEquals(listOf(4f, 5f, 6f, .5f), dot(PaletteDots.STARS + 1))
+        assertEquals(listOf(1f, 1f, 0f, 0f), dot(PaletteDots.SEAMS))
+        assertEquals(-3.2f, p.fd[1 * 4 + 7], 1e-6f)
     }
 
     @Test
@@ -354,8 +388,8 @@ class ProvingTest {
     fun everyMomentHasAllNumbersOfTheWebPress() {
         assertEquals(18, asked.size)
         val mind = CityMind(numbers, numbers.example(), Company.Story)
-        val skies = CitySkies(numbers)
         val windows = CityWindows(numbers)
+        val skies = CitySkies(numbers, windows)
         val inks = numbers.inks.size
         // Forwards and backwards: what a picture leaves in the palette is never seen in the next one.
         for (q in asked + asked.asReversed()) {
@@ -391,7 +425,7 @@ class ProvingTest {
             assertEquals("${q.name} windows", lit.keys().asSequence().toSet(), burning.keys)
             for ((id, p) in burning) lit.getJSONObject(id).let {
                 assertNear("${q.name} window $id", it.getDouble("on"), p!!.on)
-                assertEquals("${q.name} window $id", it.optString("how"), when (p.how) { Lit.Plain -> ""; Lit.Blind -> "s"; Lit.Television -> "t" })
+                assertEquals("${q.name} window $id", it.optString("how"), when (p.how) { Lit.Plain -> ""; Lit.Blind -> "s"; Lit.Television -> "t"; Lit.Shut -> "x" })
                 assertLab(it.getString("c"), p.colour)
             }
 
