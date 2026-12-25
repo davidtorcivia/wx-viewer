@@ -3,7 +3,7 @@ package zone.disinfo.wx.ui.city
 import zone.disinfo.wx.data.Place
 
 /** What the page opens that is not its own. */
-internal class PageDoors(
+internal data class PageDoors(
     val places: List<Place>,
     val here: Place,
     val onPlace: (Place) -> Unit,
@@ -12,6 +12,8 @@ internal class PageDoors(
     /** One of [PAGES]. */
     val onPage: (String) -> Unit,
     val notice: PageNotice? = null,
+    /** Asks for a newer forecast. */
+    val onRefresh: (() -> Unit)? = null,
 ) {
     companion object {
         val PAGES = listOf("Radar", "Plumes", "Alerts")

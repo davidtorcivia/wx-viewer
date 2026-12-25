@@ -476,6 +476,7 @@ fun WxApp(
                                         page = it
                                     },
                                     notice = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true }?.let { PageNotice(it.says, it.actions) },
+                                    onRefresh = model::refreshFromGesture,
                                 ),
                                 onTop = { cityTop = it },
                             )
