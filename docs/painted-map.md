@@ -229,10 +229,13 @@ takes fingers and TalkBack), and prints paint and ink into one `SurfaceView`.
 2. *Noted at the right moment.* While MapLibre tells of a new camera its drawing thread does not have it yet: it is handed over in the
    next turn of the main thread (`AndroidRendererFrontend`), after the rest of the screen's picture. A picture begun in that time
    is still of the old camera. So the note, which goes to the map's thread by `MapView.queueEvent` and runs there before the next
-   picture, waits until that turn is over (`PaintNotes`); so no picture can be drawn between the camera and its note, on either side. It waits 40 ms at most, for
-   the main thread may be waiting in turn; after that the note is given the time at which the camera was handed over.
+   picture, waits until that turn is over (`PaintNotes`); so no picture can be drawn between the camera and its note, on either side.
+   The main thread may itself ask something of the map's thread and wait for the answer. So the note waits 4 ms at a time and then
+   goes to the end of the queue: the question has its turn, but no picture, for that thread draws only when its queue is empty. The names of the
+   land (`MapNames`), which are many questions, are asked for in a message of their own after the map has said that it is idle: MapLibre says
+   it just before it hands a camera over, and there each question would wait behind the note.
 3. *Found again by time.* The picture carries the time when it was handed over (`SurfaceTexture.getTimestamp`); its camera is
-   the last one noted before (`PaintSteps`).
+   the last one noted before (`PaintSteps`). A thousand are kept, for a slow chip takes a picture long after it was handed over.
 
 The bare paper under the ring of the place is a spot of the ground (`PaintGap`), and each picture says where that lies.
 
@@ -244,7 +247,7 @@ a second and 50 at 120. That would be seen, so words and lines fade from 200 dp 
 come back a quarter of a second after the map slows down (`Haste`); at 200 dp a second one picture is 3.3 dp.
 
 At most sixty pictures a second are shown, also where the glass could do more: land and paint wait together, being one picture.
-Only a map that shows itself (below) is followed as often as it moves. While the weather runs, the next two scans are
+Only a map that shows itself (below) is followed as often as it moves, and these pictures do not use up the turns of later ones. While the weather runs, the next two scans are
 brought to the chip ahead, a piece for each picture.
 
 When something is missing:

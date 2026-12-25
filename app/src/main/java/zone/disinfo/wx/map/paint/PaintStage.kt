@@ -41,10 +41,9 @@ internal class PaintStage(
     private val main = Handler(context.mainLooper)
     private val thread = HandlerThread("paint", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
-    /** Enough for half a second of a fast glass. */
-    private val steps = PaintSteps(64)
-    /** With which cameras the map stood on the screen when it showed itself, see [PaintWay]. */
-    private val alone = PaintSteps()
+    private val steps = PaintSteps(PaintSteps.MANY)
+    /** With which cameras the map stood on the screen when it showed itself, see [PaintWay]. Only the last one counts. */
+    private val alone = PaintSteps(1)
     private val flight = PaintFlight()
     private var libre: MapLibreMap? = null
     private var closed = false

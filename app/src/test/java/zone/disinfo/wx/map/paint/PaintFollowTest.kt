@@ -2,6 +2,7 @@ package zone.disinfo.wx.map.paint
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -90,11 +91,14 @@ class PaintFollowTest {
 
     private enum class Way { REMEMBERED, LIVE, WAITS }
 
+    /** When the names of the land are asked for once the map is idle: never, when MapLibre tells it, or in a message of their own, as the page does. */
+    private enum class Names { NONE, AT_ONCE, AFTERWARDS }
+
     /**
      * MapLibre in small, with its two real threads: the camera changes within a message of the main thread, is handed over in the turn after it
      * (AndroidRendererFrontend.update), and the drawing thread takes events first, then draws once if it was asked to (TextureViewRenderThread).
      */
-    private inner class SmallMap(private val way: Way) {
+    private inner class SmallMap(private val way: Way, private val names: Names = Names.NONE) {
         val steps = PaintSteps(4096)
         /** When each picture was handed over, and with what it was drawn. */
         val pictures = ArrayList<Pair<Long, PaintCamera>>()
@@ -108,7 +112,15 @@ class PaintFollowTest {
         /** The camera has changed and is still to be handed over. */
         private var waits = false
         private val front = ArrayDeque<Runnable>()
-        private val notes = PaintNotes(steps, ::queue, { front.addFirst(it) }, patience = 10_000)
+        private val later = ArrayDeque<() -> Unit>()
+        private val notes = PaintNotes(steps, ::queue, { front.addFirst(it) })
+        /** A picture was finished, and MapLibre has not told it yet. */
+        private val idle = AtomicBoolean()
+        /** How often the main thread asked, and how often it did so before the camera was handed over. */
+        var questions = 0
+            private set
+        var early = 0
+            private set
 
         private fun queue(what: Runnable) = synchronized(lock) {
             events += what
@@ -129,15 +141,31 @@ class PaintFollowTest {
                 val with = params ?: continue
                 Thread.sleep(6)
                 pictures += System.nanoTime() to with
+                idle.set(true)
             }
         }.apply { start() }
 
         /** MapLibre's own queue, between two messages of the main thread. */
         private fun between() {
+            // Its letters first, and only then the camera (RunLoop::runOnce).
+            if (idle.getAndSet(false)) when (names) {
+                Names.NONE -> Unit
+                Names.AT_ONCE -> ask()
+                Names.AFTERWARDS -> later += ::ask
+            }
             if (!waits) return
             waits = false
             params = state
             again()
+        }
+
+        /** Which names stand on the map: the main thread waits until the map's has answered. */
+        private fun ask() {
+            questions++
+            if (waits) early++
+            val told = CountDownLatch(1)
+            queue { told.countDown() }
+            assertTrue("the two threads wait for each other", told.await(10, TimeUnit.SECONDS))
         }
 
         /** A name fades in, a tile has come: another picture of the same camera. */
@@ -150,7 +178,8 @@ class PaintFollowTest {
             what()
             between()
             while (true) {
-                (front.removeFirstOrNull() ?: break).run()
+                val next = front.removeFirstOrNull()
+                if (next != null) next.run() else (later.removeFirstOrNull() ?: break)()
                 between()
             }
             remembered = state
@@ -179,8 +208,8 @@ class PaintFollowTest {
     }
 
     /** A fast finger: on a phone whose map needs longer for a picture than the glass, or on a [quick] one. */
-    private fun drag(way: Way, quick: Boolean = false): SmallMap {
-        val map = SmallMap(way)
+    private fun drag(way: Way, quick: Boolean = false, names: Names = Names.NONE): SmallMap {
+        val map = SmallMap(way, names)
         val dice = Random(7)
         var n = 0
         map.message { map.move(camera(0)) }
@@ -211,15 +240,56 @@ class PaintFollowTest {
     }
 
     @Test
+    fun aMainThreadThatIsBusyForLongGivesNoPictureItsNeighboursCamera() {
+        val map = SmallMap(Way.WAITS)
+        val dice = Random(11)
+        map.message { map.move(camera(0)) }
+        repeat(100) {
+            map.message {
+                map.move(camera(it + 1))
+                // A name fades, so the map's thread would gladly draw the old camera once more while the main thread is at work: up to sixty
+                // milliseconds, and most of all a little over forty.
+                map.again()
+                Thread.sleep(if (it % 2 == 0) dice.nextLong(1, 60) else dice.nextLong(40, 46))
+            }
+            Thread.sleep(8)
+        }
+        map.end()
+        assertTrue("${map.pictures.size} pictures", map.pictures.size >= 95)
+        assertEquals(0, map.wrong())
+    }
+
+    @Test
+    fun theNamesOfTheLandMayBeAskedForInTheMiddleOfADrag() {
+        // Also where MapLibre itself asks in the worst moment, the question comes through and every picture has its own camera.
+        val worst = drag(Way.WAITS, names = Names.AT_ONCE)
+        assertTrue("${worst.early} of ${worst.questions}", worst.early > 10)
+        assertEquals(0, worst.wrong())
+        // In a message of their own they never meet a note that is still open.
+        val own = drag(Way.WAITS, names = Names.AFTERWARDS)
+        assertTrue("${own.questions}", own.questions > 10)
+        assertEquals(0, own.early)
+        assertEquals(0, own.wrong())
+    }
+
+    @Test
     fun whereTheMainThreadIsLateThePictureAfterwardsIsStillRight() {
         val steps = PaintSteps()
         var now = 100L
+        // The map's thread draws only when this is empty.
         val queue = ArrayDeque<Runnable>()
         val front = ArrayDeque<Runnable>()
         val notes = PaintNotes(steps, { queue += it }, { front.addFirst(it) }, { now }, patience = 0)
         notes.note(camera(1))
-        // The map's thread will not wait for ever, and draws what it has.
+        // The main thread has a question. It gets its answer, but the map's thread does not come to a picture.
+        var told = false
+        queue += Runnable { told = true }
         queue.removeFirst().run()
+        queue.removeFirst().run()
+        assertTrue(told)
+        assertEquals(1, queue.size)
+        queue.removeFirst().run()
+        assertEquals(1, queue.size)
         assertNull(steps.last())
         now = 200
         // Within MapLibre's own turn comes one more step: that one is handed over one turn later.
@@ -227,16 +297,32 @@ class PaintFollowTest {
         notes.note(camera(2))
         now = 300
         front.removeFirst().run()
+        queue.removeFirst().run()
+        assertNull(steps.last())
+        assertEquals(1, queue.size)
         now = 400
         front.removeFirst().run()
-        assertTrue(front.isEmpty() && queue.isEmpty())
-        assertEquals(camera(2), steps.at(350))
+        assertTrue(front.isEmpty())
+        // The next step comes before the map's thread has looked again: the notes stay in their order.
         notes.note(camera(3))
+        now = 450
+        queue.removeFirst().run()
+        assertEquals(camera(2), steps.at(450))
         repeat(2) { front.removeFirst().run() }
         now = 500
         queue.removeFirst().run()
-        assertEquals(camera(2), steps.at(450))
+        assertTrue(front.isEmpty() && queue.isEmpty())
+        assertEquals(camera(2), steps.at(499))
         assertEquals(camera(3), steps.at(500))
+    }
+
+    @Test
+    fun aPictureThatIsTakenLateStillHasItsOwnCamera() {
+        // Three pictures wait in the map's glass while a slow chip paints, and a finger makes a hundred and twenty steps a second.
+        val steps = PaintSteps(PaintSteps.MANY)
+        repeat(2000) { steps.put(camera(it), it * 8_333_333L) }
+        val n = 2000 - 8 * 120
+        assertEquals(camera(n), steps.at(n * 8_333_333L + 1))
     }
 
     @Test
@@ -356,6 +442,53 @@ class PaintFollowTest {
     }
 
     // A map that shows itself
+
+    private class Glass : PaintChip {
+        val pictures = ArrayDeque<Long>()
+        var drawn = 0
+        override fun window(window: Any?, width: Int, height: Int) = Unit
+        override fun land() = pictures.removeFirstOrNull() ?: 0L
+        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): zone.disinfo.wx.print.Drawn {
+            drawn++
+            return zone.disinfo.wx.print.Drawn.Shown
+        }
+        override fun fills(camera: PaintCamera) = true
+        override fun ahead(scene: PaintScene) = false
+        override fun letGo() = Unit
+        override fun spare() = Unit
+        override fun close() = Unit
+    }
+
+    @Test
+    fun afterALongDragOnAFastGlassTheWeatherGoesOnAtOnce() {
+        for (captures in listOf(true, false)) {
+            var now = 1_000_000_000L
+            val steps = PaintSteps()
+            val alone = PaintSteps()
+            val chip = Glass()
+            val loop = PaintLoop({ chip }, steps, clock = { now }, alone = alone) {}
+            loop.resume()
+            loop.window(this, 1080, 2400)
+            fun scene(minute: Int) = PaintScene(PaintTimeline(emptyList()), minute * 60.0)
+            // Five seconds at 120 a second.
+            repeat(600) {
+                now += 8_333_333
+                steps.put(camera(it), now)
+                if (captures) chip.pictures += now + 1 else alone.put(camera(it), now)
+                loop.tick(scene(0), captures)
+            }
+            // The map stands still, and the weather is another one with each beat: sixty pictures in a second, from the beginning.
+            val before = chip.drawn
+            var first = -1
+            repeat(120) {
+                now += 8_333_333
+                loop.tick(scene(it + 1), captures)
+                if (first < 0 && chip.drawn > before) first = it
+            }
+            assertTrue("captures $captures: the first after $first beats", first in 0..2)
+            assertTrue("captures $captures: ${chip.drawn - before}", chip.drawn - before in 58..62)
+        }
+    }
 
     @Test
     fun onAFastGlassTheLandNeverMovesWithoutItsPaint() {

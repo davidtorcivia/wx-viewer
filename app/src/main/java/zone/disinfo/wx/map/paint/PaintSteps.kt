@@ -33,6 +33,14 @@ internal class PaintSteps(private val room: Int = 16) {
 
     @Synchronized
     fun last(): PaintCamera? = if (count == 0) null else cameras[(count - 1) % room]
+
+    companion object {
+        /**
+         * Enough for eight seconds of a finger that makes 120 steps in each. The paint may take a picture long after it was handed over: a slow chip
+         * draws two in a second. Were its camera forgotten by then, it would be given a later one.
+         */
+        const val MANY = 1024
+    }
 }
 
 /**
@@ -42,6 +50,10 @@ internal class PaintSteps(private val room: Int = 16) {
  * finger's step comes with the screen's beat, so the whole of that picture's work lies between. A picture begun in that time would still be of
  * the old camera, with the new one already noted. So the map's thread, which takes [queue]'s events before each picture, waits at the note until
  * the camera has come. It loses nothing: all it could draw meanwhile is the picture it has just drawn.
+ *
+ * The main thread may itself be waiting for an answer of the map's (MapLibre asks so for what stands on the map, and when it is destroyed).
+ * Its question then lies behind the note. So the note waits only [patience] milliseconds at a time and goes to the end of the queue again:
+ * all that has come meanwhile has its turn, but no picture, for the map's thread draws only when its queue is empty.
  *
  * [soon]: at the very front of the main thread's queue. Between two of its messages the main thread sees to MapLibre's own queue, in which the
  * camera waits; so after one message without news the camera is there.
@@ -54,16 +66,21 @@ internal class PaintNotes(
     private val patience: Long = PATIENCE,
 ) {
     /** All steps of the camera in one turn of the main thread: a finger that moves, zooms and turns the map makes three, and the map draws the last. */
-    private class Turn(@Volatile var camera: PaintCamera) {
-        val come = CountDownLatch(1)
-        /** Guarded by this. */
-        var over = false
-        var late = false
+    private inner class Turn(@Volatile var camera: PaintCamera) : Runnable {
+        private val come = CountDownLatch(1)
+
+        /** On the map's thread. */
+        override fun run() {
+            come.await(patience, TimeUnit.MILLISECONDS)
+            // Guarded, so that it is in the queue again before the main thread can put the next turn there.
+            synchronized(this) { if (come.count == 0L) steps.put(camera, clock()) else queue(this) }
+        }
+
+        fun over() = synchronized(this) { come.countDown() }
     }
 
     private var turn: Turn? = null
     private var fresh = false
-    private var there = 0L
     private val looking = Runnable { look() }
 
     /** On the main thread, while MapLibre tells that the camera is another. */
@@ -73,35 +90,23 @@ internal class PaintNotes(
             it.camera = camera
             return
         }
-        val t = Turn(camera)
-        turn = t
-        queue(Runnable {
-            val came = t.come.await(patience, TimeUnit.MILLISECONDS)
-            synchronized(t) { if (came || t.over) steps.put(t.camera, clock()) else t.late = true }
-        })
+        turn = Turn(camera).also(queue)
         soon(looking)
     }
 
     private fun look() {
         if (fresh) {
             fresh = false
-            there = clock()
             soon(looking)
             return
         }
-        val t = turn ?: return
+        turn?.over()
         turn = null
-        synchronized(t) {
-            t.over = true
-            // The main thread was busy for long, or waited for the map's own: what was finished since is of the new camera.
-            if (t.late) steps.put(t.camera, there)
-        }
-        t.come.countDown()
     }
 
     companion object {
-        /** Milliseconds for which the map's thread waits at most. The main thread may be waiting for it in turn. */
-        const val PATIENCE = 40L
+        /** Milliseconds for which a question of the main thread may have to wait behind a note. */
+        const val PATIENCE = 4L
     }
 }
 

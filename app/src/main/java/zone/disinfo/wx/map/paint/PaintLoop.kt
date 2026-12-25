@@ -183,7 +183,7 @@ internal class PaintLoop(
         count++
         // Every second picture is left out while it plays; there is nothing new to see then.
         if (!anew && !moved && !land && !inks) {
-            due = maxOf(due, now - EARLY) + SIXTIETH
+            step(now)
             return FRAME
         }
         val seen = steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene
@@ -192,7 +192,7 @@ internal class PaintLoop(
         return when (chip.draw(seen, camera, pace.density, anew, old, soft, inking)) {
             Drawn.Shown -> {
                 land = false
-                due = maxOf(due, now - EARLY) + SIXTIETH
+                step(now)
                 if (flows) pace.shown(clock()) else pace.rest()
                 if (anew) {
                     paintedScene = scene
@@ -221,6 +221,14 @@ internal class PaintLoop(
             }
             Drawn.Lost -> failed("The chip loses its memory again and again")
         }
+    }
+
+    /**
+     * One picture of the sixty has had its turn. Those of a map that shows itself come without waiting for theirs, and may not use up the turns of
+     * what shall be seen when it stands still again.
+     */
+    private fun step(now: Long) {
+        due = minOf(maxOf(due, now - EARLY), now + EARLY) + SIXTIETH
     }
 
     /**

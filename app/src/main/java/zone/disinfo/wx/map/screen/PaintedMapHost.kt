@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
@@ -202,6 +203,8 @@ internal class PaintedMapHost(
     private var sightJob: Job? = null
     private var roomsFor: List<Any?>? = null
 
+    private val main = Handler(context.mainLooper)
+    private val idling = Runnable { idle() }
     private val beat = Channel<Unit>(Channel.CONFLATED)
     private var before = 0L
 
@@ -230,7 +233,12 @@ internal class PaintedMapHost(
         map.addOnCameraIsChangingListener(::moves)
         map.addOnCameraDidChangeListener { moves() }
         map.addOnDidFailLoadingMapListener { if (style == null) bare = true }
-        map.addOnDidBecomeIdleListener { idle() }
+        // In a message of its own: MapLibre tells it before the camera of a finger's step is handed over, and until then its thread, which has to
+        // answer for the names, stands at the note of that camera ([PaintNotes]).
+        map.addOnDidBecomeIdleListener {
+            main.removeCallbacks(idling)
+            main.post(idling)
+        }
         map.setOnTouchListener { _, _ ->
             map.parent?.requestDisallowInterceptTouchEvent(true)
             false
@@ -777,6 +785,7 @@ internal class PaintedMapHost(
         frostJob?.cancel()
         sightJob?.cancel()
         reading?.cancel()
+        main.removeCallbacks(idling)
         // The paint lets go of the map's glass first, or the map's thread would wait for nobody.
         stage.close()
         map.onDestroy()
