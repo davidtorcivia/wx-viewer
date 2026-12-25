@@ -18,7 +18,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 
 **Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
-Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.45 MB of 17.50, packed 7.14 of 8. **0.05 MB are left.** Boston (0.71 MB) lies in the debug build alone.
+Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.49 MB of 17.50, packed 7.16 of 8. **0.006 MB are left**, so whatever comes next must first take something away. Boston (0.71 MB) lies in the debug build alone.
 **All six cities together would be 5.38 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
 
 ## Which file to install
@@ -127,7 +127,7 @@ bash gradlew :app:assemblePreview
 python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk
 ```
 
-**There are only 0.29 MB left on the phone, cities not counted.** The river scene, or the land and letters of the painted map (0.9 MB), go over the
+**There are only 0.006 MB left on the phone, cities not counted.** The river scene, or the land and letters of the painted map (0.9 MB), go over the
 limit as long as MapLibre is in the app. Then the gate must fail; do not raise the limit without asking the owner.
 
 The goal is 4 MB to download and 6 MB on the phone. MapLibre alone is more than that on the phone, so the goal needs our own map:
