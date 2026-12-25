@@ -42,6 +42,9 @@ internal object SheetSkyline {
         "southwest" to intArrayOf(0, 427, 40, 420, 60, 410, 66, 340, 72, 326, 108, 320, 116, 340, 122, 400, 170, 430, 230, 420, 290, 430, 300, 390, 318, 386, 326, 425, 400, 429),
     )
 
+    /** Those that have a line of their own. */
+    val lands: Set<String> get() = LINES.keys
+
     /** A land without a line of its own is as flat as the plains. */
     fun of(land: String): StripLand {
         val line = LINES[land] ?: LINES.getValue("plains")

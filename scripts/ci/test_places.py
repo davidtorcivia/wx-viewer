@@ -24,7 +24,7 @@ class PlacesTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.app = places.App(Path(folder.name) / "app")
         real = places.App()
-        for ours, theirs in ((self.app.catalogue, real.catalogue), (self.app.golden, real.golden), (self.app.licences, real.licences)):
+        for ours, theirs in ((self.app.catalogue, real.catalogue), (self.app.lands, real.lands), (self.app.golden, real.golden), (self.app.licences, real.licences)):
             ours.parent.mkdir(parents=True, exist_ok=True)
             ours.write_text(theirs.read_text())
         self.app.licences.write_text("- drawing: ours\n")
@@ -147,15 +147,45 @@ class PlacesTest(unittest.TestCase):
         text.write_text("New York is one of them")
         self.assertIn("docs/scene-packs.md", self.remove("ny")[1])
 
-    def test_a_region_is_not_taken_for_a_city(self):
+    def test_a_region_comes_in_whole_or_not_at_all(self):
         self.pack = self.pack.with_name("plains.sheets")
         self.pack.write_bytes(b"x")
-        self.refused("The app cannot show regions yet")
+        cities = self.app.catalogue.read_bytes()
+        self.refused("A region has no circle")
+        self.refused("The tests that go through the regions fail with it", circle=(), tests=1)
+        self.assertEqual(b"x", self.asked[0]["app/src/main/assets/sheets/plains.sheets"], "the tests see it in its place")
+        code, said = self.add("--check", circle=())
+        self.assertEqual((0, self.before), (code, self.state()), said)
+        code, said = self.add(circle=())
+        self.assertEqual(0, code, said)
+        line = self.app.regions()["plains"]
+        self.assertEqual((1, "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"), (line["bytes"], line["sha256"]))
+        self.assertEqual(cities, self.app.catalogue.read_bytes(), "it is no city")
+        self.assertEqual(b"x", (self.app.sheets / "plains.sheets").read_bytes())
+
+    def test_a_region_has_limits_and_a_name(self):
+        self.pack = self.pack.with_name("Plains 2.sheets")
+        self.pack.write_bytes(b"x")
+        self.refused("no name for a region", circle=())
+        self.pack = self.pack.with_name("plains.sheets")
+        self.pack.write_bytes(bytes(4_000_001))
+        self.refused("over the limit of 4,000,000", circle=())
+        self.pack.write_bytes(bytes(3_900_000))
+        self.app.write_regions({**self.app.regions(), "south": {"land": "south", "bytes": 28_000_000, "sha256": "0" * 64}})
+        self.before = self.state()
+        self.refused("over the limit of 32,000,000", circle=())
+
+    def test_what_is_written_of_the_regions_is_what_lies_there(self):
+        real = places.App()
+        self.app.write_regions(real.regions())
+        self.assertEqual(real.lands.read_text(), self.app.lands.read_text())
 
     def test_the_limits_are_those_of_the_size_gate(self):
         gate = (HERE.parent / "check-app-size.py").read_text()
         self.assertIn(f"\nCITY_LIMIT = {places.CITY_LIMIT:_}\n", gate)
         self.assertIn(f"\nCITIES_LIMIT = {places.ALL_LIMIT:_} ", gate)
+        self.assertIn(f"\nSETTING_LIMIT = {places.LAND_LIMIT:_}\n", gate)
+        self.assertIn(f"\nSETTINGS_LIMIT = {places.LANDS_LIMIT:_}\n", gate)
 
     def test_what_is_written_is_what_lies_there(self):
         app = places.App()
