@@ -6,27 +6,46 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import zone.disinfo.wx.MainActivity
+import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.AppSettings
 import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.Place
@@ -54,6 +73,9 @@ class CityWeatherDeviceTest {
     private val far = Place("city-page-far", "Marfa, TX", 30.309, -104.021)
     private var before: AppSettings? = null
     private var scale = ""
+
+    @get:Rule
+    val test = TestName()
 
     @Before
     fun onlyInThePressLane() {
@@ -99,7 +121,8 @@ class CityWeatherDeviceTest {
         press(TEN)
         val days = days()
         press(days.last())
-        await("the last day is not reached: ${stop()}") { stop() == checkNotNull(hours()).rangeInfo.max.toInt() }
+        // While Ten days goes the hours are not there yet.
+        await("the last day is not reached") { hours()?.rangeInfo?.let { it.current == it.max } == true }
         val last = rested()
         Thread.sleep(1500)
         look("last-day")
@@ -116,18 +139,16 @@ class CityWeatherDeviceTest {
         val high = room().height()
         saysNow()
         stroke(wide * .7f, high * .5f, wide * .7f, high * .15f)
-        await("a stroke up does not open Details") { find { it.text?.toString() == "Wind" } != null }
-        // It stands before it is looked at.
-        await("Details has no Close") { find { it.text?.toString() == "Close" } != null }
+        await("a stroke up does not open Details, or its word does not say Close") { isDetails(true) }
         look("details")
         glass.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        await("Back does not close Details") { find { it.text?.toString() == "Wind" } == null }
+        await("Back does not close Details, or its word still says Close") { isDetails(false) }
         assertEquals("Back has left the hour", 0, rested())
 
         press(DETAILS)
-        await("the word does not open Details") { find { it.text?.toString() == "Wind" } != null }
-        press("Close")
-        await("its Close does not close Details") { find { it.text?.toString() == "Wind" } == null }
+        await("the word does not open Details") { isDetails(true) }
+        press(CLOSE)
+        await("its Close does not close Details") { isDetails(false) }
 
         press(TEN)
         val days = days()
@@ -136,7 +157,7 @@ class CityWeatherDeviceTest {
         printed()
         Thread.sleep(3000)
         look("ten-days")
-        press("Close")
+        press(CLOSE)
         await("Close does not close Ten days") { hours() != null }
         press(TEN)
         days()
@@ -174,17 +195,31 @@ class CityWeatherDeviceTest {
     }
 
     @Test
-    fun withoutAForecastThereIsThePictureAndThePhoneMayTurn() = app(isTold = false) {
-        await("no page") { hours() != null }
+    fun withoutAForecastThereIsThePictureAndThePhoneMayTurn() = app(isTold = false) { app ->
+        await("no page") { page() != null }
         printed()
         // Nobody answers: the page says so, invents nothing, and offers to try again.
-        await("it does not say that there is no forecast") { find { it.text?.toString() == "Try again" } != null }
-        val says = everything()
+        var says = emptyList<String>()
+        await("it does not say that there is no forecast") {
+            // Read down to the foot, or what must not be there could be missed.
+            says = everything()
+            says.containsAll(listOf("Boston", "Try again", "Radar", "Plumes", "Alerts"))
+        }
         assertTrue("a temperature that nobody forecast: $says", says.none { Regex("-?\\d+°").containsMatchIn(it) })
+        // One hour of which nothing is known: nothing to turn, no value, and no way to what would be empty.
+        val page = checkNotNull(page())
+        assertNull("hours that nobody forecast", page.rangeInfo)
+        assertEquals("more than anybody knows", "Now.", AccessibilityNodeInfoCompat.wrap(page).stateDescription?.toString())
+        assertEquals("ways to nothing", emptyList<String>(), says.filter { it == DETAILS || it == TEN })
         look("no-forecast")
+        // The turned page is a new one, and asks again: then there is a forecast, and hours to turn. While the first asking still runs, for the warnings or the rain, it would only wait for that.
+        val asking = asking(app)
+        await("the first asking does not end", 90) { !asking.isActive }
         save(boston)
         assertTrue("the glass does not turn", glass.setRotation(UiAutomation.ROTATION_FREEZE_90))
-        await("the page does not turn with the phone", 60) { context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && hours() != null && room().let { it.width() < it.height() * 3 } }
+        await("the page does not turn with the phone", 60) { context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && hours() != null && room().let { it.width() > it.height() && it.width() < it.height() * 3 } }
+        val now = saysNow()
+        assertTrue("no temperature in: $now", '°' in now || "degrees" in now)
         printed(1)
         Thread.sleep(1500)
         look("sideways")
@@ -199,40 +234,65 @@ class CityWeatherDeviceTest {
         WeatherRepository.clearMemoryCache()
     }
 
-    private fun app(isTold: Boolean = true, what: () -> Unit) {
+    private fun app(isTold: Boolean = true, what: (ActivityScenario<MainActivity>) -> Unit) {
         if (isTold) save(boston, far)
         // The log is not wiped: the lane reads the times of all tests out of it at the end.
         begun = System.currentTimeMillis()
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { app ->
             try {
-                what()
+                what(app)
             } catch (e: Throwable) {
-                look("failed")
-                Log.i(TAG, "on the page: ${everything()}")
+                runCatching(::tell).onFailure { Log.i(TAG, "cannot tell more: $it") }
                 throw e
             }
         }
     }
 
+    /** All that the app asks for the place at once; the page may say long before its end that there is no forecast. */
+    private fun asking(app: ActivityScenario<MainActivity>): Job {
+        var job: Job? = null
+        app.onActivity {
+            job = WxViewModel::class.java.getDeclaredField("loadJob").run {
+                isAccessible = true
+                get(ViewModelProvider(it)[WxViewModel::class.java]) as Job?
+            }
+        }
+        return checkNotNull(job)
+    }
+
     // The page, as TalkBack finds it
 
-    private fun find(isIt: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? = all(isIt).firstOrNull()
+    private fun find(isIt: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? = nodes().firstOrNull(isIt)
 
-    private fun all(isIt: (AccessibilityNodeInfo) -> Boolean): List<AccessibilityNodeInfo> {
-        val out = ArrayList<AccessibilityNodeInfo>()
-        fun AccessibilityNodeInfo.search() {
-            if (isIt(this)) out += this
-            for (i in 0 until childCount) getChild(i)?.search()
+    private fun all(isIt: (AccessibilityNodeInfo) -> Boolean): List<AccessibilityNodeInfo> = nodes().filter(isIt).toList()
+
+    /**
+     * What is on the glass now, and never what was there a moment ago. This connection keeps what it has read until the page tells that it has changed, and Compose tells it only to services
+     * that people have switched on, which are switched off while a test is connected. So a word deep in the page can stay the old one here. Most likely that is why Close was once still read
+     * after Details had been shut; it was seen in a model of the connection, not on the device.
+     */
+    private fun nodes(): Sequence<AccessibilityNodeInfo> = sequence {
+        val canForget = Build.VERSION.SDK_INT >= 34
+        if (canForget) glass.clearCache()
+        suspend fun SequenceScope<AccessibilityNodeInfo>.search(node: AccessibilityNodeInfo) {
+            if (!canForget && !node.refresh()) return
+            yield(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let { search(it) }
         }
-        glass.rootInActiveWindow?.search()
-        return out
+        glass.rootInActiveWindow?.let { search(it) }
     }
 
     private fun AccessibilityNodeInfo.isCalled(name: String) = text?.toString() == name || contentDescription?.toString() == name
 
-    private fun everything() = all { it.text != null || it.contentDescription != null }.map { "${it.text ?: it.contentDescription}" }
+    private fun everything() = nodes().mapNotNull { (it.text ?: it.contentDescription)?.toString() }.toList()
 
-    /** The hours of the page, one thing with a value. The old page has none that is called like the place. */
+    /** Whether Details is open, or shut, with its facts and with its word in the foot. What is asked for is always there, so a glass with nothing on it is neither. */
+    private fun isDetails(open: Boolean): Boolean = everything().let { (if (open) CLOSE else DETAILS) in it && (if (open) DETAILS else CLOSE) !in it && ("Wind" in it) == open }
+
+    /** The page of Boston; the name in the row of places is a text. The old page has nothing that is called so. */
+    private fun page(): AccessibilityNodeInfo? = find { it.contentDescription?.toString() == "Boston" }
+
+    /** The hours of the page, one thing with a value. As long as there is no forecast it has none. */
     private fun hours(): AccessibilityNodeInfo? = find { it.rangeInfo != null && it.contentDescription?.toString() == "Boston" }
 
     private fun stop(): Int = hours()?.rangeInfo?.current?.toInt() ?: -1
@@ -260,7 +320,10 @@ class CityWeatherDeviceTest {
         return says
     }
 
-    private fun room(): Rect = Rect().also { checkNotNull(glass.rootInActiveWindow).getBoundsInScreen(it) }
+    private fun room(): Rect = Rect().also { room ->
+        // Between two activities there is none.
+        await("nothing is on the glass") { glass.rootInActiveWindow?.getBoundsInScreen(room) != null }
+    }
 
     /** What the prints of Ten days are called, from today on. */
     private fun days(): List<String> {
@@ -315,9 +378,45 @@ class CityWeatherDeviceTest {
         touch(MotionEvent.ACTION_UP, toX, toY)
     }
 
-    private fun look(name: String) {
-        val b = glass.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false) ?: return
+    private fun look(name: String): Bitmap? {
+        val b = glass.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false) ?: return null
         File(deviceArtifactDirectory(context), "page-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return b
+    }
+
+    // What a failed test leaves behind. Often only the log of the lane can be read, so it is all in there; the lane prints the small picture
+
+    private fun tell() {
+        val name = "failed-${test.methodName}"
+        look(name)?.let { b ->
+            val small = Bitmap.createScaledBitmap(b, SMALL, b.height * SMALL / b.width, true)
+            File(deviceArtifactDirectory(context), "page-$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 60, it) }
+        }
+        fun say(what: String, all: () -> Any?) = Log.i(TAG, "${test.methodName}, $what: ${runCatching(all).getOrElse { it }}".take(LINE))
+        // A word that is in one of these two and not in the other is most likely a fault of the reading, not of the page.
+        say("on the page as it is read here") { everything() }
+        say("on the page as the page itself has it", ::itself)
+        say("hours") { page()?.let { "${it.rangeInfo?.run { "$min to $max at $current" }}, ${AccessibilityNodeInfoCompat.wrap(it).stateDescription}" } }
+    }
+
+    /** The sheets that stand on the page, each with its place, and all its words: straight from the page and not by way of a connection. */
+    private fun itself(): String {
+        var says = "the app does not answer"
+        val asked = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            says = runCatching {
+                fun compose(v: View): List<ViewRootForTest> = if (v is ViewRootForTest) listOf(v) else (v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { compose(g.getChildAt(it)) } }.orEmpty()
+                fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).joinToString { activity ->
+                    val nodes = compose(activity.window.decorView).flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
+                    val sheets = nodes.mapNotNull { n -> n.config.getOrNull(SemanticsProperties.PaneTitle)?.let { "$it at ${n.boundsInRoot}" } }
+                    "sheets $sheets, words ${nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }}"
+                }
+            }.getOrElse { "$it" }
+            asked.countDown()
+        }
+        asked.await(10, TimeUnit.SECONDS)
+        return says
     }
 
     private fun await(what: String, seconds: Long = 60, test: () -> Boolean) {
@@ -335,5 +434,10 @@ class CityWeatherDeviceTest {
         const val NOW = "Now"
         const val DETAILS = "Details"
         const val TEN = "Ten days"
+        /** The word of Details while it is open, and that of Ten days. */
+        const val CLOSE = "Close"
+        /** So many letters fit into one line of Android's log, and so many dots wide is the picture in the log of the lane. */
+        const val LINE = 3500
+        const val SMALL = 300
     }
 }

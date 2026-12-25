@@ -9,6 +9,7 @@ mkdir -p "$output"
 adb install -r "$debug_apk"
 adb install -r -t "$tests_apk"
 adb logcat -c || true
+adb shell "rm -f $remote/page-failed-*" || true
 set +e
 timeout 2100 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest,zone.disinfo.wx.print.CityPressDeviceTest,zone.disinfo.wx.print.CityScreenDeviceTest,zone.disinfo.wx.map.paint.PaintDeviceTest,zone.disinfo.wx.map.screen.PaintedMapDeviceTest,zone.disinfo.wx.ui.city.CityWeatherDeviceTest \
   -e additionalTestOutputDir "$remote" \
@@ -26,4 +27,13 @@ fi
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
 grep -qE '^OK \(25 tests\)' "$output/instrumentation.log" || result=1
+if [ "$result" != 0 ]; then
+  # Where only the log can be read: what stood on the glass when a test failed. "base64 -d" makes the picture of the lines between the marks.
+  for picture in "$output"/page-failed-*.jpg; do
+    [ -s "$picture" ] || continue
+    echo "----- begin ${picture##*/} -----"
+    base64 -w 160 "$picture"
+    echo "----- end ${picture##*/} -----"
+  done
+fi
 exit "$result"
