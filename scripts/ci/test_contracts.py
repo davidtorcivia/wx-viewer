@@ -90,6 +90,12 @@ class InstrumentationContractTest(unittest.TestCase):
         self.assertIn(f"OK \\({len(names)} tests\\)", script)
         self.assertNotIn('press', coverage.LANES)
 
+    def test_the_press_lane_may_stand_apart_only_while_painted_pages_are_off_by_default(self):
+        # Whoever switches them on for everybody must first make the press lane one of those that hold back changes.
+        app = (HERE.resolve().parents[1] / 'app/src/main/java/zone/disinfo/wx/ui/WxApp.kt').read_text()
+        rule = 'fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =\n    settings.paintedMap ?: debug\n'
+        self.assertTrue(rule in app or 'press' in coverage.LANES)
+
     def test_the_app_s_press_is_held_against_the_web_without_a_device(self):
         root = HERE.resolve().parents[1]
         workflow = (root / '.github/workflows/press.yml').read_text()
