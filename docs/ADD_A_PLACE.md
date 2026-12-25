@@ -52,7 +52,7 @@ python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm
 The same command; without `--lat --lon --km` it keeps its circle. The version must be higher; the kit counts it up with every build. Three things differ:
 - **Boston** (`door`) is what the press itself is proved with. A new pack of it needs new prints and numbers from the web press in the same commit: [scene-packs.md](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved).
 - **A city that asks for engine 2 or more** needs new numbers of the web press in the same commit, `values-<city>.json.gz`: `CityValuesTest` says so if they are missing or of another pack ([how](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved)).
-- **Augusta and the river** are packs of an older press. `CityPackTest` takes the river apart for what only such packs have, so the river must stay what it is.
+- **The river** is a pack of an older press. `CityPackTest` takes it apart for what only such packs have, so it must stay what it is.
 
 ## When it says no
 | it says | then |

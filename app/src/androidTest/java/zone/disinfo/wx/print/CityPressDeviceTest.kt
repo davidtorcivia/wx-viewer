@@ -45,7 +45,7 @@ import zone.disinfo.wx.deviceArtifactDirectory
 
 /**
  * Boston out of its pack on a real device: the chance of the chip to the last bit, six moments held against the prints of the web press, and how
- * long everything takes. And the proving city, which has clouds of its own, fronts and windows one by one, so that both long texts of the last
+ * long everything takes. New York, Atlanta and Los Angeles are printed for what only they ask of a chip. And the proving city, which has clouds of its own, fronts and windows one by one, so that both long texts of the last
  * pass run on a chip. Run by scripts/run-press-device.sh, in the press lane; the prints and the times are saved with it.
  */
 @RunWith(AndroidJUnit4::class)
@@ -57,8 +57,8 @@ class CityPressDeviceTest {
     @Before
     fun onlyInThePressLane() = assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
 
-    /** One city as an app would hold it. [bare]: 412 x 725 dp from the corner of the drawing, without words, as the web press printed the proving city. */
-    private inner class Boston(private val workers: ExecutorService, bytes: ByteArray = context.assets.open("cities/door.pack").use { it.readBytes() }, bare: Boolean = false) : AutoCloseable {
+    /** One city as an app would hold it. [bare]: 412 x 725 dp from the corner of the drawing with the land so far to the side, without words, as the web press printed every city but Boston. */
+    private inner class Boston(private val workers: ExecutorService, bytes: ByteArray = context.assets.open("cities/door.pack").use { it.readBytes() }, bare: Float? = null) : AutoCloseable {
         val pack: CityPack
         val numbers: CityNumbers
         val shelf: PlaneShelf
@@ -73,7 +73,7 @@ class CityPressDeviceTest {
         }
 
         /** The window of the stored prints: 412 x 725 dp, with the words, the number and the strip of the web page. */
-        private val page = if (bare) PressPage(PressLay(W, H, 0f, 0f, 2f, .5f), null, null, null, null) else PageLayout.place(PressWindow(412.0, 725.0, 2.0, 172.0, 46.22, 605.0, 200.68 / 116, 116.0), CameraScene.of(numbers, numbers.example(), Company.Story)).page
+        private val page = if (bare != null) PressPage(PressLay(W, H, 0f, 0f, 2f, bare), null, null, null, null, 412.0) else PageLayout.place(PressWindow(412.0, 725.0, 2.0, 172.0, 46.22, 605.0, 200.68 / 116, 116.0), CameraScene.of(numbers, numbers.example(), Company.Story)).page
         val hand = PressHand(mind, shelf, AssetStock(context), { _, _ -> page }, workers) {}
 
         /** The loop knows hours, this test chosen weathers too. */
@@ -165,7 +165,24 @@ void main() {
     @Test
     fun theChipPrintsCloudsFrontsAndWindowsAsTheWebPressDoes() {
         val bytes = instrumentation.context.assets.open("press/proving.pack").use { it.readBytes() }
-        prints("proving", PROVING) { Boston(it, bytes, bare = true) }
+        prints("proving", PROVING) { Boston(it, bytes, bare = .5f) }
+    }
+
+    /** What the later engines brought: strokes and shafts of rain, a low sun in a wet street, steam. */
+    @Test
+    fun theChipPrintsTheStormOfNewYorkAsTheWebPressDoes() = city("ny", 0f, listOf(3.0, 29.0).map { "h%02.0f".format(Locale.ROOT, it) to PressMoment(it) })
+
+    /** A lamp lights the porch from behind a window, and those who sit there throw a shadow. */
+    @Test
+    fun theChipPrintsTheLampOfAtlantaAsTheWebPressDoes() = city("atl", 1f, listOf("h08" to PressMoment(8.0)))
+
+    /** Seams of flats, lamps in the fog of a valley, snow that lies on the far range alone. */
+    @Test
+    fun theChipPrintsLosAngelesAsTheWebPressDoes() = city("la", 1f, listOf("h05" to PressMoment(5.0), "snow-12" to PressMoment(0.0, wish = Wish(Weather.Snow, 12.0, .7))))
+
+    private fun city(city: String, slide: Float, moments: List<Pair<String, PressMoment>>) {
+        val bytes = context.assets.open("cities/$city.pack").use { it.readBytes() }
+        prints(city, moments) { Boston(it, bytes, bare = slide) }
     }
 
     /** Each of the [moments] must be as near to the stored print of it as [MEAN] and [SQUARE] say. */

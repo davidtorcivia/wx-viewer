@@ -6,8 +6,7 @@ screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
 **State on 25 December 2026.** Six packs are built into the app and read by it, in every build alike. A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta and Los Angeles follow.** The other two, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
-keep the river. No city lies around Denver, so it has the plain page. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
+([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles and Augusta follow.** The sixth pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. No city lies around Denver, so it has the plain page. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
 
 ## What is in a pack
 
@@ -120,7 +119,7 @@ What goes wrong on the way ends in the river or in a still picture, never in a c
 | the chip cannot print (`ChipRefused`) | the finished picture of the city |
 
 The river now goes through the same door: `RiverSource` is a `SceneSource`, `LivePress` a `ScenePress`. It has its own files and its own
-press as before; `river.pack` is one of the five that the press of the kit does not take.
+press as before; `river.pack` is the one that the press of the kit does not take.
 
 ### The engine
 
@@ -197,7 +196,8 @@ They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then
 The numbers stayed, but for the lightning, which now has fewer points: `scripts/cities/bolts.js` asks the web press for those alone and stops if any other number has changed.
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
-`CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
+`CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times, and two of New York, one of Atlanta and two of Los Angeles: without words, 412 x 725 dp from the corner of the drawing. A new pack of one of those needs these prints anew
+(`app/src/androidTest/assets/press/`, a quarter of the size, made with `kit_golden.js`).
 
 **Chance is the same on every chip.** Grain, stars, rain and snow come from whole numbers of 32 bits (`PressPrograms.CHANCE`), no longer from the last digits
 of a sine, which every chip rounds its own way. `ChanceTest` holds the numbers against those of the web press, and `CityPressDeviceTest` asks the chip for them bit
@@ -227,7 +227,7 @@ node scripts/cities/proof.js end <folder> <prints> <where to put the app's print
 
 New York was held so on 25 December 2026 on pages of 412 x 892, 360 x 640, 412 x 1100 and 800 x 640 dp at two dots: thirteen moments, day and night, storm with its shafts of rain, thunder, snow, fog, still and moving. Mean at most .002 of 255, the worst square .34.
 Atlanta likewise, sixteen moments on 412 x 892, 360 x 640 and 412 x 1100 dp, among them the lamp that throws the light of a window on the boards: mean at most .001, the worst square .39.
-Los Angeles likewise, seventeen moments on the same three pages: mean at most .001, the worst square .21. No device has printed them yet.
+Los Angeles likewise, seventeen moments on the same three pages: mean at most .001, the worst square .21. And Augusta, twelve moments on two pages: mean at most .001, the worst square 1.33. No device has printed them yet.
 
 `KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.
