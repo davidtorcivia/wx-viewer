@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
+import kotlin.math.abs
 import zone.disinfo.wx.city.CityPack
 
 /*
@@ -114,7 +115,11 @@ internal class FinishedLooks(private val pictures: List<Pixels>, private val lig
         private val PARTS = listOf(Tone.Part.lo to .35, Tone.Part.hi to .45, Tone.Part.sat to .12, Tone.Part.ta to 1.0, Tone.Part.tb to 1.0, Tone.Part.cl to .2, Tone.Part.shade to .1)
 
         /** Where they lie in a window, in dp: left, top, right, bottom. */
-        fun place(facts: CityFacts, look: PageCamera.Look): FloatArray = FloatArray(4) { ((facts.master[it] - if (it % 2 == 0) look.x0 else look.y0) * look.scale).toFloat() }
+        fun place(numbers: CityNumbers, look: PageCamera.Look): FloatArray {
+            // They are printed at slide 1. Where the land goes with the page they go with the land: with its nearest flats, of which most is seen.
+            val down = if (numbers.city.moves) (numbers.flats.maxByOrNull { abs(it.slide[1]) }?.slide?.get(1) ?: 0.0) * (look.slide - 1) else 0.0
+            return FloatArray(4) { ((numbers.city.master[it] - if (it % 2 == 0) look.x0 else look.y0 - down) * look.scale).toFloat() }
+        }
     }
 }
 

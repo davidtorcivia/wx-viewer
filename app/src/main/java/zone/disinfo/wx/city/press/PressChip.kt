@@ -188,6 +188,9 @@ internal class PressChip {
 
     fun blend(on: Boolean) = if (on) GLES30.glEnable(GLES30.GL_BLEND) else GLES30.glDisable(GLES30.GL_BLEND)
 
+    /** What of a sheet is written: its three colours, and its fourth number. */
+    fun mask(colour: Boolean, alpha: Boolean) = GLES30.glColorMask(colour, colour, colour, alpha)
+
     fun draw(corners: Int = 4) = GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, corners)
 
     /** Draws in [bands] pieces, one under the other, and hands each to the chip by itself, so that other apps' pictures come in between. */

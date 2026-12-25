@@ -19,7 +19,8 @@ import zone.disinfo.wx.city.Refusal
  * every page, and prints hours of its own days and chosen weathers. Nothing in here knows a city by its name, so a new one is held as soon as it is in the catalogue.
  *
  * With PLACE_PACK=<pack> this one is held instead, before it is in the app, and what is in it and what is wrong or missing is written to PLACE_PROOF=<folder>, with the calls of the
- * prints, which scripts/cities/proof.js turns into pictures. scripts/places/add does all of this.
+ * prints, which scripts/cities/proof.js turns into pictures. scripts/places/add does all of this. With PLACE_NAMES=h16_5,rain-19,thunder-22+46 other moments are printed, with
+ * PLACE_SIZE=412x1100 on another page; how the picture lies on it is told in page.json, so that scripts/cities/kit_golden.js can ask the web press for the same prints.
  */
 class KitCitiesTest {
     private val proof = System.getenv("PLACE_PROOF")?.let(::File)
@@ -64,10 +65,23 @@ class KitCitiesTest {
         "h" + (if (hour % 1 == 0.0) "%02d".format(hour.toInt()) else hour.toString().replace('.', '_'))
     } + listOf("rain-13", "thunder-22", "snow-12", "fog-8")
 
-    private fun moment(name: String): PressMoment =
-        if (name[0] == 'h' && '-' !in name) PressMoment(name.drop(1).replace('_', '.').toDouble()) else wish(Weather.entries.first { it.name.lowercase() == name.substringBefore('-') }, name.substringAfter('-').toDouble())
+    /** `+46` behind a moment: step 46 of all that moves. */
+    private fun moment(name: String): PressMoment = moment(name.substringBefore('+'), name.substringAfter('+', "").toDoubleOrNull())
 
-    private fun wish(weather: Weather, clock: Double) = PressMoment(0.0, wish = Wish(weather, clock, .7))
+    private fun moment(name: String, step: Double?): PressMoment =
+        if (name[0] == 'h' && '-' !in name) PressMoment(name.drop(1).replace('_', '.').toDouble(), step ?: 0.0, step != null)
+        else wish(Weather.entries.first { it.name.lowercase() == name.substringBefore('-') }, name.substringAfter('-').toDouble(), step)
+
+    private fun wish(weather: Weather, clock: Double, step: Double? = null) = PressMoment(0.0, step ?: 0.0, step != null, Wish(weather, clock, .7))
+
+    /** The page as the web press wants to be told it. */
+    private fun told(placed: Placed): JSONObject = placed.page.run {
+        fun box(b: FloatArray?) = b?.let { JSONArray(it.map(Float::toDouble)) } ?: JSONObject.NULL
+        val cam = JSONObject().put("x0", lay.x0.toDouble()).put("y0", lay.y0.toDouble()).put("s", lay.dots / 2.0).put("w", lay.width / 2.0).put("slide", lay.slide.toDouble()).put("band", box(band) )
+        if (wordsBox != null) cam.put("quiet", JSONArray(listOf(box(wordsBox), box(numberBox))))
+        if (foot != null) cam.put("foot", box(foot))
+        JSONObject().put("width", lay.width).put("height", lay.height).put("cam", cam)
+    }
 
     private fun look(bytes: ByteArray): Found = Found().apply {
         val pack = trying("the file") { CityPack.open(bytes, CityStore.sha256(bytes)) } ?: return@apply
@@ -78,7 +92,7 @@ class KitCitiesTest {
         val numbers = trying("the numbers") { CityNumbers.of(pack) } ?: return@apply
         read(pack)
         if (trying("the strip of hours") { StripLand.of(pack) ?: Unit } == Unit) missing += "a land for the strip of hours: without one the strip has sky and weather only"
-        if (numbers.city.air == null) missing += "\"air\", the box in which strokes fall over the first picture: rain and snow stand until the press prints, and for ever on a phone that cannot"
+        if (numbers.city.air == null) missing += "\"air\", the box in which strokes fall over the first picture: the app takes ${numbers.air.map { Math.round(it) }}, what floor, beam and posts leave free"
         looks(pack, numbers)
         trying("the pages") { pages(numbers) }
         trying("the prints") { prints(pack, numbers) }
@@ -132,12 +146,15 @@ class KitCitiesTest {
 
     private fun Found.prints(pack: CityPack, numbers: CityNumbers) {
         val hours = numbers.example()
-        val page = PageLayout.place(window(412.0, 892.0, numbers.city), CameraScene.of(numbers, hours, Company.Story)).page
+        val (width, height) = System.getenv("PLACE_SIZE")?.takeIf { proof != null }?.split('x')?.map(String::toDouble) ?: listOf(412.0, 892.0)
+        val placed = PageLayout.place(window(width, height, numbers.city), CameraScene.of(numbers, hours, Company.Story))
+        val page = placed.page
         val planes = PlaneShelf(pack, numbers, null)
         val workers = PlaneShelf.workers()
         val bell = Semaphore(0)
-        val names = names(numbers.city)
+        val names = System.getenv("PLACE_NAMES")?.takeIf { proof != null }?.split(',') ?: names(numbers.city)
         proof?.let { File(it, "names.txt").writeText(names.joinToString("") { n -> "$n\n" }) }
+        proof?.let { File(it, "page.json").writeText(told(placed).toString()) }
         try {
             PaperChip(proof).use { paper ->
                 val hand = PressHand(CityMind(numbers, hours, Company.Story, planes.weights), planes, stock, { _, _ -> page }, workers) { bell.release() }

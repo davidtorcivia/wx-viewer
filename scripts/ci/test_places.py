@@ -73,7 +73,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual({"city": "phl", "name": "Philadelphia", "kind": "kit", "version": 3, "engine": 2, "format": 1, "bytes": 6,
                           "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.95, "lon": -75.17, "km": 40.0}, line)
         self.assertEqual(b"a pack", (self.app.assets / "phl.pack").read_bytes())
-        self.assertEqual(["atl", "aug", "door", "la", "ny", "phl", "river"], list(self.app.cities()))
+        self.assertEqual(["atl", "augusta", "door", "la", "ny", "phl", "river"], list(self.app.cities()))
         self.assertIn("phl numbers 1\nphl looks 2\nriver ", self.app.golden.read_text())
         self.assertIn("app/src/main/assets/cities/phl.pack", self.asked[0], "the tests run with the city in its place")
         self.assertEqual(0, self.remove("phl")[0])
@@ -118,13 +118,13 @@ class PlacesTest(unittest.TestCase):
         self.app.write({**cities, "ny": {**cities["ny"], "bytes": 5}})
         self.before = self.state()
         self.refused("belongs to New York", said={**SOUND, "city": "ny"})
-        self.refused("needs a higher version than 2", said={**SOUND, "city": "ny", "name": "New York", "version": 2}, circle=[])
+        self.refused("needs a higher version than 12", said={**SOUND, "city": "ny", "name": "New York", "version": 12}, circle=[])
 
     def test_another_pack_of_a_city_keeps_its_circle_and_brings_its_kind(self):
-        code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 33}, circle=[], values=["la numbers 1"])
+        code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 35}, circle=[], values=["la numbers 1"])
         self.assertEqual(0, code, said)
         la = self.app.cities()["la"]
-        self.assertEqual(("kit", 33, 34.052, -118.244, 80), tuple(la[k] for k in ("kind", "version", "lat", "lon", "km")))
+        self.assertEqual(("kit", 35, 34.052, -118.244, 80), tuple(la[k] for k in ("kind", "version", "lat", "lon", "km")))
         self.assertEqual(["la numbers 1"], [line for line in self.app.golden.read_text().splitlines() if line.startswith("la ")])
 
     def test_a_foreign_licence_must_be_readable_in_the_app(self):
@@ -138,7 +138,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(1, self.remove("river")[0])
         code, said = self.remove("phl")
         self.assertEqual(1, code)
-        self.assertIn("atl, aug, door", said)
+        self.assertIn("atl, augusta, door", said)
         self.assertEqual(self.before, self.state())
 
     def test_whoever_takes_a_city_out_hears_what_still_speaks_of_it(self):

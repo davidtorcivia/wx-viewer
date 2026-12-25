@@ -116,7 +116,7 @@ class CitiesTest {
         fun at(lat: Double, lon: Double) = catalogue.near(lat, lon)?.city
         assertEquals("la", at(33.77, -118.19)) // Long Beach
         assertEquals("atl", at(33.95, -84.55)) // Marietta
-        assertEquals("aug", at(33.47, -82.01))
+        assertEquals("augusta", at(33.47, -82.01))
         assertEquals("ny", at(40.65, -73.95)) // Brooklyn
         assertEquals("door", at(42.37, -71.11)) // Cambridge
         for ((lat, lon) in listOf(39.95 to -75.17, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
@@ -145,11 +145,12 @@ class CitiesTest {
         pack.close()
         assertEquals("kit", cities.kind(place("Boston", 42.355, -71.07)))
         assertEquals("four metres on it is still Boston", "kit", cities.kind(place("Here", 42.35504, -71.07)))
-        // The device tests ask Boston for the page of a city, New York and Los Angeles for the plain one, and Denver for that of a land: see WeatherPages.kt there, and SheetsTest.
+        // The device tests ask Boston for the page of a city and Denver for that of a land: see WeatherPages.kt there, and SheetsTest. New York, with which the app begins, has its city.
         assertEquals("kit", cities.kind(place("Boston", 42.3601, -71.0589)))
-        assertEquals("city", cities.kind(place("New York", 40.7128, -74.006)))
-        assertEquals("hill", cities.kind(place("Los Angeles", 34.0522, -118.2437)))
+        assertEquals("kit", cities.kind(place("New York", 40.7128, -74.006)))
+        assertEquals("kit", cities.kind(place("Los Angeles", 34.0522, -118.2437)))
         assertNull(cities.kind(place("Denver", 39.7392, -104.9903)))
+        assertNull(cities.kind(place("Pueblo", 38.2544, -104.6091)))
         // Worcester is 63 km away.
         assertNull(cities.open(place("Worcester", 42.263, -71.802)))
         assertNull(cities.kind(place("Worcester", 42.263, -71.802)))

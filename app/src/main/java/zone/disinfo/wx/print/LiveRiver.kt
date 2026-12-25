@@ -273,6 +273,7 @@ internal fun LivingScene(
     val report by rememberUpdatedState(onState)
     val now by rememberUpdatedState(hour)
     LaunchedEffect(state) { report(state) }
+    LaunchedEffect(source, state is LiveLoop.State.Refused) { source.alone(state is LiveLoop.State.Refused) }
     SceneBox(source, modifier) {
         if (state !is LiveLoop.State.Refused) {
             val window = remember { SceneWindow(context, source, meter) { state = it } }

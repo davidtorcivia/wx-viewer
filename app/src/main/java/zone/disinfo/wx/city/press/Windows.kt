@@ -12,12 +12,16 @@ internal class CityWindows(numbers: CityNumbers) {
     private class Window(val facts: WindowFacts, val hours: List<DoubleArray>, val chance: Int, val length: Int) {
         val late = chance % 97 / 97.0
         val early = chance % 89 / 89.0
+        val shuts = facts.spans.any { it.how == Lit.Shut }
         val isAtHome = facts.room == "kitchen" || facts.room == "parlor"
     }
 
     private val windows = numbers.story.windows.mapValues { (id, w) ->
         Window(w, numbers.story.rooms[w.room] ?: ROOMS[w.room].orEmpty(), id.fold(7) { n, c -> (n * 31 + c.code) % 9973 }, id.length)
     }
+
+    /** The window [id] in the light [a]. */
+    fun of(id: String, a: Light, step: Double = 0.0): PaneNow? = at(id, a.hour, a.clock, a.story != null, step) { (a.sides.firstOrNull() ?: a).air.lid }
 
     /** Null for a window of which nobody tells. By [hour] if it is [told], else by [clock] and by how closed the sky is ([lid]). With a [step] a television flickers. */
     fun at(id: String, hour: Double, clock: Double, told: Boolean, step: Double = 0.0, lid: () -> Double): PaneNow? {
@@ -47,8 +51,13 @@ internal class CityWindows(numbers: CityNumbers) {
                 on = 1.0
                 how = Lit.Television
             }
+            if (on == 0.0 && w.shuts && (clock > 21.2 || clock < 5)) {
+                on = 1.0
+                how = Lit.Shut
+            }
         }
         if (on <= 0) return DARK
+        if (how == Lit.Shut) return PaneNow(on, how, GLASS)
         if (how != Lit.Television) return PaneNow(on, how, OILS.getValue(w.facts.oil)[if (how == Lit.Blind) 1 else 0])
         return PaneNow(on * if (step != 0.0) .9 + .1 * sin(step * 1.7 + w.length) * sin(step * .61 + 2) else 1.0, how, TELEVISION)
     }
@@ -61,6 +70,8 @@ internal class CityWindows(numbers: CityNumbers) {
             Oil.A to listOf("#ece1ac", "#deaa68"), Oil.B to listOf("#f1cf79", "#dca05c"), Oil.C to listOf("#edb161", "#d48e50"),
             Oil.D to listOf("#e19465", "#cc7e54"), Oil.E to listOf("#cfdfb7", "#c8b078"),
         ).mapValues { (_, c) -> c.map { Colour.lab(it) } }
+        /** The dark behind the glass of a shop that is shut. */
+        val GLASS = Colour.lab("#151c29")
         val TELEVISION = Colour.lab("#9ebece")
 
         /** When somebody is up in a room, by the clock. */

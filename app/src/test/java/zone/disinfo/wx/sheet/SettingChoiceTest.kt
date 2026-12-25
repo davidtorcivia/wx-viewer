@@ -57,7 +57,7 @@ class SettingChoiceTest {
         val catalogue = checkNotNull(CityCatalogue.read(File("src/main/assets/cities/catalogue.json").readText()))
         fun city(lat: Double, lon: Double) = SettingChoice.home(catalogue, lat, lon).city?.city
         val cities = catalogue.entries.filter { it.around != null }
-        assertEquals(setOf("atl", "aug", "door", "la", "ny"), cities.map { it.city }.toSet())
+        assertEquals(setOf("atl", "augusta", "door", "la", "ny"), cities.map { it.city }.toSet())
         for (c in cities) {
             val o = c.around!!
             assertEquals(c.name, c.city, city(o.lat, o.lon))
@@ -68,7 +68,7 @@ class SettingChoiceTest {
         // Without its city each of them is still in a land that fits, for the day on which a pack is broken.
         assertEquals(
             listOf(Setting.South, Setting.South, Setting.Marsh, Setting.California, Setting.Marsh),
-            listOf("atl", "aug", "door", "la", "ny").map { n -> catalogue[n]!!.around!!.let { SettingChoice.of(it.lat, it.lon) } },
+            listOf("atl", "augusta", "door", "la", "ny").map { n -> catalogue[n]!!.around!!.let { SettingChoice.of(it.lat, it.lon) } },
         )
         assertNull("the river stands for no place", city(38.63, -90.20))
         val nowhere = SettingChoice.home(catalogue, Double.NaN, 0.0)

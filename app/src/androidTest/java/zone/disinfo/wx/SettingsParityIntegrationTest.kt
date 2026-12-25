@@ -52,10 +52,10 @@ class SettingsParityIntegrationTest {
                 serverUrl = "https://wx-settings-e2e.invalid",
                 places =
                     listOf(
-                        Place("nyc", "New York, NY", 40.7128, -74.006),
-                        Place("brooklyn", "Brooklyn, NY", 40.6782, -73.9442),
+                        Place("denver", "Denver, CO", DENVER_LAT, DENVER_LON),
+                        Place("pueblo", "Pueblo, CO", PUEBLO_LAT, PUEBLO_LON),
                     ),
-                alerts = AlertSettings(enabledPlaceIds = setOf("nyc", "brooklyn")),
+                alerts = AlertSettings(enabledPlaceIds = setOf("denver", "pueblo")),
             )
         )
         scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -134,19 +134,19 @@ class SettingsParityIntegrationTest {
     @Test
     fun renameReorderAndRemovePreserveOtherAlertSelections() {
         openWall()
-        manage("brooklyn")
-        compose.onNodeWithTag("rename_brooklyn").performScrollTo().performClick()
+        manage("pueblo")
+        compose.onNodeWithTag("rename_pueblo").performScrollTo().performClick()
         compose.onNodeWithTag("rename_place_name").performTextReplacement("Home")
         compose.onNodeWithTag("confirm_rename_place").performClick()
         assertEquals("Home", store.load().places.last().name)
-        compose.onNodeWithTag("move_up_brooklyn").performScrollTo().performClick()
-        assertEquals(listOf("brooklyn", "nyc"), store.load().places.map { it.id })
-        assertEquals(setOf("nyc", "brooklyn"), store.load().alerts.enabledPlaceIds)
+        compose.onNodeWithTag("move_up_pueblo").performScrollTo().performClick()
+        assertEquals(listOf("pueblo", "denver"), store.load().places.map { it.id })
+        assertEquals(setOf("denver", "pueblo"), store.load().alerts.enabledPlaceIds)
         compose.onNodeWithTag("sheet_done").performClick()
-        manage("nyc")
-        compose.onNodeWithTag("remove_nyc").performScrollTo().performClick()
-        assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
-        assertEquals(setOf("brooklyn"), store.load().alerts.enabledPlaceIds)
+        manage("denver")
+        compose.onNodeWithTag("remove_denver").performScrollTo().performClick()
+        assertEquals(listOf("pueblo"), store.load().places.map { it.id })
+        assertEquals(setOf("pueblo"), store.load().alerts.enabledPlaceIds)
         assertFalse(store.load().alerts.enabled)
     }
 
@@ -154,20 +154,20 @@ class SettingsParityIntegrationTest {
     fun undoRestoresPlaceOrderAndAlertChoiceUntilSomethingElseChanges() {
         val before = store.load()
         openWall()
-        manage("nyc")
-        compose.onNodeWithTag("remove_nyc").performScrollTo().performClick()
-        compose.onNodeWithText("Removed New York").assertExists()
-        assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
+        manage("denver")
+        compose.onNodeWithTag("remove_denver").performScrollTo().performClick()
+        compose.onNodeWithText("Removed Denver").assertExists()
+        assertEquals(listOf("pueblo"), store.load().places.map { it.id })
         compose.onNodeWithTag("undo_remove_place").performScrollTo().performClick()
         assertEquals(before.places, store.load().places)
         assertEquals(before.alerts, store.load().alerts)
         compose.onNodeWithTag("removed_place").assertDoesNotExist()
 
-        manage("brooklyn")
-        compose.onNodeWithTag("remove_brooklyn").performScrollTo().performClick()
+        manage("pueblo")
+        compose.onNodeWithTag("remove_pueblo").performScrollTo().performClick()
         compose.onNodeWithTag("removed_place").assertExists()
-        manage("nyc")
-        compose.onNodeWithTag("rename_nyc").performClick()
+        manage("denver")
+        compose.onNodeWithTag("rename_denver").performClick()
         compose.onNodeWithTag("rename_place_name").performTextReplacement("Home")
         compose.onNodeWithTag("confirm_rename_place").performClick()
         compose.onNodeWithTag("removed_place").assertDoesNotExist()

@@ -13,23 +13,28 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.ui.city.pageName
 
 /**
- * The app has two weather pages, and a place alone decides which one it gets. A test of what every page must hold says on
- * which one it stands, and [assertShows] is red on the other one: a place that is given a city moves no test unseen.
+ * The app has two weather pages. Every place has a picture, so the switch for the painted pages alone decides which one it gets (AppSettings.paintedMap). A test of what every page must hold says on
+ * which one it stands, and [assertShows] is red on the other one.
  */
 internal enum class WeatherPage {
-    /** Of a place whose city the page can print, and of every place that lies in no city's circle: it has the picture of its land. */
+    /** The painted one: of a place in the circle of a city it has the picture of the city, of any other that of its land. */
     City,
-    /** Of a place in the circle of a city that the page cannot print yet. */
+    /** Of every place where the painted pages are switched off. */
     Plain,
 }
 
-/** One with a city page, one that is far from every city of the catalogue and has a land, and one in the circle of a city for the older press. SheetsTest holds them to the catalogues in the app. */
+/** Two that have the picture of a city, and two that are far from every city of the catalogue and have that of their land. CitiesTest and SheetsTest hold them to the catalogues in the app. */
 internal const val BOSTON_LAT = 42.3601
 internal const val BOSTON_LON = -71.0589
-internal const val DENVER_LAT = 39.7392
-internal const val DENVER_LON = -104.9903
 internal const val LOS_ANGELES_LAT = 34.0522
 internal const val LOS_ANGELES_LON = -118.2437
+internal const val DENVER_LAT = 39.7392
+internal const val DENVER_LON = -104.9903
+internal const val PUEBLO_LAT = 38.2544
+internal const val PUEBLO_LON = -104.6091
+
+/** For whoever tests with one place and wants no city. */
+internal val PUEBLO = Place("pueblo", "Pueblo, CO", PUEBLO_LAT, PUEBLO_LON)
 
 /** The city page shows once that its hours can be turned. Here nobody turns them. */
 internal fun cityPageHasNodded(context: Context) {

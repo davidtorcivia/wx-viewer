@@ -57,8 +57,8 @@ class ManualRefreshLifecycleE2eTest {
     private val context = instrumentation.targetContext
     private val server = "https://wx-refresh-lifecycle-e2e.invalid"
     private val otherServer = "https://wx-refresh-lifecycle-other-e2e.invalid"
-    private val current = Place("here", "Current location", 40.7128, -74.006, true, System.currentTimeMillis() - 60_000)
-    /** It has the page of a city, and [denver] that of a land; [current] and [angeles] have the plain one. */
+    private val current = Place("here", "Current location", PUEBLO_LAT, PUEBLO_LON, true, System.currentTimeMillis() - 60_000)
+    /** It and [angeles] have the picture of a city, [current] and [denver] that of a land. */
     private val boston = Place("refresh-boston", "Boston", BOSTON_LAT, BOSTON_LON)
     private val denver = Place("refresh-denver", "Denver", DENVER_LAT, DENVER_LON)
     private val angeles = Place("refresh-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON)
@@ -115,7 +115,8 @@ class ManualRefreshLifecycleE2eTest {
                 places = listOf(boston, denver, angeles),
                 currentPlace = current,
                 locationEnabled = true,
-                paintedMap = true,
+                // The plain page, but for the tests that say otherwise.
+                paintedMap = false,
             )
         )
         WeatherRepository.clearMemoryCache()
@@ -240,7 +241,7 @@ class ManualRefreshLifecycleE2eTest {
 
     @Test
     fun placeAndServerChangesCancelOldRefreshesAndKeepOnlyFinalTargetData() =
-        changePlaceAndServer(current, angeles, WeatherPage.Plain)
+        changePlaceAndServer(current, denver, WeatherPage.Plain)
 
     @Test
     fun placeAndServerChangesKeepOnlyFinalTargetDataOnThePageOfACity() =
@@ -248,7 +249,7 @@ class ManualRefreshLifecycleE2eTest {
 
     @Test
     fun fromThePageOfACityPlaceAndServerChangesKeepOnlyFinalTargetData() =
-        changePlaceAndServer(boston, angeles, WeatherPage.Plain)
+        changePlaceAndServer(boston, angeles, WeatherPage.City)
 
     @Test
     fun fromACityToALandPlaceAndServerChangesKeepOnlyFinalTargetData() =
@@ -256,11 +257,13 @@ class ManualRefreshLifecycleE2eTest {
 
     /** With a refresh of [from] on its way to [to], and with one of that on its way to the other server. */
     private fun changePlaceAndServer(from: Place, to: Place, page: WeatherPage) {
+        val store = SettingsStore(context)
+        store.save(store.load().copy(paintedMap = page == WeatherPage.City))
         seedForecasts()
         launchAndSettle()
         onMain { model.selectPlace(from.id) }
         onSettledWeather { Unit }
-        compose.assertShows(if (from == boston) WeatherPage.City else WeatherPage.Plain, from, temperature("FIRST", from))
+        compose.assertShows(page, from, temperature("FIRST", from))
         lateinit var originalRequest: Request
         lateinit var placeRequest: Request
         val finalRequest = onMain {
@@ -481,7 +484,7 @@ class ManualRefreshLifecycleE2eTest {
     private fun temperature(prefix: String, place: Place): Int =
         (if (prefix == "FIRST") listOf(68, 55, 47, 38) else listOf(41, 32, 23, 14))[places.indexOf(place)]
 
-    private fun station(prefix: String, place: Place) = "$prefix-${listOf("NYC", "BOS", "DEN", "LAX")[places.indexOf(place)]}"
+    private fun station(prefix: String, place: Place) = "$prefix-${listOf("PUB", "BOS", "DEN", "LAX")[places.indexOf(place)]}"
 
     private fun seedForecasts(ageMillis: Long = 60_000) = runBlocking {
         val now = System.currentTimeMillis()

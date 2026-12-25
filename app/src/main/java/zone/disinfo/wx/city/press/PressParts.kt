@@ -35,6 +35,8 @@ internal class PressCity(
     val cloudHeight: Int = 0,
     /** A line may go over the sheet with another light behind it. */
     val hasFronts: Boolean = false,
+    /** A lamp lights a room from inside, and its light falls as one of the inks is drawn. */
+    val hasCasts: Boolean = false,
 ) {
     /** It has pictures that need the longer text of the last pass. */
     val hasMore: Boolean get() = clouds.isNotEmpty() || hasFronts
@@ -109,6 +111,11 @@ internal class FigureAt(
     val bend: Float,
     /** `at.z`: how large, 1 as they are drawn. */
     val size: Float = 1f,
+    /** `ins`: how much of the lamp in a room falls on them. */
+    val inside: Float = 0f,
+    /** `thr`: how far their shadow falls in that light, sideways and down, for each unit of height; both 0: it does not. */
+    val throwsX: Float = 0f,
+    val throwsY: Float = 0f,
 )
 
 /** The hand must know which letters the app prints; it needs them for nothing else. */
@@ -177,6 +184,8 @@ internal class PressFrame(
     /** `nf`: how many fronts are in row 4 from dot 108 on, 3 dots each, and whether the first divides two weathers. */
     val fronts: Int = 0,
     val frontOfWeather: Boolean = false,
+    /** One of the fronts is the light of a lamp in a room: shadows of people belong to it. */
+    val casts: Boolean = false,
 ) {
     /** It needs the longer text of the last pass. */
     val hasMore: Boolean get() = skies > 0 || fronts > 0
@@ -186,6 +195,8 @@ internal class PressFrame(
         const val PALETTE_HEIGHT = 25
         /** Clouds of the city's own and fronts, at most, in one picture. */
         const val SKIES = 12
+        /** Stars that a city may cut itself. */
+        const val STARS = 12
         const val FRONTS = 4
         /** Points of lightning, at most. */
         const val BOLT = 30
@@ -244,9 +255,9 @@ internal interface PressPlanes : AutoCloseable {
 internal enum class Weather { Clear, Few, Overcast, Fog, Drizzle, Rain, Thunder, Snow, Snowy, Wind, Heat, Ice, Smoke }
 
 /** A chosen weather instead of that of the hours: [amount] 0..1, [clock] 0..24, [wind] in miles an hour, null as the weather brings it. */
-internal class Wish(val weather: Weather, val clock: Double, val amount: Double = .6, val wind: Double? = null) {
+internal class Wish(val weather: Weather, val clock: Double, val amount: Double = .6, val wind: Double? = null, /** Degrees Fahrenheit: people are dressed for it. */ val temperature: Double? = null) {
     /** The same weather, [hours] later. */
-    fun later(hours: Double) = Wish(weather, ((clock + hours) % 24 + 24) % 24, amount, wind)
+    fun later(hours: Double) = Wish(weather, ((clock + hours) % 24 + 24) % 24, amount, wind, temperature)
 }
 
 /**
@@ -276,6 +287,8 @@ internal class PressPage(
     val foot: FloatArray?,
     /** Two heights: where a dark band at the top would begin to fade, and end. */
     val band: FloatArray?,
+    /** Width of the window in dp: some things are only shown where there is so much of it. */
+    val wide: Double = Double.POSITIVE_INFINITY,
 )
 
 /** The mind, as the hand sees it. Not for two threads at once. */

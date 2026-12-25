@@ -69,7 +69,7 @@ class CityWeatherDeviceTest {
 
     private val server = "https://city-page-e2e.invalid"
     private val boston = Place("city-page-boston", "Boston, MA", 42.355, -71.07)
-    /** In the circle of a city that the page cannot print yet. */
+    /** Another city. */
     private val far = Place("city-page-far", "Los Angeles, CA", 34.052, -118.244)
     /** No city is near: it has the page of its land. */
     private val desert = Place("city-page-desert", "Marfa, TX", 30.309, -104.021)
@@ -169,7 +169,7 @@ class CityWeatherDeviceTest {
     }
 
     @Test
-    fun fromRadarOnePageComesBackAndAnotherPlaceHasTheOldOne() = app {
+    fun fromRadarOnePageComesBackAndAnotherCityHasItsOwn() = app {
         saysNow()
         printed()
         stroke(room().width() * .8f, room().height() * .5f, room().width() * .3f, room().height() * .5f)
@@ -185,15 +185,17 @@ class CityWeatherDeviceTest {
         assertEquals("the hour that was looked at", at, rested())
         await("the city is not printed again", 180) { prints() > prints }
         look("back-from-radar")
+        val back = prints()
 
         press(far.name.substringBefore(','))
-        await("the other place still has the page of Boston") { hours() == null }
-        // The old page has a bar below, and in it all pages at once.
-        await("the old page does not come") { find { it.text?.toString() == "Plumes" } != null && find { it.text?.toString() == TEN } == null && find { it.text?.toString() == DETAILS } == null }
+        await("Los Angeles is not printed") { prints() > back }
+        called = far.name.substringBefore(',')
+        assertTrue("Los Angeles says nothing", saysNow().isNotEmpty())
         look("another-place")
         press("Boston")
+        called = "Boston"
         await("Boston does not come back") { hours() != null }
-        saysNow()
+        assertTrue("Boston says nothing", saysNow().isNotEmpty())
     }
 
     /** Far from every city: the same page round the land of the place, with the same doors. */

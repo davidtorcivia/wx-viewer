@@ -39,7 +39,7 @@ class OfflineCacheE2eTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val server = "https://wx-offline-cache-e2e.invalid"
-    private val place = AppSettings().places.single()
+    private val place = PUEBLO
     private val key = forecastCacheKey(server, place)
     private val savedPayloads = linkedMapOf<Pair<String, String>, CachedPayload?>()
     private lateinit var original: AppSettings
@@ -53,7 +53,7 @@ class OfflineCacheE2eTest {
         originalPlumes = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE).all.toMap()
         originalLegacy = context.getSharedPreferences("wx_forecasts_v1", Context.MODE_PRIVATE)
             .getString(key, null)
-        SettingsStore(context).save(AppSettings(serverUrl = server))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(place), paintedMap = false))
         DisplayCache.initialize(context)
         WeatherRepository.clearMemoryCache()
         EnsembleRepository.clearMemoryCache()
@@ -117,10 +117,10 @@ class OfflineCacheE2eTest {
     @Test
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
         val places = listOf(
-            Place("offline-strip-nyc", "NYC", 40.7128, -74.006),
-            Place("offline-strip-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON),
+            Place("offline-strip-pueblo", "Pueblo", PUEBLO_LAT, PUEBLO_LON),
+            Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON),
         )
-        savePlaces(places)
+        savePlaces(places, painted = false)
         scenario = ActivityScenario.launch(MainActivity::class.java)
         fun name(text: String) = compose.onNodeWithText(text, useUnmergedTree = true)
         fun top() = compose.onNodeWithTag("weather_overview").fetchSemanticsNode().boundsInRoot.top
@@ -132,7 +132,7 @@ class OfflineCacheE2eTest {
         }
         awaitHero("68°")
         val pageTop = top()
-        for ((next, hero) in listOf("Los Angeles" to "55°", "NYC" to "68°")) {
+        for ((next, hero) in listOf("Denver" to "55°", "Pueblo" to "68°")) {
             name(next).performClick()
             awaitHero(hero)
             compose.waitForIdle()
@@ -149,7 +149,7 @@ class OfflineCacheE2eTest {
         val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
         val places = listOf(boston, angeles, denver)
         // Old enough for the page of the city to say so, and to give what was expected of this hour instead of what was
-        // measured hours ago. The plain page goes on giving the measurement, and says when it was made.
+        // measured hours ago.
         savePlaces(places, ageMillis = 3 * 3_600_000L)
         cityPageHasNodded(context)
         fun shows(page: WeatherPage, place: Place, degrees: Int) {
@@ -167,8 +167,8 @@ class OfflineCacheE2eTest {
             }
             if (launch == 0) {
                 compose.onNodeWithText("Los Angeles", useUnmergedTree = true).performClick()
-                shows(WeatherPage.Plain, angeles, 55)
-                // The page of a land is the page of a city, and gives what was expected of this hour too.
+                shows(WeatherPage.City, angeles, 48)
+                // The page of a land is the page of a city.
                 compose.onNodeWithText("Denver", useUnmergedTree = true).performClick()
                 shows(WeatherPage.City, denver, 48)
                 compose.onNodeWithText("Boston", useUnmergedTree = true).performClick()
@@ -223,7 +223,6 @@ class OfflineCacheE2eTest {
         compose.onNodeWithTag("compact_ensemble_cache_age")
             .assertTextContains("older data", substring = true)
         compose.onNodeWithTag("open_full_plumes").performScrollTo().performClick()
-        compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
         scrollToSection("plumes_scroll", "TEMPERATURE", "section_TEMPERATURE")
         compose.waitUntil(5_000) {
@@ -248,7 +247,7 @@ class OfflineCacheE2eTest {
      * Each forecast is one of the moment at which it was saved, its measurement included. The first of [places] had 68
      * degrees then and the others 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
      */
-    private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L) {
+    private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L, painted: Boolean = true) {
         val savedAt = System.currentTimeMillis() - ageMillis
         runBlocking {
             places.forEachIndexed { index, saved ->
@@ -260,7 +259,7 @@ class OfflineCacheE2eTest {
                 put("forecast", forecastCacheKey(server, saved), forecast.toString(), savedAt)
             }
         }
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = places, paintedMap = true))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = places, paintedMap = painted))
         WeatherRepository.clearMemoryCache()
     }
 

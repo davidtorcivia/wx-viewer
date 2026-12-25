@@ -119,13 +119,13 @@ internal class CityView(
 
     /** What falls at this hour, over a picture in which it does not. */
     override fun strokes(hour: Float, wish: Wish?): Strokes? {
-        val air = numbers.city.air ?: return null
+        val air = numbers.air
         val light = light(hour, wish)
         if (!light.air.falls) return null
         val look = placed.look
         val snows = light.air.fall > maxOf(light.air.rain, light.air.drizzle * .55)
         return Strokes(
-            if (snows) light.air.fall else minOf(1.0, maxOf(light.air.rain, light.air.drizzle * .55)), minOf(.55, light.air.wind * .013), air, look.x0, look.y0, look.scale,
+            if (snows) light.air.fall else minOf(1.0, maxOf(light.air.rain, light.air.drizzle * .55)), minOf(numbers.city.slant, light.air.wind * .013), air, look.x0, look.y0, look.scale,
             if (snows) Strokes.SNOW else if (light.day > .5) Strokes.BY_DAY else Strokes.BY_NIGHT, snows,
         )
     }

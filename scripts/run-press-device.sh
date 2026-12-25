@@ -26,7 +26,7 @@ if [ "$result" != 0 ]; then
 fi
 adb pull "$remote/." "$output/" || true
 # Skipped tests also end in OK, so check-phase-tests.py looks at every result besides.
-grep -qE '^OK \(31 tests\)' "$output/instrumentation.log" || result=1
+grep -qE '^OK \(34 tests\)' "$output/instrumentation.log" || result=1
 if [ "$result" != 0 ]; then
   # Where only the log can be read: what stood on the glass when a test failed. "base64 -d" makes the picture of the lines between the marks.
   for picture in "$output"/page-failed-*.jpg; do

@@ -30,6 +30,9 @@ PRESS_LANE = {
     'zone.disinfo.wx.print.CityPressDeviceTest#theChanceOfTheChipIsThatOfTheWebPress',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsBostonAsTheWebPressDoes',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsCloudsFrontsAndWindowsAsTheWebPressDoes',
+    'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsTheStormOfNewYorkAsTheWebPressDoes',
+    'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsTheLampOfAtlantaAsTheWebPressDoes',
+    'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsLosAngelesAsTheWebPressDoes',
     'zone.disinfo.wx.print.CityPressDeviceTest#theTimesOfBostonAreTold',
     'zone.disinfo.wx.print.CityScreenDeviceTest#bostonComesThroughTheDoorAndRainNeverStands',
     'zone.disinfo.wx.print.CityScreenDeviceTest#aFingerTurnsTheHoursAndEveryWeatherIsPrinted',
@@ -54,7 +57,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#aPlaceWithoutACityHasItsLandAndAllThatACityHas',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#aFingerTurnsTheHoursOfBostonAndThenItsDays',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#detailsAndTenDaysOpenAndClose',
-    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#fromRadarOnePageComesBackAndAnotherPlaceHasTheOldOne',
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#fromRadarOnePageComesBackAndAnotherCityHasItsOwn',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#withoutAForecastThereIsThePictureAndThePhoneMayTurn',
 }
 

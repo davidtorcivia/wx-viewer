@@ -39,6 +39,7 @@ class PlumeParityE2eTest {
     private lateinit var cacheKey: String
     private var forecastBackup: String? = null
     private val server = "https://wx-plume-ui-synthetic.invalid"
+    private val painted get() = name.methodName.contains("River", ignoreCase = true)
 
     @Suppress("UNCHECKED_CAST")
     private fun ensembleCache(): MutableMap<String, EnsembleData> {
@@ -51,7 +52,7 @@ class PlumeParityE2eTest {
     fun startActivity() {
         resetDisplayFixtureCaches()
         original = SettingsStore(context).load()
-        SettingsStore(context).save(AppSettings(serverUrl = server))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO), paintedMap = painted))
         val pref = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE)
         prefBackup = pref.all.toMap()
         pref
@@ -64,7 +65,7 @@ class PlumeParityE2eTest {
             .commit()
         val fixture = forecastFixture(instrumentation.context)
         fixture.put("station", JSONObject().put("id", "JFK").put("km", 18.7))
-        val place = AppSettings().places.single()
+        val place = PUEBLO
         val canonical =
             server + "|" + String.format(Locale.US, "lat=%.4f&lon=%.4f", place.lat, place.lon)
         cacheKey =
@@ -142,6 +143,7 @@ class PlumeParityE2eTest {
             }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
+        if (painted) return
         compose.waitUntil(20_000) {
             compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any { node ->
                 node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("68") } ==
@@ -195,12 +197,6 @@ class PlumeParityE2eTest {
     @Test
     fun fullPlumesControlsAndScrubbingSynthetic() {
         compose.onNodeWithTag("tab_plumes").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty() }
-        screenshot("plumes-river-synthetic")
-        // These runs hold no snow, so nothing speaks of it.
-        compose.onAllNodesWithTag("plume_subject_Total-SNO").assertCountEquals(0)
-        compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("plume_charts").performClick()
         compose.waitUntil(20_000) {
             compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
         }
@@ -236,7 +232,6 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_chart_3hrly-QPF").assertIsDisplayed()
         compose.onNodeWithText("3-Hour Precipitation").assertExists()
         screenshot("plumes-full-three-hour-synthetic")
-        compose.onNodeWithTag("close_charts").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
         compose.onNodeWithTag("weather_overview").assertIsDisplayed()
     }
@@ -261,10 +256,7 @@ class PlumeParityE2eTest {
         screenshot("plumes-compact-rain-synthetic")
         swipeWeatherUntilVisible("open_full_plumes")
         compose.onNodeWithTag("open_full_plumes").performClick()
-        compose.onNodeWithTag("room_plumes").assertIsDisplayed()
-        compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
-        compose.onNodeWithTag("close_charts").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
         compose.onNodeWithTag("weather_overview").assertIsDisplayed()
     }
@@ -319,9 +311,33 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_chart_Total-SNO").assertIsDisplayed()
         compose.onNodeWithTag("compact_tab_SNOW").assertIsSelected().assertIsDisplayed()
         screenshot("plumes-compact-snow-synthetic")
+    }
+
+    /** Opens Plumes as a river; the names of these tests hold "River", which is what turns the painted pages on. */
+    private fun openRiver() {
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("tab_plumes").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tab_plumes").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_subject_Total-SNO").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun dryRiverHasNoWordOfFrozenWaterAndOpensTheChartsSynthetic() {
+        openRiver()
+        screenshot("plumes-river-synthetic")
+        compose.onAllNodesWithTag("plume_subject_Total-SNO").assertCountEquals(0)
+        compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("plume_charts").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
+        compose.onNodeWithTag("close_charts").performClick()
+        compose.onNodeWithTag("room_plumes").assertIsDisplayed()
+    }
+
+    @Test
+    fun riverOfSnowIsToldWhereTheRunsHoldSomeSynthetic() {
+        openRiver()
         compose.onNodeWithTag("plume_subject_Total-SNO").performScrollTo().performClick().assertIsSelected()
+        screenshot("plumes-river-snow-synthetic")
     }
 
     private fun screenshot(label: String) {

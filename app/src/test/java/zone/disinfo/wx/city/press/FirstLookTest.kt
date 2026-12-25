@@ -62,12 +62,12 @@ class FirstLookTest {
     fun `the small picture lies where the press prints the same place`() {
         val g = Golden.sample
         val master = g.numbers.city.master.map { it.toFloat() }
-        assertEquals(master, FinishedLooks.place(g.numbers.city, g.page(g.sizes[2]).look).toList())
+        assertEquals(master, FinishedLooks.place(g.numbers, g.page(g.sizes[2]).look).toList())
         val look = g.page(g.sizes[0]).look
-        assertEquals(((master[1] - look.y0) * look.scale).toFloat(), FinishedLooks.place(g.numbers.city, look)[1], .001f)
+        assertEquals(((master[1] - look.y0) * look.scale).toFloat(), FinishedLooks.place(g.numbers, look)[1], .001f)
         // It is of the whole sheet, so it goes as far as the press goes, on any window.
         for (g in Golden.both) for (z in g.sizes) g.page(z).let { p ->
-            val at = FinishedLooks.place(g.numbers.city, p.look)
+            val at = FinishedLooks.place(g.numbers, p.look)
             val lay = p.page.lay
             val dp = lay.dots / p.look.scale
             assertTrue("${at.toList()}", at[0] <= .5 && at[1] <= 30 && at[2] >= lay.width / dp - .5 && at[3] >= lay.height / dp - 60)

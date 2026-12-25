@@ -201,7 +201,8 @@ class SheetPressDeviceTest {
     fun theHoursTurnFromPictureToPicture() {
         source(page()).use { s ->
             Glass { s.press(PLAIN) {} }.use { glass ->
-                val pictures = listOf(7f, 9.5f, 10.5f, 15f, 19f).map { hour -> glass.whole(hour).also { save("plains-$hour", it) } }
+                // One hour of the storm: at its height it is one picture, however long it stands.
+                val pictures = listOf(7f, 10.5f, 15f, 19f, 28f).map { hour -> glass.whole(hour).also { save("plains-$hour", it) } }
                 pictures.zipWithNext { a, b -> assertTrue("another hour is the same picture", changed(a, b) > 5) }
                 // Slid through the evening by twenty minutes: everything there is laid already or comes with the finger, and no step of the light is a jump.
                 var before = glass.whole(13f)

@@ -66,13 +66,14 @@ class BackgroundLocationIntegrationTest {
                 Place(
                     "here",
                     "Current location",
-                    40.7128,
-                    -74.006,
+                    PUEBLO_LAT,
+                    PUEBLO_LON,
                     true,
                     System.currentTimeMillis(),
                 ),
             locationEnabled = true,
             backgroundLocationEnabled = background,
+            paintedMap = false,
             alerts =
                 AlertSettings(
                     enabled = true,
@@ -131,8 +132,6 @@ class BackgroundLocationIntegrationTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             compose.onNodeWithTag("tab_alerts").performClick()
-            compose.onNodeWithTag("alerts_all").performScrollTo().performClick()
-            compose.onNodeWithTag("alerts_where").performScrollTo().performClick()
             compose.onNodeWithTag("background_location").performScrollTo().performClick()
             // The native AlertDialog takes focus away from Compose's activity window.
             // Select its root explicitly so Espresso cannot keep waiting on the unfocused

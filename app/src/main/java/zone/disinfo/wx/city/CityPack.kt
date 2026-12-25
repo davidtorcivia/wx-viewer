@@ -249,7 +249,7 @@ internal class CityPack private constructor(
         /** The only format this reader knows. Another number is refused; a later minor number is read. */
         const val FORMAT = 1
         /** The engine this app has: it prints packs that ask for this one or an earlier one. */
-        const val ENGINE = 2
+        const val ENGINE = 4
 
         const val MAX_FILE = 4 shl 20
         private const val MAX_TABLE = 96 shl 10

@@ -213,7 +213,7 @@ internal class PaperChip(private val to: File? = null) : GLES30.Paper, AutoClose
         val over = text == PressPrograms.OVER
         check(!glass || blending == over) { "blending on the glass" }
         // Numbers of inks cannot be mixed: what adds up is only loads, soft rims, and a picture over another.
-        val mixes = over || text == PressPrograms.LOADS || text == PressPrograms.FIGURE && told["mode"] == 0
+        val mixes = over || text == PressPrograms.LOADS || (text == PressPrograms.FIGURE || text == PressPrograms.FIGURE_CASTS) && told["mode"] == 0
         check(blending == mixes) { if (blending) "numbers are mixed" else "nothing is mixed" }
         check(corners == 4 || corners == 34)
         draws++
