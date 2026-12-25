@@ -3,19 +3,19 @@
 All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 25 December 2026 (version
 0.2.7-preview, `preview` build), with the painted map, the city's weather page, the press with weather fronts and Boston in it. Nothing on this page was measured on a phone.
 
-**The app and its cities are counted apart.** Six scene packs are built in for now, 5.38 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)).
+**The app and its cities are counted apart.** Six scene packs are built in for now, 5.21 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)).
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | the app without cities | 7.20 | 17.56 | 6.79 | 14.46 | 8 / 20 |
-| cities: Atlanta 1.00, Los Angeles 0.99, New York 0.94, the river 0.89, Augusta 0.84, **Boston 0.72** | 5.34 | 5.38 | 5.34 | 5.38 | - / 8, and 1 for each |
-| **together** | **12.54** | **22.94** | **12.14** | **19.84** | |
+| cities: Atlanta 1.00, Los Angeles 0.99, the river 0.89, Augusta 0.84, New York 0.78, Boston 0.72 | 5.17 | 5.21 | 5.17 | 5.21 | - / 8, and 1 for each |
+| **together** | **12.37** | **22.77** | **11.97** | **19.67** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
 The point is to keep things small, so whoever adds weight still says what weighs, and a limit is raised only when the owner says so.
 
-What is left: 2.62 MB for more cities, 2.44 MB on the phone for the app, 0.80 MB as sent. **Atlanta has 1,505 bytes left under its limit.**
+What is left: 2.79 MB for more cities, 2.44 MB on the phone for the app, 0.80 MB as sent. **Atlanta has 1,505 bytes left under its limit.**
 
 How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
 7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows.

@@ -51,7 +51,7 @@ class PlumeParityE2eTest {
     fun startActivity() {
         resetDisplayFixtureCaches()
         original = SettingsStore(context).load()
-        SettingsStore(context).save(AppSettings(serverUrl = server))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO)))
         val pref = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE)
         prefBackup = pref.all.toMap()
         pref
@@ -64,7 +64,7 @@ class PlumeParityE2eTest {
             .commit()
         val fixture = forecastFixture(instrumentation.context)
         fixture.put("station", JSONObject().put("id", "JFK").put("km", 18.7))
-        val place = AppSettings().places.single()
+        val place = PUEBLO
         val canonical =
             server + "|" + String.format(Locale.US, "lat=%.4f&lon=%.4f", place.lat, place.lon)
         cacheKey =

@@ -60,7 +60,7 @@ class ScreenBeautyE2eTest {
         val preferences = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE)
         ensemblePreferences = preferences.all.toMap()
         preferences.edit().clear().putString("model", "refs").putString("station", "JFK").commit()
-        val place = AppSettings().places.single()
+        val place = PUEBLO
         val canonical = server + "|" + String.format(Locale.US, "lat=%.4f&lon=%.4f", place.lat, place.lon)
         cacheKey = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()).joinToString("") { "%02x".format(it) }
         val cache = context.getSharedPreferences("wx_forecasts_v1", Context.MODE_PRIVATE)
@@ -135,7 +135,7 @@ class ScreenBeautyE2eTest {
     }
 
     private fun inspect(theme: ThemeMode, scale: Float, width: Int) {
-        SettingsStore(context).save(AppSettings(serverUrl = server, themeMode = theme))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO), themeMode = theme))
         val model = ViewModelProvider(viewModels, ViewModelProvider.AndroidViewModelFactory(
             context.applicationContext as Application))[WxViewModel::class.java]
         compose.setContent {
@@ -181,7 +181,7 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithTag("theme_dark").performScrollTo()
         minimumTarget("theme_dark")
         assertInsideScreen("theme_dark")
-        compose.onNodeWithTag("rename_nyc").performScrollTo().performClick()
+        compose.onNodeWithTag("rename_pueblo").performScrollTo().performClick()
         compose.onNodeWithTag("rename_place_name").assertIsDisplayed()
         screenshot("$prefix-rename")
         compose.onNodeWithText("Cancel").performClick()

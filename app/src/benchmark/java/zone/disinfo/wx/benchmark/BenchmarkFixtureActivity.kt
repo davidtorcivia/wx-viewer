@@ -19,7 +19,7 @@ import zone.disinfo.wx.ui.RadarFrames
 import zone.disinfo.wx.ui.RadarSession
 
 /**
- * Non-shipping benchmark setup. Runs before measurement, uses public NYC coordinates and a reserved
+ * Non-shipping benchmark setup. Runs before measurement, uses the coordinates of Denver, which has the plain page, and a reserved
  * offline endpoint, and never grants location/notification access or schedules alerts.
  */
 class BenchmarkFixtureActivity : Activity() {
@@ -46,7 +46,7 @@ class BenchmarkFixtureActivity : Activity() {
         check(!displayCache.exists() || displayCache.deleteRecursively())
         val server = "https://wx-performance-fixture.invalid"
         val now = System.currentTimeMillis()
-        val place = Place("nyc", "New York, NY", 40.7128, -74.006)
+        val place = Place("denver", "Denver, CO", 39.7392, -104.9903)
         SettingsStore(this)
             .save(
                 AppSettings(serverUrl = server, places = listOf(place), themeMode = ThemeMode.LIGHT)

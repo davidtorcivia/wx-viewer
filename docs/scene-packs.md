@@ -6,8 +6,8 @@ screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
 **State on 25 December 2026.** Six packs are built into the app and read by it, in every build alike. A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston is the first such city.** The other five, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
-keep the river. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
+([the switch](painted-map.md)). **Boston was the first such city, New York is the second.** The other four, version 2 of each, are drawn for an older press and have no kit numbers: the engine says so and their places
+keep the river. No city lies around Denver, so it has the plain page. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
 
 ## What is in a pack
 
@@ -56,16 +56,15 @@ The SHA-256 and size of the whole file come first, then the first 32 bytes, then
 room made. Each part has a checksum of its own, checked when it is read, so a broken late part (snow, storm) spoils only itself.
 A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
 
-**The words of a city that this press does not know yet.** The kit has gone on under the same number 2. Each of these words changes the picture, so a pack that uses one is refused
-by its name (`Newer`), and is not printed without it: `city.strokes`, `slant`, `wipe`, `snowflat`, `fogline`, more than one of `slides`, `moon.fog`; in a light a colour `rain` or a number for `band`; in the
-story `low`, `shafts`, `steam`, `stars`, `clouds.plain` and `tall`, `people.tall`, lights with a fourth number, windows of the kind `x`; `plain` and `unlit` of a flat; `soft` and `hours` of a lamp;
-`ground`, `matt`, `own` of 1, `lit` with `veil` and `takes` with `wet` of an ink. Whoever teaches the press one of them takes it out of `CityNumbers.refuseLater`. What the kit learns
-after these belongs under engine 3: an unknown word that is not in this list is still passed over in silence.
+**The words of a city that this press does not print yet.** The kit is ahead of the app. Each word that it knows and the app does not changes the picture, so a pack that uses one is refused
+by its name (`Newer`), and is not printed without it. The list stands in `CityNumbers.refuseLater`, and `ProvingTest` holds every name of it: `city.hold`, `city.topInk` as the name of an ink, `city.snow.light`; `temp`, `wide`, `throws`
+and `inside` of a person; fronts with `cast`; `as: cast`, `lit` with `veil` and `takes` with `wet` of an ink; `strong` of a lamp. Whoever teaches the press one of them takes it out there, with a test against the web press.
+What the kit learns after these belongs under engine 5: an unknown word that is not in this list is still passed over in silence.
 
 A city with windows one by one may be at most 2,048 units wide and high, and its windows together no larger than its sheet: which window is nearest is drawn at two dots a unit.
 
-`CityPack.ENGINE` is 2. A pack asks for engine 2 if it has clouds of its own (`skies`, the parts `sky.<name>`), fronts, windows one by one (`panes`), lights by names
-of its own or snow on some flats only. Boston asks for 1, and pays nothing for the rest: a picture without clouds of the city's own and without fronts is printed by the
+`CityPack.ENGINE` is 4. A pack asks for engine 2 if it has clouds of its own (`skies`, the parts `sky.<name>`), fronts, windows one by one (`panes`), lights by names
+of its own or snow on some flats only; for 3 or 4 if it uses what the kit learned for Atlanta, Los Angeles and New York: strokes of the city's own, shafts of rain, steam, stars, a land that goes with the page (`slides`), and more. New York asks for 4. Boston asks for 1, and pays nothing for the rest: a picture without clouds of the city's own and without fronts is printed by the
 shorter text of the last pass, and the longer one is made only when a picture asks for it, or behind the first picture. `ProvingTest` holds the mind against the web press in a small city that has each of these things once, `proving.pack`: 18 moments with all
 their numbers (`proving-values.json`), and 90 more with the city's numbers changed so that they ask what those do not (`proving-more.json.gz`), with how each ink is cut and which window is the nearest. `CityPressDeviceTest`
 prints six of the moments on a chip. The pack lies with the device tests and is never part of the app.
@@ -195,8 +194,9 @@ node scripts/cities/proof.js end <folder> <prints of the web press> <where to pu
 ```
 
 The job `proof` of `.github/workflows/press.yml` does this with four prints of half the width, which lie in `scripts/cities/prints/` (`PRESS_WIDTH=412`), and fails over a mean of .5 or a
-square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: the kit's `golden.js` with `prints dots=1 at=4.66,20,snow@21,thunder@15`.
-They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then `scripts/cities/press_golden.js`) and with the prints of `CityPressDeviceTest`: all are made from the same pack, now version 15, or none.
+square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: `kit_golden.js` (below) with `h4_66,h20,snow-21,thunder-15` and the page `sizes[0]` of `press-door.bin.gz` at one dot a unit.
+They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then `scripts/cities/press_golden.js`) and with the prints of `CityPressDeviceTest`: all are made from the same pack, now version 15, or none. The last time was for the quiet ground behind the words, which the kit draws anew for every city: these four prints and the six of the device test were made again.
+The numbers stayed, but for the lightning, which now has fewer points: `scripts/cities/bolts.js` asks the web press for those alone and stops if any other number has changed.
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
@@ -217,6 +217,19 @@ all thirteen weathers. Date, headline, line and number stand where the page has 
 ## A new or changed city
 
 [Add a place](ADD_A_PLACE.md) says how, step by step. `scripts/places/add` holds a pack against the app and puts it in, `scripts/places/remove` takes it out. Whether the app can print it is not asked of a script but of the app:
+**Every other city of the kit** is held against the web press too. `scripts/cities/kit_golden.js` asks the kit's own press for a list of moments of any pack and writes prints and numbers. The numbers of each city that asks for more than engine 1 lie in
+`app/src/test/resources/values-<city>.json.gz`, and `CityValuesTest` holds the app's mind against them; a new pack of such a city needs new ones, and the test says so. For the prints:
+
+```
+PLACE_PACK=<pack> PLACE_PROOF=<folder> PLACE_NAMES=h03,h22,snow-12 PLACE_SIZE=412x892 ./gradlew :app:testDebugUnitTest --tests '*KitCitiesTest*' --rerun      # writes page.json: where this page lies
+node scripts/cities/kit_golden.js <the kit> <pack> <folder>/page.json <prints> h03,h22,snow-12 [values.json.gz]
+node scripts/cities/proof.js begin <folder> <prints>         # then the first line once more, and
+node scripts/cities/proof.js end <folder> <prints> <where to put the app's prints>
+```
+
+New York was held so on 25 December 2026 on pages of 412 x 892, 360 x 640, 412 x 1100 and 800 x 640 dp at two dots: thirteen moments, day and night, storm with its shafts of rain, thunder, snow, fog, still and moving. Mean at most .002 of 255, the worst square .34.
+No device has printed it yet.
+
 `KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.
 Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
@@ -236,7 +249,7 @@ Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
 Tested on a computer, with `CityPackTest`, `CityStoreTest`, `CityFetcherTest`, `CitiesTest`, `CitySceneTest` and `SceneChangeTest`: all planes and words of all six packs
 are those the kit's reader finds, part by part by SHA-256; broken, cut, foreign, newer and hostile files; interrupted, resumed, cancelled, cleared, wrong and
 endless downloads; packs that break only when they are read; a full disk; two and fifty asking at once; what is thrown out; the order of the change on the screen.
-`CityEngineTest` spoils everything behind the table of each of the five older packs and still gets a plain null, and the river stays at their places; `CitySourceTest` takes Boston from
+`CityEngineTest` spoils everything behind the table of each of the older packs and still gets a plain null, and the river stays at their places; `CitySourceTest` takes Boston from
 its pack through the first picture, print, chosen weather, coarser glass and kept print to its end, on the chip of paper; `LiveLoopTest` and `HourSwipeTest` hold paces and swipe.
 
 `LivingPlaceDeviceTest` looks at a city coming in in a wide window, `CityScreenDeviceTest` opens the Boston screen, swipes, chooses every weather and watches the rain move

@@ -39,7 +39,7 @@ class OfflineCacheE2eTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val server = "https://wx-offline-cache-e2e.invalid"
-    private val place = AppSettings().places.single()
+    private val place = PUEBLO
     private val key = forecastCacheKey(server, place)
     private val savedPayloads = linkedMapOf<Pair<String, String>, CachedPayload?>()
     private lateinit var original: AppSettings
@@ -53,7 +53,7 @@ class OfflineCacheE2eTest {
         originalPlumes = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE).all.toMap()
         originalLegacy = context.getSharedPreferences("wx_forecasts_v1", Context.MODE_PRIVATE)
             .getString(key, null)
-        SettingsStore(context).save(AppSettings(serverUrl = server))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(place)))
         DisplayCache.initialize(context)
         WeatherRepository.clearMemoryCache()
         EnsembleRepository.clearMemoryCache()
@@ -117,7 +117,7 @@ class OfflineCacheE2eTest {
     @Test
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
         val places = listOf(
-            Place("offline-strip-nyc", "NYC", 40.7128, -74.006),
+            Place("offline-strip-pueblo", "Pueblo", PUEBLO_LAT, PUEBLO_LON),
             Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON),
         )
         savePlaces(places)
@@ -132,7 +132,7 @@ class OfflineCacheE2eTest {
         }
         awaitHero("68°")
         val pageTop = top()
-        for ((next, hero) in listOf("Denver" to "55°", "NYC" to "68°")) {
+        for ((next, hero) in listOf("Denver" to "55°", "Pueblo" to "68°")) {
             name(next).performClick()
             awaitHero(hero)
             compose.waitForIdle()

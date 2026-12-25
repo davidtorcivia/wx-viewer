@@ -57,7 +57,7 @@ class ManualRefreshLifecycleE2eTest {
     private val context = instrumentation.targetContext
     private val server = "https://wx-refresh-lifecycle-e2e.invalid"
     private val otherServer = "https://wx-refresh-lifecycle-other-e2e.invalid"
-    private val current = Place("here", "Current location", 40.7128, -74.006, true, System.currentTimeMillis() - 60_000)
+    private val current = Place("here", "Current location", PUEBLO_LAT, PUEBLO_LON, true, System.currentTimeMillis() - 60_000)
     /** It has the page of a city; [current] and [denver] have the plain one. */
     private val boston = Place("refresh-boston", "Boston", BOSTON_LAT, BOSTON_LON)
     private val denver = Place("refresh-denver", "Denver", DENVER_LAT, DENVER_LON)
@@ -476,7 +476,7 @@ class ManualRefreshLifecycleE2eTest {
     private fun temperature(prefix: String, place: Place): Int =
         (if (prefix == "FIRST") listOf(68, 55, 47) else listOf(41, 32, 23))[places.indexOf(place)]
 
-    private fun station(prefix: String, place: Place) = "$prefix-${listOf("NYC", "BOS", "DEN")[places.indexOf(place)]}"
+    private fun station(prefix: String, place: Place) = "$prefix-${listOf("PUB", "BOS", "DEN")[places.indexOf(place)]}"
 
     private fun seedForecasts(ageMillis: Long = 60_000) = runBlocking {
         val now = System.currentTimeMillis()

@@ -59,7 +59,7 @@ raw = root.find("string[@name='settings']")
 assert raw is not None and raw.text, "No persisted settings after seed process exit"
 settings = json.loads(raw.text)
 assert settings['serverUrl'] == 'https://wx-offline-preview-fixture.invalid', settings
-assert [(p['id'], p['name']) for p in settings['places']] == [('offline-nyc', 'NYC'), ('offline-boston', 'Boston')], settings
+assert [(p['id'], p['name']) for p in settings['places']] == [('offline-denver', 'Denver'), ('offline-boston', 'Boston')], settings
 print('Verified persisted fixture origin and both places after seed process exit')
 PY
 adb install -r "$preview_apk"
@@ -70,7 +70,7 @@ set +e
 timeout 300 adb shell am instrument -w -r \
   -e class zone.disinfo.wx.macrobenchmark.OfflinePreviewSmokeTest \
   -e wxOfflinePreview true -e wxSeedPid "$seed_pid" \
-  -e wxFirstPlace NYC -e wxSecondPlace Boston \
+  -e wxFirstPlace Denver -e wxSecondPlace Boston \
   -e wxFirstTemperature '68°' -e wxSecondTemperature '55°' \
   -e additionalTestOutputDir "$remote" \
   zone.disinfo.wx.macrobenchmark/androidx.test.runner.AndroidJUnitRunner \

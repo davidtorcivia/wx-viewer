@@ -23,11 +23,16 @@ internal enum class WeatherPage {
     Plain,
 }
 
-/** One with a city page, and one that is far from every city of the catalogue. CitiesTest holds both to the catalogue in the app. */
+/** One with a city page, and two that are far from every city of the catalogue. CitiesTest holds both to the catalogue in the app. */
 internal const val BOSTON_LAT = 42.3601
 internal const val BOSTON_LON = -71.0589
 internal const val DENVER_LAT = 39.7392
 internal const val DENVER_LON = -104.9903
+internal const val PUEBLO_LAT = 38.2544
+internal const val PUEBLO_LON = -104.6091
+
+/** For whoever tests the plain page by itself. The place with which the app begins is New York, and that has the page of a city. */
+internal val PUEBLO = Place("pueblo", "Pueblo, CO", PUEBLO_LAT, PUEBLO_LON)
 
 /** The city page shows once that its hours can be turned. Here nobody turns them. */
 internal fun cityPageHasNodded(context: Context) {
