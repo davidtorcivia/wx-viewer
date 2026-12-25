@@ -116,7 +116,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     BoxWithConstraints(modifier.fillMaxSize()) {
         val insets = WindowInsets.safeDrawing
         // A warning has the place of the date, so what is wrong besides needs that of the small line.
-        val isBoth = story.warning != null && doors.notice?.act != null
+        val isBoth = PageLines(story.warning, doors).isBoth
         val both = remember(maxWidth, maxHeight, insets.getTop(density), insets.getBottom(density), density, said, isBoth) {
             fun fit(beam: Boolean) = PageLie.fit(
                 maxWidth.value, maxHeight.value, insets.getTop(density) / density.density, insets.getBottom(density) / density.density, density.fontScale, beam, story.stops, widths, isBoth,
@@ -219,12 +219,13 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
 @Composable
 private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: Modifier, number: @Composable (Int) -> Unit) {
     val words = reading.words.coerceIn(story.stops.indices)
-    val warning = story.warning.takeIf { words == 0 }
-    // Beside a warning only what somebody can do something about.
-    val notice = doors.notice?.takeIf { words == 0 && (warning == null || it.act != null) }
-    Words(lie, story.stops[words], if (warning != null && notice != null) null else story.stops[words].line, reading.flies && !lie.beside, motion, ink)
-    if (warning != null) Says(lie, lie.date, warning.says, null, "Read the warning", ink) { doors.onPage("Alerts") }
-    if (notice != null) Says(lie, if (warning == null) lie.date else lie.words - 20 * lie.letters, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
+    val lines = if (words == 0) PageLines(story.warning, doors) else null
+    Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, reading.flies && !lie.beside, motion, ink)
+    @Composable
+    fun line(top: Float, notice: PageNotice) = Says(lie, top, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
+    lines?.warning?.let { Says(lie, lie.date, it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
+    lines?.unwarned?.let { line(lie.date, it) }
+    lines?.second?.let { line(if (lines.isFirst) lie.words - 20 * lie.letters else lie.date, it) }
     number(reading.number.coerceIn(story.stops.indices))
 }
 
@@ -283,8 +284,8 @@ private data class PageMeasure(val plain: PageLie, private val beam: PageLie, pr
         const val USUAL = 58
         /** Against the number that the drawing of a city asks for on its own. */
         const val NUMBER = .76
-    }
         const val LEAST_NUMBER = 24.0
+    }
 }
 
 /** The hours as one thing for a screen reader and for keys: it has a value that can be raised and lowered, and says all there is to say of the hour as one sentence. */

@@ -129,7 +129,7 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
         seen.edit().putBoolean(NODDED, true).apply()
         if (turn.place == 0f && !turn.runs) turn.nod(this)
     }
-    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors)) else doors) { hour, isSeen -> LivingPlace(NoScene, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = onNoPicture) }
+    PageView(story, turn, page, doors.copy(notice = doors.notice ?: notice(state, now, doors), unwarned = unwarned(state, doors))) { hour, isSeen -> LivingPlace(NoScene, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = onNoPicture) }
 }
 
 /** All of Ten days, and the last hour, over which the wall of the days comes in. */
@@ -141,19 +141,26 @@ private fun PageStop.key() = when (this) {
     is PageDay -> day.toString()
 }
 
-/** What is to be said of the forecast itself: that a newer one is fetched, that there is none, how old it is, or how old the position is that it is for. */
-private fun notice(state: WxState, now: Long, doors: PageDoors): PageNotice? {
+/** No warning on the page looks like an all-clear, so it is said when nobody could ask for them. */
+internal fun unwarned(state: WxState, doors: PageDoors): PageNotice? =
+    if (state.warningsUnavailable && state.warnings.isEmpty() && state.forecast != null && !state.refreshing) PageNotice("Official warnings unavailable", doors.onRefresh?.let { "Try again" to it }) else null
+
+/**
+ * What is to be said of the forecast itself: that a newer one is fetched, that there is none, how old it is, or how old the position is that it is for. An old one says so also while a newer
+ * one is asked for: on a poor connection that takes half a minute.
+ */
+internal fun notice(state: WxState, now: Long, doors: PageDoors): PageNotice? {
     val again = doors.onRefresh?.let { "Try again" to it }
     val forecast = state.forecast
     return when {
+        forecast != null && state.cached && now - forecast.fetchedAt >= OLD -> {
+            val minutes = (now - forecast.fetchedAt) / 60_000
+            val age = if (minutes < 60) "$minutes min" else if (minutes < 48 * 60) "${minutes / 60} h" else "${minutes / (24 * 60)} days"
+            if (state.loading) PageNotice("Saved $age ago, updating", matters = true) else PageNotice("Saved $age ago", again)
+        }
         state.refreshing -> PageNotice("Refreshing")
         state.loading -> null
         forecast == null -> state.error?.let { PageNotice(it, again) }
-        state.cached && now - forecast.fetchedAt >= OLD -> {
-            val minutes = (now - forecast.fetchedAt) / 60_000
-            val age = if (minutes < 60) "$minutes min" else if (minutes < 48 * 60) "${minutes / 60} h" else "${minutes / (24 * 60)} days"
-            PageNotice("Saved $age ago", again)
-        }
         else -> positionAge(doors.here, now)?.let { PageNotice("Your position $it", doors.onLocate?.let { "Update" to it }) }
     }
 }
