@@ -202,7 +202,7 @@ class CityWeatherDeviceTest {
     private fun app(isTold: Boolean = true, what: () -> Unit) {
         if (isTold) save(boston, far)
         // The log is not wiped: the lane reads the times of all tests out of it at the end.
-        earlier = lines()
+        begun = System.currentTimeMillis()
         ActivityScenario.launch(MainActivity::class.java).use {
             try {
                 what()
@@ -291,11 +291,10 @@ class CityWeatherDeviceTest {
 
     // The press tells in the log what it has printed
 
-    private var earlier = 0
+    private var begun = 0L
 
-    private fun lines() = shell("logcat -d -s CityPress:I").lines().count { "the first picture after" in it }
-
-    private fun prints() = lines() - earlier
+    /** Only what the log holds from this app's start on: it is a ring, so lines of before may go while one waits. */
+    private fun prints() = shell("logcat -d -T ${begun / 1000}.${(begun % 1000).toString().padStart(3, '0')} -s CityPress:I").lines().count { "the first picture after" in it }
 
     private fun printed(more: Int = 0) = await("the press does not print", 180) { prints() > more }
 
