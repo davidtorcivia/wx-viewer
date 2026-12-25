@@ -219,6 +219,7 @@ class OfflineCacheE2eTest {
         compose.onNodeWithTag("compact_ensemble_cache_age")
             .assertTextContains("older data", substring = true)
         compose.onNodeWithTag("open_full_plumes").performScrollTo().performClick()
+        compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
         scrollToSection("plumes_scroll", "TEMPERATURE", "section_TEMPERATURE")
         compose.waitUntil(5_000) {

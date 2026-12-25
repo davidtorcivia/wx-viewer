@@ -106,7 +106,7 @@ fun PlumeScreen(
         remember(serverUrl, station, epoch, refresh) {
             mutableStateMapOf<PlumeParameter, PlumeBundle>().apply {
                 if (station != null)
-                    for (spec in PlumeParameter.entries)
+                    for (spec in PlumeParameter.shown)
                         EnsembleRepository.peek(serverUrl, station, "refs", cycle, spec.api)
                             ?.let { put(spec, PlumeBundle(it, emptyList())) }
             }
@@ -119,7 +119,6 @@ fun PlumeScreen(
         remember(serverUrl, station, epoch, refresh) {
             mutableStateOf<List<PrecipTypeHour>>(emptyList())
         }
-    var help by remember { mutableStateOf(false) }
     var showTools by rememberSaveable { mutableStateOf(false) }
     var minute by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val list = rememberLazyListState()
@@ -131,7 +130,7 @@ fun PlumeScreen(
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
             loading = data.isEmpty()
             coroutineScope {
-                PlumeParameter.entries.forEach { spec ->
+                PlumeParameter.shown.forEach { spec ->
                     launch {
                         val prior = arrayOfNulls<EnsembleData>(3)
                         fun publish(current: EnsembleData) {
@@ -170,7 +169,7 @@ fun PlumeScreen(
                 launch {
                     try {
                         EnsembleRepository.observePrecipitationTypes(serverUrl, station, cycle)
-                            .collect { ptypes = it }
+                            .collect { ptypes = it.map { hour -> if (hour.kind == "snow") hour.copy(kind = null) else hour } }
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* Precipitation type overlays are optional. */ }
                 }
@@ -202,7 +201,6 @@ fun PlumeScreen(
         }
     }
     val sections = buildList {
-        if (data[PlumeParameter.SNOW]?.current?.hasSnow() == true) add(PlumeParameter.SNOW)
         add(PlumeParameter.TEMPERATURE)
         add(PlumeParameter.PRECIPITATION)
         add(PlumeParameter.WIND)
@@ -239,12 +237,6 @@ fun PlumeScreen(
                     Modifier.size(48.dp).testTag("plume_tools").semantics { selected = showTools },
             ) {
                 Icon(Icons.Outlined.Tune, "Station, run and chart options", Modifier.size(22.dp))
-            }
-            IconButton(
-                onClick = { help = true },
-                modifier = Modifier.size(48.dp).testTag("plume_help"),
-            ) {
-                Icon(Icons.Outlined.Info, "About plumes", Modifier.size(22.dp))
             }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("plumes_scroll"), list) {
@@ -291,7 +283,7 @@ fun PlumeScreen(
                             onReload = { refresh++ },
                         )
                     }
-                    if (station != null) FullPlumeSummary(data, failures, building, units, zone)
+                    if (station != null) FullPlumeState(PlumeParameter.PRECIPITATION in data, PlumeParameter.PRECIPITATION in failures, building)
                     else PlumeStationMissing(place, nearest, units) { chosen = it }
                 }
             }
@@ -332,7 +324,6 @@ fun PlumeScreen(
             }
         }
     }
-    if (help) PlumeHelp { help = false }
 }
 
 private fun plumeSource(
@@ -561,38 +552,17 @@ private fun PlumeOptions(
     }
 }
 
+/** Says only what keeps the charts from being there. */
 @Composable
-private fun FullPlumeSummary(
-    data: Map<PlumeParameter, PlumeBundle>,
-    failures: Map<PlumeParameter, String>,
-    building: Boolean,
-    units: DisplayUnits,
-    zone: String,
-) {
-    val snow = data[PlumeParameter.SNOW]?.current
-    val rain = data[PlumeParameter.PRECIPITATION]?.current
-    val headline = remember(snow, rain, units, zone) { plumeHeadline(snow, rain, units, zone) }
-    val text = buildAnnotatedString {
-        if (headline == null)
-            append(
-                when {
-                    PlumeParameter.PRECIPITATION in failures -> "No forecast data"
-                    building -> "Preparing this run…"
-                    else -> "Loading the forecast…"
-                }
-            )
-        else {
-            withStyle(SpanStyle(fontFamily = webFont(21f, STRONG_WEIGHT), fontWeight = FontWeight(STRONG_WEIGHT))) {
-                append(headline.first)
-            }
-            append(headline.second)
-        }
-    }
-    Text(
-        text,
-        style = webTextStyle(21f, 460, 27f),
-        color = Wx.colors.ink,
-        modifier = Modifier.padding(top = 14.dp),
+private fun FullPlumeState(isThere: Boolean, isFailed: Boolean, building: Boolean) {
+    if (isThere) return
+    WebText(
+        if (isFailed) "No forecast data" else if (building) "Preparing this run…" else "Loading the forecast…",
+        21f,
+        460,
+        Modifier.padding(top = 14.dp),
+        Wx.colors.ink,
+        27f,
     )
 }
 
@@ -616,7 +586,6 @@ private fun FullPlumeSection(
     val parameter =
         when {
             total -> section
-            section == PlumeParameter.SNOW -> PlumeParameter.SNOW_3H
             section == PlumeParameter.PRECIPITATION -> PlumeParameter.PRECIPITATION_3H
             else -> section
         }
@@ -668,7 +637,6 @@ private fun FullPlumeSection(
                     if (key.startsWith("run")) onRun(key.removePrefix("run").toInt())
                     else hiddenLines = if (key in hiddenLines) hiddenLines - key else hiddenLines + key
                 },
-                section == PlumeParameter.SNOW && total,
                 ptypes,
                 station,
                 onOpenMap,
@@ -685,7 +653,6 @@ private fun FullPlumeChart(
     zone: String,
     style: PlumePlotStyle,
     onToggle: (String) -> Unit,
-    featured: Boolean,
     ptypes: List<PrecipTypeHour>,
     station: String,
     onOpenMap: (String, Long) -> Unit,
@@ -703,23 +670,7 @@ private fun FullPlumeChart(
     val range = remember(data, style.mode) { plumeTimeRange(data, false, style.mode) }
     val now = System.currentTimeMillis()
     val time = selected ?: snapPlumeTime(now).coerceIn(range.first, range.second)
-    val verdict = remember(data, parameter, units, zone) { plumeVerdict(data, parameter, units, zone) }
-    val notes =
-        remember(bundle, parameter, units, zone) {
-            listOfNotNull(
-                    plumePeaks(data, parameter, units, zone),
-                    plumeTrend(bundle, parameter, units).takeIf { it.isNotEmpty() }?.let { "$it." },
-                )
-                .joinToString(" ")
-        }
-    if (verdict != null)
-        WebText(
-            verdict,
-            17f,
-            600,
-            Modifier.padding(top = 8.dp).testTag("plume_verdict_${parameter.api}"),
-            lineHeight = 22f,
-        )
+    val notes = remember(bundle, parameter, units, zone) { plumePeaks(data, parameter, units, zone).orEmpty() }
     // In large text the notes and the readings fill a screen, so the chart goes above them.
     val chartFirst = LocalDensity.current.fontScale > 1.4f
     if (!chartFirst) PlumeNotes(notes)
@@ -785,14 +736,13 @@ private fun FullPlumeChart(
         style = style,
         onRelease = { release++ },
         modifier = Modifier.padding(top = 4.dp),
-        featured = featured,
     )
     if (ptypes.any { it.kind != null }) PrecipitationTypeStrip(ptypes, range, units, zone)
     if (chartFirst) {
         readings()
         PlumeNotes(notes)
     }
-    PlumeSaveImage(bundle, parameter, units, zone, style, selected, featured, station, server)
+    PlumeSaveImage(bundle, parameter, units, zone, style, selected, false, station, server)
 }
 
 @Composable
@@ -971,41 +921,4 @@ private fun PrecipitationTypeStrip(
                 }
             }
         }
-}
-
-@Composable
-private fun PlumeHelp(onClose: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = {
-            WebText("Understanding Ensemble Plumes", 23f, 620, lineHeight = 30f)
-        },
-        text = {
-            Column(
-                Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(
-                        "" to
-                            "An ensemble runs a forecast model several times from slightly different starting points. Where the runs stay close, the forecast is more certain. Where they fan out, several outcomes are possible.",
-                        "On the charts" to
-                            "The heavy line is the estimate, the middle of the ensemble. The shading is the likely range, meant to hold the real weather about 8 times in 10. The darker part is meant to hold it about half the time. The dashed line is RRFS, a single run of the same model.",
-                        "Earlier runs" to
-                            "Grey lines show what earlier runs said, so you can see how the forecast has moved. Rain and snow totals are counted from the same moment in every run.",
-                        "Bands and lines" to
-                            "Bands show the likely range. Lines show each run in the ensemble.",
-                        "Reading along" to
-                            "Slide along a chart to read any hour. Tap a name above it to hide or show that line.",
-                        "The model" to
-                            "REFS is NOAA's 3 km ensemble for the lower 48 states and Hawaii. It runs at 00, 06, 12 and 18Z (UTC), is ready about 4 hours later and looks 60 hours ahead. It replaced SREF, which ended on October 6, 2026.",
-                    )
-                    .forEach { (title, body) ->
-                        if (title.isNotEmpty())
-                            WebText(title, 14.5f, weight = 620, modifier = Modifier.padding(top = 8.dp))
-                        WebText(body, 14.5f, lineHeight = 20f)
-                    }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("Got it") } },
-    )
 }

@@ -161,23 +161,6 @@ internal fun PlumeReadout(
                     if (shown) 1f else .3f,
                 )
             }
-            val lo = ensembleInterpolate(data.mean, time) { it.p10 }
-            val hi = ensembleInterpolate(data.mean, time) { it.p90 }
-            if (index == 0 && band && lo != null && hi != null) {
-                val fill =
-                    if (parameter == PlumeParameter.TEMPERATURE)
-                        Brush.horizontalGradient(listOf(temperatureColor(lo), temperatureColor(hi)))
-                    else SolidColor(plumeColor(parameter, Wx.colors).copy(alpha = .28f))
-                PlumeReadoutItem(
-                    "Likely",
-                    parameter.span(lo, hi, units),
-                    shown,
-                    false,
-                    Modifier,
-                ) {
-                    drawRect(fill, alpha = if (shown) 1f else .3f)
-                }
-            }
         }
     }
 }

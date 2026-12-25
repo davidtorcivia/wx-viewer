@@ -23,27 +23,36 @@ internal class Numeral(text: String) {
         gaps = k.keys().asSequence().associateWith { k.getDouble(it).toFloat() / HIGH }
     }
 
-    /** Calls [put] for every figure of [value] and the degree sign, with its left edge; gives the width of all. */
-    private fun lay(value: Int, put: (Figure, Float) -> Unit = { _, _ -> }): Float {
-        val text = value.toString()
+    /** Calls [put] for every figure of [text] and the degree sign, if it has one, with its left edge; gives the width of all. */
+    private fun lay(text: String, degrees: Boolean = true, put: (Figure, Float) -> Unit = { _, _ -> }): Float {
         var x = 0f
         text.forEachIndexed { i, c ->
-            if (i > 0) x += gaps[text.substring(i - 1, i + 1)] ?: 0f
+            if (c == '.') {
+                put(POINT, x + 5 / HIGH)
+                x += 25.5f / HIGH
+                return@forEachIndexed
+            }
+            if (i > 0 && text[i - 1] != '.') x += gaps[text.substring(i - 1, i + 1)] ?: 0f
             val f = figures.getValue(c)
             put(f, x)
             x += f.width
         }
+        if (!degrees) return x
         x += (DEGREE[text.last()] ?: 6f) / HIGH
         val degree = figures.getValue('°')
         put(degree, x)
         return x + degree.width
     }
 
-    fun width(value: Int): Float = lay(value)
+    fun width(value: Int): Float = lay(value.toString())
+
+    fun width(text: String, degrees: Boolean): Float = lay(text, degrees)
 
     /** [value] with its upper left corner at 0, 0 and figures so [high], in pixels. */
-    fun path(value: Int, high: Float): Path = Path().also { path ->
-        lay(value) { f, x ->
+    fun path(value: Int, high: Float): Path = path(value.toString(), true, high)
+
+    fun path(text: String, degrees: Boolean, high: Float): Path = Path().also { path ->
+        lay(text, degrees) { f, x ->
             for (o in f.outlines) {
                 path.moveTo((x + o[0]) * high, o[1] * high)
                 val c = curves(o)
@@ -55,6 +64,8 @@ internal class Numeral(text: String) {
 
     companion object {
         private const val HIGH = 100f
+        /** The point was never cut with the figures: a small leaning lozenge of the same knife. */
+        private val POINT = Figure(14.5f / HIGH, listOf(floatArrayOf(7f, 82.5f, 14.5f, 90.5f, 7.5f, 100.6f, 0f, 92.4f).map { it / HIGH }.toFloatArray()))
         /** The cosine of the bend from which on a point is a corner. */
         private const val CORNER = .91f
         /** So many times longer than its neighbour a side is a straight stroke. */

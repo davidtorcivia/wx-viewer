@@ -196,11 +196,12 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithTag("alerts_info").performClick()
 
         compose.onNodeWithTag("tab_plumes").performClick()
-        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("Rain likely:", substring = true).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty()
         }
         screenshot("$prefix-plumes")
+        compose.onNodeWithTag("plume_charts").performClick()
+        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
         compose.onNodeWithTag("plume_tools").performClick()
         compose.onNodeWithTag("plume_date").assertIsDisplayed().performClick()
         screenshot("$prefix-plume-date")
@@ -210,13 +211,10 @@ class ScreenBeautyE2eTest {
         screenshot("$prefix-plume-menu")
         compose.onNodeWithText("${EnsembleCycle.latest().run}Z").performClick()
         compose.onNodeWithTag("plume_tools").performClick()
-        compose.onNodeWithTag("plume_help").performClick()
-        compose.onNodeWithText("Got it").assertIsDisplayed()
-        screenshot("$prefix-plume-help")
-        compose.onNodeWithText("Got it").performClick()
         compose.onNodeWithTag("plumes_scroll").performScrollToNode(hasTestTag("plume_chart_3hrly-TMP"))
         compose.onNodeWithTag("plume_chart_3hrly-TMP").assertIsDisplayed()
         screenshot("$prefix-plume-chart")
+        compose.onNodeWithTag("close_charts").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
         compose.onNodeWithTag("hero_temperature").assertIsDisplayed()
     }

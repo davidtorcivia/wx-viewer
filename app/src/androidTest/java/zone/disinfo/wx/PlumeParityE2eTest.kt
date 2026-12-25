@@ -195,6 +195,10 @@ class PlumeParityE2eTest {
     @Test
     fun fullPlumesControlsAndScrubbingSynthetic() {
         compose.onNodeWithTag("tab_plumes").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty() }
+        screenshot("plumes-river-synthetic")
+        compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("plume_charts").performClick()
         compose.waitUntil(20_000) {
             compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
         }
@@ -230,9 +234,7 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_chart_3hrly-QPF").assertIsDisplayed()
         compose.onNodeWithText("3-Hour Precipitation").assertExists()
         screenshot("plumes-full-three-hour-synthetic")
-        compose.onNodeWithTag("plume_help").performClick()
-        compose.onNodeWithText("Understanding Ensemble Plumes").assertIsDisplayed()
-        compose.onNodeWithText("Got it").performClick()
+        compose.onNodeWithTag("close_charts").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
         compose.onNodeWithTag("weather_overview").assertIsDisplayed()
     }
@@ -257,7 +259,10 @@ class PlumeParityE2eTest {
         screenshot("plumes-compact-rain-synthetic")
         swipeWeatherUntilVisible("open_full_plumes")
         compose.onNodeWithTag("open_full_plumes").performClick()
+        compose.onNodeWithTag("room_plumes").assertIsDisplayed()
+        compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
+        compose.onNodeWithTag("close_charts").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
         compose.onNodeWithTag("weather_overview").assertIsDisplayed()
     }
@@ -299,19 +304,15 @@ class PlumeParityE2eTest {
         org.junit.Assert.fail("$tag was not fully visible after $maximumSwipes real vertical swipes")
     }
 
+    /** However much snow the runs hold, no chart of the forecast speaks of it. */
     @Test
-    fun compactSnowAutomaticallySelectedSynthetic() {
+    fun compactSnowIsNotShownSynthetic() {
         compose.onNodeWithTag("weather_overview").performScrollToNode(hasTestTag("compact_plumes"))
-        compose.onNodeWithTag("compact_plumes").assertIsDisplayed()
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_Total-SNO").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
         }
-        compose
-            .onNodeWithTag("weather_overview")
-            .performScrollToNode(hasTestTag("plume_chart_Total-SNO"))
-        compose.onNodeWithTag("plume_chart_Total-SNO").assertIsDisplayed()
-        compose.onNodeWithTag("compact_tab_SNOW").assertIsSelected().assertIsDisplayed()
-        screenshot("plumes-compact-snow-synthetic")
+        compose.onAllNodesWithTag("compact_tab_SNOW").assertCountEquals(0)
+        compose.onAllNodesWithTag("plume_chart_Total-SNO").assertCountEquals(0)
     }
 
     private fun screenshot(label: String) {
