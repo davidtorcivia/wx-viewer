@@ -133,7 +133,7 @@ private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Bool
         days.forEachIndexed { i, day ->
             val rise = Modifier.graphicsLayer { risen(i).let { alpha = it; translationY = (1 - it) * 10 * this.density } }
             Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0) })
-            CardWords(lie, day, rise.clearAndSetSemantics {})
+            CardWords(lie, day, day.day == days.first().day.plusDays(7) && days.first().name == TODAY, rise.clearAndSetSemantics {})
             Box(Modifier.clickable(role = Role.Button) { onDay(day) }.semantics {
                 contentDescription = PageSpoken.of(day.name, day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
             })
@@ -182,10 +182,11 @@ private fun DrawScope.card(lie: PageLie, page: CityPage, i: Int, day: Long, stro
 
 /** "Thu 58° 45°", the day in stronger letters, and what the day will be. */
 @Composable
-private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
+private fun CardWords(lie: PageLie, day: PageDay, isWeekOn: Boolean, modifier: Modifier) {
     val line = 18.4f * lie.letters
     val size = Face.CARD.size * lie.letters
-    val name = if (day.name.startsWith("Next ")) "Next\u00a0${day.short}" else day.short
+    // The seventh day bears the name of today, which hangs there as "Today": it needs no "Next".
+    val name = if (day.name.startsWith("Next ") && !isWeekOn) "Next\u00a0${day.short}" else day.short
     val says = buildAnnotatedString {
         withStyle(SpanStyle(fontWeight = FontWeight(Face.LINK.weight), fontFamily = webFont(size, Face.LINK.weight))) { append(name) }
         listOfNotNull(day.high, day.low).takeIf { it.isNotEmpty() }?.let { append(it.joinToString("\u00a0", "  ") { t -> "$t°" }) }
@@ -198,3 +199,4 @@ private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
 private const val RISE = 300f
 private const val AFTER = 18f
 private const val COMING = RISE + 10 * AFTER
+private const val TODAY = "Today"

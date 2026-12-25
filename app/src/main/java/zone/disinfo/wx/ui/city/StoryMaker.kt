@@ -115,7 +115,7 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             val said = dayWords.page(name, d, next)
             PageDay(
                 noon(day), day, name, if (day == today) name else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US), high, d.lowF?.let { units.toTemp(it).roundToInt() }, says,
-                said.headline, said.line, listOfNotNull(name, high?.let { "$it°" }).joinToString(", "), PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
+                said.headline, said.line, name, PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
                 PageSpoken.of(name, high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)),
             )
         },

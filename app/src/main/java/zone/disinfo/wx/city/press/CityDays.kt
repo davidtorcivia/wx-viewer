@@ -40,18 +40,23 @@ internal object CityDays {
      */
     fun hours(numbers: CityNumbers, hours: Hours, company: Company, noons: List<Int>): List<Int> {
         val cast = CityCast(numbers)
-        fun folk(h: Int) = folk(cast, hours, company, h).toSet()
-        val seen = ArrayList<Set<Int>>()
-        return noons.map { noon ->
+        val chances = noons.map { noon ->
             val weather = hours.air(noon.toDouble()).weather
             BESIDE.map { noon + it }.filter { h ->
                 h >= 0 && (h == noon || hours.light(h.toDouble()).let { it.seen && hours.clock(h.toDouble()) > it.sunrise + 1 && hours.clock(h.toDouble()) < it.sunset - 1 } &&
                     hours.air(h.toDouble()).run { this.weather == weather && done >= 1 })
-            }.ifEmpty { listOf(noon) }.minBy { h ->
-                val who = folk(h)
-                fun like(other: Set<Int>?) = if (other == null || who.isEmpty() && other.isEmpty()) 0.0 else who.intersect(other).size.toDouble() / max(1, who.union(other).size)
-                abs(h - noon) * .4 + 4 * like(seen.lastOrNull()) + 2 * like(seen.getOrNull(seen.size - 2)) + seen.dropLast(2).sumOf { like(it) } * .5 + if (who.isEmpty()) 2.0 else 0.0
-            }.also { seen += folk(it) }
+            }.ifEmpty { listOf(noon) }
+        }
+        val there = chances.flatten().distinct().associateWith { folk(cast, hours, company, it).toSet() }
+        val seen = ArrayList<Set<Int>>()
+        return noons.indices.map { i ->
+            // Who is there at each of these hours, a boat on the river or a coat on its hook, makes none of them another picture.
+            val always = chances[i].map(there::getValue).reduce(Set<Int>::intersect)
+            chances[i].minBy { h ->
+                val who = there.getValue(h) - always
+                fun like(other: Set<Int>?) = if (other == null) 0.0 else if (who.isEmpty()) if (other == there.getValue(h)) 1.0 else 0.0 else who.intersect(other).size.toDouble() / who.size
+                abs(h - noons[i]) * .4 + 4 * like(seen.lastOrNull()) + 3 * like(seen.getOrNull(seen.size - 2)) + seen.dropLast(2).sumOf { like(it) } * .7
+            }.also { seen += there.getValue(it) }
         }
     }
 

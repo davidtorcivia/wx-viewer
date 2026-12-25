@@ -63,6 +63,7 @@ import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
 import zone.disinfo.wx.city.press.CityView
+import zone.disinfo.wx.city.press.Colour
 import zone.disinfo.wx.city.press.PageLayout
 import zone.disinfo.wx.city.press.Placed
 import zone.disinfo.wx.city.press.PressWindow
@@ -216,7 +217,7 @@ private fun isLong(notice: PageNotice) = notice.actions.size > 1 || notice.says.
 
 /** The inks of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them. */
 private class PageInks(private val view: CityView?, private val seat: GlassSeat, private val page: CityPage) {
-    private val both by derivedStateOf { view?.run { light(seat.hour(), page.wish).let { Triple(words(it).colour, top(it).colour, it.tone.sky(0).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } } ?: Triple(WordInk.Pale.colour, WordInk.Pale.colour, SUMI) }
+    private val both by derivedStateOf { view?.run { light(seat.hour(), page.wish).let { Triple(words(it).colour, top(it).colour, Colour.rgb(it.tone.sky(0)).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } } ?: Triple(WordInk.Pale.colour, WordInk.Pale.colour, SUMI) }
 
     fun words() = both.first
 

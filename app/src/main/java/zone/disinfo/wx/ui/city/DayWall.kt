@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -186,11 +187,20 @@ internal fun DrawScope.picture(print: DayPrint, window: Rect, at: Offset, wide: 
 
 /** The margin of a print and the little shade under it. */
 internal fun DrawScope.print(p: Rect) {
-    // Many thin ones over each other are soft.
-    for (i in 1..7) drawRect(Color(40, 34, 20, 9), Offset(p.left + (i * .5f - 1) * density, p.top + 2 * density), Size(p.width + (2 - i) * density, p.height + (6 - i * .8f) * density))
+    // Many thin ones over each other are soft: a shade 5 dp under the print, 3 narrower at each side, that fades over 9.
+    for (i in 0 until SHADES) {
+        val out = (4.5f - 9f * i / (SHADES - 1)) * density
+        val at = p.inflate(out - 3 * density).translate(0f, 5 * density)
+        if (at.width > 0 && at.height > 0) drawRoundRect(SHADE, at.topLeft, at.size, CornerRadius(maxOf(0f, out + 2 * density)))
+    }
+    drawRect(SHADE_CLOSE, p.topLeft + Offset(0f, density), p.size)
     drawRect(MARGIN, p.topLeft, p.size)
     drawRect(EDGE, p.topLeft, p.size, style = Stroke(.75f * density))
 }
+
+private const val SHADES = 11
+private val SHADE = Color(40, 34, 20, 8)
+private val SHADE_CLOSE = Color(40, 34, 20, 30)
 
 /** The soft shade that an edge of paper throws, [way] pixels to its side. */
 internal fun DrawScope.shade(edge: Float, way: Float, high: Float) =
