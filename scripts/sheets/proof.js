@@ -20,6 +20,21 @@ const MEAN = .5, SQUARE = 6;
 const TIMES = [10, 11.37, 21.9, 47.3];
 /* Each a land, one of its days, the hour, and what is said otherwise of it. P: height of the picture in page units. */
 const SHOTS = {
+  'appalachia-morning': { land: 'appalachia', hour: 10.5 },
+  'appalachia-fog': { land: 'appalachia', hour: 6.8 },
+  'appalachia-edge': { land: 'appalachia', hour: 14.45 },
+  'appalachia-storm': { land: 'appalachia', hour: 15.5 },
+  'appalachia-low': { land: 'appalachia', hour: 19.4 },
+  'appalachia-night': { land: 'appalachia', hour: 23.5 },
+  'appalachia-snow-comes': { land: 'appalachia', day: 'appalachia_winter', hour: 12.3 },
+  'appalachia-snow-night': { land: 'appalachia', day: 'appalachia_winter', hour: 3 },
+  'appalachia-snow-leaves': { land: 'appalachia', day: 'appalachia_winter', hour: 4.903 },
+  'appalachia-snow-half': { land: 'appalachia', day: 'appalachia_winter', hour: 4.945 },
+  'lakes-snow-leaves': { land: 'lakes', hour: 4.903 },
+  'plains-midday': { land: 'plains', hour: 13.4, state: { month: 11, sun: 35, noon: .1, half: 'pm', cloud: 0 } },
+  'plains-snow-october': { land: 'plains', day: 'plains_january', hour: 21, state: { month: 10 } },
+  'california-fog-short': { land: 'california', hour: 10, P: 585 },
+  'maine-snow-november': { land: 'maine', day: 'maine_winter', hour: 1.5, state: { month: 11 } },
   'plains-noon': { land: 'plains', hour: 12 },
   'plains-low': { land: 'plains', hour: 19.9 },
   'plains-night': { land: 'plains', hour: 23.5 },
@@ -55,6 +70,33 @@ const SHOTS = {
   'northwest-rain': { land: 'northwest', hour: 16 },
   'south-storm': { land: 'south', hour: 15.5 },
 };
+/* AHEAD OF THE LIBRARY. Five faults were found in the app and in the web press alike and cured here first. Until its press.js has the cures, the copy that is held against the app gets them at the start: each place is looked
+   for by its text, and if it is neither as it was nor cured, nothing is proven. The same lines are what the library has to take over.
+   1. company and what falls take the light of a front that lies over them, not of the land under it; 2. shadows of morning and evening give way to each other round noon; 3. fog without a light closes the sky, and weather
+   outside the months of its light has that of the nearest month; 4. a front of snow hides neither moon nor stars; 5. above the drawing the sky is turned over within 64 units. */
+const OPEN_FR = "(m.front&&m.front.l.kind==='snow'?[m.fr[0],m.fr[1],0,m.fr[3]]:m.fr)", FALLS = m => `${m}.lit(${m}.front?${m}.front.w:0)`;
+const CURES = [
+  ['g.uniform4fv(u.nk,m.nkAll);g.uniform2fv(u.shear', 'g.uniform4fv(u.nk,o.nk||m.nkAll);g.uniform2fv(u.shear'],
+  ['g.uniform1f(u.night,m.nightAll)', `g.uniform1f(u.night,${FALLS('m')}.night)`], ['g.uniform4fv(u.nk,m.nkAll)', `g.uniform4fv(u.nk,${FALLS('m')}.nk)`],
+  ['g.uniform1f(u.night,this.mixed.nightAll)', `g.uniform1f(u.night,${FALLS('this.mixed')}.night)`], ['g.uniform4fv(u.nk,this.mixed.nkAll)', `g.uniform4fv(u.nk,${FALLS('this.mixed')}.nk)`],
+  ['turned,stage,NK,nkAll}}', 'turned,stage,NK,nkAll,pm,lit:s=>!front||s<=0?{tint,night:nightAll,nk:nkAll}:{tint:tint.map((v,i)=>v+((front.l.tint?front.l.tint[i]:1)-v)*s),night:nightAll+(front.n-nightAll)*s,nk:nkAll.map((v,i)=>v+(NK(front.l)[i]-v)*s)}}}'],
+  [' company(step,v,sh){const m=this.mix();', ` standsIn(c,m){const f=m.front,st=c.step??2;if(!f)return m.lit(0);if(st>2)return m.lit(m.stage===2?1:0);const[x,y,w,h]=c.at,b=Math.max(48,Math.min(120,w/2)),e=(m.fr[0]+m.fr[3]*(y+h-380)-(x+w/2))*m.fr[1]-70*st,k=sm3((e+b)/(2*b));return m.lit(f.out?1-k:k)}
+ company(step,v,sh){const m=this.mix();`],
+  ['ink:c.tint===0?[1,1,1]:m.tint', 'ink:c.tint===0?[1,1,1]:this.standsIn(c,m).tint'], ['night:c.tint===0?0:m.nightAll}', 'night:c.tint===0?0:this.standsIn(c,m).night,nk:this.standsIn(c,m).nk}'],
+  ['if(this.shade)for(const c of this.T.shadows||[]){if(c.half&&c.half!==S.half&&!c.moon||', "const cast=[];if(this.shade)for(const c of this.T.shadows||[]){const half=c.half&&!c.moon?(c.half==='am'?1-m.pm:m.pm):1;if(half<=0||"],
+  ['const w=clear*(c.moon?', 'const w=half*clear*(c.moon?'],
+  ['if(w<.004)continue;const t=c.turn', 'if(w<=0)continue;const o=c.half&&!c.moon&&cast.find(([e])=>e.half&&e.half!==c.half&&!e.moon&&e.part===c.part&&String(e.at)===String(c.at)&&String(e.ink)===String(c.ink));if(o)o[1]=Math.min(1,o[1]+w);else cast.push([c,w])}for(const[c,w]of cast){if(w<.004)continue;const t=c.turn'],
+  ['(kinds[l.kind]??=[]).push(l)}', "(kinds[l.kind]??=[]).push(l)}for(const k of['snow','fog','dust','storm'])if(!kinds[k]){const a=T.lights.filter(l=>l.kind===k&&!l.cuts),far=l=>Math.min(...l.months.map(m=>{const d=Math.abs(m-S.month);return Math.min(d,12-d)})),n=Math.min(...a.map(far));if(a.length)kinds[k]=a.filter(l=>far(l)===n)}if(S.fog>0&&!kinds.fog)S.cloud=Math.max(S.cloud,Math.min(1,2*S.fog));"],
+  ['g.uniform4fv(u.fr,m.fr);g.uniform4fv(u.body,b)', `g.uniform4fv(u.fr,${OPEN_FR});g.uniform4fv(u.body,b)`],
+  ['ink:h.sunpath.ink,step:9},v,sh,m)', `ink:h.sunpath.ink,step:9},v,sh,{...m,fr:${OPEN_FR}})`], ['ink:h.path.ink,step:9},v,sh,m)', `ink:h.path.ink,step:9},v,sh,{...m,fr:${OPEN_FR}})`],
+  ['void main(){vec2 q=p/sheet;float g=texture(glow,q).r', 'void main(){vec2 q=p/sheet;if(p.y<0.)q.y=(64.-abs(64.-mod(-p.y,128.)))/sheet.y;float g=texture(glow,q).r'],
+  ['Math.min(s.h-1,Math.abs(Q)>>3)', 'Math.min(s.h-1,(Q<0?64-Math.abs(64-(-Q)%128):Q)>>3)'],
+];
+const cured = js => CURES.reduce((s, [was, is]) => {
+  if (s.includes(is)) return s;
+  if (s.split(was).length !== 2) throw Error('press.js of the library has changed, look at CURES: ' + was);
+  return s.replace(was, () => is);
+}, js);
 const sleepless = ['--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 /* These run in the page. */
@@ -101,6 +143,7 @@ async function hours([name, day, P]) {
     const m = L.mix(), box = i => { const [x, y, w] = L.view, z = w * 412, b = L.boxes; return [(b[i * 4] - x) * z, (b[i * 4 + 1] - y) * z, (b[i * 4 + 2] - x) * z, (b[i * 4 + 3] - y) * z]; }, n = box(1), INKS = ['#faf3de', '#3a342b'];
     out.push({
       state: S, lights: m.W.map(v => [v[0].id, v[1], v[2]]), front: m.front && [m.front.l.id, m.front.w, m.front.n, m.front.out ? 1 : 0], fr: m.fr, stage: m.stage, main: m.main, og: m.og, open: m.open ?? -1, pair: m.pair, night: m.nightAll, nk: m.nkAll, tint: m.tint,
+      lit: Object.fromEntries((L.T.company || []).filter(c => c.part != null).map(c => [c.id, (k => [...k.tint, ...k.nk, k.night])(L.standsIn(c, m))])),
       who: Object.values(L.wants()).sort(), inks: [L.inkFor('a', box(0), INKS), L.inkFor('b', n, INKS)], behind: m.front ? [L.inkFor('c', box(0), INKS, true), L.inkFor('d', n, INKS, true)] : null,
       edge: m.front ? [0, .25, .5, .75, 1].map(k => { const e = L.edgeAt(n[1] + (n[3] - n[1]) * k, n[0] - 4, n[2] + 4); return [L.view[0] + e.x / L.z, e.left ? 1 : 0]; }) : null,
     });
@@ -204,7 +247,8 @@ async function held([name, shot, time, wantsPrints, still]) {
   if (step === 'begin') {
     fs.mkdirSync(folder, { recursive: true });
     const from = path.join(third, 'lands/gallery/sheet');
-    for (const f of ['press.js', 'read.js']) fs.copyFileSync(path.join(from, f), file(f));
+    fs.copyFileSync(path.join(from, 'read.js'), file('read.js'));
+    fs.writeFileSync(file('press.js'), cured(fs.readFileSync(path.join(from, 'press.js'), 'utf8')));
     for (const l of new Set(Object.keys(SHOTS).filter(n => !only.length || only.includes(n) || only.includes(SHOTS[n].land)).map(n => SHOTS[n].land))) fs.copyFileSync(path.join(third, 'lands/sheets', l + '.sheets'), file(l + '.sheets'));
   }
   await page.goto('http://proof/');

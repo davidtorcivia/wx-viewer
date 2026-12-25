@@ -47,12 +47,17 @@ internal val SheetPlace.isTall: Boolean get() = (foot - top) * z >= 722
  * Which lights an hour has and how much of each, who is there, where a storm's edge stands: `mix`, `wants` and `edgeAt` of press.js, number for number. No byte and no chip; the picture without a chip, the inks of the
  * letters and the living press all ask here. [leaves] reads a map of steps at half a dot to a unit.
  */
-internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: SheetPlace, private val leaves: ((Int) -> Grey)? = null) {
+internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val told: SheetHour, val place: SheetPlace, private val leaves: ((Int) -> Grey)? = null) {
     /** [night]: how far it goes through the night, 0 for a light that has one of its own. */
     class Weight(val light: Light, val share: Double, val night: Double)
 
     /** A light that comes over the page instead of being mixed. [way]: how far it has come. */
     class Front(val light: Light, val way: Double, val night: Double, val goes: Boolean)
+
+    private val kinds = land.lights(told.month)
+
+    /** [told]; but fog for which the land has no light closes the sky, all of it from where the words say fog. */
+    val hour: SheetHour = if (told.fog > 0 && Kind.Fog !in kinds) told.copy(cloud = max(told.cloud, min(1.0, 2 * told.fog))) else told
 
     /** At most four, together 1, the strongest first. */
     val weights: List<Weight>
@@ -60,10 +65,12 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
 
     /** Where the edge stands at y 380, from which side, 0 none, 1 coming, 2 going, and how it leans: `fr`. */
     val fr: FloatArray
-    val tint: FloatArray
-    /** How much night lies on what is laid on the land, and which. */
-    val nightAll: Double
-    val nkAll: FloatArray
+    /** The light of the land that is mixed, whatever comes over it. */
+    val under: Lit
+    /** The light in which something falls, everywhere on the page: that of a front comes with it. */
+    val falling: Lit
+    /** How far the evening has taken over from the morning, 0 to 1. */
+    private val pm: Double
     private val byKind: Map<Kind, Double>
     /** The kind that the hour counts as. */
     val main: Kind
@@ -88,11 +95,10 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
 
     init {
         val s = hour
-        val kinds = land.lights.filter { it.months == null || s.month in it.months }.groupBy { it.kind }
         val sun = max(-90.0, s.sun)
         // The side of noon: a light of the morning gives way to that of the evening within an hour and a half round noon, and round midnight.
         val n = s.noon
-        val pm = if (n == null) (if (s.isMorning) 0.0 else 1.0) else if (abs(n) < 6) ss(-.75, .75, n) else if (n > 0) 1 - .5 * ss(11.25, 12.0, n) else .5 * ss(-11.25, -12.0, n)
+        pm = if (n == null) (if (s.isMorning) 0.0 else 1.0) else if (abs(n) < 6) ss(-.75, .75, n) else if (n > 0) 1 - .5 * ss(11.25, 12.0, n) else .5 * ss(-11.25, -12.0, n)
 
         fun beside(all: List<Light>): List<Weight>? {
             val l = all.sortedBy { it.sun }
@@ -154,9 +160,10 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
         val vx = place.left.toDouble()
         val go = if (front == null) 0.0 else if (front.goes) 1 - front.way else front.way
         fr = floatArrayOf((if (front == null) 0.0 else if (dir > 0) vx - 240 + (vw + 630) * go else vx + vw + 240 - (vw + 630) * go).toFloat(), dir.toFloat(), if (front == null) 0f else if (front.goes) 2f else 1f, (.47 * dir).toFloat())
-        tint = FloatArray(3) { i -> weights.sumOf { it.share * it.light.tint[i] }.toFloat() }
-        nightAll = weights.sumOf { it.share * if (it.night > 0) it.night else if (it.light.sun <= -3 && it.light.kind == Kind.Clear) min(1.0, sm(-it.light.sun / 10)) else 0.0 }
-        nkAll = FloatArray(4) { i -> weights.sumOf { it.share * nk(it.light)[i] }.toFloat() }
+        val tint = FloatArray(3) { i -> weights.sumOf { it.share * it.light.tint[i] }.toFloat() }
+        val nightAll = weights.sumOf { it.share * if (it.night > 0) it.night else if (it.light.sun <= -3 && it.light.kind == Kind.Clear) min(1.0, sm(-it.light.sun / 10)) else 0.0 }
+        under = Lit(tint, nightAll, FloatArray(4) { i -> weights.sumOf { it.share * nk(it.light)[i] }.toFloat() })
+        falling = lit(front?.way ?: 0.0)
         val byKind = LinkedHashMap<Kind, Double>()
         for (e in weights) byKind[e.light.kind] = (byKind[e.light.kind] ?: 0.0) + e.share
         this.byKind = byKind
@@ -216,13 +223,51 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
             (if (q.stage == null) stage != 1 || q.inAnyStage else q.stage == stage && !(q.isComing && front?.goes == true)) && s.rain in q.rain
     }
 
-    /** How strong a shadow lies on the land while [here] says who is there. */
-    fun strength(c: Shadow, here: (String) -> Boolean): Double {
+    /** In which light something stands or falls: the colour of it, how much night lies on it, and which. */
+    class Lit(val tint: FloatArray, val night: Double, val nk: FloatArray)
+
+    private fun lit(share: Double): Lit {
+        val f = front
+        if (f == null || share <= 0) return under
+        fun mix(a: Float, b: Float) = (a + (b - a) * share).toFloat()
+        val nk = nk(f.light)
+        return Lit(FloatArray(3) { mix(under.tint[it], f.light.tint[it]) }, under.night + (f.night - under.night) * share, FloatArray(4) { mix(under.nk[it], nk[it]) })
+    }
+
+    /**
+     * The light in which [c] stands. While a front goes over the page it is that of the ground on which it stands: so nobody is black on snow that still lies there. It turns as the edge goes by, softly, and at the front itself
+     * with it; so it is the same as without a front before that comes and after it has gone.
+     */
+    fun lit(c: Somebody): Lit {
+        val f = front ?: return under
+        if (c.step > 2) return lit(if (stage == 2) 1.0 else 0.0)
+        val at = c.sheet?.at ?: return under
+        val y = at[1] + at[3]
+        val e = (fr[0] + fr[3] * (y - 380) - (at[0] + at[2] / 2)) * fr[1] - 70 * c.step
+        val soft = (at[2] / 2.0).coerceIn(48.0, 120.0)
+        return lit(ss(-soft, soft, e.toDouble()).let { if (f.goes) 1 - it else it })
+    }
+
+    /** What the land is shaded by while [here] says who is there, and how strongly. Where morning and evening cast the same shadow it is one: laid twice it would grow pale at noon. */
+    fun shadows(here: (String) -> Boolean): List<Pair<Shadow, Double>> {
+        val out = ArrayList<Pair<Shadow, Double>>()
+        for (c in land.shadows) {
+            val k = strength(c, here)
+            if (k <= 0) continue
+            val i = if (c.isMorning == null || c.isMoon) -1 else out.indexOfFirst { (o, _) -> o.isMorning == !c.isMorning && !o.isMoon && o.sheet.part == c.sheet.part && o.sheet.at.contentEquals(c.sheet.at) && o.ink.contentEquals(c.ink) }
+            if (i < 0) out += c to k else out[i] = out[i].let { (o, more) -> o to min(1.0, more + k) }
+        }
+        return out.filter { it.second >= FAINT }
+    }
+
+    /** One of the morning gives way to those of the evening as the lights do. */
+    private fun strength(c: Shadow, here: (String) -> Boolean): Double {
         val s = hour
-        if (c.isMorning != null && c.isMorning != s.isMorning && !c.isMoon || c.of != null && !here(c.of) || c.months != null && s.month !in c.months) return 0.0
+        val half = if (c.isMorning == null || c.isMoon) 1.0 else if (c.isMorning) 1 - pm else pm
+        if (half <= 0 || c.of != null && !here(c.of) || c.months != null && s.month !in c.months) return 0.0
         if (c.isMoon) return clear * (s.moon?.lit?.toDouble() ?: 0.0) * sm((-4 - s.sun) / 8)
         val q = max(1e-6, (c.sunTo - c.sunFrom) / 4)
-        return clear * minOf((s.sun - c.sunFrom) / q, if (c.sunTo >= 90) 1.0 else (c.sunTo - s.sun) / q, 1.0).coerceAtLeast(0.0)
+        return half * clear * minOf((s.sun - c.sunFrom) / q, if (c.sunTo >= 90) 1.0 else (c.sunTo - s.sun) / q, 1.0).coerceAtLeast(0.0)
     }
 
     /** Where a shadow of the moon begins to lean, and how much. */
@@ -310,7 +355,18 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
         return x.coerceIn(from, to)
     }
 
+    /** The sky over lying snow is as open as that before it, so a front of snow hides no stars. */
+    val hidesHeaven: Boolean get() = front?.light?.kind != Kind.Snow
+
     companion object {
+        /** What is weaker is not printed. */
+        const val FAINT = .004
+        /** Above the drawing its sky goes on, turned over and back again in so many units: far down it is paler, and that would come back at the top. */
+        const val FOLD = 64f
+
+        /** The height of the drawing that stands at the height [y] of the window. */
+        fun fold(y: Float): Float = if (y >= 0) y else FOLD - abs(FOLD - (-y) % (2 * FOLD))
+
         /** Less rain is neither printed nor said. */
         const val RAIN = .12
         private val OUTSIDE = floatArrayOf(-999f, -999f, -998f, -998f)

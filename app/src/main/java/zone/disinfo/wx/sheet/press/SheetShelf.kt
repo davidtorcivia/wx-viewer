@@ -67,6 +67,8 @@ internal class SheetShelf(private val file: SheetFile, private val chip: PressCh
         Way.Mask, Way.Steps -> file.size(key.part).toLong()
     }
 
+    fun cost(keys: Collection<Lying>): Long = keys.toSet().sumOf(::cost)
+
     /** [now] is needed for this picture, [soon] may be needed for one of the next, the likeliest first. */
     fun want(now: Set<Lying>, soon: List<Lying>) {
         needed = now

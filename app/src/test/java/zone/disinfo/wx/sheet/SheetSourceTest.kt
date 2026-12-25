@@ -123,6 +123,26 @@ class SheetSourceTest {
         assertNotNull(s.still(all.last()))
     }
 
+    /** What the letters ask of the first hour is read before the page has the land, and that of every other hour by a worker soon after, with a press or without one: the page itself never waits for it. */
+    @Test
+    fun whatTheLettersAskIsReadBeforehand() {
+        page.measure = window()
+        for (isPressed in listOf(true, false)) {
+            val file = SheetKit.open(SheetKit.twoTrees())
+            val s = SheetSource("sample", 40.0, { file }, page, { told() }, pictures).also { open += it }
+            s.still(s.still(0f))
+            assertTrue(file.smalls.isNotEmpty())
+            val scene = checkNotNull(page.sheet)
+            scene.inks(0f, null)
+            if (isPressed) s.press({ it.run() }) {}.run { open(); whole() }
+            until("the letters' ground is not read") { file.smalls.keys == file.table.lights.map { it.plate }.toSet() + 6 }
+            for (h in 0..47) scene.inks(h.toFloat(), null)
+            s.close()
+            // One picture of the screen may still ask when the land has gone.
+            for (h in 0..47) assertTrue(scene.inks(h.toFloat(), null).words != 0 || scene.isTopPale(h.toFloat(), null))
+        }
+    }
+
     @Test
     fun turningTheHourGoesFromPictureToPicture() {
         val s = source()

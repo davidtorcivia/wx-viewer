@@ -1,11 +1,16 @@
 package zone.disinfo.wx.sheet.press
 
 import kotlin.math.abs
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.sheet.MoonAt
 
 /** Which lights an hour has, who is there, and where the edge of a storm stands. The same against the web press, number for number: SheetProofTest. */
@@ -117,6 +122,117 @@ class SheetMixTest {
         // At the first gust nobody is there but whom the gust itself brings.
         assertEquals(listOf("dog"), who(hour(storm = .4, rain = .2)))
         assertTrue("snowbank" in who(hour(white = .5)))
+    }
+
+    /** Snow leaves at night: until its edge has passed them people stand in its light, and nobody turns black at once. */
+    @Test
+    fun whoeverStandsUnderAFrontHasItsLight() {
+        val bank = checkNotNull(land.of("snowbank"))
+        val night = hour(sun = -14.0, clock = 1.0)
+        fun lit(h: SheetHour) = mix(h).lit(bank).let { it.tint.toList() + it.nk.toList() + it.night.toFloat() }
+        fun far(a: List<Float>, b: List<Float>) = a.zip(b).maxOf { (x, y) -> abs(x - y) }
+        val snow = lit(night.copy(white = 1.0))
+        val bare = lit(night)
+        assertTrue(far(snow, bare) > .05)
+        for (goes in listOf(false, true)) {
+            var last = if (goes) snow else bare
+            for (i in 1..499) {
+                val now = lit(night.copy(white = (if (goes) 500 - i else i) / 500.0, whiteGoes = goes))
+                assertTrue("$i $goes", far(now, last) < .03)
+                last = now
+            }
+            assertTrue(far(last, if (goes) bare else snow) < 1e-4)
+        }
+        // What falls is everywhere, so it goes with the whole way.
+        assertEquals(mix(night.copy(white = 1.0)).falling.night, mix(night.copy(white = .998, whiteGoes = true)).falling.night, .01)
+        // A front of snow has the sky of the hour; a storm hides it.
+        assertEquals(listOf(false, true), listOf(night.copy(white = .5), night.copy(storm = .5)).map { mix(it).hidesHeaven })
+    }
+
+    /** The shadow of the morning goes and that of the evening comes within an hour and a half round noon; if they are the same it does not even tremble. */
+    @Test
+    fun shadowsPassNoonWithoutAStep() {
+        fun two(part: Int) = SheetKit.open(SheetKit.sample { val s = getJSONArray("shadows"); s.getJSONObject(0).put("half", "am").remove("of"); s.put(JSONObject(s.getJSONObject(0).toString()).put("half", "pm").put("part", part)) })
+        fun at(p: SheetFile, noon: Double) = p.mix(hour(sun = 60.0).copy(noon = noon, isMorning = noon < 0), SheetKit.PLACE).shadows { true }
+        val other = two(3)
+        var last = at(other, -1.0).associate { it.first.sheet.part to it.second }
+        assertEquals(mapOf(9 to 1.0), last)
+        for (i in -99..100) {
+            val now = at(other, i / 100.0).associate { it.first.sheet.part to it.second }
+            for (part in listOf(3, 9)) assertTrue("$i", abs((now[part] ?: 0.0) - (last[part] ?: 0.0)) < .02)
+            last = now
+        }
+        assertEquals(mapOf(3 to 1.0), last)
+        for (i in -100..100) assertEquals(1.0, at(two(9), i / 100.0).single().second, 1e-9)
+        // Nobody knows of noon: then it is the one or the other.
+        assertEquals(listOf(9), other.mix(hour(sun = 60.0).copy(noon = null, isMorning = true), SheetKit.PLACE).shadows { true }.map { it.first.sheet.part })
+    }
+
+    @Test
+    fun weatherWithoutALightOfItsOwnIsStillSeen() {
+        // The sample has no light for fog: the sky closes, softly, and casts no shadow.
+        val fog = mix(hour(cloud = .6, sun = 60.0).copy(fog = .8))
+        assertEquals(listOf("grey"), fog.weights.map { it.light.id })
+        assertEquals(0.0, fog.clear, 0.0)
+        assertTrue(mix(hour(cloud = .1).copy(fog = .1)).weights.size > 1)
+        // Snow in October has the light of the month next to it that has one; what is printed for October itself comes first.
+        fun lights(month: Int, vararg months: List<Int>) = SheetKit.open(SheetKit.sample {
+            val l = getJSONArray("lights")
+            val snow = l.getJSONObject(5)
+            months.forEachIndexed { i, m -> JSONObject(snow.toString()).put("id", "snow$i").put("months", JSONArray(m)).let { if (i == 0) l.put(5, it) else l.put(it) } }
+        }).table.lights(month).getValue(Kind.Snow).map { it.id }
+        assertEquals(listOf("snow0"), lights(10, listOf(12, 1), listOf(2, 3)))
+        assertEquals(listOf("snow1"), lights(5, listOf(12, 1), listOf(2, 3)))
+        assertEquals(listOf("snow0"), lights(12, listOf(12, 1), listOf(2, 3)))
+        // A storm with cuts hangs full of leaves and stays in its months.
+        val storm = SheetKit.open(SheetKit.sample { getJSONArray("lights").getJSONObject(4).put("months", JSONArray(listOf(6, 7))) })
+        assertNull(storm.mix(hour(storm = .5).copy(month = 1), SheetKit.PLACE).front)
+    }
+
+    @Test
+    fun theSkyAboveTheDrawingStaysNearItsUpperEdge() {
+        assertEquals(12f, SheetMix.fold(12f), 0f)
+        for (i in 0..1000) {
+            val y = SheetMix.fold(-i / 2f)
+            assertTrue(y in 0f..SheetMix.FOLD)
+            assertEquals(y, SheetMix.fold(-(i + 1) / 2f), .5001f)
+        }
+        assertEquals(30f, SheetMix.fold(-30f), 0f)
+    }
+
+    /** The page asks while it is drawn: nothing is read then, nothing thrown, and there is an ink whatever has happened to the pack. */
+    @Test
+    fun thePageHasInksBeforeAndAfterThePack() {
+        var reads = 0
+        var isBroken = false
+        val p = SheetReader.open(SheetKit.sample(), "sha", object : SheetPictures {
+            override fun read(file: ByteArray, part: Int, shrink: Int): Dots? {
+                reads++
+                if (isBroken) throw OutOfMemoryError()
+                return SheetKit.pictures.read(file, part, shrink)
+            }
+        })
+        val storm = SheetKit.NOON.copy(storm = .5f, cloud = 1f)
+        val night = SheetKit.NOON.copy(sun = -30f, clock = 23f)
+        assertEquals("without colours for the strip the sun says it", 0xfffaf3de.toInt(), p.inks(night, SheetKit.PLACE).number)
+        assertNotNull(p.front(storm, SheetKit.PLACE))
+        assertEquals(0, reads)
+        isBroken = true
+        assertEquals(Refusal.Big, assertThrows(PackRefused::class.java) { p.ready(storm, SheetKit.PLACE) }.why)
+        assertNotNull(p.inks(storm, SheetKit.PLACE))
+        isBroken = false
+        p.ready(storm, SheetKit.PLACE)
+        val now = reads
+        assertEquals(pack.inks(SheetHour.of(storm), SheetKit.PLACE, null), p.inks(storm, SheetKit.PLACE))
+        assertEquals("what is ready is not read again", now, reads)
+        var more = 0
+        p.warm { more++ }
+        assertTrue(more > 0)
+        val all = reads
+        p.close()
+        assertEquals(pack.inks(SheetHour.of(night), SheetKit.PLACE, null), p.inks(night, SheetKit.PLACE))
+        assertNotNull(p.front(storm, SheetKit.PLACE))
+        assertEquals(all, reads)
     }
 
     @Test

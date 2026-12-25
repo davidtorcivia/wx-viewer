@@ -119,6 +119,8 @@ vec3 nite(vec3 c,float g,float n,vec4 k,vec4 a){
 }
 void main(){
   vec2 q=p/sheet;
+  // above the drawing its sky goes on, turned over and back again: SheetMix.fold
+  if(p.y<0.)q.y=(64.-abs(64.-mod(-p.y,128.)))/sheet.y;
   float g=texture(glow,q).r,st=texture(steps,q).r*3.,s=side(p,st);
   // where the still tree stood and it has turned: the land behind it, printed without it
   // and at the depth of what lies behind it, or its shape would stay in the sky: 253 the sky, 254 the middle, 255 the yard

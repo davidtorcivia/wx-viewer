@@ -68,9 +68,9 @@ internal class Sheets(private val built: (String) -> InputStream, private val re
         return pack
     }
 
-    /** One that was only let go is not broken. */
+    /** One that was only let go is not broken, and where memory was short another time may go better: as with the cities. */
     private fun refuse(land: String, why: PackRefused) {
-        if (why.why == Refusal.Closed || !broken.add(land)) return
+        if (why.why == Refusal.Closed || why.why == Refusal.Big || !broken.add(land)) return
         Log.w(TAG, "The sheets of $land cannot be shown", why)
         news.update { it + 1 }
     }

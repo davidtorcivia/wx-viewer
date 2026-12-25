@@ -1,5 +1,7 @@
 package zone.disinfo.wx.sheet.press
 
+import kotlin.math.abs
+import kotlin.math.min
 import zone.disinfo.wx.sheet.SheetFraming
 
 /** What a light shows. Several of one kind differ by the height of the sun, the side of noon, or the months. */
@@ -103,6 +105,17 @@ internal class SheetLand(
 ) {
     /** 1: the wind comes from the left. */
     val dir: Double get() = if (fromLeft) 1.0 else -1.0
+
+    /**
+     * The lights that count in a month, by kind. Weather does not keep to the months for which somebody has printed it: snow in October has the snow light of the month next to it. Only a light with cuts stays in its own,
+     * for its tree hangs full of leaves.
+     */
+    fun lights(month: Int): Map<Kind, List<Light>> {
+        val now = lights.filter { it.months == null || month in it.months }.groupBy { it.kind }
+        val other = lights.filter { it.kind !in now && it.cuts == null && it.kind != Kind.Clear && it.kind != Kind.Grey }.groupBy { it.kind }
+        fun far(l: Light) = l.months.orEmpty().minOfOrNull { abs(it - month).let { d -> min(d, 12 - d) } } ?: 12
+        return now + other.mapValues { (_, all) -> all.minOf(::far).let { least -> all.filter { far(it) == least } } }
+    }
 
     fun steps(tall: Boolean, month: Int): Int? {
         val s = seasons.find { month in it.months } ?: return stepsTall.takeIf { tall } ?: steps

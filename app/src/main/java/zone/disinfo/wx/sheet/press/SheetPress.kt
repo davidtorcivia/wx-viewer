@@ -9,7 +9,6 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
@@ -242,7 +241,7 @@ internal class SheetPress(
         m.steps?.let { out += Lying(it, Way.Steps) }
         if (m.weights.any { it.night > 0 } || (m.front?.night ?: 0.0) > 0) m.glow?.let { out += Lying(it, Way.Mask) }
         val wants = m.wants().values
-        for (s in table.shadows) if (m.strength(s) { id -> wants.any { it.id == id } } >= FAINT) out += Lying(s.sheet.part, Way.Mask)
+        for ((s, _) in m.shadows { id -> wants.any { it.id == id } }) out += Lying(s.sheet.part, Way.Mask)
         if (m.hour.wet > .01) wet(m)?.let { out += Lying(it.part, Way.Mask) }
         if (m.sun != null) table.heaven.sunPath?.let { out += Lying(it.sheet.part, Way.Mask) }
         if (m.moon != null) table.heaven.path?.let { out += Lying(it.sheet.part, Way.Mask) }
@@ -250,6 +249,17 @@ internal class SheetPress(
         m.cuts?.takes(m.isTall)?.let { out += Lying(it.part, Way.Mask) }
         if (m.cuts != null) table.tone?.let { out += Lying(it, Way.Sheet) }
         falls.where?.let { out += Lying(it, Way.Mask) }
+        if (half || !hasPrinted) return out
+        // Where so many lights meet that there is no room for them, the weakest are read at a quarter of their dots: so little of each shows that nobody can tell.
+        var sum = shelf.cost(out)
+        for (e in m.weights.drop(1).reversed()) {
+            if (sum <= shelf.room || e.share > WEAK) break
+            val whole = shelf.plateOf(e.light.plate, m.isTall)
+            val i = out.indexOf(whole)
+            if (i < 0) continue
+            out[i] = whole.copy(way = Way.Half)
+            sum -= shelf.cost(listOf(whole)) - shelf.cost(listOf(out[i]))
+        }
         return out
     }
 
@@ -259,15 +269,15 @@ internal class SheetPress(
     private fun plan(at: Float, width: Int, height: Int) {
         planned = at
         val seat = checkNotNull(place)
+        shelf.room = if (isSpare) 0 else max(ROOM - width * height * 4L * GLASS - (table.cutLight?.let { CUTS } ?: 0), LEAST)
         val now = LinkedHashSet(needs(m, false))
         for (c in show.values) c.sheet?.let { now += Lying(it.part, Way.Sheet) }
         val soon = ArrayList<Lying>()
         var cuts = m.cuts?.cuts(m.isTall)
         if (!isSpare) {
-            shelf.room = max(ROOM - width * height * 4L * GLASS - (table.cutLight?.let { CUTS } ?: 0), LEAST)
             val near = NEAR.filter { at + it >= 0 }.map { file.mix(hourAt(at + it), seat) }
             near.flatMapTo(soon) { needs(it, true) }
-            table.lights.filter { it.months == null || m.hour.month in it.months }.mapTo(soon) { shelf.plateOf(it.plate, m.isTall, Way.Half) }
+            table.lights(m.hour.month).values.flatten().mapTo(soon) { shelf.plateOf(it.plate, m.isTall, Way.Half) }
             near.take(2).flatMapTo(soon) { needs(it, false) }
             // Cuts take long to read, so they are fetched while the storm is still far.
             if (cuts == null) cuts = near.firstNotNullOfOrNull { n -> n.cuts?.cuts(m.isTall) } ?: FAR.filter { at + it >= 0 }.firstNotNullOfOrNull { file.mix(hourAt(at + it), seat).cuts?.cuts(m.isTall) }
@@ -310,10 +320,6 @@ internal class SheetPress(
         // Where nothing moves there are no beats: whoever comes or goes does it with the finger.
         draw(width, height, isAtOnce = step < 0 || !hasPrinted || moves == Moves.Nothing)
         if (!hasPrinted) Log.i(TAG, "${file.land} lives after ${(System.nanoTime() - begun) / 1_000_000} ms, ${bytes / 1_000_000} MB")
-        if (!hasPrinted && !isSpare) worker.execute {
-            // Let go in the meantime, or a broken part: whoever asks next is told.
-            try { file.warm() } catch (e: PackRefused) { Log.w(TAG, "${file.land} is not warmed: ${e.message}") }
-        }
         hasPrinted = true
         return true
     }
@@ -448,13 +454,15 @@ internal class SheetPress(
         sort = (if (isRain) 1 else 0) + (if (isSnow) 2 else 0) + (if (hung != null) 4 else 0) + if (m.front != null) 8 else 0
     }
 
+    private fun PressChip.Program.nights(lit: SheetMix.Lit) = nights(lit.night, lit.nk)
+
     private fun PressChip.Program.nights(night: Double, nk: FloatArray) {
         one("night", night.toFloat())
         four("nk", nk)
     }
 
-    private fun PressChip.Program.front() {
-        four("fr", m.fr)
+    private fun PressChip.Program.front(isHidden: Boolean = true) {
+        if (isHidden) four("fr", m.fr) else four("fr", m.fr[0], m.fr[1], 0f, m.fr[3])
         one("near", stage.toFloat())
     }
 
@@ -515,7 +523,7 @@ internal class SheetPress(
         chip.draw()
 
         chip.blend(true)
-        for (s in table.shadows) m.strength(s) { it in ids }.let { k -> if (k >= FAINT) lay(s.sheet, Way.Mask, 0, k, s.ink, 9f, m.shear(s)) }
+        for ((s, k) in m.shadows { it in ids }) lay(s.sheet, Way.Mask, 0, k, s.ink, 9f, m.shear(s))
         // The yard stays wet after the rain: so much ink as the ground takes.
         if (m.hour.wet > .01) wet(m)?.let { lay(it, Way.Mask, 0, min(1.0, m.hour.wet), table.wetInk, 2f) }
         heaven()
@@ -538,7 +546,7 @@ internal class SheetPress(
     }
 
     private fun water(p: LightPath, s: SheetMix.Shine) {
-        if (s.onWater > FAINT) lay(p.sheet, Way.Mask, 1, s.onWater, p.ink, 9f)
+        if (s.onWater > FAINT) lay(p.sheet, Way.Mask, 1, s.onWater, p.ink, 9f, isHidden = m.hidesHeaven)
     }
 
     private fun bodies(kind: Int, at: FloatArray, ink: FloatArray, strength: Double, count: Int = 1, top: Float = 0f, bottom: Float = 0f) {
@@ -549,7 +557,7 @@ internal class SheetPress(
         p.four("view", view)
         p.two("sheet", table.width, table.height)
         p.two("size", w, h)
-        p.front()
+        p.front(m.hidesHeaven)
         p.four("body", at)
         p.four("words", boxes, 4)
         p.two("yy", top, bottom)
@@ -564,7 +572,7 @@ internal class SheetPress(
     }
 
     /** One sheet laid on: a shadow, a light, one of the company. */
-    private fun lay(sheet: Laid, way: Way, mode: Int, strength: Double, ink: FloatArray, upTo: Float, shear: FloatArray? = null, grow: Double = -1.0, night: Double = 0.0) {
+    private fun lay(sheet: Laid, way: Way, mode: Int, strength: Double, ink: FloatArray, upTo: Float, shear: FloatArray? = null, grow: Double = -1.0, lit: SheetMix.Lit? = null, isHidden: Boolean = true) {
         val p = layer
         chip.use(p)
         chip.bind(p, "pic", shelf[Lying(sheet.part, way)] ?: return)
@@ -572,14 +580,14 @@ internal class SheetPress(
         p.four("view", view)
         p.two("sheet", table.width, table.height)
         p.four("at", sheet.at)
-        p.front()
+        p.front(isHidden)
         p.one("mode", mode)
         p.one("mine", 0)
         p.one("a", strength.toFloat())
         p.one("grow", grow.toFloat())
         p.one("step_", upTo)
         p.three("ink", ink)
-        p.nights(night, m.nkAll)
+        p.nights(lit?.night ?: 0.0, (lit ?: m.under).nk)
         p.two("shear", shear?.get(0) ?: 0f, shear?.get(1) ?: 0f)
         if (mode == 0) GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_SRC_COLOR) else GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         chip.draw()
@@ -590,7 +598,8 @@ internal class SheetPress(
         GLES30.glBindVertexArray(bare)
         for (c in table.company) {
             if (c.step != step || c.id !in ids || c.sheet == null) continue
-            lay(c.sheet, Way.Sheet, 2, 1.0, if (c.ownInk) ONE else m.tint, if (c.isOver) 9f else step.toFloat(), grow = c.grows?.let { min(1.0, it.of(m.hour)) } ?: -1.0, night = if (c.ownInk) 0.0 else m.nightAll)
+            val lit = m.lit(c)
+            lay(c.sheet, Way.Sheet, 2, 1.0, if (c.ownInk) ONE else lit.tint, if (c.isOver) 9f else step.toFloat(), grow = c.grows?.let { min(1.0, it.of(m.hour)) } ?: -1.0, lit = lit.takeIf { !c.ownInk })
         }
     }
 
@@ -620,7 +629,7 @@ internal class SheetPress(
         p.one("dot_", dot)
         if (act == VEIL) p.two("share", 0f, 1.18f) else p.two("share", before.toFloat(), behind.toFloat())
         p.front()
-        p.nights(m.nightAll, m.nkAll)
+        p.nights(m.falling)
         p.one("drift", (f.drift * table.dir * wind.gone(t)).toFloat())
         p.two("sheet", table.width, table.height)
         p.four("box", boxes, 4)
@@ -647,7 +656,7 @@ internal class SheetPress(
         p.one("slant", (f.slant * (.6 + .4 * m.hour.wind)).toFloat())
         p.one("hail", if (isHail) 1 else 0)
         p.three("flake", f.flake ?: hung?.cuts?.head?.paper?.let { q -> FloatArray(3) { q[it] / 255 } } ?: PAPER)
-        p.nights(m.nightAll, m.nkAll)
+        p.nights(m.falling)
         p.one("first", z[0].toInt() * 2)
         p.two("rr", z[2], z[3])
         p.one("step_", step)
@@ -745,8 +754,9 @@ internal class SheetPress(
         val UNIT = floatArrayOf(0f, 0f, 1f, 1f)
         /** These only the old finished picture has. */
         const val OLD = 9
-        /** What is weaker is not printed. */
-        const val FAINT = .004
+        const val FAINT = SheetMix.FAINT
+        /** A light of no more than this share may be printed from its small copy. */
+        const val WEAK = .25
 
         /** The steps begin again after so many. */
         const val ROUND = 16384.0
@@ -757,9 +767,9 @@ internal class SheetPress(
         val NEAR = floatArrayOf(1f, -1f, 2f, -2f, 3f)
         val FAR = floatArrayOf(4f, 5f, 6f, 8f, -3f)
 
-        /** What textures, corners and the canvas may take together; how many canvases of the glass there are, the mixed land among them; and what is kept free for cuts. */
+        /** What textures, corners and the canvas may take together; how many canvases of the glass there are, the mixed land and the three of a window that is printed again and again; and what is kept free for cuts. */
         const val ROOM = 70_000_000L
-        const val GLASS = 3
+        const val GLASS = 4
         const val CUTS = 6_000_000L
         const val LEAST = 24_000_000L
     }

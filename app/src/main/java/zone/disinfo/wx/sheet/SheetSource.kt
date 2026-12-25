@@ -80,9 +80,9 @@ internal class SheetSource(
     private val opened by lazy(forecast)
     private val skyline: StripLand by lazy { SheetSkyline.of(land) }
 
-    /** Null as long as the page has no size, or none for a sheet. It measures words, so not for the main thread. */
+    /** Null as long as the page has no size, or none for a sheet. It measures words and reads what the letters ask of the hour that is [wanted], so not for the main thread. */
     @Synchronized
-    private fun lie(): Lie? {
+    private fun lie(wanted: (SheetHours) -> SheetState): Lie? {
         val measure = page.measure ?: return null
         if (closed) return null
         val told = page.forecast ?: opened
@@ -94,6 +94,13 @@ internal class SheetSource(
         val seat = SheetCamera.place(window, pack)
         val days = days(told, hours, seat)
         val made = Lie(told, measure, hours, seat, SheetScene(pack, told, hours, seat, days) { skyline }, days)
+        val state = wanted(hours)
+        for (place in listOf(seat.place, seat.top)) try {
+            pack.ready(state, place)
+        } catch (e: PackRefused) {
+            // The page guesses its inks until there is room.
+            if (e.why != Refusal.Big) throw e
+        }
         lie = made
         synchronized(door) { if (!closed) page.sheet = made.scene }
         aside { hang(made) }
@@ -121,6 +128,15 @@ internal class SheetSource(
     /** One after the other, while nobody waits. Nothing falls in them: that is laid over them. */
     private fun hang(lie: Lie) {
         prints.await(PATIENCE, TimeUnit.MILLISECONDS)
+        // The letters ask what lies behind them, at every hour the finger may come to.
+        try {
+            pack().warm(lie.scene::learnt)
+        } catch (e: PackRefused) {
+            if (e.why == Refusal.Closed) throw e
+            Log.w(TAG, "The inks of $land are guessed", e)
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "No memory for the inks of $land", e)
+        }
         for (day in lie.days) {
             if (closed || this.lie !== lie) return
             if (page.prints[day.day]?.look == day.look) continue
@@ -132,12 +148,6 @@ internal class SheetSource(
             val (w, h) = size(seat, share, if (day.day == DayAt.EVE) WHOLE else DAY)
             val picture = pictures.bitmap(pack().still(lie.hours.state(day.hour.toFloat()), place, w, h))
             synchronized(door) { if (!closed) page.prints[day.day] = DayPrint(picture, share, day.look, printed = true) }
-        }
-        // The letters ask what lies behind them. Without a press nobody else reads that beforehand.
-        var hour = 0f
-        while (hour < lie.forecast.hours.until.coerceAtMost(LONG) && !closed && this.lie === lie) {
-            pack().inks(lie.hours.state(hour), lie.seat.place)
-            hour += .5f
         }
         // Still no press: then a finished picture is what this phone shows, and it is made finer.
         if (page.printed.isNaN() && prints.count > 0) isFine = true
@@ -172,8 +182,9 @@ internal class SheetSource(
 
     override fun still(number: Int): Bitmap? {
         val look = synchronized(looks) { looks.getOrNull(number - gone) } ?: return null
-        val lie = lie() ?: return null
-        val state = lie.hours.state(look.hour / 4f, look.weather?.let { Wish(it, look.clock / 4.0, look.amount) })
+        fun state(hours: SheetHours) = hours.state(look.hour / 4f, look.weather?.let { Wish(it, look.clock / 4.0, look.amount) })
+        val lie = lie(::state) ?: return null
+        val state = state(lie.hours)
         val (w, h) = size(lie.seat, 1f, if (look.isFine) WHOLE else FIRST)
         return pictures.bitmap(pack().still(state, lie.seat.place, w, h)).also { told() }
     }
@@ -233,7 +244,7 @@ internal class SheetSource(
         override fun print(hour: Float, step: Int, width: Int, height: Int) = printBetween(hour, step.toDouble(), width, height)
 
         override fun printBetween(hour: Float, step: Double, width: Int, height: Int): Boolean {
-            lie() ?: return false
+            lie { it.state(hour, page.wish) } ?: return false
             if (!press.printBetween(hour, step, width, height)) return false
             if (page.printed != hour) page.printed = hour
             prints.countDown()
@@ -294,7 +305,6 @@ internal class SheetSource(
         private const val WHOLE = 1_000_000
         /** Milliseconds for which the days wait for the press. */
         private const val PATIENCE = 2500L
-        private const val LONG = 240.0
 
         private fun quiet(many: Int): ExecutorService = Executors.newFixedThreadPool(many) { what -> Thread(what, "sheets").apply { priority = Thread.NORM_PRIORITY - 1; isDaemon = true } }
     }

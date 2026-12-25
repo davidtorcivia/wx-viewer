@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executor
+import kotlin.math.abs
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,6 +16,10 @@ import zone.disinfo.wx.city.press.MoonNight
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.sheet.press.Dots
+import zone.disinfo.wx.sheet.press.Kind
+import zone.disinfo.wx.sheet.press.SheetFile
+import zone.disinfo.wx.sheet.press.SheetHour
+import zone.disinfo.wx.sheet.press.SheetMix
 import zone.disinfo.wx.sheet.press.SheetPaper
 import zone.disinfo.wx.sheet.press.SheetPictures
 import zone.disinfo.wx.sheet.press.SheetPress
@@ -74,6 +79,56 @@ class SheetPacksTest {
                 // On the chip lies what the press says; the window's own canvas is not of the paper.
                 println("$name: at most ${paper.most / 1_000_000} MB on the chip, ${most / 1_000_000} with the canvas of the window")
                 assertTrue("$name: ${paper.most}", paper.most < LIMIT)
+            }
+        }
+    }
+
+    private fun open(name: String): SheetFile = File(folder, name).readBytes().let { SheetReader.open(it, name, Plain(it)) }
+
+    private fun lands() = checkNotNull(folder.list()).filter { it.endsWith(".sheets") }.sorted()
+
+    /** What an hour is told to be is what is printed, in every month: by a light of that weather, or, where the library has not drawn one, under a closed sky. Whoever draws one takes it off the list. */
+    @Test
+    fun theWeatherThatIsToldIsPrintedInEveryMonth() {
+        val under = sortedSetOf<String>()
+        for (name in lands()) open(name).use { pack ->
+            val land = name.substringBefore('.')
+            val seat = SheetCamera.place(PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 85.9), pack)
+            for (month in 1..12) for ((weather, kind) in listOf(Weather.Thunder to Kind.Storm, Weather.Snow to Kind.Snow, Weather.Fog to Kind.Fog, Weather.Smoke to Kind.Fog)) {
+                val hours = Hours.of(12.0, List(8) { HourSky(weather, .8, 12.0, if (kind == Kind.Snow) 25.0 else 60.0) }, listOf(DayLight(6.5, 18.5)), day = month * 30 - 15)
+                val m = pack.mix(SheetHour.of(SheetHours(hours, 40.0).state(1f)), seat.place)
+                val kinds = m.weights.map { it.light.kind } + listOfNotNull(m.front?.light?.kind)
+                if (kind !in kinds) {
+                    assertEquals("$land $month $weather", setOf(Kind.Grey), kinds.toSet())
+                    assertEquals("$land $month $weather casts a shadow", 0.0, m.clear, 1e-9)
+                    under += "$land ${kind.word}" + if (land == "plains") " $month" else ""
+                }
+            }
+        }
+        assertEquals(sortedSetOf("california fog", "california snow", "florida snow", "south snow", "southwest snow", "plains storm 1", "plains storm 2", "plains storm 3", "plains storm 12"), under)
+    }
+
+    /**
+     * Snow that lies leaves by day and by night and comes again: company never changes its light at once. Asked where a land has one light of snow for the sun; between two of them the front brings the nearer and the land is
+     * then mixed of both, a small step of the land itself.
+     */
+    @Test
+    fun nobodyChangesItsLightAtOnce() {
+        for (name in lands()) open(name).use { pack ->
+            val seat = SheetCamera.place(PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 85.9), pack).place
+            for (sun in listOf(-14.0, 30.0)) for (month in listOf(1, 4)) for (goes in listOf(false, true)) {
+                var last: Map<String, SheetMix.Lit>? = null
+                for (i in 0..200) {
+                    val white = (if (goes) 200 - i else i) / 200.0
+                    val m = pack.mix(SheetHour(sun, false, null, null, 0.0, 0.0, 0.0, 0.0, 0.0, white, 0.0, .3, month, 1.0, 30.0, false, goes, 0.0, null, null), seat)
+                    // Those of step 3 turn with the tree, on a beat.
+                    val now = pack.table.company.filter { it.step < 3 && !it.ownInk && it.sheet != null }.associate { it.id to m.lit(it) }
+                    last?.let { l -> for ((who, a) in now) l.getValue(who).let { b ->
+                        val by = maxOf(abs(a.night - b.night), (0..2).maxOf { abs(a.tint[it] - b.tint[it]).toDouble() })
+                        assertTrue("$name $who $month $sun $white: $by", by < .1)
+                    } }
+                    last = now
+                }
             }
         }
     }

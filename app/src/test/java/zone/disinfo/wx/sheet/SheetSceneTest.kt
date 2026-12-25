@@ -19,7 +19,7 @@ import zone.disinfo.wx.sheet.press.SheetKit
 
 /** What the page hears of a sheet: the inks of its letters, the edge of a storm, and the strip of hours in the sheet's own colours. */
 class SheetSceneTest {
-    private val pack = SheetKit.open(SheetKit.sample())
+    private val pack = SheetKit.open(SheetKit.sample()).also { it.warm() }
     private val clear = HourSky(Weather.Clear, 0.0, 5.0, 70.0)
 
     private fun scene(vararg of: Pair<Int, HourSky>, start: Double = 8.0, wide: PressWindow = PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 78.88)): SheetScene {

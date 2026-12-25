@@ -54,6 +54,7 @@ class SheetLookTest {
         val folder = System.getenv("SHEET_LOOK")?.let(::File) ?: return assumeTrue(false)
         for (land in checkNotNull(folder.list { f, n -> File(f, n).isDirectory }).sorted()) {
             val pack = open(folder, land)
+            pack.warm()
             for ((name, hours) in DAYS) {
                 val told = SheetHours(hours, 40.0)
                 for ((glass, w) in GLASSES) {

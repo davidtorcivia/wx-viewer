@@ -151,7 +151,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
         val d = FloatArray(4)
         for (j in 0 until h) {
             val y = y(j)
-            val v = y / land.height
+            val v = SheetMix.fold(y) / land.height
             for (i in 0 until w) {
                 val x = x(i)
                 val u = x / land.width
@@ -250,10 +250,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
     private val there by lazy { m.wants().values.associateBy { it.id } }
 
     private fun shadows() {
-        for (s in land.shadows) {
-            val k = m.strength(s) { it in there }
-            if (k >= FAINT) shade(s.sheet, k.toFloat(), s.ink, 9, m.shear(s))
-        }
+        for ((s, k) in m.shadows { it in there }) shade(s.sheet, k.toFloat(), s.ink, 9, m.shear(s))
         // The yard stays wet after the rain: so much ink as the ground takes.
         if (m.hour.wet > .01) (land.wet ?: land.cutLight?.takes(m.isTall))?.let { shade(it, min(1.0, m.hour.wet).toFloat(), land.wetInk, 2, null) }
     }
@@ -264,8 +261,9 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
             val at = c.sheet?.at ?: continue
             val wood = Wood(file.dots(c.sheet.part))
             val d = FloatArray(4)
-            val ink = if (c.ownInk) ONE else m.tint
-            val night = if (c.ownInk) 0f else m.nightAll.toFloat()
+            val lit = m.lit(c)
+            val ink = if (c.ownInk) ONE else lit.tint
+            val night = if (c.ownInk) 0f else lit.night.toFloat()
             val grow = c.grows?.let { min(1.0, it.of(m.hour)).toFloat() }
             val upTo = if (c.isOver) 9f else step + .5f
             over(at) { i, x, y ->
@@ -276,7 +274,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
                     val a = if (grow == null) d[3] else if (d[3] < .02f) 0f else ss(-.05, .05, d[3] - 1.0 + grow).toFloat()
                     if (a > 0) {
                         for (e in 0..2) d[e] *= ink[e]
-                        if (night > 0) for (e in 0..2) d[e] *= dark(d[e], m.nkAll, e, night)
+                        if (night > 0) for (e in 0..2) d[e] *= dark(d[e], lit.nk, e, night)
                         cover(i, d[0] * a, d[1] * a, d[2] * a, a)
                     }
                 }
@@ -328,7 +326,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
             val v = (y - at[1]) / at[3]
             if (u in 0f..1f && v in 0f..1f) {
                 wood.at(u, v, d)
-                val k = d[0] * strength.toFloat() * (1 - side(x, y, step(x, y) / 85f))
+                val k = d[0] * strength.toFloat() * (1 - if (m.hidesHeaven) side(x, y, step(x, y) / 85f) else 0f)
                 cover(i, path.ink[0] * k, path.ink[1] * k, path.ink[2] * k, k)
             }
         }
@@ -345,7 +343,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
                 val rim = ux / soft
                 var c = ((1 - hypot(qx, qy)) / rim + .5f).coerceIn(0f, 1f)
                 if (lit != null && lit < .99f) c *= ((qx - sqrt(max(0f, 1 - qy * qy)) * (1 - 2 * lit)) / rim + .5f).coerceIn(0f, 1f)
-                c *= k * (1 - side(x, y, 0f))
+                c *= k * (1 - if (m.hidesHeaven) side(x, y, 0f) else 0f)
                 if (c > 0) cover(i, ink[0] * c, ink[1] * c, ink[2] * c, c)
             }
         }

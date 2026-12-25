@@ -17,6 +17,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.CityStore
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
@@ -27,8 +29,10 @@ import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.print.ChipRefused
+import zone.disinfo.wx.sheet.press.Dots
 import zone.disinfo.wx.sheet.press.SheetKit
 import zone.disinfo.wx.sheet.press.SheetPaper
+import zone.disinfo.wx.sheet.press.SheetPictures
 import zone.disinfo.wx.sheet.press.SheetReader
 import zone.disinfo.wx.ui.city.landOf
 
@@ -128,6 +132,26 @@ class SheetsTest {
             assertNull(what, page.sheet)
             assertEquals("whoever shows it hears of it", 1, sheets.arrived.value)
         }
+    }
+
+    /** One picture for which there was no room takes nothing away: a moment later it is there. */
+    @Test
+    fun aMomentWithoutMemoryBreaksNothing() {
+        val file = SheetKit.sample { put("land", "plains") }
+        var isShort = true
+        val sheets = Sheets({ name -> if (name == SheetCatalogue.FILE) list("plains", file.size, CityStore.sha256(file)).byteInputStream() else file.inputStream() }, { bytes, sha ->
+            SheetReader.open(bytes, sha, object : SheetPictures {
+                override fun read(file: ByteArray, part: Int, shrink: Int): Dots? = if (isShort && shrink == 1) throw OutOfMemoryError() else SheetKit.pictures.read(file, part, shrink)
+            })
+        })
+        val short = CityPage().apply { measure = page.measure }
+        val source = sheets.source("plains", 39.0, short) { forecast }
+        assertEquals(Refusal.Big, assertThrows(PackRefused::class.java) { source.still(source.still(0f)) }.why)
+        assertEquals("plains", sheets.land(39.0, -98.0))
+        assertEquals(0, sheets.arrived.value)
+        isShort = false
+        assertNotNull(checkNotNull(short.sheet).inks(0f, null))
+        source.close()
     }
 
     @Test

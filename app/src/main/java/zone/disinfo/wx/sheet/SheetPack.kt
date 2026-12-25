@@ -20,7 +20,7 @@ internal class SheetStrip(val ground: Int, val far: Int, val sky: IntArray)
  * A setting, `<land>.sheets`, opened: one place through the whole day, lands/gallery/sheet/FORMAT.md. All it says has been checked. What lies in it, lights, company, shadows, cuts, and how they are
  * mixed for an hour, only its own press knows; so there is no way to ask for a part or for a light.
  *
- * It may be asked from several threads; whatever cannot be read is a [zone.disinfo.wx.city.PackRefused], also after [close].
+ * It may be asked from several threads; whatever cannot be read is a [zone.disinfo.wx.city.PackRefused], also after [close]. But [inks], [front] and [strip] are asked while the page is drawn: they read nothing and always answer.
  */
 internal interface SheetPack : AutoCloseable {
     val land: String
@@ -35,8 +35,14 @@ internal interface SheetPack : AutoCloseable {
     /** Units that rain falls to the left for each unit down in a whole wind, as in [zone.disinfo.wx.print.Strokes]; below 0 to the right. */
     val slant: Float
 
+    /** Reads what [inks] and [front] ask for at this hour, a few hundredths of a second for each light. For a worker. */
+    fun ready(state: SheetState, place: SheetPlace)
+
+    /** Reads it for every hour, and says [each] time that there is more. For a worker. */
+    fun warm(each: () -> Unit = {})
+
     /**
-     * The inks of the letters, before the edge if there is a [front]. Quick, for the main thread, and never mixed. [before]: those that stand there now; they stay until others are clearly better, so
+     * The inks of the letters, before the edge if there is a [front]. Quick, for the main thread, and never mixed. What is neither [ready] nor [warm] is guessed from the colours of the strip. [before]: those that stand there now; they stay until others are clearly better, so
      * nothing flickers.
      */
     fun inks(state: SheetState, place: SheetPlace, before: SheetInks? = null): SheetInks

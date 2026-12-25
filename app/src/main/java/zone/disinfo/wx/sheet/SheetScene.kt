@@ -1,5 +1,8 @@
 package zone.disinfo.wx.sheet
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import zone.disinfo.wx.city.press.CityDay
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.Cut
@@ -15,6 +18,15 @@ internal class SheetScene(private val pack: SheetPack, val forecast: CityForecas
         pack, forecast, hours, lie, StripPainter(SheetSkyline.numbers(pack.land, pack.slant > 0), forecast.hours, { pack.strip(hours.state(it.toFloat())) }, land), days,
     )
 
+    /** Goes up when more of the pack is read: then the inks may be others, so whoever has asked asks again. */
+    private var known by mutableIntStateOf(0)
+
+    /** From any thread. */
+    @Synchronized
+    fun learnt() {
+        known++
+    }
+
     private val byDay = days.associateBy { it.day }
 
     /** The names stand where they always do. */
@@ -28,6 +40,7 @@ internal class SheetScene(private val pack: SheetPack, val forecast: CityForecas
     private var saidBehind: SheetInks? = null
 
     override fun inks(hour: Float, wish: Wish?): SceneInks {
+        known
         val state = hours.state(hour, wish)
         val inks = inks(state, lie.place, said).also { said = it }
         return SceneInks(inks.small, inks.number, top(state), sky(state))
@@ -44,6 +57,7 @@ internal class SheetScene(private val pack: SheetPack, val forecast: CityForecas
     private fun sky(state: SheetState): Int = pack.strip(state)?.sky?.firstOrNull() ?: DUSK
 
     override fun front(hour: Float, wish: Wish?): SceneFront? {
+        known
         val state = hours.state(hour, wish)
         val front = (if (isAll(state)) null else pack.front(state, lie.place, saidBehind)) ?: return null.also { saidBehind = null }
         saidBehind = front.behind

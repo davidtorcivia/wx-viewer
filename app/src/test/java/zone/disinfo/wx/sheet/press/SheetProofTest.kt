@@ -106,9 +106,11 @@ class SheetProofTest {
                 near("og", want.getDouble("og"), m.og)
                 assertEquals("$where pair", want.optJSONArray("pair")?.let { it.getInt(0) to it.getInt(1) }, m.pair)
                 assertEquals("$where open", want.getInt("open"), m.open.takeIf { m.pair == null } ?: -1)
-                near("night", want.getDouble("night"), m.nightAll, .004)
-                want.getJSONArray("nk").floats().forEachIndexed { i, v -> near("nk $i", v.toDouble(), m.nkAll[i].toDouble(), .004) }
-                want.getJSONArray("tint").floats().forEachIndexed { i, v -> near("tint $i", v.toDouble(), m.tint[i].toDouble(), .004) }
+                near("night", want.getDouble("night"), m.under.night, .004)
+                want.getJSONArray("nk").floats().forEachIndexed { i, v -> near("nk $i", v.toDouble(), m.under.nk[i].toDouble(), .004) }
+                want.getJSONArray("tint").floats().forEachIndexed { i, v -> near("tint $i", v.toDouble(), m.under.tint[i].toDouble(), .004) }
+                val lit = want.getJSONObject("lit")
+                for (c in m.land.company) lit.optJSONArray(c.id)?.floats()?.let { a -> m.lit(c).run { tint + nk + night.toFloat() }.forEachIndexed { i, v -> near("light $i of ${c.id}", a[i].toDouble(), v.toDouble(), .006) } }
                 assertEquals("$where company", want.getJSONArray("who").let { a -> List(a.length()) { a.getString(it) } }, m.wants().values.map { it.id }.sorted())
                 fun ink(what: String, a: String, b: Int) {
                     inks++

@@ -136,7 +136,10 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     val smalls = ConcurrentHashMap<Int, Small>()
     private val maps = ConcurrentHashMap<Int, Grey>()
 
-    fun mix(hour: SheetHour, place: SheetPlace) = SheetMix(table, hour, place, ::leaves)
+    /** The last few: inks, the edge and the names at the top ask for the same hour one after the other. */
+    @Volatile private var mixes: List<SheetMix> = emptyList()
+
+    fun mix(hour: SheetHour, place: SheetPlace): SheetMix = mixes.find { it.place === place && it.told == hour } ?: SheetMix(table, hour, place, ::leaves).also { mixes = (listOf(it) + mixes).take(4) }
 
     /** A map of steps at half a dot to a unit, always the nearest dot: whether a tree stands before the moon. */
     private fun leaves(part: Int): Grey {
@@ -147,16 +150,22 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
         return Grey(w, h, ByteArray(w * h) { i -> d.bytes[((i / w + .5) * d.height / h).toInt() * d.width + ((i % w + .5) * d.width / w).toInt()] }).also { maps[part] = it }
     }
 
-    /** Reads beforehand what letters and moon ask for, so that nobody waits for it later. For a worker. */
-    fun warm() {
+    override fun ready(state: SheetState, place: SheetPlace) {
+        val m = mix(SheetHour.of(state), place)
+        (m.weights.map { it.light.plate } + listOfNotNull(m.front?.light?.plate, m.open)).forEach(::small)
+    }
+
+    override fun warm(each: () -> Unit) {
         val l = table
-        for (part in l.lights.map { it.plate } + listOfNotNull(l.gustLand(false), l.gustLand(true), l.open(false), l.open(true))) small(part)
+        for (part in (l.lights.map { it.plate } + listOfNotNull(l.gustLand(false), l.gustLand(true), l.open(false), l.open(true))).distinct()) if (!smalls.containsKey(part)) {
+            small(part)
+            each()
+        }
         if (l.heaven.moon != null) l.maps.forEach(::leaves)
     }
 
-    /** Reads the plate if nobody has asked before: a few hundredths of a second. The living press asks for all of them early: [warm]. */
+    /** Reads the plate if nobody has asked before: a few hundredths of a second, so for a worker. */
     fun small(part: Int): Small {
-        open()
         smalls[part]?.let { return it }
         val d = dots(part, 4)
         val w = (width / 8).toInt()
@@ -174,6 +183,17 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
             }
         }
         return Small(w, h, out).also { smalls[part] = it }
+    }
+
+    /** Every plate that the letters ask of is there; until then nobody may wait for one on the main thread. */
+    private fun isRead(m: SheetMix, behind: Boolean): Boolean =
+        (if (behind) listOf(checkNotNull(m.front).light.plate) else m.weights.map { it.light.plate } + listOfNotNull(m.open.takeIf { m.og > 0 })).all { smalls.containsKey(it) }
+
+    /** What the strip of hours says of the sky, as long as the plates are not read; without that the height of the sun. */
+    private fun guess(m: SheetMix, behind: Boolean): SheetInks {
+        val sky = strip(if (behind) listOf(checkNotNull(m.front).let { SheetMix.Weight(it.light, 1.0, it.night) }) else m.weights)?.sky
+        val ink = LETTERS[if (sky == null) (if (m.hour.sun < 0) 0 else 1) else lightness(DoubleArray(3) { c -> sky.map { (it shr (16 - 8 * c) and 255) / 255.0 }.average() }).let { l -> if ((l + .05) / (LIGHT[1] + .05) > (LIGHT[0] + .05) / (l + .05)) 1 else 0 }]
+        return SheetInks(ink, ink, LETTERS[0])
     }
 
     /** The ink that stands off better at its worst: `inkFor` of press.js. The ink [before] stays until the other is a fifth better, so nothing flickers. */
@@ -200,7 +220,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
             val c = DoubleArray(3)
             for (g in grounds) {
                 val s = g.small
-                val at = (min(s.height - 1, (kotlin.math.abs(y) / 8).toInt()) * s.width + (x / 8).toInt().coerceIn(0, s.width - 1)) * 3
+                val at = (min(s.height - 1, (SheetMix.fold(y) / 8).toInt()) * s.width + (x / 8).toInt().coerceIn(0, s.width - 1)) * 3
                 val grey = s.colours[at] * .299 + s.colours[at + 1] * .587 + s.colours[at + 2] * .114
                 for (e in 0..2) {
                     var p = s.colours[at + e].toDouble()
@@ -216,30 +236,36 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
 
     private fun box(m: SheetMix, i: Int) = m.boxes()[i]
 
-    override fun inks(state: SheetState, place: SheetPlace, before: SheetInks?): SheetInks = inks(SheetHour.of(state), place, before)
+    override fun inks(state: SheetState, place: SheetPlace, before: SheetInks?): SheetInks = mix(SheetHour.of(state), place).let { if (isRead(it, false)) inks(it, false, before) else guess(it, false) }
 
-    /** The same; [before], the inks that stand there now, stay until the others are clearly better. */
+    /** The same, but it reads what is missing, so for a worker; [before], the inks that stand there now, stay until the others are clearly better. */
     fun inks(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetInks = inks(mix(hour, place), false, before)
 
     /** The line at the foot is always pale. */
     private fun inks(m: SheetMix, behind: Boolean, before: SheetInks?) = SheetInks(ink(m, box(m, 0), behind, before?.small), ink(m, box(m, 1), behind, before?.number), LETTERS[0])
 
-    override fun front(state: SheetState, place: SheetPlace, before: SheetInks?): SheetFront? = front(SheetHour.of(state), place, before)
+    override fun front(state: SheetState, place: SheetPlace, before: SheetInks?): SheetFront? = mix(SheetHour.of(state), place).let { m -> front(m) { if (isRead(m, true)) inks(m, true, before) else guess(m, true) } }
 
-    fun front(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetFront? {
-        val m = mix(hour, place)
+    /** The same, but it reads what is missing. */
+    fun front(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetFront? = mix(hour, place).let { m -> front(m) { inks(m, true, before) } }
+
+    private inline fun front(m: SheetMix, behind: () -> SheetInks): SheetFront? {
         if (m.front == null) return null
         // Only the number is parted, so the edge is looked for from its one side to its other.
         val b = box(m, 1)
-        val room = 4 / place.z
-        return SheetFront(inks(m, true, before), m.isLeft) { y -> m.edgeAt(y.toDouble(), b[0] - room, b[2] + room).toFloat() }
+        val room = 4 / m.place.z
+        return SheetFront(behind(), m.isLeft) { y -> m.edgeAt(y.toDouble(), b[0] - room, b[2] + room).toFloat() }
     }
 
     override fun strip(state: SheetState): SheetStrip? {
         // Colours of the strip belong to the hour, not to a glass.
         val m = SheetMix(table, SheetHour.of(state), SheetPlace(tall.x, tall.foot - 752 / tall.z, 412 / tall.z, 752 / tall.z, emptyList(), tall.foot))
         val f = m.front
-        val shares = (m.weights.map { SheetMix.Weight(it.light, it.share * (1 - (f?.way ?: 0.0)), it.night) } + listOfNotNull(f?.let { SheetMix.Weight(it.light, it.way, it.night) })).filter { it.light.strip != null && it.share > 0 }
+        return strip(m.weights.map { SheetMix.Weight(it.light, it.share * (1 - (f?.way ?: 0.0)), it.night) } + listOfNotNull(f?.let { SheetMix.Weight(it.light, it.way, it.night) }))
+    }
+
+    private fun strip(of: List<SheetMix.Weight>): SheetStrip? {
+        val shares = of.filter { it.light.strip != null && it.share > 0 }
         val all = shares.sumOf { it.share }
         if (all <= 0) return null
         // A light without a night of its own goes through that of its plate, here too.

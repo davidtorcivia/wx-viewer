@@ -75,9 +75,6 @@ class SheetPressTest {
         val mix = paper.draws.single { it.fragment == SheetShaders.MIX_F }
         assertEquals(1, mix.said["pair"])
         assertEquals(0, mix.said["bare"])
-        // Whoever reads the letters' ground later does not wait.
-        s.work()
-        assertEquals(SheetKit.open(SheetKit.twoTrees()).table.lights.map { it.plate }.toSet() + 6, s.file.smalls.keys)
     }
 
     @Test

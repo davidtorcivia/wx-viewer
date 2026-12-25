@@ -168,6 +168,7 @@ class SheetReaderTest {
                     p.size(l.plate)
                     l.cuts?.let { CutsAtRest(p.cuts(it), SheetWind(p.table), .5f) }
                 }
+                p.ready(SheetKit.NOON, SheetKit.PLACE)
                 p.inks(SheetKit.NOON, SheetKit.PLACE)
                 taken++
             } catch (_: PackRefused) {
