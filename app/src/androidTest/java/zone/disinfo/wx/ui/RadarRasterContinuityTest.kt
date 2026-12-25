@@ -636,6 +636,15 @@ class RadarRasterContinuityTest {
                     removed
                 }
                 snapshotNative("empty-selection-source-removed")
+                // The style is changed on the main thread and drawn on the map's own: until its next picture is on
+                // the glass, the one before it still stands there. The reload cannot end this wait, for nothing asks
+                // for it yet; and from the first picture without weather on, no sample at all may show any again.
+                compose.waitUntil(5_000) {
+                    val sampled = capture("empty-selection-clearing")
+                    val gone = Marker.entries.all { sampled.fraction(it) < .01 }
+                    if (!gone) assertComposite(sampled, "empty-selection-clearing", listOf(Marker.GREEN))
+                    gone
+                }
                 compose.runOnIdle { session.frames = RadarFrames(frames, backdrop) }
                 snapshotNative("empty-selection-restored")
                 compose.waitUntil(5_000) { gates[1].requests.get() > beforeEmptyRequests }
