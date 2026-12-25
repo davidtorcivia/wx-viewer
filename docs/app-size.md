@@ -1,41 +1,42 @@
 # App size
 
-All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files built on 24 December 2026 (version 0.2.7-preview,
-`preview` build). Nothing on this page was measured on a phone.
+All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 25 December 2026 (version
+0.2.7-preview, `preview` build), with the painted map, the city's weather page, the press with weather fronts and Boston in it. Nothing on this page was measured on a phone.
 
-**Since then the painted map came in** (its paint, its land, its letters): the app without cities is now 6.61 as sent and 16.72 on the phone (arm64), 6.20 and
-13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **20 MB on the phone**; it was 16, then 17.5. The point is to keep things small, so whoever adds weight still says what weighs.
+**The app and its cities are counted apart.** Six scene packs are built in for now, 5.38 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)).
 
-**The app and its cities are counted apart.** Five scene packs are built in for now, 4.66 MB, until it is decided where they are hosted
-([scene packs](scene-packs.md)). The tables below are the app without them.
+| | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| the app without cities | 7.20 | 17.56 | 6.79 | 14.46 | 8 / 20 |
+| cities: Atlanta 1.00, Los Angeles 0.99, New York 0.94, the river 0.89, Augusta 0.84, **Boston 0.72** | 5.34 | 5.38 | 5.34 | 5.38 | - / 8, and 1 for each |
+| **together** | **12.54** | **22.94** | **12.14** | **19.84** | |
 
-| arm64 file | packed, as sent | on the phone |
-| --- | ---: | ---: |
-| before the packs and the code for them | 5.83 | 15.69 |
-| the app without cities | 5.84 | 15.71 |
-| cities: Atlanta 1.00, Los Angeles 0.99, New York 0.94, the river 0.89, Augusta 0.84 | 4.64 | 4.66 |
-| **together** | **10.48** | **20.37** |
+**Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
+up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
+The point is to keep things small, so whoever adds weight still says what weighs, and a limit is raised only when the owner says so.
 
-**Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
+What is left: 2.62 MB for more cities, 2.44 MB on the phone for the app, 0.80 MB as sent. **Atlanta has 1,505 bytes left under its limit.**
 
-Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.51 MB of 20, packed 7.16 of 8. Boston (0.71 MB) lies in the debug build alone.
-**All six cities together would be 5.38 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
+How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
+7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows.
 
 ## Which file to install
 
-| file | for | version code | size of the file | packed, as sent | on the phone |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 15.71 | 5.84 | 15.71 |
-| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 12.61 | 5.43 | 12.61 |
-| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 15.97, 15.93 | 5.98, 6.04 | the same |
-| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 47.21 | 16.58 | 47.21 |
+With all six cities:
 
-"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 3.86 MB more**, for it writes the code out in any case:
-arm64 19.56, armv7 16.46 before the painted map, 20.83 and 17.73 with it, 22.13 and 19.03 with the city's page: the arm64 file is over the limit there (see [the gate](#the-gate)).
+| file | for | version code | size of the file, and on the phone | packed, as sent |
+| --- | --- | ---: | ---: | ---: |
+| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 22.94 | 12.54 |
+| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 19.84 | 12.14 |
+| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 23.20, 23.17 | 12.68, 12.74 |
+| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 54.45 | 23.28 |
 
-Before, only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
+"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 4.68 MB more**, for it writes the code out in any case:
+without cities arm64 22.24 and armv7 19.14, with them 27.62 and 24.52. The arm64 app is over the limit there (see [the gate](#the-gate)).
 
-From CI: open the run, download the artifact `wx-viewer-phone-arm64-ci-key`. It is a ZIP of about 10 MB; open it on the phone
+Before 24 December only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
+
+From CI: open the run, download the artifact `wx-viewer-phone-arm64-ci-key`. It is a ZIP of about 13 MB; open it on the phone
 with the Files app and tap the app file in it. If Android says that the app does not fit this phone, take
 `wx-viewer-old-phone-armv7-ci-key`.
 
@@ -50,11 +51,12 @@ with the Files app and tap the app file in it. If Android says that the app does
 An App Bundle for a store: `bash gradlew :app:bundlePreview`, or `bundleRelease` with a key. It needs a call of its own, for the
 Android plugin 8.10 fails when the files for each type are asked for at the same time; the build says so. From this bundle a store
 would send 5.74 MB to an arm64 phone with Android 15, which become 15.51 MB there (bundletool 1.18.0, for one screen density and
-English).
+English). That was before the packs, the painted map and the page; the bundle of today is 22.94 MB, and what a store makes of it was not computed again.
 
 ## What weighs what
 
-This and the next table were made just before the packs came in, so they are 0.02 MB below the ones above.
+This and the next tables were made on 24 December, just before the packs, the painted map and the city's page came in. They show what the choices rest on, not the weights of today:
+of the arm64 file there are now 11.36 libraries, 4.68 code, 0.71 assets without cities, 0.68 resources.
 
 The arm64 file:
 
@@ -113,11 +115,11 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
 over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
-together are over 5 MB, and names the heaviest. CI runs it on both ARM files after each build.
+together are over 8 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
 **Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities is over it:
-22.13 MB; armv7, the file for just these old phones, is not (19.03). The gate shows this in a line of its own and warns, but
-does not fail. Packed code would bring arm64 to about 19.5 MB on every Android: computed, not built.
+22.24 MB; armv7, the file for just these old phones, is not (19.14). The gate shows this in a line of its own and warns, but
+does not fail. Packed code would help there and cost weight on every newer Android; that was reckoned at 19.5 MB before the page came and has not been since.
 
 ```sh
 bash gradlew :app:assemblePreview
