@@ -5,19 +5,37 @@ import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
-/** Paper that the paint leaves bare, such as under the ring of the place: middle and half size in dp from the middle of the map. */
-data class PaintGap(val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float)
+/** Paper that the paint leaves bare, such as under the ring of the place: its middle on the ground (web mercator, 0 to 1), its half size in dp. */
+data class PaintGap(val x: Double, val y: Double, val halfWidth: Float, val halfHeight: Float) {
+    /** Middle and half size in dp from the middle of the map; null where it lies beyond the picture. */
+    fun on(c: PaintCamera): FloatArray? {
+        val east = (x - c.x).let { it - Math.rint(it) } * c.scale
+        val south = (y - c.y) * c.scale
+        val a = Math.toRadians(c.bearing)
+        val dx = east * cos(a) + south * sin(a)
+        val dy = south * cos(a) - east * sin(a)
+        if (abs(dx) > c.width / 2 + PaintPlan.MARGIN + halfWidth + SOFT || abs(dy) > c.height / 2 + PaintPlan.MARGIN + halfHeight + SOFT) return null
+        return floatArrayOf(dx.toFloat(), dy.toFloat(), max(1f, halfWidth), max(1f, halfHeight))
+    }
+
+    private companion object {
+        /** dp over which its rim runs out. */
+        const val SOFT = 16f
+    }
+}
 
 /** Shares of snow and ice (0 to 255 each, two channels) where the radar cannot tell them, such as freezing rain from a model. */
 internal class PaintKinds(val pixels: RadarPixels)
@@ -520,14 +538,9 @@ internal class PaintPress(private val text: (String) -> String) {
             picture?.let { free(listOf(it)) }
             texture(w, h, GLES30.GL_RGBA8, 4, true).also { picture = it }
         }
-        val gaps = scene.gaps.take(GAPS)
+        val gaps = scene.gaps.mapNotNull { it.on(camera) }.take(GAPS)
         val where = FloatArray(GAPS * 4)
-        gaps.forEachIndexed { i, g ->
-            where[i * 4] = g.x
-            where[i * 4 + 1] = g.y
-            where[i * 4 + 2] = max(1f, g.halfWidth)
-            where[i * 4 + 3] = max(1f, g.halfHeight)
-        }
+        gaps.forEachIndexed { i, g -> g.copyInto(where, i * 4) }
         val netX = (1 / (PaintPlan.CELL * n.columns)).toFloat()
         val netY = (1 / (PaintPlan.CELL * n.rows)).toFloat()
         val pal = scene.palette

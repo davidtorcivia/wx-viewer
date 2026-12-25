@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
@@ -202,6 +203,8 @@ internal class PaintedMapHost(
     private var sightJob: Job? = null
     private var roomsFor: List<Any?>? = null
 
+    private val main = Handler(context.mainLooper)
+    private val idling = Runnable { idle() }
     private val beat = Channel<Unit>(Channel.CONFLATED)
     private var before = 0L
 
@@ -226,12 +229,16 @@ internal class PaintedMapHost(
             }
         words.onChanged = ::ask
         rain.thin = sparing()
-        map.addOnCameraIsChangingListener {
-            ask()
-            rooms(false)
-        }
+        // The first is told while the map glides by itself, only the second while a finger drags it.
+        map.addOnCameraIsChangingListener(::moves)
+        map.addOnCameraDidChangeListener { moves() }
         map.addOnDidFailLoadingMapListener { if (style == null) bare = true }
-        map.addOnDidBecomeIdleListener { idle() }
+        // In a message of its own: MapLibre tells it before the camera of a finger's step is handed over, and until then its thread, which has to
+        // answer for the names, stands at the note of that camera ([PaintNotes]).
+        map.addOnDidBecomeIdleListener {
+            main.removeCallbacks(idling)
+            main.post(idling)
+        }
         map.setOnTouchListener { _, _ ->
             map.parent?.requestDisallowInterceptTouchEvent(true)
             false
@@ -313,6 +320,11 @@ internal class PaintedMapHost(
 
     private fun wall() = System.currentTimeMillis() / 1000.0
 
+    private fun moves() {
+        ask()
+        rooms(false)
+    }
+
     private fun ask() {
         beat.trySend(Unit)
     }
@@ -347,12 +359,12 @@ internal class PaintedMapHost(
         launch {
             var quiet = 0
             while (true) {
-                val c = libre?.cameraPosition
+                val c = stage.camera()
                 if (!clock.live || rain.rain == null || !span.fresh || still) {
                     // Nothing creeps; only the words and the scale follow the minute.
                     delay(2_000)
                     if (++quiet < 8) continue
-                } else delay(MapClock.creep(c?.zoom ?: 9.0, c?.target?.latitude ?: 40.0))
+                } else delay(MapClock.creep(c?.zoom ?: 9.0, c?.let { PaintCamera.lat(it.y) } ?: 40.0))
                 quiet = 0
                 ask()
             }
@@ -367,8 +379,10 @@ internal class PaintedMapHost(
 
     /** One picture. True while something still moves by itself. */
     private fun draw(nanos: Long): Boolean {
-        val c = stage.camera() ?: return false
-        val camera = Camera(c.x, c.y, c.zoom, c.width, c.height, c.bearing)
+        val live = stage.camera() ?: return false
+        // Words and lines lie on the ground that will be on the glass when they are.
+        val c = stage.glass(nanos) ?: live
+        val camera = seen(c)
         val passed = if (before == 0L) 0.0 else (nanos - before) / 1e9
         before = nanos
         val line = rain.timeline
@@ -381,7 +395,7 @@ internal class PaintedMapHost(
             known = nowcast
             rain.know(MapFrost.known(nowcast, place.lon, place.lat), nowcast?.timeMillis ?: 0)
         }
-        val calm = haste.of(camera, passed)
+        val calm = haste.of(seen(live), passed)
         val spot = spot()
         val occasion =
             Occasion(
@@ -406,15 +420,14 @@ internal class PaintedMapHost(
         val f = words.draw(moment, SystemClock.uptimeMillis(), waiting, calm)
         if (reads != (f.reading != null)) rooms(true)
         // The paint leaves the ring of the place its paper, and nothing else: it runs on under every word.
-        val x = camera.screenX(homeX, homeY) - c.width / 2
-        val y = camera.screenY(homeX, homeY) - c.height / 2
-        val gaps = if (abs(x) < c.width / 2 + 20 && abs(y) < c.height / 2 + 20) listOf(PaintGap(x, y, RING, RING)) else emptyList()
-        hatch(c)
+        // It is a spot of the ground: where that lies on the glass is for each picture of the land to say.
+        val gaps = listOf(PaintGap(homeX, homeY, RING, RING))
+        hatch(live)
         val old = stage.scene
         val runs = clock.playing || clock.leading
         if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
             stage.scene = PaintScene(line, clock.shown, gaps, running = runs, still = still, bar = frame.top, hatch = hatch)
-        return clock.playing || clock.leading || f.moving || calm < 1f
+        return clock.playing || clock.leading || f.moving || calm < 1f || stage.behind
     }
 
     /**
@@ -492,7 +505,13 @@ internal class PaintedMapHost(
         furnish()
     }
 
-    private fun camera(): Camera? = stage.camera()?.let { Camera(it.x, it.y, it.zoom, it.width, it.height, it.bearing) }
+    private fun camera(): Camera? = stage.camera()?.let(::seen)
+
+    /** For words and lines: they are set in the true dp of the glass. */
+    private fun seen(c: PaintCamera): Camera {
+        val density = app.resources.displayMetrics.density
+        return Camera(c.x, c.y, c.zoom, map.width / density, map.height / density, c.bearing)
+    }
 
     /** No name of the land stands under a word of the page or of a reading. While a finger moves the map a few times a second are enough. */
     private fun rooms(at: Boolean) {
@@ -510,11 +529,12 @@ internal class PaintedMapHost(
     /** The camera stands still. */
     private fun rested() {
         val ready = libre ?: return
-        val c = ready.cameraPosition
-        val at = c.target ?: return
+        // Before it has a size the map only knows where it was sent.
+        val c = stage.camera()
+        val at = if (c != null) LatLng(PaintCamera.lat(c.y), c.x * 360 - 180) else ready.cameraPosition.target ?: return
         seat.lat = at.latitude
         seat.lon = at.longitude
-        seat.zoom = c.zoom
+        seat.zoom = ready.zoom
         seat.save(place)
         away = radarAwayFrom(place, seat.lat, seat.lon, seat.zoom)
         stray()
@@ -524,7 +544,7 @@ internal class PaintedMapHost(
             .getOrNull()
             ?.let {
                 ground = it
-                rain.look(it, c.zoom)
+                rain.look(it, seat.zoom)
                 chill()
                 look()
             }
@@ -533,7 +553,7 @@ internal class PaintedMapHost(
         // The names come with the map's idle state; without its tiles that may never be.
         scope.launch {
             delay(900)
-            if (!closed && libre?.cameraPosition == c && !settled) {
+            if (!closed && (c == null || stage.camera()?.stands(c) == true) && !settled) {
                 settled = true
                 ask()
             }
@@ -688,7 +708,7 @@ internal class PaintedMapHost(
 
     private fun startPlaying() {
         val c = stage.camera()
-        clock.play(span, c?.zoom ?: libre?.cameraPosition?.zoom ?: MapClock.FAR, c?.let { drift(it, span) } ?: 0.0)
+        clock.play(span, c?.zoom ?: libre?.zoom ?: MapClock.FAR, c?.let { drift(it, span) } ?: 0.0)
     }
 
     /** dp that the rain goes over the glass in a second of weather. With little motion pictures only follow each other, and nothing runs. */
@@ -765,6 +785,7 @@ internal class PaintedMapHost(
         frostJob?.cancel()
         sightJob?.cancel()
         reading?.cancel()
+        main.removeCallbacks(idling)
         // The paint lets go of the map's glass first, or the map's thread would wait for nobody.
         stage.close()
         map.onDestroy()

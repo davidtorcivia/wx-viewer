@@ -20,7 +20,7 @@ object MapNames {
         density: Float,
         measure: Measure,
     ): List<LandBox> {
-        val zoom = map.cameraPosition.zoom
+        val zoom = map.zoom
         val out = ArrayList<LandBox>()
         for (layer in layers) {
             val found =
