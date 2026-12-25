@@ -40,6 +40,14 @@ class SheetStillTest {
         assertNear(0xdcd8ca, SheetKit.open(file).still(hour(), SheetKit.PLACE, 206, 376).at(20, 560))
     }
 
+    /** The rockies have such a light: its wash makes the lightest dots a little lighter than white, and then night falls on them. */
+    @Test
+    fun aWashMayMakeWhiterThanWhiteAlsoAtNight() {
+        val file = SheetKit.sample(pictures = { picture(140, 252, 0xffffffff.toInt()) }) { getJSONArray("lights").getJSONObject(3).put("plate", 13).put("wash", JSONArray(listOf(1.3, 1.3, 1.3, 1))) }
+        assertNear(0xffffff, SheetKit.open(file).still(hour(sun = 35.0, cloud = 1.0), SheetKit.PLACE, 206, 376).at(20, 560))
+        SheetKit.open(file).still(hour(sun = -30.0, clock = 23.0, cloud = 1.0), SheetKit.PLACE, 206, 376)
+    }
+
     @Test
     fun noTreeShowsBeforeItsTimeOrAfterIt() {
         val p = SheetKit.open(SheetKit.twoTrees())

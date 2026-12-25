@@ -74,7 +74,8 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
             val d = dark ?: return
             for (c in 0..2) {
                 val x = out[c]
-                val n = d[c][(x * STEPS + .5f).toInt()]
+                // A wash may make a light dot a little lighter than white.
+                val n = d[c][(x * STEPS + .5f).toInt().coerceIn(0, STEPS)]
                 out[c] = x + (n + (min(1f, x * LAMP[c]) - n) * g - x) * night
             }
         }
