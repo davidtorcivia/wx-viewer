@@ -8,9 +8,9 @@ import zone.disinfo.wx.sheet.SheetMind
 import zone.disinfo.wx.sheet.SheetPack
 
 /**
- * The living press for sheets, live.js for this chip. It knows neither the page nor a forecast: only the [pack], and the [mind] that it asks.
+ * The living press for sheets, live.js for this chip. It knows neither the page nor a forecast: only its [pack], and the [mind] that it asks. Only the pack makes one, see [SheetPack.press].
  *
- * NOT BUILT YET: it refuses, so the page shows its finished picture for good, as on a phone whose chip cannot print.
+ * NOT BUILT YET: it refuses, so the page keeps its finished picture, as on a phone whose chip cannot print.
  */
 internal class SheetPress(private val pack: SheetPack, private val mind: SheetMind, private val worker: Executor, private val wake: () -> Unit) : ScenePress {
     override fun open(): Unit = throw ChipRefused("There is no press for ${pack.land} yet")
