@@ -1,0 +1,33 @@
+# Land sheets
+
+A place outside the circles of the cities has a picture of its land: one of eleven settings, each a place that lives through the day. This page says how the app finds, opens and prints them.
+The code is in `sheet/`, the press in `sheet/press/`. The word on the format is `lands/gallery/sheet/FORMAT.md` of the art library.
+
+**State on 25 December 2026.** All eleven are in the app, 30.7 MB: appalachia, california, florida, lakes, maine, marsh, northwest, plains, rockies, south, southwest. They have the same page as a city
+(`ui/city`), as long as the painted pages are switched on, which they are from the start in debug builds only ([the switch](painted-map.md)). **No device has shown one yet, neither phone nor emulator.**
+
+## From a place to its picture
+1. **A city goes first.** In the circle of a city nobody looks for a setting, also where the press cannot print that city yet (Atlanta, Augusta, Los Angeles, New York): there the plain page stays. `landOf` in `CityWeatherScreen.kt`.
+2. **`SettingChoice`** says which setting a place has, by a table in the app. No place is sent anywhere.
+3. **`Sheets`** looks into `assets/sheets/catalogue.json` (land, size, SHA-256; one a line). If the setting is not in it, or its file has turned out to be broken since the app started, the place has the plain page.
+4. **`SheetSource`** opens the pack on a worker with the first question, gives finished pictures until the press prints, hangs the days for Ten days, and lets go of everything when the page goes.
+
+## From the forecast to a picture
+- **`SheetHours`** makes of the same `Hours` that a city has what a sheet is told (`SheetState`). `SheetChoice` says for each whole hour which weather it is and how much falls, so words, strip and picture speak of one weather.
+  Between two whole hours everything goes straight from one to the other: that is the way from picture to picture. Only sun and moon go by their own hour, the sun by the latitude.
+  A storm and white ground are there or not there at a whole hour, so that the edge they come with is never left standing in the middle of the page.
+- **`SheetCamera`** lays the land into any window: 412 units wide, standing on the strip of hours, between a framing for tall glasses and one for short ones.
+- **`SheetScene`** answers the page: the inks of words and number, the edge of a storm and the inks behind it, what falls over a finished picture. A line of words has the ink of the side on which its middle lies; the number is parted along the edge.
+- **The strip** is `StripPainter`, as for a city, but in the colours of the sheet's own light, on the ridge that the library drew for the land (`SheetSkyline`). Night is dark there also where a land has no night for its snow or fog.
+
+## Limits
+4 MB a setting, 32 MB all of them ([app size](app-size.md)). On the chip 70 MB are aimed at and 120 MB is the most. `SheetPacksTest` counts it for every setting on a chip of paper with a window of 824 x 1784 dots: 56 to 58 MB, **and 73 to 75 with the canvas of the window, so the aim is missed by
+a little**, the limit kept. `SheetPressDeviceTest` is to measure it on a real chip.
+
+## What nobody tells the app
+The height of a place, the tide, dust in the air. So the tide of Maine, of the marsh and of the northwest and the dust of the southwest are not shown. Snow that lies is known only while the forecast speaks of it. Lightning and drifting clouds, which the
+web press has, are not built.
+
+## Looking at one, and testing
+`scripts/sheets/look.py` with `SheetLookTest` prints finished pictures and strips without a phone; `scripts/sheets/proof.js` with `SheetProofTest` holds the press against the web press in a browser (250 MB a land).
+Unit tests: `sheet/` and `sheet/press/`. On a device, in the press lane: `SheetPressDeviceTest` (a sheet opens, rain moves, the hours turn, a lost chip gives the finished picture, memory) and `CityWeatherDeviceTest` (the page in the app). **They compile, but have not run yet.**

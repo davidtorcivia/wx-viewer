@@ -1,42 +1,46 @@
 # App size
 
 All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 25 December 2026 (version
-0.2.7-preview, `preview` build), with the painted map, the city's weather page, the press with weather fronts and Boston in it. Nothing on this page was measured on a phone.
+0.2.7-preview, `preview` build), with the painted map, the city's weather page, the press with weather fronts, Boston and the pictures of all other places in it. Nothing on this page was measured on a phone.
 
-**The app and its cities are counted apart.** Six scene packs are built in for now, 5.38 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)).
+**The app, its cities and its settings are counted apart.** Six scene packs are built in for now, 5.38 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), and eleven settings
+for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 53.89 now.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| the app without cities | 7.20 | 17.56 | 6.79 | 14.46 | 8 / 20 |
+| the app without cities and settings | 7.31 | 17.78 | 6.90 | 14.68 | 8 / 20 |
 | cities: Atlanta 1.00, Los Angeles 0.99, New York 0.94, the river 0.89, Augusta 0.84, **Boston 0.72** | 5.34 | 5.38 | 5.34 | 5.38 | - / 8, and 1 for each |
-| **together** | **12.54** | **22.94** | **12.14** | **19.84** | |
+| settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 32, and 4 for each |
+| **together** | **43.20** | **53.89** | **42.79** | **50.79** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
 The point is to keep things small, so whoever adds weight still says what weighs, and a limit is raised only when the owner says so.
 
-What is left: 2.62 MB for more cities, 2.44 MB on the phone for the app, 0.80 MB as sent. **Atlanta has 1,505 bytes left under its limit.**
+**Open question for the owner: may the app grow by these 31 MB?** The limits for settings, 4 MB for one and 32 MB for all, were set by whoever directed the work on 25 December 2026. The owner has not confirmed them.
+
+What is left: 1.27 MB for settings, 2.62 MB for more cities, 2.22 MB on the phone for the app, 0.69 MB as sent. **Atlanta has 1,505 bytes left under its limit.**
 
 How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
-7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows.
+7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows, 7.31 / 17.78 with the press for land sheets.
 
 ## Which file to install
 
-With all six cities:
+With all six cities and eleven settings:
 
 | file | for | version code | size of the file, and on the phone | packed, as sent |
 | --- | --- | ---: | ---: | ---: |
-| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 22.94 | 12.54 |
-| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 19.84 | 12.14 |
-| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 23.20, 23.17 | 12.68, 12.74 |
-| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 54.45 | 23.28 |
+| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 53.89 | 43.20 |
+| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 50.79 | 42.79 |
+| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 54.15, 54.11 | 43.34, 43.40 |
+| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 85.39 | 54.03 |
 
-"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 4.68 MB more**, for it writes the code out in any case:
-without cities arm64 22.24 and armv7 19.14, with them 27.62 and 24.52. The arm64 app is over the limit there (see [the gate](#the-gate)).
+"On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 4.88 MB more**, for it writes the code out in any case:
+without cities and settings arm64 22.66 and armv7 19.56, with them 58.77 and 55.67. The arm64 app is over the limit there (see [the gate](#the-gate)).
 
 Before 24 December only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
 
-From CI: open the run, download the artifact `wx-viewer-phone-arm64-ci-key`. It is a ZIP of about 13 MB; open it on the phone
+From CI: open the run, download the artifact `wx-viewer-phone-arm64-ci-key`. It is a ZIP of about 43 MB; open it on the phone
 with the Files app and tap the app file in it. If Android says that the app does not fit this phone, take
 `wx-viewer-old-phone-armv7-ci-key`.
 
@@ -51,7 +55,7 @@ with the Files app and tap the app file in it. If Android says that the app does
 An App Bundle for a store: `bash gradlew :app:bundlePreview`, or `bundleRelease` with a key. It needs a call of its own, for the
 Android plugin 8.10 fails when the files for each type are asked for at the same time; the build says so. From this bundle a store
 would send 5.74 MB to an arm64 phone with Android 15, which become 15.51 MB there (bundletool 1.18.0, for one screen density and
-English). That was before the packs, the painted map and the page; the bundle of today is 22.94 MB, and what a store makes of it was not computed again.
+English). That was before the packs, the painted map and the page; the bundle was 22.94 MB before the settings. It was not built again with them, and what a store makes of it was not computed again.
 
 ## What weighs what
 
@@ -113,12 +117,12 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 
 ## The gate
 
-`scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
+`scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities and settings, is over 8 MB as sent or
 over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
-together are over 8 MB, and names the heaviest. CI runs it on both ARM files after each build.
+together are over 8 MB, or a setting over 4 MB or all settings over 32 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
-**Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities is over it:
-22.24 MB; armv7, the file for just these old phones, is not (19.14). The gate shows this in a line of its own and warns, but
+**Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities and settings is over it:
+22.66 MB; armv7, the file for just these old phones, is not (19.56). The gate shows this in a line of its own and warns, but
 does not fail. Packed code would help there and cost weight on every newer Android; that was reckoned at 19.5 MB before the page came and has not been since.
 
 ```sh

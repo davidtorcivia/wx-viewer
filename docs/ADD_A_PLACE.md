@@ -3,14 +3,14 @@
 How a finished scene gets into the app: a **city** (one named town) or a **region** (all places of one kind of land). The scene is made in the art library, not here; its `BUILD.md` says how and what
 "finished" means there. What arrives here is one file. Nothing else from that library is copied into this repository, for this one is public.
 
-**State on 25 December 2026.** Cities: everything below works. Regions: the app cannot show one yet, see [A region](#a-region).
+**State on 25 December 2026.** Cities: everything below works. Regions: all eleven are in the app, see [A region](#a-region).
 
 ## What you need
 - JDK 17 and the Android SDK 35, `ANDROID_HOME` set ([BUILDING.md](../BUILDING.md)).
 - `node` with `playwright` and its Chromium, `NODE_PATH` set. No graphics chip and no phone.
 - The art library, with a pack that its own check passes: `kit check <city> all` says "all tests passed", `kit build <city> pack` made `<city>.pack`.
 - Which place it is for: latitude and longitude of its middle, and how many kilometres around it people should see it. A town 30 to 40, a large city 60 to 80. The nearest circle wins; outside
-  all of them people get the plain weather page.
+  all of them people get the picture of their region.
 
 ## A city, step by step
 
@@ -99,12 +99,21 @@ own calls, done by a browser, with Boston's hairs in the paper and without words
 The debug app has a screen "Living Boston" (hold a finger on its icon) with every weather to choose. It shows Boston only. Other cities are seen on their own page, in the weather that is there.
 
 ## A region
-**What stands** in this app: nothing yet that shows one. `scripts/places/add` refuses a `.sheets` file. A place outside all circles has the plain weather page.
+A region is one file, `<region>.sheets`, as the art library builds it. How the app uses it: [land-sheets.md](land-sheets.md).
 
-**What is coming**, from the one who builds it; do not build on it before it is here:
-- a region's pack is `assets/sheets/<land>.sheets`, up to 2.6 MB, and does not count as a city;
-- the page asks a region the same questions as a city, so page, strip and swipe stay the same;
-- which region a place has is decided on the phone from where it lies. A city's circle goes before it.
+**1. Put it in.** No circle: which places a region has, `SettingChoice.kt` says, and a city's circle goes before it.
+```sh
+scripts/places/add <region>.sheets --check      # only look
+scripts/places/add <region>.sheets              # put in, or put a newer one in the place of the old
+```
+It writes the file and its line in the list (`app/src/main/assets/sheets/`), lets the app's own reader open every table and cut and its own press print two days of July and two of January on a chip of paper (`SheetPacksTest`), and takes all out
+again if a test fails. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all eleven are there.
 
-Not there: the reader of the file, its press, the choice of the region, a limit for all regions together, tests, and one region that has been seen through a whole day. Until then a region ends in the art library, with its pack
-and its set of prints. **Whoever finishes the region press makes `scripts/places/add` take a `.sheets` file, held as strictly as a city, and rewrites this chapter in the same change.**
+**2. Look at it.** A chip of paper does not see colours:
+```sh
+python3 -I scripts/sheets/look.py unpack <empty folder> <region>
+SHEET_LOOK=<that folder> bash ./gradlew :app:testDebugUnitTest --tests '*SheetLookTest'
+python3 -I scripts/sheets/look.py png <that folder>
+```
+
+**A new region**, one that is none of the eleven, needs besides: its name in `Setting` and its area in `SettingChoice`, with towns in `SettingChoiceTest`; its ridge for the strip in `SheetSkyline`; its weight in [app-size.md](app-size.md).

@@ -285,7 +285,7 @@ def failures(log):
 
 
 def remove(argv=None, app=None):
-    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again. Its places get the plain weather page.")
+    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again. Its places get the picture of their region.")
     parser.add_argument("city", help="its short name, \"city\" in the catalogue")
     args = parser.parse_args(argv)
     app = app or App()
