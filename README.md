@@ -16,6 +16,8 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`
 The app for a phone, small: `bash gradlew :app:assemblePreview` makes `app/build/outputs/apk/preview/wx-viewer-arm64-v8a.apk`.
 [App size](docs/app-size.md) says what it weighs and which file is the right one.
 
+To add a city or a region: [Add a place](docs/ADD_A_PLACE.md). For agents: [AGENTS.md](AGENTS.md).
+
 ## Status
 
 Preview under development. The web UI port and device testing are still in progress. See [verification](docs/verification.md) for actual test results.
