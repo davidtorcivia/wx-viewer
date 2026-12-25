@@ -5,11 +5,14 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,7 +20,12 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -126,7 +134,7 @@ internal fun Modifier.pageStrokes(turn: PageTurn, pull: PagePull, scope: Corouti
             }
             if (!turns && !pulls) {
                 // The strip, a row that is pulled, a sheet that is longer than the page.
-                if (finger.isConsumed && finger.positionChange() != Offset.Zero) {
+                if (finger.isConsumed && finger.positionChangeIgnoreConsumed() != Offset.Zero) {
                     turn.settle(scope)
                     break
                 }
@@ -144,6 +152,19 @@ internal fun Modifier.pageStrokes(turn: PageTurn, pull: PagePull, scope: Corouti
             finger.consume()
         }
     }
+}
+
+/** For a row of words that can be pulled: it takes a finger that goes along it before the page does, which would turn the hours. Android itself waits longer than the page. */
+@Composable
+internal fun Pulled(content: @Composable () -> Unit) {
+    val given = LocalViewConfiguration.current
+    val density = LocalDensity.current.density
+    val quick = remember(given, density) {
+        object : ViewConfiguration by given {
+            override val touchSlop = min(given.touchSlop, (SLOP - 1) * density)
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides quick, content = content)
 }
 
 /** How fast a finger goes: over its last few points. One that has stood still at the end does not throw. */

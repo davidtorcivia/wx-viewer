@@ -70,8 +70,9 @@ internal fun PlacesRow(lie: PageLie, doors: PageDoors, inked: Modifier) {
     val half = lie.nameGap / 2
     Row(Modifier.offset(y = (lie.names + line / 2 - high / 2).dp).width(lie.room.dp).requiredHeight(high.dp).then(inked), verticalAlignment = Alignment.CenterVertically) {
         val scroll = rememberScrollState()
-        Row(
-            Modifier.weight(1f).fillMaxHeight().fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density)
+        val names = Modifier.weight(1f)
+        Pulled { Row(
+            names.fillMaxHeight().fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density)
                 .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = (lie.left - half).dp),
         ) {
             for (place in doors.places) {
@@ -84,7 +85,7 @@ internal fun PlacesRow(lie: PageLie, doors: PageDoors, inked: Modifier) {
                     Alignment.CenterStart,
                 ) { Seated(pageName(place), lie, if (here) Face.HERE else Face.PLACE, line) }
             }
-        }
+        } }
         // The signs stand 22 dp wide; between them, too, the way is shared.
         val between = max(lie.signGap / 2, 11f)
         Sign("Find a place", max(FINGER, 22 + 2 * between), between, doors.onSearch) {

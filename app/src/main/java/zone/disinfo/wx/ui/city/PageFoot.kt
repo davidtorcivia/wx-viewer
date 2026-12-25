@@ -60,12 +60,12 @@ internal fun PagesRow(lie: PageLie, away: Boolean, open: Boolean, ink: Color, li
         // Very large letters: one row that can be pulled. The hours go on by swiping the picture.
         val high = max(FINGER, lie.linkLine)
         val scroll = rememberScrollState()
-        Row(
+        Pulled { Row(
             Modifier.offset(y = (lie.foot + lie.reel + lie.links + lie.linkLine / 2 - high / 2).dp).width(lie.room.dp).height(high.dp)
                 .fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density).horizontalScroll(scroll).padding(horizontal = (lie.footSide - 11).dp),
         ) {
             for (link in PageLie.links(away)) Link(lie, link, open, ink, links, Modifier.fillMaxHeight().padding(horizontal = 11.dp), sign = false)
-        }
+        } }
         return
     }
     val spots = remember(lie, away, density) { linkSpots(lie, away) { text, size, weight -> ruler(measurer, density, lie).width(text, size, Face(size, weight)) } }
