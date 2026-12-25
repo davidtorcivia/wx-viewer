@@ -29,5 +29,6 @@ non-stale server responses and never silently fall back to downloaded display da
 
 Device coverage lives in `OfflineCacheE2eTest`: legacy migration, two-day data retention with honest
 age, disk reopening after parsed-memory reset, origin/location isolation, and production Activity
-navigation into persisted prior-run ensembles against an unreachable origin. Activity relaunch plus
+navigation into persisted prior-run ensembles against an unreachable origin. Saved places are held on
+both weather pages, that of a place with a city and the plain one. Activity relaunch plus
 memory reset exercises the cold cache path; it is not a claim of OS process-death coverage.
