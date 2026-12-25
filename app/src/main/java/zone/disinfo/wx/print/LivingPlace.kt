@@ -97,7 +97,7 @@ internal class SceneChange(private val river: SceneSource, waits: Boolean = fals
 /**
  * The scene of [place]: its city if it has one that [engine] can print, else the [river]. While that is not known yet, nothing is
  * shown; from then on one scene gives way to the next. See [LivingScene] for the rest. Without an [engine] every place shows the river.
- * A page that has nothing to show but cities gives [NoScene] as its river.
+ * A page that has nothing to show but cities gives [NoScene] as its river, and hears [onNone] when there is none.
  */
 @Composable
 internal fun LivingPlace(
@@ -108,6 +108,7 @@ internal fun LivingPlace(
     moving: Boolean = true,
     meter: LiveMeter? = null,
     engine: SceneEngine? = null,
+    onNone: () -> Unit = {},
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val now by rememberUpdatedState(hour)
@@ -117,6 +118,8 @@ internal fun LivingPlace(
     DisposableEffect(change) { onDispose(change::close) }
     if (engine != null && place != null) City(change, place, engine, moving)
     else LaunchedEffect(change) { change.to(null, moving) }
+    val none by rememberUpdatedState(onNone)
+    LaunchedEffect(change) { snapshotFlow { !change.waiting && change.shown === river }.collect { if (it) none() } }
     val report by rememberUpdatedState(onState)
     Box(modifier) {
         if (!change.waiting) key(change.shown) {
