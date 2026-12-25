@@ -10,6 +10,7 @@ import zone.disinfo.wx.city.press.StripAxis
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.data.OfficialAlert
 import zone.disinfo.wx.data.Units
+import zone.disinfo.wx.data.WeatherDay
 
 /** What the page is drawn from: the axis of hours and days, and what stands on it. */
 class PageStoryTest {
@@ -47,6 +48,18 @@ class PageStoryTest {
         assertEquals(14.75, story.sky.skyClock(0.0), 1e-9)
         assertEquals(15.0, story.sky.skyClock(1.0), 1e-9)
         assertEquals("3 PM", story.hours[1].label)
+    }
+
+    @Test
+    fun snowLiesOnTheDaysUntilItsWarmth() {
+        fun day(low: Double, high: Double, snow: Double? = null, cloud: Double = 20.0) =
+            WeatherDay("", high, low, if (snow == null) 0.0 else 90.0, snowIn = snow, cloud = cloud, precipType = if (snow == null) null else "snow")
+        fun print(deep: Double, vararg days: WeatherDay) = SkyRule.days(days.toList(), deep).map { it.weather }
+        assertEquals(listOf(Weather.Snowy, Weather.Snowy, Weather.Few, Weather.Few), print(2.0, day(14.0, 27.0), day(20.0, 33.0), day(34.0, 48.0), day(20.0, 30.0)))
+        assertEquals(listOf(Weather.Snow, Weather.Snowy), print(0.0, day(20.0, 30.0, 4.0), day(12.0, 25.0)))
+        // A dusting does not show, and a closed sky stays one.
+        assertEquals(listOf(Weather.Few, Weather.Overcast), print(.3, day(14.0, 27.0), day(14.0, 27.0, cloud = 95.0)))
+        assertEquals(listOf(Weather.Few), print(0.0, day(14.0, 27.0)))
     }
 
     @Test

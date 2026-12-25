@@ -70,9 +70,13 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     val nights = List(last + 1, ::night)
     val near = bridged(SkyRule.hours(told.hours, nights, told.seen))
     val end = maxOf(last, daily.lastOrNull()?.let { noon(it.first) + 11 } ?: 0)
+    // Of a day that the hours speak of only in part, its own sums are the sky of the rest.
+    val whole = Instant.ofEpochMilli(origin + last * HOUR).atZone(zone).toLocalDate()
+    val (begun, later) = daily.partition { it.first <= whole }
+    val skies = begun.associate { (day, d) -> day to SkyRule.day(d) } + later.map { it.first }.zip(SkyRule.days(later.map { it.second }, SkyRule.deep(told.hours).lastOrNull() ?: 0.0))
     val all = (0..end).map { i ->
         val time = origin + i * HOUR
-        val sky = near.getOrNull(i) ?: daily.find { it.first == Instant.ofEpochMilli(time).atZone(zone).toLocalDate() }?.let { SkyRule.day(it.second) } ?: SkyRule.UNKNOWN
+        val sky = near.getOrNull(i) ?: skies[Instant.ofEpochMilli(time).atZone(zone).toLocalDate()] ?: SkyRule.UNKNOWN
         StoryHour(i, time, told.hours.getOrNull(i), sky, night(i), told.turns[i])
     }
 

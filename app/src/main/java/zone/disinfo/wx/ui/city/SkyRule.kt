@@ -1,5 +1,7 @@
 package zone.disinfo.wx.ui.city
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sqrt
 import zone.disinfo.wx.city.press.HourSky
 import zone.disinfo.wx.city.press.Weather
@@ -67,9 +69,9 @@ internal object SkyRule {
                 else -> here
             }
         }
-        val lies = lying(told)
+        val deep = deep(told)
         return told.mapIndexed { i, h ->
-            val weather = if (sky[i] in OPEN && lies[i]) Weather.Snowy else sky[i]
+            val weather = if (sky[i] in OPEN && deep[i] >= SHOWS) Weather.Snowy else sky[i]
             if (h == null || weather == null) null else HourSky(weather, amount(weather, h, clouds[i]), h.windMph, h.tempF)
         }
     }
@@ -130,16 +132,36 @@ internal object SkyRule {
         }.coerceIn(0.0, 1.0)
     }
 
-    /** Half an inch of new snow and more shows. An hour of 40 degrees takes a quarter of an inch, rain twice that. */
-    private fun lying(told: List<WeatherHour?>): List<Boolean> {
+    /** Inches of new snow that show. */
+    private const val SHOWS = .5
+
+    /** How much of the snow that has fallen on the axis lies there, in inches. An hour of 40 degrees takes a quarter of an inch, rain twice that. */
+    fun deep(told: List<WeatherHour?>): List<Double> {
         var deep = 0.0
         return told.map { h ->
             if (h != null) {
                 if (h.snowy == true && wetHour(h)) deep += h.snowIn ?: 0.0
-                val warm = ((h.tempF ?: 32.0) - 34).coerceAtLeast(0.0)
-                deep = (deep - warm * .04 * if (h.snowy != true && wetHour(h)) 2 else 1).coerceAtLeast(0.0)
+                deep = (deep - thaw(h.tempF) * if (h.snowy != true && wetHour(h)) 2 else 1).coerceAtLeast(0.0)
             }
-            deep >= .5
+            deep
+        }
+    }
+
+    private fun thaw(temperature: Double?) = ((temperature ?: 32.0) - 34).coerceAtLeast(0.0) * .04
+
+    /** The days after the hours, one after the other, with [deep] inches of snow on the ground before them: it lies on by the rule of the hours. */
+    fun days(sums: List<WeatherDay>, deep: Double): List<HourSky> {
+        var lies = deep
+        return sums.map { d ->
+            val sky = day(d)
+            if (sky.weather == Weather.Snow) lies += d.snowIn ?: 0.0
+            val high = d.highF ?: 32.0
+            val low = minOf(d.lowF ?: high, high)
+            // Warmth goes up and down between the two; half of its way is behind it when the print is made.
+            val gone = (0 until 24).sumOf { thaw((high + low) / 2 + (high - low) / 2 * cos(PI * it / 12)) } * if (sky.weather == Weather.Rain) 2 else 1
+            val noon = lies - gone / 2
+            lies = (lies - gone).coerceAtLeast(0.0)
+            if (sky.weather in OPEN && noon >= SHOWS) HourSky(Weather.Snowy, sky.amount, sky.wind, sky.temperature) else sky
         }
     }
 
