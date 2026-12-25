@@ -11,10 +11,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -29,16 +31,18 @@ import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.Company
 import zone.disinfo.wx.city.press.PageLayout
 import zone.disinfo.wx.city.press.PlaneShelf
+import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.city.press.PressHand
 import zone.disinfo.wx.city.press.PressMoment
+import zone.disinfo.wx.city.press.PressPrograms
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.deviceArtifactDirectory
 
 /**
- * Boston out of its pack on a real device: six moments held against the prints of the web press, and how long everything takes. Run by
- * scripts/run-press-device.sh, in the press lane; the prints and the times are saved with it.
+ * Boston out of its pack on a real device: the chance of the chip to the last bit, six moments held against the prints of the web press, and how
+ * long everything takes. Run by scripts/run-press-device.sh, in the press lane; the prints and the times are saved with it.
  */
 @RunWith(AndroidJUnit4::class)
 class CityPressDeviceTest {
@@ -99,6 +103,55 @@ class CityPressDeviceTest {
             assertTrue("$what: $drawn", (drawn == Drawn.NotReady || drawn == Drawn.Shown) && System.nanoTime() < end)
             work()
             Thread.sleep(1)
+        }
+    }
+
+    /** Nothing but a context: what is to be done there is done by the test. */
+    private object Bare : ScenePress {
+        override fun open() = Unit
+        override fun work() = false
+        override fun print(hour: Float, step: Int, width: Int, height: Int) = false
+        override fun spare() = Unit
+    }
+
+    /** One dot for every question, its red, green and blue the 24 bits of the answer. The values are those of the web press; ChanceTest has them too. */
+    @Test
+    fun theChanceOfTheChipIsThatOfTheWebPress() {
+        val places = listOf(
+            listOf(0, 0, 0) to 0, listOf(1, 0, 0) to 2121476, listOf(0, 1, 0) to 4608125, listOf(-1, -1, 1) to 8053950, listOf(17, -43, 4) to 6180258,
+            listOf(1000, 2000, 32) to 16083257, listOf(-70000, 3, 91) to 8373569,
+        )
+        // x, y and 0 for n2, x and 1 for vn.
+        val between = listOf(
+            floatArrayOf(.5f, .5f, 0f) to .30957884, floatArrayOf(3.25f, -7.75f, 0f) to .55050157, floatArrayOf(-12.3f, 40.9f, 0f) to .74151463,
+            floatArrayOf(0f, 0f, 1f) to .69724667, floatArrayOf(.5f, 0f, 1f) to .48018977, floatArrayOf(-3.3f, 0f, 1f) to .66119165, floatArrayOf(145.2f, 0f, 1f) to .52003893,
+        )
+        val text = PressPrograms.HEAD + PressPrograms.CHANCE + """uniform ivec3 places[7];
+uniform vec3 between[7];
+out vec4 o;
+void main() {
+  int i = int(gl_FragCoord.x); vec3 b = between[i];
+  float f = gl_FragCoord.y < 1. ? hc(places[i].xy, places[i].z) : b.z < .5 ? n2(b.xy) : vn(b.x);
+  uint v = uint(f*16777216.); o = vec4(float(v >> 16), float(v >> 8 & 255u), float(v & 255u), 255.)/255.;
+}
+"""
+        LiveStage.open { Bare }.use {
+            val chip = PressChip().apply { open() }
+            val program = chip.program("chance", PressPrograms.WHOLE, text)
+            chip.finish(program)
+            GLES30.glUniform3iv(program.at("places"), places.size, places.flatMap { it.first }.toIntArray(), 0)
+            program.three("between", between.flatMap { it.first.toList() }.toFloatArray(), between.size)
+            chip.aim(chip.sheet(places.size, 2))
+            chip.draw()
+            val bytes = ByteBuffer.allocateDirect(places.size * 2 * 4)
+            GLES30.glReadPixels(0, 0, places.size, 2, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes)
+            chip.check("chance")
+            fun dot(x: Int, y: Int) = (0..2).fold(0) { v, k -> v shl 8 or (bytes.get((y * places.size + x) * 4 + k).toInt() and 255) }
+            say("chance: ${places.indices.map { dot(it, 0) }} between: ${between.indices.map { dot(it, 1) / 16777216.0 }}")
+            // Whole numbers: the same on every chip, to the last bit.
+            assertEquals(places.map { it.second }, places.indices.map { dot(it, 0) })
+            // Between them a chip may round its own way.
+            between.forEachIndexed { i, (_, value) -> assertEquals("between $i", value, dot(i, 1) / 16777216.0, 1e-5) }
         }
     }
 

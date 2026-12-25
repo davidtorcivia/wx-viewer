@@ -29,7 +29,7 @@ void main() {
 }
 """
 
-    private const val HEAD = """#version 300 es
+    const val HEAD = """#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -90,6 +90,31 @@ void main() {
 }
 """
 
+    /**
+     * Chance from whole numbers of 32 bits, so that every chip gets the same: `fract(sin(x)*43758.5453)` is another number on every chip. [hc] is
+     * the chance of a place, 0 to below 1 in 24 bits, and [n2] and [vn] are soft between the places; whoever asks for something of its own brings
+     * a number of its own. [vn] takes 91, the stars 1 to 4, the strokes of the water 11 to 13, rain 20 to 31, snow 32 to 47. ChanceTest has the same
+     * in Kotlin, with the numbers of the web press.
+     */
+    const val CHANCE = """uint mz(uint x) {
+  x ^= x >> 15; x *= 0x2C1B3C6Du; x ^= x >> 12; x *= 0x297A2D39u; return x^(x >> 15);
+}
+uvec4 mz(uvec4 x) {
+  x ^= x >> 15; x *= 0x2C1B3C6Du; x ^= x >> 12; x *= 0x297A2D39u; return x^(x >> 15);
+}
+float hc(ivec2 c, int s) {
+  return float(mz(uint(c.x)*0x9E3779B1u+uint(c.y)*0x85EBCA77u+uint(s)*0xC2B2AE3Du) >> 8)*5.9604644775390625e-8;
+}
+float n2(vec2 p) {
+  vec2 i = floor(p), f = p-i; f = f*f*(3.-2.*f); ivec2 c = ivec2(i); uint q = uint(c.x)*0x9E3779B1u+uint(c.y)*0x85EBCA77u;
+  vec4 h = vec4(mz(q+uvec4(0u, 0x9E3779B1u, 0x85EBCA77u, 0x24234428u)) >> 8)*5.9604644775390625e-8;
+  h.xy = mix(h.xz, h.yw, f.x); return mix(h.x, h.y, f.y);
+}
+float vn(float x) {
+  float i = floor(x), f = x-i; int c = int(i); f = f*f*(3.-2.*f); return mix(hc(ivec2(c, 0), 91), hc(ivec2(c+1, 0), 91), f);
+}
+"""
+
     /** Tiles hold a noise of spread 1 as v / 8 + .5, or breaks and pricks as they are. tab: how the wood of each ink behaves. */
     private const val PLANK = """uniform sampler2D tS, tK, tF, tQ, tB, tD, tG, tab;
 float un8(float v) {
@@ -101,19 +126,12 @@ float stk(float x, float v) {
 float til(sampler2D t, float u, float v) {
   return un8(texelFetch(t, ivec2(floor(vec2(u, v))) & 511, 0).r);
 }
-float hs(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453);
-}
-float ns(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
-  return mix(mix(hs(i), hs(i+vec2(1, 0)), f.x), mix(hs(i+vec2(0, 1)), hs(i+1.), f.x), f.y);
-}
 // one plank: what it leaves of the load at p (units)
 float plank(int row, vec2 p, float mid) {
   vec4 n = texelFetch(tab, ivec2(0, row), 0), b = texelFetch(tab, ivec2(1, row), 0), c = texelFetch(tab, ivec2(2, row), 0),
       d = texelFetch(tab, ivec2(3, row), 0);
-  float mo = ((ns(p*vec2(.016, .021)+n.xy)-.5)*1.5+(ns(p*vec2(.042, .05)+n.yx)-.5)*.9)*c.w+(ns(p*vec2(.011, .0095)+n.z)-.5)*.09,
-      wv = (ns(p*vec2(.018, .025)+n.w)-.5)*3.2, u = p.x*3., v = p.y*3., ca = cos(c.x), sa = sin(c.x);
+  float mo = ((n2(p*vec2(.016, .021)+n.xy)-.5)*1.5+(n2(p*vec2(.042, .05)+n.yx)-.5)*.9)*c.w+(n2(p*vec2(.011, .0095)+n.z)-.5)*.09,
+      wv = (n2(p*vec2(.018, .025)+n.w)-.5)*3.2, u = p.x*3., v = p.y*3., ca = cos(c.x), sa = sin(c.x);
   float t = mo+(b.w*til(tK, u*ca+v*sa+n.w, v*ca-u*sa+n.z)+c.z*til(tF, u+n.z, v+n.w))*(1.+.9*mid);
   if (b.x > 0.) t += b.x*stk(u*.2222+n.x, (v+wv*1.5)*b.y+n.y*3.)*(1.+.35*mid);
   if (b.z > 0.) t += b.z*stk(u*.31+n.z, (v+wv*.8)*1.9+n.y*9.)*(1.+.6*mid);
@@ -130,7 +148,7 @@ float plank(int row, vec2 p, float mid) {
      * The grain is printed once into the laid flats: every load times what its wood leaves of it. Part 0 the loads, part 1 the numbers and the
      * grain of the sky, so that the raw loads are gone before the numbers need room.
      */
-    const val GRAIN = HEAD + PLANK + """uniform sampler2D a, b, c, i, j, k, f;
+    const val GRAIN = HEAD + CHANCE + PLANK + """uniform sampler2D a, b, c, i, j, k, f;
 uniform vec4 cam;
 uniform int part;
 layout(location = 0) out vec4 A;
@@ -153,13 +171,13 @@ void main() {
 """
 
     /** The sheet itself with its fibres and hairs. */
-    const val PAPER = HEAD + PLANK + """uniform sampler2D hr;
+    const val PAPER = HEAD + CHANCE + PLANK + """uniform sampler2D hr;
 uniform vec4 cam;
 uniform vec3 tint;
 out vec4 o;
 void main() {
-  vec2 p = cam.xy+gl_FragCoord.xy/cam.z; float u = p.x*3., v = p.y*3., w = (ns(p*.0055+5.)-.5)*.06;
-  float m = 1.+(ns(p*vec2(.007, .006)+3.)-.5)*.095+(ns(p*.018+9.)-.5)*.04
+  vec2 p = cam.xy+gl_FragCoord.xy/cam.z; float u = p.x*3., v = p.y*3., w = (n2(p*.0055+5.)-.5)*.06;
+  float m = 1.+(n2(p*vec2(.007, .006)+3.)-.5)*.095+(n2(p*.018+9.)-.5)*.04
     +.0085*til(tF, u+31., v+7.)+.0052*til(tQ, u*.7+31., v*.7+7.)+.0078*til(tK, v*.7+5., u+211.);
   float h = texture(hr, p/vec2(412., 892.)).r; m -= h*.075;
   o = vec4(vec3(m, m-h*.02-w*.12, m-h*.05+w*.75)*tint/1.2, 1.);
@@ -209,7 +227,7 @@ void main() {
      * The whole picture. A2 line, loads 1 to 3 ; B2 loads 4, 5, over, how much is covered ; I2, J2 their numbers, J2.b which flat, J2.a the grain of the
      * sky ; FA, FB the people ; pap the paper ; pal the inks of this moment ; cu clouds, dk the closed cover, each four fields of 420 rows.
      */
-    const val FRAME = HEAD + """uniform sampler2D A2, B2, I2, J2, FA, FB, pap, pal, cu, dk, tK;
+    const val FRAME = HEAD + CHANCE + """uniform sampler2D A2, B2, I2, J2, FA, FB, pap, pal, cu, dk, tK;
 uniform vec3 foot;
 uniform vec4 cam, sky_, sunp, moonp, wx1, wx2, wx3, qb1, qb2, qb3, cw[7], ci[7], fd[17], lp[16], lq[16];
 uniform vec2 size;
@@ -224,20 +242,6 @@ vec4 T(int x, int y) {
   return texelFetch(pal, ivec2(x, y), 0);
 }
 float bolt = 0.;
-float h1(float n) {
-  return fract(sin(n*12.9898)*43758.5453);
-}
-float h2(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453);
-}
-float vn(float x) {
-  float i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
-  return mix(h1(i), h1(i+1.), f);
-}
-float n2(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
-  return mix(mix(h2(i), h2(i+vec2(1, 0)), f.x), mix(h2(i+vec2(0, 1)), h2(i+1.), f.x), f.y);
-}
 float un8b(vec2 p) {
   return (textureLod(tK, p*3./512., 0.).r-.50196)*8.;
 }
@@ -260,7 +264,7 @@ vec3 sky(vec2 p, float g) {
   float y = p.y; vec3 a = skyrow(y-5.), b = skyrow(y+5.); vec3 D = skyrow(y+(g-1.)*22.*step(.0004, abs(a.r-b.r)))*g;
   vec2 lq_ = vec2(p.x*.9+560.+wx3.x*.02*wx2.z, (p.y+(1.-wx1.x)*330.+36.)*.72);
   if (wx3.y > 0.) {
-    vec2 c = p/vec2(27., 24.), i = floor(c); float A = h2(i), B = h2(i+7.3), e = h2(i+3.7), z = h2(i+11.1);
+    vec2 c = p/vec2(27., 24.), i = floor(c); ivec2 I = ivec2(i); float A = hc(I, 1), B = hc(I, 2), e = hc(I, 3), z = hc(I, 4);
     if (z < .60*wx3.y*ss(.30, .70, vn(i.x*.33+i.y*.57+2.7)*.6+vn(i.x*.21-i.y*.44+31.)*.4)*ss(sky_.z-40., sky_.z-200., y)) {
       vec2 d = (fract(c)-.12-vec2(A, B)*.76)*vec2(27., 24.); float r = .46+.8*e*e*e;
       float s = cut(r-max(abs(d.x)*.86+abs(d.y)*.5, abs(d.y)*.9))*wx3.y*(1.-step(length(p-moonp.xy), moonp.z*2.));
@@ -285,7 +289,7 @@ vec3 sky(vec2 p, float g) {
     q = vec2(c.x+q.x, 404.+q.y); float v = (F(cu, 0., q)-.5)*32.*w.z; float a_ = cut(v)*w.w;
     {
       // the side away from the light is wiped along the board, so is the foot
-      float e = (q.x-c.x)/c.y, k = (n2(p*vec2(.018, .33)+float(i)*7.)-.5)*.55;
+      float e = (q.x-c.x)/c.y, k = (n2(p*vec2(.018, .33)+float(i)*7.+120.)-.5)*.55;
       a_ *= ss(.0, .42, e+k*.8)*ss(2., 34., 404.-q.y+k*40.);
     }
     // a pale body needs a deeper sky behind it: what is missing is wiped in round its upper edge, and shade and line go back as far as the body
@@ -302,8 +306,8 @@ vec3 sky(vec2 p, float g) {
   }
   // the thunderhead: a wedge with one hard, torn lower edge over a slit of light
   if (band.z > .02) {
-    float u = (p.x-265.)/250., y1 = sky_.z-24.-58.*min(1.4, u*u*(u < 0. ? 1.15 : 2.4))-15.*vn(p.x*.031+4.)-8.*vn(p.x*.09)-3.*vn(p.x*.31),
-        y2 = y1-34.-26.*vn(p.x*.021+9.)-7.*vn(p.x*.13+2.), b1 = cut(y1-p.y), b2 = cut(y2-p.y), up = ss(0., 300., y1-p.y+(g-1.)*60.);
+    float u = (p.x-265.)/250., y1 = sky_.z-24.-58.*min(1.4, u*u*(u < 0. ? 1.15 : 2.4))-15.*vn(p.x*.031+145.)-8.*vn(p.x*.09+857.)-3.*vn(p.x*.31),
+        y2 = y1-34.-26.*vn(p.x*.021+2863.)-7.*vn(p.x*.13+2.), b1 = cut(y1-p.y), b2 = cut(y2-p.y), up = ss(0., 300., y1-p.y+(g-1.)*60.);
     D = mix(D, Kcs*1.02*g, band.z*b1*mix(.92, .30, up));
     D = mix(D, Kcs*1.32*g, band.z*b2*mix(.62, .0, ss(0., 150., y2-p.y+(g-1.)*50.)));
   }
@@ -432,20 +436,22 @@ float fogsoft(ivec2 c, vec2 p, int f, out int own) {
   }
   return n/6.;
 }
-float rnl(vec2 p, float cwd, float ch, float w, float dn, float sd) {
-  float u = p.x+p.y*wx2.w, i = floor(u/cwd), h = h1(i+sd), v = (p.y-wx3.x*ch*.37)/ch+h*37., j = floor(v), f = fract(v), r = h2(vec2(i+sd, j)),
-      x = (fract(u/cwd)-.18-.64*h2(vec2(j, i+sd*2.)))*cwd;
-  if (r > dn) return 0.;
-  float L = .35+.55*h2(vec2(j+3., i));
+float rnl(vec2 p, float cwd, float ch, float w, float dn, int sd) {
+  float u = (p.x+p.y*wx2.w)/cwd, i = floor(u); int c = int(i); float h = hc(ivec2(c, 0), sd), v = p.y/ch-wx3.x*.37+h*37., j = floor(v), f = v-j;
+  ivec2 q = ivec2(c, int(j));
+  if (hc(q, sd+1) > dn) return 0.;
+  float L = .35+.55*hc(q, sd+2);
   if (f > L) return 0.;
-  float t = f/L;
+  float x = (u-i-.18-.64*hc(q, sd+3))*cwd, t = f/L;
   return cut(w*(t < .25 ? t*4. : 1.)*(1.-.35*t)-abs(x));
 }
-float flk(vec2 p, float c, float r, float dn, float sd, float v) {
-  float st = wx3.x; p.y -= st*v; p.x -= st*v*wx2.w*.9+sin(st*.11+floor(p.y/c)*1.7+sd)*c*.16; vec2 q = p/c, i = floor(q);
-  float a = h2(i+sd);
+float flk(vec2 p, float c, float r, float dn, int sd, float v) {
+  float st = wx3.x; p.y -= st*v;
+  // the sway: a turn of 0 to 1, so that no chip is asked for the sine of a large number
+  p.x -= st*v*wx2.w*.9+sin(fract(st*.0175+floor(p.y/c)*.2706+float(sd)*.159)*6.2831853)*c*.16;
+  vec2 q = p/c, i = floor(q); ivec2 I = ivec2(i); float a = hc(I, sd);
   if (a > dn) return 0.;
-  vec2 o_ = (fract(q)-.5-(vec2(h2(i+sd+3.1), h2(i+sd+5.7))-.5)*.5)*c; float R = r*(.55+.75*h2(i+sd+9.)), t = atan(o_.y, o_.x);
+  vec2 o_ = (q-i-.5-(vec2(hc(I, sd+1), hc(I, sd+2))-.5)*.5)*c; float R = r*(.55+.75*hc(I, sd+3)), t = atan(o_.y, o_.x);
   return cut(R*(.86+.2*vn(t*2.+a*40.))-length(o_*vec2(1., 1.08)));
 }
 void main() {
@@ -458,8 +464,8 @@ void main() {
       float st = floor(wx3.x*.5), rp = clamp(m.z*(.35+wx2.z*.045), 0., 1.2);
       // the mirror is cut in level strokes, thin at both ends, short and close at the far shore, longer and wider apart towards us. sk: a stroke lies
       // here ; every stroke shows the mirror from a little aside, so an edge goes in and out softly, never in steps
-      float H = 2.6+d*.050, vy = p.y/H, row = floor(vy), fy = fract(vy)-.5, L = 16.+d*.55, ux = p.x/L+h1(row*1.7)*9.+st*.05*rp, ci_ = floor(ux),
-          fx = fract(ux)-.5, r1 = h2(vec2(row, ci_)), r2 = h2(vec2(ci_+7., row)), ln = (.20+.30*r1),
+      float H = 2.6+d*.050, vy = p.y/H, row = floor(vy), fy = fract(vy)-.5, L = 16.+d*.55, ux = p.x/L+hc(ivec2(int(row), 0), 11)*9.+st*.05*rp, ci_ = floor(ux),
+          fx = fract(ux)-.5, r1 = hc(ivec2(int(row), int(ci_)), 12), r2 = hc(ivec2(int(row), int(ci_)), 13), ln = (.20+.30*r1),
           sk = step(abs(fx), ln)*cut((.40*(1.-pow(abs(fx)/ln, 2.))*(.55+.45*r2)-abs(fy))*H);
       float wv = (vn(p.y*.34/(1.+d*.012)+st*.11)-.5)*(1.6+d*.055)*rp+(sk*(r2-.5))*(3.+d*.20)*rp;
       vec2 q = vec2(p.x+wv, my-d*(1.+.1*rp)-sk*(1.+d*.03)*rp); ivec2 e = ivec2((q-cam.xy)*cam.z); vec3 R = sky(q, sg);
@@ -537,13 +543,13 @@ void main() {
   }
   float dn = wx3.w, hd = s.cov > .4 ? fd[s.fl].x : 0., ho = s.cov > .4 && fd[s.fl].y > .5 ? 0. : 1.;
   if (wx1.z > 0.) {
-    float r = wx1.z, a = hd < .45 ? rnl(p, 5., 34., .16, r*.55, 1.)*.6 : 0., b = hd < .8 ? rnl(p, 11., 62., .24, r*.6, 17.)*.8 : 0.,
-        e = rnl(p, 31., 120., .36, r*.62, 41.);
+    float r = wx1.z, a = hd < .45 ? rnl(p, 5., 34., .16, r*.55, 20)*.6 : 0., b = hd < .8 ? rnl(p, 11., 62., .24, r*.6, 24)*.8 : 0.,
+        e = rnl(p, 31., 120., .36, r*.62, 28);
     float x = max(max(a, b), e)*ho; D = mix(D, mix(vec3(.02), D*.55+Kline*.30, dn), x*.75); un *= 1.-.5*x;
   }
   if (wx1.w > 0.) {
-    float f = wx1.w, a = max(hd < .3 ? flk(p, 8., .55, f*.9, 1., 1.1) : 0., hd < .55 ? flk(p, 13., .85, f*.8, 9., 1.9) : 0.);
-    a = max(a, hd < .85 ? flk(p, 24., 1.45, f*.72, 23., 3.1) : 0.); a = max(a, flk(p, 58., 2.7, f*.5, 37., 5.3))*ho;
+    float f = wx1.w, a = max(hd < .3 ? flk(p, 8., .55, f*.9, 32, 1.1) : 0., hd < .55 ? flk(p, 13., .85, f*.8, 36, 1.9) : 0.);
+    a = max(a, hd < .85 ? flk(p, 24., 1.45, f*.72, 40, 3.1) : 0.); a = max(a, flk(p, 58., 2.7, f*.5, 44, 5.3))*ho;
     D = mix(D, Kflake, a); un *= 1.-a;
   }
   un *= 1.-.8*bolt*step(s.cov, .5); un = min(1., un); vec3 Dk = D*(1.-.74*un)+kk*un;
