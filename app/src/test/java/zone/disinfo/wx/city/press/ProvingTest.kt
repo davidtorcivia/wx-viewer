@@ -444,6 +444,7 @@ class ProvingTest {
         val page = PressPage(PressLay(206, 363, 0f, 0f, .5f, .5f), floats("words"), floats("number"), null, floats("band"))
         val variants = more.getJSONArray("variants")
         val wrong = ArrayList<String>().also { far = it }
+        val poured = ArrayList<String>()
         for (n in 0 until variants.length()) {
             val variant = variants.getJSONObject(n)
             val changes = variant.getJSONArray("changes")
@@ -480,6 +481,11 @@ class ProvingTest {
                     "Kcl_" to p.kCl, "Kcs_" to p.kCs, "Kfog_" to p.kFog, "Kline_" to p.kLine, "Ksnow_" to p.kSnow, "Kflake_" to p.kFlake, "qb1" to p.qb1, "qb3" to p.qb3, "lp" to p.lp, "lq" to p.lq, "lc" to p.lc, "bz" to p.bz,
                     "nk" to floatArrayOf(p.skies.toFloat(), if (p.skiesOverLand) 1f else 0f), "nf" to floatArrayOf(p.fronts.toFloat(), if (p.frontOfWeather) 1f else 0f), "nc" to floatArrayOf(p.nc.toFloat()), "nz" to floatArrayOf(p.nz.toFloat()),
                 )
+                // Where the web press rains hardest, this app has a downpour besides: that much more, and nothing else is another.
+                told.optJSONArray("wx1_")?.let { l ->
+                    val pour = CityMind.POUR * soft(.88, .98, l.getDouble(2))
+                    if (pour > 0) l.put(2, l.getDouble(2) + pour).also { poured += at }
+                }
                 for (name in told.keys()) assertRow("$at $name", told.getJSONArray(name), here.getValue(name))
                 assertEquals("$at takes the longer text", told.has("nk"), p.hasMore)
 
@@ -502,6 +508,7 @@ class ProvingTest {
             }
         }
         assertTrue("${wrong.size} are wrong: ${wrong.take(40).joinToString("\n")}", wrong.isEmpty())
+        assertEquals("downpours: $poured", 4, poured.size)
     }
 
     @Test
@@ -526,6 +533,49 @@ class ProvingTest {
                 assertTrue("$w at ${c / 2.0}", mind.needs(moment).now.containsAll(mind.frame(moment, page).figures.map { it.figure }))
             }
         }
+    }
+
+    /** By the half hour they come and go, but with a front of weather as soon as it is there; and at home nobody asks how warm it is outside. */
+    @Test
+    fun peopleHaveTheWeatherOfTheirFrontAndAtHomeNoWarmth() {
+        val front = numbers.story.fronts.first { it.at != null }
+        val hours = numbers.example()
+        val before = hours.spells.last { it.from < front.at!! }.weather
+        val after = hours.spells.first { it.from == front.at }.weather
+        assertTrue(before != after)
+        assertEquals(listOf(before, after, after), listOf(front.begins - .01, front.begins, front.at!!).map { CityCast.weatherAt(hours, it) })
+        assertEquals("the same change without its front", listOf(before, after), listOf(front.at - .51, front.at - .5).map { CityCast.weatherAt(hours.spells, it) })
+
+        // Anna is told to be out in the heat alone. She sits at her window as before.
+        val warm = CityNumbers.read(changed { getJSONObject("story").getJSONArray("people").getJSONObject(0).put("warm", JSONArray("[90,120]")) })
+        assertEquals(90.0, warm.story.people[0].warm!!.start, 0.0)
+        for (company in Company.entries) for (i in 0..94) assertEquals("$company at ${i / 2.0}", CityCast(numbers).at(hours, i / 2.0, company).size, CityCast(warm).at(warm.example(), i / 2.0, company).size)
+    }
+
+    /** The city with leaves: before a front and behind it, whether of weather or of light, they are those of the same day. */
+    @Test
+    fun theSeasonHoldsOnBothSidesOfAFront() {
+        val own = CityNumbers.read(changed {
+            getJSONObject("city").put("leaves", JSONArray("[121,286,319]"))
+            getJSONArray("inks").let { l -> for (i in 0 until l.length()) l.getJSONObject(i).put("summer", "#00ff00") }
+        })
+        fun on(day: Int?): CityMind = own.example().let { CityMind(own, Hours(it.start, it.spells, it.days, it.nights, it.temperatures, day = day, story = it.story), Company.Story) }
+        val asDrawn = CityMind(numbers, numbers.example(), Company.Story)
+        val inks = own.inks.size
+        var fronts = 0
+        for (q in asked) {
+            val drawn = asDrawn.frame(q.moment, page)
+            fun rows(p: PressFrame) = listOf(0, 1, 5, 6).map { row(p, it, 1, inks).toList() }
+            assertEquals("${q.name}, no day is told", rows(drawn), rows(on(null).frame(q.moment, page)))
+            assertEquals("${q.name}, the leaves have turned", rows(drawn).take(1), rows(on(300).frame(q.moment, page)).take(1))
+            if (drawn.fronts == 0) continue
+            fronts++
+            val summer = on(190).frame(q.moment, page)
+            val behind = row(drawn, 5, 1, inks).toList().chunked(4)
+            val green = row(summer, 5, 1, inks).toList().chunked(4)
+            assertTrue("${q.name}, green behind the front too", behind.indices.any { behind[it] != green[it] })
+        }
+        assertEquals(3, fronts)
     }
 
     /** Only what is another is laid again: the palette goes to the chip as a whole. */

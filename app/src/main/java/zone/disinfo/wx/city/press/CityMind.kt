@@ -691,8 +691,8 @@ internal class CityMind(
 
         private fun sheetBox(box: DoubleArray, w: Int, h: Int, dots: Double) = floats(box[0], box[1], box[0] + w / dots, box[1] + h / dots)
 
-        /** What a downpour has over a steady rain: strokes stand in nearly every column then. */
-        private const val POUR = .6
+        /** What a downpour has over a steady rain: strokes stand in nearly every column then. A rule of this app, the web press has none. */
+        const val POUR = .6
 
         /** Loads of grain, by kind of wood: s p h k, a q f m, g d b qz of the kit. */
         private val GRAIN: Map<String, DoubleArray> = mapOf(
