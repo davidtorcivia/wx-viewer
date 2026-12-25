@@ -18,7 +18,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 
 **Atlanta has 1,505 bytes left under its limit of 1,000,000**, and all five together 0.34 MB under theirs.
 
-Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.34 MB of 17.50, packed 7.06 of 8. Boston (0.71 MB) lies in the debug build alone.
+Since the city's page came, the press, its pictures (0.24 MB) and the page are in the app: installed without cities it is 17.45 MB of 17.50, packed 7.14 of 8. **0.05 MB are left.** Boston (0.71 MB) lies in the debug build alone.
 **All six cities together would be 5.38 MB, over the limit of 5 MB**, which stays; so either packs are hosted, or one of the older ones goes, before Boston ships.
 
 ## Which file to install
