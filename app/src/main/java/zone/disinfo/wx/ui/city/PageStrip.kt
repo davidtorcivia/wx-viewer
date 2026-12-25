@@ -132,10 +132,13 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
     fun from() = StripAxis.PIN - StripAxis.x(turn.hour)
     LaunchedEffect(letters, turn, moving) {
         // Names go softly at both ends of the page, before they are cut.
-        for (l in letters.labels) launch {
-            fun isIn() = (l.x + from()).let { it >= StripAxis.PIN - 3 && it + l.broad <= lie.room - 6 }
-            l.seen.snapTo(if (isIn()) 1f else 0f)
-            snapshotFlow(::isIn).collect { if (moving) l.seen.animateTo(if (it) 1f else 0f, tween(160)) else l.seen.snapTo(if (it) 1f else 0f) }
+        var isFirst = true
+        snapshotFlow { letters.labels.map { l -> (l.x + from()).let { it >= StripAxis.PIN - 3 && it + l.broad <= lie.room - 6 } } }.collect { all ->
+            letters.labels.forEachIndexed { i, l ->
+                val to = if (all[i]) 1f else 0f
+                if (isFirst || !moving) l.seen.snapTo(to) else if (l.seen.targetValue != to) launch { l.seen.animateTo(to, tween(160)) }
+            }
+            isFirst = false
         }
     }
     Box(

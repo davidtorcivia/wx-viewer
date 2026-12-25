@@ -108,10 +108,13 @@ internal data class PageLie(
     /** The number beside the picture: between the words and the foot. Null: too little room, or it stands over the picture anyway. */
     val numberBeside: Float? = (foot - 22 - words).takeIf { beside && !broad && it >= if (rows == FootRows.One) 46 else 66 }?.coerceAtMost(100f)
 
-    /** Of [face]; [size] and [line] in dp. The phone's own way to enlarge letters does not come on top of [letters]. */
+    /**
+     * Of [face]; [size] and [line] in dp. The phone's own way to enlarge letters does not come on top of [letters]; it enlarges small ones more than large ones,
+     * so the line is told in letters.
+     */
     fun style(density: Density, face: Face, line: Float, size: Float = face.size * letters): TextStyle = with(density) {
         TextStyle(
-            fontSize = size.dp.toSp(), lineHeight = line.dp.toSp(), fontWeight = FontWeight(face.weight), fontFamily = webFont(size, face.weight), letterSpacing = face.tracking.em,
+            fontSize = size.dp.toSp(), lineHeight = (line / size).em, fontWeight = FontWeight(face.weight), fontFamily = webFont(size, face.weight), letterSpacing = face.tracking.em,
             fontSynthesis = FontSynthesis.None, platformStyle = PlatformTextStyle(includeFontPadding = false),
             lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
         )
