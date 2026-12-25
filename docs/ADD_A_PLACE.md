@@ -66,7 +66,7 @@ The same command; without `--lat --lon --km` it keeps its circle. The version mu
 | `no room for the number`, `.. MB on the graphics chip` | mend the scene in the art library |
 | `The tests .. fail with it` | read the test. It is right until the owner says otherwise |
 
-**Try the pack early**, with step 1, as soon as the land stands and long before the city is beautiful. On 25 December 2026 ten packs of the kit were tried that had passed the kit's own check. Three opened. Three were refused for words that
+**Try the pack early**, with step 1, as soon as the land stands and long before the city is beautiful. On 25 December 2026 ten packs made with the kit were tried. Three opened. Three were refused for words that
 only a later press knows (Atlanta, Los Angeles and New York as they were drawn anew), four for the way of the moon.
 
 ## Done means
