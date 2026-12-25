@@ -131,7 +131,7 @@ internal fun alertState(page: AlertPage, settings: AppSettings, blocked: Boolean
         !isWatching -> if (a.currentLocationEnabled) "Nothing will be sent until your position is known" else "Nothing will be sent, no place is chosen"
         a.types.isEmpty() -> "Nothing will be sent, all are off"
         AlertRules.quietNow(a, now) -> if (a.quietStartHour == a.quietEndHour) "Quiet all day" else "Quiet until ${quietHour(a.quietEndHour, units)}"
-        !page.isOn(settings) -> "This one is off. The others are on."
+        !page.isOn(settings) -> "This one is off"
         checkedAt <= 0 -> "Alerts are on"
         else -> "Alerts are on. Last look ${units.timeOf(checkedAt)}"
     }

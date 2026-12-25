@@ -62,7 +62,7 @@ internal fun hasCityPage(place: Place): Boolean = hasCity(place) || landOf(place
 
 /** The land whose sheets [place] gets where it has no city; null if there is none. Asked again when one has turned out to be broken. */
 @Composable
-private fun landOf(place: Place): String? {
+internal fun landOf(place: Place): String? {
     val context = LocalContext.current
     val sheets = Sheets.of(context)
     val cities = Cities.of(context)

@@ -1,6 +1,7 @@
 package zone.disinfo.wx.ui.rooms
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -102,7 +103,7 @@ internal fun OpenPage(title: String, done: String, onDone: () -> Unit, tag: Stri
     val paper = roomPaper
     val sky = if (Wx.colors.dark) NIGHT_SKY else DAY_SKY
     Box(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) }, Alignment.TopCenter) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).drawBehind { drawRect(wiped(sky), size = Size(size.width, minOf(size.height, 250.dp.toPx()))) }.testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).drawBehind { minOf(size.height, 250.dp.toPx()).let { drawRect(wiped(sky, it), size = Size(size.width, it)) } }.testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.safeDrawingPadding().widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 26.dp).padding(bottom = 24.dp)) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     WebText(title, 16.5f, 620, Modifier.weight(1f).semantics { heading() }, roomInk)
@@ -114,19 +115,27 @@ internal fun OpenPage(title: String, done: String, onDone: () -> Unit, tag: Stri
     }
 }
 
-/** What hangs on the wall for one place, from what is saved of it. */
-private class Print(val picture: Bitmap?, val line: String)
+/** What hangs on the wall for one place, from what is saved of it, and what it was made of. */
+private class Print(val of: Any, val picture: Bitmap?, val line: String)
+
+/** The prints that hung last, so that a wall that is opened again hangs at once. A few small pictures, and no more. */
+private val hung = LruCache<String, Print>(8)
+
+private const val QUARTER = 900_000L
 
 @Composable
 private fun rememberPrint(state: WxState, place: Place): Print? {
     val context = LocalContext.current
     val units = state.settings.displayUnits
     val mine = state.forecast.takeIf { place.id == state.place?.id }
-    val print by produceState<Print?>(null, place.id, mine, state.placeTemperatures[place.id], units) {
+    val print by produceState(hung[place.id], place, mine, state.placeTemperatures[place.id], units) {
         value = withContext(Dispatchers.Default) {
             val forecast = mine ?: WeatherRepository(context, state.settings.serverUrl).cachedForecast(place)?.forecast
-            val story = pageStory(place, forecast, null, emptyList(), units, System.currentTimeMillis())
-            Print(roomStill(context, place, story.sky), if (forecast == null) "" else story.stops.firstOrNull()?.headline?.joinToString(" ").orEmpty())
+            val now = System.currentTimeMillis()
+            val of = listOf(place.lat, place.lon, forecast?.fetchedAt, forecast?.observation, now / QUARTER, units)
+            hung[place.id]?.takeIf { it.of == of } ?: pageStory(place, forecast, null, emptyList(), units, now).let { story ->
+                Print(of, roomStill(context, place, story.sky), if (forecast == null) "" else story.stops.firstOrNull()?.headline?.joinToString(" ").orEmpty()).also { hung.put(place.id, it) }
+            }
         }
     }
     return print
@@ -223,9 +232,10 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
             if (degrees != null) {
                 val high = (if (frame.width > 200) if (frame.height > 250) 62 else 50 else if (frame.width > 136) 40 else 32).dp.toPx()
                 val path = numeral.path(degrees, high)
-                val pale = if (picture == null) dark else isDark(picture)
-                translate(size.width - rim - 8.dp.toPx() - numeral.width(degrees) * high, rim + 8.dp.toPx()) {
-                    drawPath(path, if (pale) SUMI else PAPER, .35f, Stroke(3.dp.toPx()))
+                val left = inside.width - 8.dp.toPx() - numeral.width(degrees) * high
+                val pale = if (picture == null) dark else isDark(picture, inside, Rect(left, 8.dp.toPx(), inside.width - 8.dp.toPx(), 8.dp.toPx() + high))
+                translate(rim + left, rim + 8.dp.toPx()) {
+                    drawPath(path, if (pale) SUMI else PAPER, .2f, Stroke(2.dp.toPx()))
                     drawPath(path, if (pale) PAPER else SUMI)
                 }
             }
@@ -235,15 +245,22 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
     }
 }
 
-/** Whether the sky at the upper right, where the degrees stand, is dark. */
-private fun isDark(picture: Bitmap): Boolean {
+/** Whether the picture is dark behind the degrees, which stand at [place] of a frame [inside] large. */
+private fun isDark(picture: Bitmap, inside: Size, place: Rect): Boolean {
+    val (x, y, right) = crop(picture.width to picture.height, inside.width to inside.height)
+    val scale = (right - x) / inside.width
     var light = 0
-    for (i in 0 until 16) {
-        val c = picture.getPixel(picture.width * (9 + i % 4 * 2) / 16, picture.height * (6 + i / 4 * 2) / 40)
+    for (i in 0 until 6) for (j in 0 until 4) {
+        val c = picture.getPixel(
+            (x + (place.left + place.width * (i + .5f) / 6) * scale).toInt().coerceIn(0, picture.width - 1), (y + (place.top + place.height * (j + .5f) / 4) * scale).toInt().coerceIn(0, picture.height - 1),
+        )
         light += (c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)
     }
-    return light < 16 * 10 * 132
+    return light < 24 * 10 * MIDDLE
 }
+
+/** Dark letters and pale ones are read equally well on a grey as light as this. */
+private const val MIDDLE = 118
 
 /** What can be done with a print. */
 @Composable

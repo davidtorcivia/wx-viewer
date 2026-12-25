@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +75,7 @@ import zone.disinfo.wx.ui.ThresholdStops
 import zone.disinfo.wx.ui.ValueSlider
 import zone.disinfo.wx.ui.WebText
 import zone.disinfo.wx.ui.WhereSection
+import zone.disinfo.wx.ui.city.FINGER
 import zone.disinfo.wx.ui.city.Face
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.fading
@@ -130,7 +133,7 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
 
     Room(state, doors, "Alerts", onTop) { at ->
         val lie = at.lie
-        val strip = 58 * lie.letters
+        val strip = 62 * lie.letters
         val turn by rememberUpdatedState { by: Int -> page = AlertPage.entries[(page.ordinal + by).coerceIn(AlertPage.entries.indices)] }
         Column(
             Modifier.offset(y = lie.date.dp).width(lie.room.dp).height((at.foot - strip - lie.date).dp)
@@ -190,7 +193,8 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
                 RoomWord("All alerts", at, "alerts_all") { all = true }
             }
         }
-        Pages(at, Modifier.offset(y = (at.foot - strip).dp).height(strip.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+        Box(Modifier.offset(y = (at.foot - strip - 12).dp).width(lie.room.dp).height((strip + 12).dp).drawBehind { ground(12.dp.toPx(), 12.dp.toPx()) })
+        Pages(at.ground, Modifier.offset(y = (at.foot - strip).dp).height(strip.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
     }
 
     if (all) RoomSheet("All alerts", { all = false }) {
@@ -242,7 +246,7 @@ private fun Pages(at: RoomLie, modifier: Modifier, chosen: AlertPage, value: (Al
         for (page in AlertPage.entries) {
             val isChosen = page == chosen
             Column(
-                Modifier.height(56.dp * at.lie.letters).selectable(isChosen, remember { MutableInteractionSource() }, null, role = Role.Tab) { onChoose(page) }.testTag("alert_page_${page.name.lowercase()}").padding(horizontal = 10.dp)
+                Modifier.height(56.dp * at.lie.letters).widthIn(min = FINGER.dp).selectable(isChosen, remember { MutableInteractionSource() }, null, role = Role.Tab) { onChoose(page) }.testTag("alert_page_${page.name.lowercase()}").padding(horizontal = 10.dp)
                     .drawBehind { if (isChosen) drawRect(ink, Offset(0f, 2.dp.toPx()), Size(size.width, 2.dp.toPx())) },
                 Arrangement.Center,
             ) {

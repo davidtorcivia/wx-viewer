@@ -39,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -88,7 +90,7 @@ private val NIGHT_PAPER = Color(0xff202c39)
 private val NIGHT_CARD = Color(0xff2a3745)
 private val NIGHT_INK = Color(0xfff3ecd8)
 /** What the four words stand on, whatever lies behind the room. */
-private val FOOT = Color(0xff122a32)
+internal val FOOT = Color(0xff122a32)
 internal val SEAL = Color(0xffb93a22)
 
 internal val roomPaper: Color @Composable get() = if (Wx.colors.dark) NIGHT_PAPER else PAPER
@@ -96,11 +98,29 @@ internal val roomCard: Color @Composable get() = if (Wx.colors.dark) NIGHT_CARD 
 internal val roomInk: Color @Composable get() = if (Wx.colors.dark) NIGHT_INK else SUMI
 
 /** Where the things of a room stand, in dp, and in which ink. The words have [lie].room, beginning at 0, down to [foot]. */
-internal class RoomLie(val lie: PageLie, val foot: Float, /** Of the room beside a panel of words; 0 where there is none. */ val panel: Float, val ink: Color, val isPale: Boolean, val onPicture: Boolean, over: RoomLie? = null) {
+internal class RoomLie(val lie: PageLie, val foot: Float, /** Of the room beside a panel of words; 0 where there is none. */ val panel: Float, val ink: Color, val isPale: Boolean, val onPicture: Boolean, /** Of the hour that is read; without a picture the page itself is dark. */ val isNight: Boolean, over: RoomLie? = null) {
     /** The same for what stands beside the panel of words: over the picture, if there is one. */
     val over: RoomLie = over ?: this
     /** Letters over a picture keep a breath of the other tone round them: nobody knows what is behind them. */
     val halo = if (onPicture) Shadow(if (isPale) Color(0xb0101c2c) else Color(0xb0faf3de), Offset.Zero, 9f) else null
+    /** The same for letters on the dark ground that the foot stands on. */
+    val ground get() = RoomLie(lie, foot, panel, PAPER, true, false, isNight)
+    /** And for what is drawn on the mist. */
+    val mist get() = if (onPicture) RoomLie(lie, foot, panel, if (isNight) PAPER else SUMI, isNight, false, isNight) else this
+}
+
+/** Mist lies over the picture where a river is drawn, as the plain does in a print, so that its water and its numbers are read before any land. */
+internal fun Modifier.mist(at: RoomLie) = if (!at.onPicture) this else (if (at.isNight) NIGHT_MIST else MIST).let { c ->
+    drawBehind { drawRect(Brush.verticalGradient(0f to c.copy(alpha = 0f), 1f to c, startY = 0f, endY = 24.dp.toPx())) }
+}
+
+private val MIST = Color(0xd9e6dab8)
+private val NIGHT_MIST = Color(0xd9243148)
+
+/** The dark ground of the foot begins softly [soft] px over [from] and fills all under it. */
+internal fun DrawScope.ground(from: Float, soft: Float) {
+    drawRect(Brush.verticalGradient(0f to FOOT.copy(alpha = 0f), 1f to FOOT, startY = from - soft, endY = from), Offset(0f, from - soft), Size(size.width, soft))
+    drawRect(FOOT, Offset(0f, from), Size(size.width, size.height - from))
 }
 
 /** The words of the foot, each with its place: from, top, width, height and the left edge of its letters. */
@@ -155,8 +175,8 @@ internal fun Room(
         val picture = roomPicture(state, doors.here, window, hour)
         val pale = picture?.isPale?.invoke()
         val dark = Wx.colors.dark
-        val over = RoomLie(lie, foot, lie.panel, if (pale == null) roomInk else if (pale) PAPER else SUMI, pale ?: dark, pale != null)
-        val at = if (lie.beside) RoomLie(lie, foot, lie.panel, roomInk, dark, false, over) else over
+        val over = RoomLie(lie, foot, lie.panel, if (pale == null) roomInk else if (pale) PAPER else SUMI, pale ?: dark, pale != null, if (pale == null) dark else picture.isNight())
+        val at = if (lie.beside) RoomLie(lie, foot, lie.panel, roomInk, dark, false, dark, over) else over
         val ink = at.ink
         val isPale = at.isPale
         val says by rememberUpdatedState(onTop)
@@ -188,7 +208,7 @@ internal fun roomStyle(at: RoomLie, face: Face, size: Float = face.size * at.lie
 /** A word that does something, a finger high. */
 @Composable
 internal fun RoomWord(text: String, at: RoomLie, tag: String, modifier: Modifier = Modifier, face: Face = Face.DATE, onClick: () -> Unit) =
-    Box(modifier.heightIn(min = FINGER.dp).clickable(role = Role.Button, onClick = onClick).testTag(tag), Alignment.CenterStart) { RoomText(text, at, face, link = true) }
+    Box(modifier.heightIn(min = FINGER.dp).widthIn(min = FINGER.dp).clickable(role = Role.Button, onClick = onClick).testTag(tag), Alignment.CenterStart) { RoomText(text, at, face, link = true) }
 
 /** A piece of a sentence. With [onClick] it is underlined and can be chosen. */
 internal class Piece(val text: String, val onClick: (() -> Unit)? = null)
@@ -214,7 +234,7 @@ internal fun RoomSheet(title: String, onClose: () -> Unit, tag: String = "room_s
         DialogBars(true)
         val fibres = rememberFibres()
         val card = roomCard
-        Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = done, onClick = onClose), Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().background(Color(0x59071426)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = done, onClick = onClose), Alignment.BottomCenter) {
             Column(
                 Modifier.fillMaxWidth().padding(top = 56.dp).drawBehind { paper(card, fibres) }.clickable(remember { MutableInteractionSource() }, null, enabled = false) {}
                     .safeDrawingPadding().imePadding().widthIn(max = 640.dp).padding(horizontal = 26.dp).testTag(tag)
@@ -248,5 +268,5 @@ internal fun Choice(text: String, chosen: Boolean, tag: String, several: Boolean
     }
 }
 
-/** The day's sky goes softly out into the paper under it. */
-internal fun wiped(sky: Color) = Brush.verticalGradient(0f to sky, .55f to sky, 1f to sky.copy(alpha = 0f))
+/** The day's sky goes softly out into the paper under it, over a height of [high] px. */
+internal fun wiped(sky: Color, high: Float) = Brush.verticalGradient(0f to sky, .55f to sky, 1f to sky.copy(alpha = 0f), startY = 0f, endY = high)

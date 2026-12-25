@@ -66,7 +66,7 @@ class AlertWordsTest {
         assertEquals("Nothing will be sent", line(settings { copy(enabled = false) }))
         assertEquals("Nothing will be sent, no place is chosen", line(settings { copy(enabledPlaceIds = emptySet()) }))
         assertEquals("Nothing will be sent until your position is known", line(settings { copy(enabledPlaceIds = emptySet(), currentLocationEnabled = true) }))
-        assertEquals("This one is off. The others are on.", line(settings { copy(types = types - AlertType.WIND) }, AlertPage.Wind))
+        assertEquals("This one is off", line(settings { copy(types = types - AlertType.WIND) }, AlertPage.Wind))
         assertEquals("Quiet all day", line(settings { copy(quietHoursEnabled = true, quietStartHour = 5, quietEndHour = 5) }))
     }
 
