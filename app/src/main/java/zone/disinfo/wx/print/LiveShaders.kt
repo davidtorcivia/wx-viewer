@@ -22,6 +22,22 @@ void main() {
 }
 """
 
+    /**
+     * Chance from whole numbers, the same on every chip, as in the press of the cities ([zone.disinfo.wx.city.press.PressPrograms.CHANCE]). Who asks
+     * here often stands between two whole numbers (n * 1.7 + 9): 64ths are counted, so that what a chip rounds in its last bit changes nothing.
+     * The web page of the river still asks a sine: its strokes and stars lie elsewhere, as many and as strong as these.
+     */
+    private const val CHANCE = """uint mz(uint x) {
+  x ^= x >> 15; x *= 0x2C1B3C6Du; x ^= x >> 12; x *= 0x297A2D39u; return x^(x >> 15);
+}
+float h2(vec2 p) {
+  ivec2 c = ivec2(floor(p*64.+.5)); return float(mz(uint(c.x)*0x9E3779B1u+uint(c.y)*0x85EBCA77u) >> 8)*5.9604644775390625e-8;
+}
+float h1(float n) {
+  return h2(vec2(n, 0.));
+}
+"""
+
     private const val HEAD = """#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 precision highp sampler2DArray;
@@ -225,13 +241,7 @@ vec4 T(int x, int y) {
 float un8b(float v) {
   return (v-.50196)*8.;
 }
-float h1(float n) {
-  return fract(sin(n*12.9898)*43758.5453);
-}
-float h2(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453);
-}
-float vn(float x) {
+""" + CHANCE + """float vn(float x) {
   float i = floor(x), f = fract(x); f = f*f*(3.-2.*f); return mix(h1(i), h1(i+1.), f);
 }
 vec3 D = vec3(0.), N = vec3(0.); float dT = 0.; const vec3 LP = vec3(.30, .55, .15);
@@ -620,6 +630,7 @@ void main() {
     /** Rain: every stroke is a ruled cut with long facets, a point where it starts, blunt where it stops. */
     const val RAIN = """#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec4 a;
 layout(location = 1) in vec4 b;
 uniform vec4 u;
@@ -627,21 +638,18 @@ uniform float u2, u3;
 uniform vec2 v;
 out vec4 k;
 out vec2 dw;
-float h(float n) {
-  return fract(sin(n*12.9898)*43758.5453);
-}
-void main() {
+""" + CHANCE + """void main() {
   int s = gl_VertexID >> 1;
   float e = float(gl_VertexID & 1)*2.-1., f0 = float(s)/9., f = f0 < .35 ? f0*f0*.9 : mix(.110, 1., (f0-.35)/.65), id = b.w, P = 560.,
     two = float(gl_InstanceID & 1)*P;
-  float sl = u.y*(46.+30.*h(id+3.)), y0 = a.z, y1 = a.w, d = mod(sl+(u.y > 0. ? h(id*1.71+2.)*P : 0.), P)-two, lo = max(y0+d, a.z-30.),
+  float sl = u.y*(46.+30.*h1(id+3.)), y0 = a.z, y1 = a.w, d = mod(sl+(u.y > 0. ? h1(id*1.71+2.)*P : 0.), P)-two, lo = max(y0+d, a.z-30.),
     hi = min(y1+d, max(a.w, 760.));
-  float vis = step(b.z, u.z)*step(u3, a.x+u.x*a.y*(352.-470.)+(h(id*2.3+1.)-.5)*22.);
+  float vis = step(b.z, u.z)*step(u3, a.x+u.x*a.y*(352.-470.)+(h1(id*2.3+1.)-.5)*22.);
   if (two > 0. && u.y == 0.) vis = 0.;
   if (hi-lo < 8.) vis = 0.;
-  float jx = u.y > 0. ? (h(id+floor(u.y)*7.)-.5)*9. : 0., y = mix(lo, hi, f), t = u.x*a.y, x = a.x+jx+t*(y-470.), len = (hi-lo)*sqrt(1.+t*t),
+  float jx = u.y > 0. ? (h1(id+floor(u.y)*7.)-.5)*9. : 0., y = mix(lo, hi, f), t = u.x*a.y, x = a.x+jx+t*(y-470.), len = (hi-lo)*sqrt(1.+t*t),
     q = f*len;
-  float w = b.x*.5*min(1., min(.16+q/34., max(.10, (len-q)/min(abs(b.y), len))))*(.86+.26*h(id*3.+float(s)))*u.w;
+  float w = b.x*.5*min(1., min(.16+q/34., max(.10, (len-q)/min(abs(b.y), len))))*(.86+.26*h1(id*3.+float(s)))*u.w;
   vec2 n = normalize(vec2(1., -t)); w = max(w, .05); float hw = w+1.2/v.x; dw = vec2(e*hw, w)*v.x;
   vec2 z = vec2(x, y)+n*e*hw;
   gl_Position = vis > 0. ? vec4(z.x/412.*2.-1., z.y/892.*2.-1., 0., 1.) : vec4(2., 2., 0., 1.);

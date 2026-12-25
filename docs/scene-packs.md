@@ -169,6 +169,10 @@ square of 6 of 255. **A new pack of Boston, or another formula of the press, nee
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times.
 
+**Chance is the same on every chip.** Grain, stars, rain and snow come from whole numbers of 32 bits (`PressPrograms.CHANCE`), no longer from the last digits
+of a sine, which every chip rounds its own way. `ChanceTest` holds the numbers against those of the web press, and `CityPressDeviceTest` asks the chip for them bit
+by bit. The river's shaders (`LiveShaders`) have the same chance; its web page has not, so its stars and the strokes on its water lie elsewhere than in the finished pictures.
+
 ## Boston in the debug app
 
 Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
