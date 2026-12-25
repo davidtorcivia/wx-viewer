@@ -132,9 +132,29 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     /** A small copy of a plate, three colours 0..1 for eight units of the land each way. */
     class Small(val width: Int, val height: Int, val colours: FloatArray)
 
-    private val smalls = ConcurrentHashMap<Int, Small>()
+    /** Kept. The proof lays those of the web press here. */
+    val smalls = ConcurrentHashMap<Int, Small>()
+    private val maps = ConcurrentHashMap<Int, Grey>()
 
-    /** Reads the plate if nobody has asked before: a few hundredths of a second. The living press asks for all of them early, on its worker. */
+    fun mix(hour: SheetHour, place: SheetPlace) = SheetMix(table, hour, place, ::leaves)
+
+    /** A map of steps at half a dot to a unit, always the nearest dot: whether a tree stands before the moon. */
+    private fun leaves(part: Int): Grey {
+        maps[part]?.let { return it }
+        val d = grey(part)
+        val w = width.toInt() / 2
+        val h = height.toInt() / 2
+        return Grey(w, h, ByteArray(w * h) { i -> d.bytes[((i / w + .5) * d.height / h).toInt() * d.width + ((i % w + .5) * d.width / w).toInt()] }).also { maps[part] = it }
+    }
+
+    /** Reads beforehand what letters and moon ask for, so that nobody waits for it later. For a worker. */
+    fun warm() {
+        val l = table
+        for (part in l.lights.map { it.plate } + listOfNotNull(l.gustLand(false), l.gustLand(true), l.open(false), l.open(true))) small(part)
+        if (l.heaven.moon != null) l.maps.forEach(::leaves)
+    }
+
+    /** Reads the plate if nobody has asked before: a few hundredths of a second. The living press asks for all of them early: [warm]. */
     fun small(part: Int): Small {
         open()
         smalls[part]?.let { return it }
@@ -156,18 +176,23 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
         return Small(w, h, out).also { smalls[part] = it }
     }
 
-    /**
-     * The ink that stands off better at its worst of 40 places in a box, against the mixed ground, night and all: `inkFor` of press.js. The ink [before] stays until the other is a fifth better, so nothing flickers.
-     * [behind]: the ground behind the edge of the storm.
-     */
+    /** The ink that stands off better at its worst: `inkFor` of press.js. The ink [before] stays until the other is a fifth better, so nothing flickers. */
     private fun ink(m: SheetMix, box: FloatArray, behind: Boolean, before: Int?): Int {
+        val worst = contrasts(m, box, behind)
+        val best = if (worst[1] > worst[0]) 1 else 0
+        val was = LETTERS.indexOf(before ?: 0)
+        return LETTERS[if (was >= 0 && was != best && worst[best] < worst[was] * 1.2) was else best]
+    }
+
+    /** How far the pale and the dark ink stand off at the worst of 40 places in a box, against the mixed ground, night and all. [behind]: the ground behind the edge of the storm. */
+    fun contrasts(m: SheetMix, box: FloatArray, behind: Boolean): DoubleArray {
         val front = m.front
         val of = if (behind && front != null) listOf(SheetMix.Weight(front.light, 1.0, front.night)) else m.weights
         val og = if (behind) 0.0 else m.og
         // Whatever is mixed here: which picture, how much of it, how much night, and which.
-        class Ground(val small: Small, val share: Double, val night: Double, val nk: FloatArray)
-        val grounds = of.map { Ground(small(it.light.plate), it.share * (1 - og), it.night, SheetMix.nk(it.light)) } +
-            if (og > 0) listOf(Ground(small(checkNotNull(m.open)), og, m.weights[0].night, SheetMix.nk(m.weights[0].light))) else emptyList()
+        class Ground(val small: Small, val share: Double, val night: Double, val nk: FloatArray, val wash: FloatArray?)
+        val grounds = of.map { Ground(small(it.light.plate), it.share * (1 - og), it.night, SheetMix.nk(it.light), it.light.wash) } +
+            if (og > 0) listOf(Ground(small(checkNotNull(m.open)), og, m.weights[0].night, SheetMix.nk(m.weights[0].light), null)) else emptyList()
         val worst = doubleArrayOf(99.0, 99.0)
         for (j in 0 until 5) for (i in 0 until 8) {
             val x = box[0] + (box[2] - box[0]) * (i + .5f) / 8
@@ -176,17 +201,17 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
             for (g in grounds) {
                 val s = g.small
                 val at = (min(s.height - 1, (kotlin.math.abs(y) / 8).toInt()) * s.width + (x / 8).toInt().coerceIn(0, s.width - 1)) * 3
+                val grey = s.colours[at] * .299 + s.colours[at + 1] * .587 + s.colours[at + 2] * .114
                 for (e in 0..2) {
-                    val p = s.colours[at + e].toDouble()
+                    var p = s.colours[at + e].toDouble()
+                    g.wash?.let { p += (grey * it[e] - p) * it[3] }
                     c[e] += g.share * (p * (1 - g.night) + p.pow(g.nk[3].toDouble()) * g.nk[e] * g.night)
                 }
             }
             val light = lightness(c)
             for (k in 0..1) worst[k] = min(worst[k], (max(LIGHT[k], light) + .05) / (min(LIGHT[k], light) + .05))
         }
-        val best = if (worst[1] > worst[0]) 1 else 0
-        val was = LETTERS.indexOf(before ?: 0)
-        return LETTERS[if (was >= 0 && was != best && worst[best] < worst[was] * 1.2) was else best]
+        return worst
     }
 
     private fun box(m: SheetMix, i: Int) = m.boxes()[i]
@@ -194,7 +219,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     override fun inks(state: SheetState, place: SheetPlace): SheetInks = inks(SheetHour.of(state), place, null)
 
     /** The same; [before], the inks that stand there now, stay until the others are clearly better. */
-    fun inks(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetInks = inks(SheetMix(table, hour, place), false, before)
+    fun inks(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetInks = inks(mix(hour, place), false, before)
 
     /** The line at the foot is always pale. */
     private fun inks(m: SheetMix, behind: Boolean, before: SheetInks?) = SheetInks(ink(m, box(m, 0), behind, before?.small), ink(m, box(m, 1), behind, before?.number), LETTERS[0])
@@ -202,7 +227,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     override fun front(state: SheetState, place: SheetPlace): SheetFront? = front(SheetHour.of(state), place, null)
 
     fun front(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetFront? {
-        val m = SheetMix(table, hour, place)
+        val m = mix(hour, place)
         if (m.front == null) return null
         // Only the number is parted, so the edge is looked for from its one side to its other.
         val b = box(m, 1)
@@ -230,7 +255,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
 
     override fun still(state: SheetState, place: SheetPlace, width: Int, height: Int): Pixels = still(SheetHour.of(state), place, width, height)
 
-    fun still(hour: SheetHour, place: SheetPlace, width: Int, height: Int): Pixels = SheetStill(this, SheetMix(table, hour, place)).print(width, height)
+    fun still(hour: SheetHour, place: SheetPlace, width: Int, height: Int): Pixels = SheetStill(this, mix(hour, place)).print(width, height)
 
     override fun press(mind: SheetMind, worker: Executor, wake: () -> Unit): ScenePress = SheetPress(this, { SheetHour.of(mind.state(it)) }, mind::place, worker, wake)
 

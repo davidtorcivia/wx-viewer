@@ -61,12 +61,16 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
     }
 
     /** A light with its night, by a table: to raise each dot to a power would take longer than everything else. */
-    private class Inked(val wood: Wood, val share: Float, private val night: Float, nk: FloatArray) {
+    private class Inked(val wood: Wood, val share: Float, private val night: Float, nk: FloatArray, private val wash: FloatArray?) {
         private val dark = if (night <= 0) null else Array(3) { c -> FloatArray(STEPS + 1) { ((it / STEPS.toDouble()).pow(nk[3].toDouble()) * nk[c]).toFloat() } }
 
         /** `nite`: c by night, where g is a lamp. */
         fun at(u: Float, v: Float, g: Float, out: FloatArray) {
             wood.at(u, v, out)
+            if (wash != null) {
+                val grey = out[0] * .299f + out[1] * .587f + out[2] * .114f
+                for (c in 0..2) out[c] += (grey * wash[c] - out[c]) * wash[3]
+            }
             val d = dark ?: return
             for (c in 0..2) {
                 val x = out[c]
@@ -87,7 +91,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
         ux = place.width / w
         uy = place.height / h
         out = IntArray(w * h)
-        val map = land.steps(m.isTall)?.let { file.grey(it) } ?: Grey(1, 1, ByteArray(1))
+        val map = m.steps?.let { file.grey(it) } ?: Grey(1, 1, ByteArray(1))
         steps = map.bytes
         stepsWide = map.width
         stepsHigh = map.height
@@ -134,10 +138,11 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
         val shrink = if (fine >= 12) 4 else if (fine >= 3) 2 else 1
         val woods = HashMap<Int, Wood>()
         fun wood(part: Int) = woods.getOrPut(part) { Wood(file.plate(part, m.isTall, shrink)) }
-        val lights = m.weights.map { Inked(wood(it.light.plate), it.share.toFloat(), it.night.toFloat(), SheetMix.nk(it.light)) }
+        val lights = m.weights.map { Inked(wood(it.light.plate), it.share.toFloat(), it.night.toFloat(), SheetMix.nk(it.light), it.light.wash) }
         val first = m.weights[0]
-        val open = m.open?.let { Inked(wood(it), 1f, first.night.toFloat(), SheetMix.nk(first.light)) }
-        val front = m.front?.let { Inked(wood(it.light.plate), 1f, it.night.toFloat(), SheetMix.nk(it.light)) }
+        val open = m.open?.let { Inked(wood(it), 1f, first.night.toFloat(), SheetMix.nk(first.light), first.light.wash) }
+        val front = m.front?.let { Inked(wood(it.light.plate), 1f, it.night.toFloat(), SheetMix.nk(it.light), it.light.wash) }
+        val bare = m.front?.let { f -> m.pair?.let { Inked(wood(it.second), 1f, f.night.toFloat(), SheetMix.nk(f.light), f.light.wash) } }
         val dark = m.weights.any { it.night > 0 } || (m.front?.night ?: 0.0) > 0
         val glow = if (dark) m.glow?.let { Wood(file.dots(it)) } else null
         val og = m.og.toFloat()
@@ -151,6 +156,30 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
                 val u = x / land.width
                 val g = if (glow == null) 0f else { glow.at(u, v, d); d[0] }
                 val depth = step(x, y)
+                if (bare != null && depth >= NEAREST) {
+                    // Two lands with a different tree each: 0 both trees stand here, 1 only the old one, 2 only the new one, 3 a narrow ring round both. No tree shows before its time or after it.
+                    val who = (255 - depth) / 3
+                    val e = side(x, y, 2f - (255 - depth - 3 * who))
+                    if (m.stage == 2) {
+                        checkNotNull(front).at(u, v, g, c)
+                        if (e < 1 && (who == 1 || who == 3)) {
+                            checkNotNull(open).at(u, v, g, d)
+                            for (k in 0..2) c[k] = d[k] + (c[k] - d[k]) * e
+                        }
+                    } else {
+                        c.fill(0f)
+                        for (l in lights) {
+                            l.at(u, v, g, d)
+                            for (k in 0..2) c[k] += l.share * d[k]
+                        }
+                        if (e > 0 && who >= 2) {
+                            bare.at(u, v, g, d)
+                            for (k in 0..2) c[k] += (d[k] - c[k]) * e
+                        }
+                    }
+                    put(j * w + i, c[0], c[1], c[2])
+                    continue
+                }
                 var s = 0f
                 var gone = false
                 if (front != null) {

@@ -93,7 +93,8 @@ class SheetReaderTest {
         val long = JSONArray(List(65) { JSONObject().put("id", "x$it").put("part", 8).put("at", JSONArray(listOf(0, 0, 1, 1))) })
         for ((path, v) in listOf(
             "size" to JSONArray(listOf(420)), "size.0" to 2000, "size.0" to "420", "size.1" to -1, "frame.tall.0" to 0, "frame.short" to JSONArray(), "frame" to 3, "land" to "", "land" to 7,
-            "steps" to 99, "steps" to -1, "steps" to 1.5, "steps" to 11, "steps" to "7", "tone" to 12, "stages" to 4, "back" to .1, "wetink" to JSONArray(listOf(1, 1)), "wet" to JSONObject().put("part", 3),
+            "steps" to 99, "steps" to -1, "steps" to 1.5, "steps" to 11, "steps" to "7", "tone" to 12, "stages" to 4, "back" to .1, "seasons" to JSONArray(listOf(JSONObject().put("steps", 7))), "seasons" to JSONArray(listOf(JSONObject().put("months", JSONArray(listOf(1))))),
+            "seasons" to JSONArray(listOf(JSONObject().put("months", JSONArray(listOf(0))).put("steps", 7))), "lights.0.open" to 11, "lights.0.open_tall" to 99, "lights.0.wash" to JSONArray(listOf(1, 1, 1)), "lights.0.wash" to JSONArray(listOf(1, 1, 1, 2)), "wetink" to JSONArray(listOf(1, 1)), "wet" to JSONObject().put("part", 3),
             "lights" to JSONArray(), "lights" to 4, "lights" to JSONArray(List(17) { JSONObject() }), "lights.0" to 5, "lights.0.kind" to "sunny", "lights.0.sun" to 91, "lights.0.sun" to JSONObject.NULL, "lights.0.plate" to 40,
             "lights.0.plate" to 11, "lights.0.half" to "noon", "lights.0.comes" to "over", "lights.0.months" to JSONArray(listOf(13)), "lights.0.tint" to JSONArray(listOf(1, 1, 9)), "lights.2.night.k" to 9, "lights.2.night.ink" to 3,
             "lights.0.strip.sky" to JSONArray(), "lights.0.strip.ground" to "red", "lights.4.cuts.bin" to 0, "lights.4.cuts.head" to 77, "lights.4.takes.at" to JSONArray(listOf(0, 0, 0, 10)), "lights.4.takes.part" to 11,

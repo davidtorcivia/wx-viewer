@@ -9,6 +9,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
@@ -238,7 +239,7 @@ internal class SheetPress(
     private fun needs(m: SheetMix, half: Boolean): List<Lying> {
         val out = ArrayList<Lying>()
         for (p in m.plates()) out += shelf.plateOf(p, m.isTall, if (half) Way.Half else Way.Plate)
-        table.steps(m.isTall)?.let { out += Lying(it, Way.Steps) }
+        m.steps?.let { out += Lying(it, Way.Steps) }
         if (m.weights.any { it.night > 0 } || (m.front?.night ?: 0.0) > 0) m.glow?.let { out += Lying(it, Way.Mask) }
         val wants = m.wants().values
         for (s in table.shadows) if (m.strength(s) { id -> wants.any { it.id == id } } >= FAINT) out += Lying(s.sheet.part, Way.Mask)
@@ -264,12 +265,12 @@ internal class SheetPress(
         var cuts = m.cuts?.cuts(m.isTall)
         if (!isSpare) {
             shelf.room = max(ROOM - width * height * 4L * GLASS - (table.cutLight?.let { CUTS } ?: 0), LEAST)
-            val near = NEAR.filter { at + it >= 0 }.map { SheetMix(table, hourAt(at + it), seat) }
+            val near = NEAR.filter { at + it >= 0 }.map { file.mix(hourAt(at + it), seat) }
             near.flatMapTo(soon) { needs(it, true) }
             table.lights.filter { it.months == null || m.hour.month in it.months }.mapTo(soon) { shelf.plateOf(it.plate, m.isTall, Way.Half) }
             near.take(2).flatMapTo(soon) { needs(it, false) }
             // Cuts take long to read, so they are fetched while the storm is still far.
-            if (cuts == null) cuts = near.firstNotNullOfOrNull { n -> n.cuts?.cuts(m.isTall) } ?: FAR.filter { at + it >= 0 }.firstNotNullOfOrNull { SheetMix(table, hourAt(at + it), seat).cuts?.cuts(m.isTall) }
+            if (cuts == null) cuts = near.firstNotNullOfOrNull { n -> n.cuts?.cuts(m.isTall) } ?: FAR.filter { at + it >= 0 }.firstNotNullOfOrNull { file.mix(hourAt(at + it), seat).cuts?.cuts(m.isTall) }
         }
         shelf.want(now, soon)
         ahead = cuts
@@ -286,7 +287,7 @@ internal class SheetPress(
         val isHung = m.cuts == null || hung != null && hungAt === m.cuts?.cuts(m.isTall)
         if (!hasPrinted) return isHung && shelf.has(needs(m, false))
         // Where the nearest things have turned they are cuts.
-        return (isHung || m.stage < 2) && m.plates().all { shelf.plate(it, m.isTall) != null } && (table.steps(m.isTall)?.let { shelf[Lying(it, Way.Steps)] != null } ?: true)
+        return (isHung || m.stage < 2) && m.plates().all { shelf.plate(it, m.isTall) != null } && (m.steps?.let { shelf[Lying(it, Way.Steps)] != null } ?: true)
     }
 
     /* ------------------------------------------------------------ one picture */
@@ -300,7 +301,7 @@ internal class SheetPress(
         if (isMoved) {
             this.hour = now
             place = seat
-            m = SheetMix(table, now, seat)
+            m = file.mix(now, seat)
             isStale = true
         }
         if (isMoved && (shelf.lacks(needs(m, false)) || abs(hour - planned) >= .1f) || planned.isNaN()) plan(hour, width, height)
@@ -309,6 +310,10 @@ internal class SheetPress(
         // Where nothing moves there are no beats: whoever comes or goes does it with the finger.
         draw(width, height, isAtOnce = step < 0 || !hasPrinted || moves == Moves.Nothing)
         if (!hasPrinted) Log.i(TAG, "${file.land} lives after ${(System.nanoTime() - begun) / 1_000_000} ms, ${bytes / 1_000_000} MB")
+        if (!hasPrinted && !isSpare) worker.execute {
+            // Let go in the meantime, or a broken part: whoever asks next is told.
+            try { file.warm() } catch (e: PackRefused) { Log.w(TAG, "${file.land} is not warmed: ${e.message}") }
+        }
         hasPrinted = true
         return true
     }
@@ -453,7 +458,7 @@ internal class SheetPress(
         one("near", stage.toFloat())
     }
 
-    private fun stepsIn(p: PressChip.Program) = chip.bind(p, "steps", table.steps(m.isTall)?.let { shelf[Lying(it, Way.Steps)] } ?: none)
+    private fun stepsIn(p: PressChip.Program) = chip.bind(p, "steps", m.steps?.let { shelf[Lying(it, Way.Steps)] } ?: none)
 
     /* ------------------------------------------------------------ the land of an hour */
 
@@ -476,6 +481,7 @@ internal class SheetPress(
         val share = FloatArray(4)
         val nights = FloatArray(4)
         val nk = FloatArray(20) { 1f }
+        val washes = FloatArray(20)
         for (i in 0..3) {
             val e = m.weights.getOrNull(i)
             chip.bind(mixer, "l$i", on(e?.light?.plate))
@@ -483,9 +489,13 @@ internal class SheetPress(
             share[i] = e.share.toFloat()
             nights[i] = e.night.toFloat()
             SheetMix.nk(e.light).copyInto(nk, i * 4)
+            e.light.wash?.copyInto(washes, i * 4)
         }
         val f = m.front
         f?.let { SheetMix.nk(it.light).copyInto(nk, 16) }
+        f?.light?.wash?.copyInto(washes, 16)
+        // Where a tree changes, the fourth light gives its place to the land of the front without one.
+        m.pair?.let { chip.bind(mixer, "l3", on(it.second)) }
         chip.bind(mixer, "l4", on(f?.light?.plate))
         chip.bind(mixer, "open", on(m.open))
         chip.bind(mixer, "glow", m.glow?.let { shelf[Lying(it, Way.Mask)] } ?: none)
@@ -494,7 +504,9 @@ internal class SheetPress(
         mixer.four("nb", nights)
         mixer.one("nf", f?.night?.toFloat() ?: 0f)
         mixer.four("nk", nk, 5)
-        mixer.one("bare", if (m.open != null) 1 else 0)
+        mixer.four("wa", washes, 5)
+        mixer.one("bare", if (m.open != null && m.pair == null) 1 else 0)
+        mixer.one("pair", if (m.pair != null) 1 else 0)
         mixer.one("og", m.og.toFloat())
         mixer.front()
         mixer.four("view", view)

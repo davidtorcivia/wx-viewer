@@ -123,6 +123,17 @@ internal class SheetKit {
             return k.file(t, version, change)
         }
 
+        /** The same land with another tree for July: three plates without one, and a map of steps that says who stands there. */
+        fun twoTrees(change: JSONObject.() -> Unit = {}): ByteArray = sample(pictures = {
+            picture(140, 252, 0x204020ff) // 13: behind the old tree
+            picture(140, 252, 0xc0c0f0ff.toInt()) // 14: behind the new one
+            picture(420, 756, (255 - 3 * 2 shl 24) or 0xff) // 15: only the new one stands here, and the yard lies behind it
+        }) {
+            put("seasons", JSONArray(listOf(JSONObject().put("months", JSONArray(listOf(7))).put("steps", 15))))
+            getJSONArray("lights").run { getJSONObject(0).put("open", 13); getJSONObject(5).put("open", 14) }
+            change()
+        }
+
         fun open(file: ByteArray): SheetFile = SheetReader.open(file, "sha", pictures)
 
         /** A clear noon of July in which nothing falls. */

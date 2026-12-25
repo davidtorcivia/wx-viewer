@@ -5,6 +5,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.sheet.SheetPlace
 
 /** Chance out of whole numbers, the same on every chip and here: FORMAT.md 11. Names as in press.js. */
@@ -43,9 +44,9 @@ internal val SheetPlace.isTall: Boolean get() = height * z >= 722
 
 /**
  * Which lights an hour has and how much of each, who is there, where a storm's edge stands: `mix`, `wants` and `edgeAt` of press.js, number for number. No byte and no chip; the picture without a chip, the inks of the
- * letters and the living press all ask here.
+ * letters and the living press all ask here. [leaves] reads a map of steps at half a dot to a unit.
  */
-internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: SheetPlace) {
+internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: SheetPlace, private val leaves: ((Int) -> Grey)? = null) {
     /** [night]: how far it goes through the night, 0 for a light that has one of its own. */
     class Weight(val light: Light, val share: Double, val night: Double)
 
@@ -71,10 +72,18 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
     val open: Int?
     val og: Double
 
+    /** Two lands with a different tree each: that of the strongest light and that of the front, both without it. Then [open] is the first of them. */
+    val pair: Pair<Int, Int>?
+
     val isTall = place.isTall
 
-    /** 1 without cloud, snow, fog and dust: so clear are sun, moon, stars and shadows. */
+    /** The map of steps: other trees, another map. */
+    val steps: Int? = land.steps(isTall, hour.month)
+
+    /** 1 without cloud, snow, fog and dust: so clear are the shadows. */
     val clear: Double
+    /** So clear are sun, moon and stars: by what falls, not by what lies, for a clear night over snow has its stars. */
+    val sky: Double
 
     init {
         val s = hour
@@ -117,7 +126,7 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
             val d = row(kind)
             val a = if (kind == Kind.Snow) s.white else s.dust
             if (d != null && d[0].light.isFront) {
-                if (a > .002 && a < .998 && s.storm <= .002 && !(kind == Kind.Snow && s.dust > .002 && Kind.Dust in kinds)) front = Front(d[0].light, a, d[0].night, if (kind == Kind.Snow) s.whiteGoes else s.dustGoes)
+                if (a > .002 && a < .998 && s.storm <= .002 && !(kind == Kind.Snow && s.dust > .002 && Kind.Dust in kinds)) front = (if (d.size > 1 && d[1].share > d[0].share) d[1] else d[0]).let { Front(it.light, a, it.night, if (kind == Kind.Snow) s.whiteGoes else s.dustGoes) }
                 else over(d, if (a > .5) 1.0 else 0.0)
             } else over(d, a)
         }
@@ -131,7 +140,10 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
         val once = LinkedHashMap<Light, Weight>()
         for (e in w) once[e.light] = once[e.light]?.let { Weight(it.light, it.share + e.share, it.night) } ?: e
         // Less than half a step of a colour is not seen, but would cost a plate on the chip.
-        val most = once.values.sortedByDescending { it.share }.take(4).let { l -> l.filterIndexed { i, e -> i == 0 || e.share > .002 } }
+        val strongest = once.values.sortedByDescending { it.share }
+        val new = front?.light?.takeIf { it.kind != Kind.Storm }?.open(isTall)
+        pair = strongest[0].light.open(isTall)?.let { old -> new?.let { old to it } }
+        val most = strongest.take(if (pair != null) 3 else 4).let { l -> l.filterIndexed { i, e -> i == 0 || e.share > .002 } }
         val all = most.sumOf { it.share }
         weights = most.map { Weight(it.light, it.share / all, it.night) }
         this.front = front
@@ -148,19 +160,22 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
         for (e in weights) byKind[e.light.kind] = (byKind[e.light.kind] ?: 0.0) + e.share
         this.byKind = byKind
         // What stands nearest turns in three stages, when the thickest rain of the edge goes over it. Without the land behind it there are two, and they wait until the edge has passed all of it.
-        val three = front != null && (land.hasStages || land.opens && front.light.kind == Kind.Storm)
+        val isStorm = front?.light?.kind == Kind.Storm
+        val three = front != null && pair == null && (land.hasStages || land.opens && (isStorm || land.back != null))
         stage = when {
             front == null -> 0
-            three && front.goes -> if (go < .30) 2 else if (go < land.back) 1 else 0
-            three -> if (go < .26) 0 else if (go < .44) 1 else 2
+            three && front.goes -> if (go < .30) 2 else if (go < (land.back ?: .42)) 1 else 0
+            three -> if (go < .26) 0 else if (go < (land.back?.takeIf { !isStorm } ?: .44)) 1 else 2
+            pair != null -> if (if (front.goes) go < .45 else go > .45) 2 else 0
             front.goes -> if (go < .24) 2 else 0
             else -> if (go > .55) 2 else 0
         }
         main = if (stage == 2) front!!.light.kind else byKind.maxByOrNull { it.value }!!.key
         // Coming, the light before the storm draws up ahead of the edge; going, the grey land stands behind the tree.
-        open = if (front?.light?.kind != Kind.Storm) null else if (front.goes) land.open(isTall) else land.gustLand(isTall) ?: land.open(isTall)
-        og = if (open != null && !front!!.goes && land.gustOpens) sm(front.way / .24) else 0.0
+        open = if (pair != null) pair.first else if (front == null || !isStorm && land.back == null) null else if (front.goes) land.open(isTall) else land.gustLand(isTall) ?: land.open(isTall)
+        og = if (pair == null && open != null && !front!!.goes && land.gustOpens) sm(front.way / .24) else 0.0
         clear = (1 - s.cloud) * (1 - (byKind[Kind.Snow] ?: 0.0)) * (1 - (byKind[Kind.Fog] ?: 0.0)) * (1 - (byKind[Kind.Dust] ?: 0.0))
+        sky = (1 - s.cloud) * (1 - min(1.0, s.snow * 4)) * (1 - (byKind[Kind.Fog] ?: 0.0)) * (1 - (byKind[Kind.Dust] ?: 0.0))
     }
 
     /** The storm's own light prints with its cuts. */
@@ -170,7 +185,7 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
     val glow: Int? get() = weights.firstOrNull { it.light.glow != null }?.light?.glow ?: land.glow
 
     /** Every plate that this picture is mixed of. */
-    fun plates(): List<Int> = (weights.map { it.light.plate } + listOfNotNull(front?.light?.plate, open)).distinct()
+    fun plates(): List<Int> = (weights.map { it.light.plate } + listOfNotNull(front?.light?.plate, open, pair?.second)).distinct()
 
     /** Rain falls where the storm stands, and else only while the words say so. The amount before the edge, and behind it. */
     val rain: Pair<Double, Double>?
@@ -219,14 +234,14 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
     /** Sun, moon, and their light on the water: where, and how strong. Null: under, or hidden. */
     class Shine(val x: Double, val y: Double, val strength: Double, val onWater: Double)
 
-    val stars: Double get() = clear * sm((-4 - hour.sun) / 8)
+    val stars: Double get() = sky * sm((-4 - hour.sun) / 8)
 
     val sun: Shine?
         get() {
             val body = land.heaven.sun ?: return null
             val (x, y) = body.at(hour.day ?: return null)
             // High up the light tells it, not a disc.
-            return Shine(x, y, clear * sm((9 - hour.sun) / 2), clear * water(land.heaven.sunPath, x))
+            return Shine(x, y, sky * sm((9 - hour.sun) / 2), sky * water(land.heaven.sunPath, x))
         }
 
     val moon: Shine?
@@ -237,9 +252,31 @@ internal class SheetMix(val land: SheetLand, val hour: SheetHour, val place: She
             // Never behind letters: it is gone before it touches them.
             val far = boxes().minOf { b -> hypot(max(b[0] - x, x - b[2]).coerceAtLeast(0.0), 1.9 * max(b[1] - y, y - b[3]).coerceAtLeast(0.0)) }.coerceAtMost(1000.0)
             // There or not there, never grey.
-            val k = if (far > body.radius * 5.8) clear * sm((2 - hour.sun) / 8) else 0.0
+            val k = if (far > body.radius * 5.8 && sky > .45 && !isLeafy(x, y, body.radius.toDouble())) sm((2 - hour.sun) / 8) else 0.0
             return Shine(x, y, k, k * water(land.heaven.path, x))
         }
+
+    /** Does a tree stand before this disc? Then there is no moon until it stands clear: a scrap of it between leaves reads as paper. */
+    private fun isLeafy(x: Double, y: Double, r: Double): Boolean {
+        val map = leaves?.invoke(steps ?: return false) ?: return false
+        var covered = 0
+        var all = 0
+        var v = -r
+        while (v <= r) {
+            var u = -r
+            while (u <= r) {
+                if (u * u + v * v <= r * r) {
+                    val i = (x + u).toInt() shr 1
+                    val j = (y + v).toInt() shr 1
+                    all++
+                    if (i in 0 until map.width && j in 0 until map.height && map.bytes[j * map.width + i].toInt() and 255 > 200) covered++
+                }
+                u += 2
+            }
+            v += 2
+        }
+        return covered > all * .06
+    }
 
     private fun water(path: LightPath?, x: Double) = if (path == null) 0.0 else max(0.0, 1 - abs(x - path.x) / 70)
 

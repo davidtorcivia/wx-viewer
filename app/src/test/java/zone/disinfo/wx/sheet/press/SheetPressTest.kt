@@ -23,7 +23,8 @@ class SheetPressTest {
     private class Stage(file: ByteArray = SheetKit.sample(), val hours: (Float) -> SheetHour = { hour(clock = it.toDouble()) }) {
         val reader = Reader()
         var place: SheetPlace? = SheetKit.PLACE
-        val press = SheetPress(SheetKit.open(file), { hours(it) }, { _, _ -> place }, reader, {})
+        val file = SheetKit.open(file)
+        val press = SheetPress(this.file, { hours(it) }, { _, _ -> place }, reader, {})
 
         fun work(): Boolean {
             var isNew = false
@@ -64,6 +65,19 @@ class SheetPressTest {
         assertEquals(Moves.Nothing, s.press.moves)
         assertEquals(0, s.press.sort)
         assertFalse(s.press.hurries)
+    }
+
+    @Test
+    fun twoLandsWithATreeEachAreMixedOfFive() = SheetPaper().use { paper ->
+        val s = Stage(SheetKit.twoTrees(), hours = { hour(white = .4) })
+        s.press.open()
+        s.print(12f)
+        val mix = paper.draws.single { it.fragment == SheetShaders.MIX_F }
+        assertEquals(1, mix.said["pair"])
+        assertEquals(0, mix.said["bare"])
+        // Whoever reads the letters' ground later does not wait.
+        s.work()
+        assertEquals(SheetKit.open(SheetKit.twoTrees()).table.lights.map { it.plate }.toSet() + 6, s.file.smalls.keys)
     }
 
     @Test

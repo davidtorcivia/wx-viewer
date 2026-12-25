@@ -103,9 +103,10 @@ internal object SheetReader {
             val fall = t.opt("fall") as? JSONObject ?: JSONObject()
             return SheetLand(
                 word(t, "land", "land"), width, height, framing("tall"), framing("short"), picture("steps"), picture("steps_tall"), picture("open"), picture("open_tall"), picture("gust_land"), picture("gust_land_tall"),
-                picture("glow"), picture("tone"), (t.number("stages", 2.0, 3.0, "stages") ?: 2.0) == 3.0, t.number("back", .3, 1.0, "back") ?: .42, (t.opt("wet") as? JSONObject)?.let { laid(it, "wet") },
+                picture("glow"), picture("tone"), (t.number("stages", 2.0, 3.0, "stages") ?: 2.0) == 3.0, t.number("back", .3, 1.0, "back"), (t.opt("wet") as? JSONObject)?.let { laid(it, "wet") },
                 t.numbers("wetink", 3, 0.0, 1.2, "wetink") ?: floatArrayOf(.74f, .71f, .68f), lights, company, t.objects("shadows", 24, "shadows").map { shadow(it, ids) },
                 heaven(t.opt("heaven") as? JSONObject ?: JSONObject()), fall(fall, "rain", .47), fall(fall, "snow", .62), fall(fall, "hail", .2), dir > 0, gusts, gust.opt("still").isSaid(),
+                t.objects("seasons", 4, "seasons").map { Season(months(it, "seasons") ?: wrong("seasons without months"), part(it.opt("steps"), "seasons.steps", true), it.picture("steps_tall", "seasons.steps_tall")) },
             )
         }
 
@@ -119,7 +120,7 @@ internal object SheetReader {
                 id, Kind.of(word(l, "kind", w)) ?: wrong("$w is of an unknown kind"), l.number("sun", -90.0, 90.0, "$w.sun") ?: wrong("$w: no sun"), half(l, w), months(l, w), part(l.opt("plate"), "$w.plate", true),
                 l.objects("pieces", 8, "$w.pieces").map { (frame(it, "$w.pieces") ?: wrong("$w.pieces: no frame")) to laid(it, "$w.pieces") }, l.picture("glow", "$w.glow"), night ?: NightInk.USUAL,
                 l.numbers("tint", 3, 0.0, 1.5, "$w.tint") ?: floatArrayOf(1f, 1f, 1f), choice(l, "comes", w, "mix", "front") == "front", cuts("cuts"), cuts("cuts_tall"), takes("takes"), takes("takes_tall"),
-                (l.opt("strip") as? JSONObject)?.let { strip(it, "$w.strip") },
+                (l.opt("strip") as? JSONObject)?.let { strip(it, "$w.strip") }, l.picture("open", "$w.open"), l.picture("open_tall", "$w.open_tall"), l.numbers("wash", 4, 0.0, 1.3, "$w.wash"),
             )
         }
 
@@ -307,7 +308,7 @@ internal object SheetReader {
     private const val SIDE = 4096
     private const val DENSE = 3
     private val INK = Regex("#[0-9a-fA-F]{6}")
-    private val KNOWN = setOf("cuts", "where", "glow", "front", "company", "shadows", "heaven", "dust", "stages")
+    private val KNOWN = setOf("cuts", "where", "glow", "front", "company", "shadows", "heaven", "dust", "stages", "seasons")
     private val GROWS = setOf(Amount.White, Amount.Wet, Amount.Fog, Amount.Tide)
 }
 

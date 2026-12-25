@@ -1,5 +1,6 @@
 package zone.disinfo.wx.sheet.press
 
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,24 @@ class SheetStillTest {
         val p = print(hour(sun = -30.0, clock = 23.0))
         // Only what is night itself: its plate, and no ink again, for it has one of its own.
         assertNear(0x707070, p.at(20, 560))
+    }
+
+    @Test
+    fun aWashTakesTheColourOutOfAPlate() {
+        val file = SheetKit.sample { getJSONArray("lights").getJSONObject(0).put("wash", JSONArray(listOf(1, 1, 1, .5))) }
+        // Half of 0xe0d8bc, half of its grey.
+        assertNear(0xdcd8ca, SheetKit.open(file).still(hour(), SheetKit.PLACE, 206, 376).at(20, 560))
+    }
+
+    @Test
+    fun noTreeShowsBeforeItsTimeOrAfterIt() {
+        val p = SheetKit.open(SheetKit.twoTrees())
+        fun at(white: Double, x: Int) = p.still(hour(white = white), SheetKit.PLACE, 206, 376).at(x, 560)
+        // Before the turn: the old land, and behind the edge the new one without its tree. After it: the new land; before the edge nothing more is said of the old tree, for it did not stand here.
+        assertNear(0xc0c0f0, at(.44, 20))
+        assertNear(0xe0d8bc, at(.44, 400))
+        assertNear(0xf0f0f0, at(.47, 20))
+        assertNear(0xf0f0f0, at(.47, 400))
     }
 
     @Test

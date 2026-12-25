@@ -33,12 +33,18 @@ internal class CutsAt(val corners: Int, val head: Int)
 /** The land in the inks of one hour or one weather: FORMAT.md 4. */
 internal class Light(
     val id: String, val kind: Kind, val sun: Double, val isMorning: Boolean?, val months: Set<Int>?, val plate: Int, val pieces: List<Pair<Frame, Laid>>, val glow: Int?, val night: NightInk, val tint: FloatArray,
-    val isFront: Boolean, val cuts: CutsAt?, val cutsTall: CutsAt?, val takes: Laid?, val takesTall: Laid?, val strip: StripInks?,
+    val isFront: Boolean, val cuts: CutsAt?, val cutsTall: CutsAt?, val takes: Laid?, val takesTall: Laid?, val strip: StripInks?, private val open: Int? = null, private val openTall: Int? = null, val wash: FloatArray? = null,
 ) {
+    /** The same land without its tree, for lights between which the tree changes. */
+    fun open(tall: Boolean): Int? = openTall.takeIf { tall } ?: open
+
     fun cuts(tall: Boolean): CutsAt? = cutsTall.takeIf { tall } ?: cuts
 
     fun takes(tall: Boolean): Laid? = takesTall.takeIf { tall } ?: takes
 }
+
+/** Months in which another tree stands, and the map of steps for them. */
+internal class Season(val months: Set<Int>, val steps: Int, val stepsTall: Int?)
 
 /** From one number to another; hours may run over midnight, so the first may be the larger. */
 internal class Span(val from: Double, val to: Double) {
@@ -92,13 +98,19 @@ internal class Gust(val at: Double, val strength: Double, val holds: Double, val
 /** The table of a `<land>.sheets`, every number of it checked. Parts are known by their numbers. */
 internal class SheetLand(
     val land: String, val width: Float, val height: Float, val tall: SheetFraming, val short: SheetFraming, val steps: Int?, val stepsTall: Int?, private val open: Int?, private val openTall: Int?,
-    private val gustLand: Int?, private val gustLandTall: Int?, val glow: Int?, val tone: Int?, val hasStages: Boolean, val back: Double, val wet: Laid?, val wetInk: FloatArray, val lights: List<Light>, val company: List<Somebody>,
-    val shadows: List<Shadow>, val heaven: Heaven, val rain: Fall, val snow: Fall, val hail: Fall, val fromLeft: Boolean, val gusts: List<Gust>?, val isCalm: Boolean,
+    private val gustLand: Int?, private val gustLandTall: Int?, val glow: Int?, val tone: Int?, val hasStages: Boolean, val back: Double?, val wet: Laid?, val wetInk: FloatArray, val lights: List<Light>, val company: List<Somebody>,
+    val shadows: List<Shadow>, val heaven: Heaven, val rain: Fall, val snow: Fall, val hail: Fall, val fromLeft: Boolean, val gusts: List<Gust>?, val isCalm: Boolean, private val seasons: List<Season> = emptyList(),
 ) {
     /** 1: the wind comes from the left. */
     val dir: Double get() = if (fromLeft) 1.0 else -1.0
 
-    fun steps(tall: Boolean): Int? = stepsTall.takeIf { tall } ?: steps
+    fun steps(tall: Boolean, month: Int): Int? {
+        val s = seasons.find { month in it.months } ?: return stepsTall.takeIf { tall } ?: steps
+        return s.stepsTall.takeIf { tall } ?: s.steps
+    }
+
+    /** Every map of steps. */
+    val maps: Set<Int> get() = (listOf(steps, stepsTall) + seasons.flatMap { listOf(it.steps, it.stepsTall) }).filterNotNull().toSet()
 
     /** The land behind what stands nearest, and the land before the storm. */
     fun open(tall: Boolean): Int? = openTall.takeIf { tall } ?: open

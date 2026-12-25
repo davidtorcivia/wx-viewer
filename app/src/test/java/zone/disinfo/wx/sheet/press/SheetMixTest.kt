@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.sheet.MoonAt
 
 /** Which lights an hour has, who is there, and where the edge of a storm stands. The same against the web press, number for number: SheetProofTest. */
 class SheetMixTest {
@@ -51,6 +52,44 @@ class SheetMixTest {
         assertEquals(listOf(2, 1, 0), goes.distinct())
         // One that goes moves on in the same direction.
         assertTrue(mix(hour(storm = .3, stormGoes = true)).fr[0] > mix(hour(storm = .8, stormGoes = true)).fr[0])
+    }
+
+    @Test
+    fun aFrontOfSnowTurnsItsTreeInOneBeat() {
+        // Without a word about it the nearest wait until the edge has passed; with `back` they turn as in a storm.
+        fun stages(file: ByteArray, goes: Boolean = false) = SheetKit.open(file).let { p -> (1..99).map { p.mix(hour(white = it / 100.0).copy(whiteGoes = goes), SheetKit.PLACE) } }
+        fun turns(m: List<SheetMix>) = m.zipWithNext().withIndex().filter { (_, v) -> v.first.stage != v.second.stage }.map { (i, v) -> (i + 2) / 100.0 to v.second.stage }
+        assertEquals(listOf(.56 to 2), turns(stages(SheetKit.sample())))
+        val three = stages(SheetKit.sample { put("back", .8) })
+        assertEquals(listOf(.26 to 1, .80 to 2), turns(three))
+        assertTrue(three.all { it.open == 6 && it.pair == null })
+        // Two lands with a tree each: one beat, no first gust, and both lands without their trees are there.
+        val pair = stages(SheetKit.twoTrees())
+        assertEquals(listOf(.46 to 2), turns(pair))
+        for (m in pair) {
+            assertEquals(13 to 14, m.pair)
+            assertTrue(m.plates().containsAll(listOf(0, 5, 13, 14)) && m.weights.size <= 3 && m.og == 0.0)
+            assertEquals(15, m.steps)
+        }
+        // A storm has cuts and needs no second land; in another month stands another tree.
+        val p = SheetKit.open(SheetKit.twoTrees())
+        assertNull(p.mix(hour(storm = .5), SheetKit.PLACE).pair)
+        assertEquals(7, p.mix(hour().copy(month = 8), SheetKit.PLACE).steps)
+    }
+
+    @Test
+    fun theMoonStandsClearOrNotAtAll() {
+        fun moon(h: SheetHour, file: ByteArray = SheetKit.sample()) = checkNotNull(SheetKit.open(file).mix(h, SheetKit.PLACE).moon).strength
+        val night = hour(sun = -30.0, clock = 23.0, moon = MoonAt(1f, 1f))
+        assertEquals(1.0, moon(night), 0.0)
+        // Never half: over half the cloud it is gone, and it goes by the snow that falls, not by what lies.
+        assertEquals(1.0, moon(night.copy(cloud = .5)), 0.0)
+        assertEquals(0.0, moon(night.copy(cloud = .6)), 0.0)
+        assertEquals(1.0, moon(night.copy(white = 1.0)), 0.0)
+        assertEquals(0.0, moon(night.copy(snow = .2)), 0.0)
+        // Not behind leaves.
+        assertEquals(0.0, moon(night, SheetKit.twoTrees()), 0.0)
+        assertEquals(1.0, moon(night.copy(month = 8), SheetKit.twoTrees()), 0.0)
     }
 
     @Test

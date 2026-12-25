@@ -107,12 +107,14 @@ void main(){
     /** The land of an hour: up to four lights by weight, and over them the light that comes as a front. */
     const val MIX_F = HD + CH + FR + """in vec2 uv,p;
 uniform sampler2D l0,l1,l2,l3,l4,glow,steps,open;
-uniform vec4 w,nb,nk[5];
+uniform vec4 w,nb,nk[5],wa[5];
 uniform float nf,og;
-uniform int bare;
+uniform int bare,pair;
 uniform vec2 sheet;
 out vec4 o;
-vec3 nite(vec3 c,float g,float n,vec4 k){
+// wash: a light that is another's plate under a closed sky: so much of its colour goes to one tone
+vec3 nite(vec3 c,float g,float n,vec4 k,vec4 a){
+  if(a.a>0.)c=mix(c,dot(c,vec3(.299,.587,.114))*a.rgb,a.a);
   return n<=0.?c:mix(c,mix(pow(c,vec3(k.w))*k.rgb,min(vec3(1.),c*vec3(1.08,1.,.86)),g),n);
 }
 void main(){
@@ -121,18 +123,34 @@ void main(){
   // where the still tree stood and it has turned: the land behind it, printed without it
   // and at the depth of what lies behind it, or its shape would stay in the sky: 253 the sky, 254 the middle, 255 the yard
   bool gone=st>2.5&&near>.5&&fr.z>.5;
-  if(gone)s=side(p,clamp(floor(texture(steps,q).r*255.+.5)-253.,0.,2.));
+  float k_=255.-floor(texture(steps,q).r*255.+.5),who=floor(k_/3.),b_=clamp(2.-(k_-3.*who),0.,2.);
+  if(gone)s=side(p,b_);
   vec3 c=vec3(0.);
-  if(gone&&bare==1)c=nite(texture(open,q).rgb,g,nb.x,nk[0]);
+  // two lands with a different tree each, such as bare and snow. who 0: both trees stand here, 1 only the old one, 2 only the new one, 3 a narrow ring round both, where twigs are too thin for the map. Each side of the edge has its own land without the tree (open: the old one, l3: the new one), so no tree shows before its time or after it
+  if(pair==1&&st>2.5&&fr.z>.5){
+    float e=side(p,b_);
+    if(near>1.5){
+      c=nite(texture(l4,q).rgb,g,nf,nk[4],wa[4]);
+      if(who==1.||who==3.)c=mix(nite(texture(open,q).rgb,g,nb.x,nk[0],wa[0]),c,e);
+    } else{
+      c+=w.x*nite(texture(l0,q).rgb,g,nb.x,nk[0],wa[0]);
+      if(w.y>0.)c+=w.y*nite(texture(l1,q).rgb,g,nb.y,nk[1],wa[1]);
+      if(w.z>0.)c+=w.z*nite(texture(l2,q).rgb,g,nb.z,nk[2],wa[2]);
+      if(who>=2.)c=mix(c,nite(texture(l3,q).rgb,g,nf,nk[4],wa[4]),e);
+    }
+    o=vec4(c,1.);
+    return;
+  }
+  if(gone&&bare==1)c=nite(texture(open,q).rgb,g,nb.x,nk[0],wa[0]);
   else if(gone)s=1.;
   else if(s<1.){
-    c+=w.x*nite(texture(l0,q).rgb,g,nb.x,nk[0]);
-    if(w.y>0.)c+=w.y*nite(texture(l1,q).rgb,g,nb.y,nk[1]);
-    if(w.z>0.)c+=w.z*nite(texture(l2,q).rgb,g,nb.z,nk[2]);
-    if(w.w>0.)c+=w.w*nite(texture(l3,q).rgb,g,nb.w,nk[3]);
-    if(og>0.&&st<2.5)c=mix(c,nite(texture(open,q).rgb,g,nb.x,nk[0]),og);
+    c+=w.x*nite(texture(l0,q).rgb,g,nb.x,nk[0],wa[0]);
+    if(w.y>0.)c+=w.y*nite(texture(l1,q).rgb,g,nb.y,nk[1],wa[1]);
+    if(w.z>0.)c+=w.z*nite(texture(l2,q).rgb,g,nb.z,nk[2],wa[2]);
+    if(w.w>0.)c+=w.w*nite(texture(l3,q).rgb,g,nb.w,nk[3],wa[3]);
+    if(og>0.&&st<2.5)c=mix(c,nite(texture(open,q).rgb,g,nb.x,nk[0],wa[0]),og);
   }
-  if(s>0.)c=mix(c,nite(texture(l4,q).rgb,g,nf,nk[4]),s);
+  if(s>0.)c=mix(c,nite(texture(l4,q).rgb,g,nf,nk[4],wa[4]),s);
   o=vec4(c,1.);
 }
 """
