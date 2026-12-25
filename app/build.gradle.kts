@@ -81,8 +81,8 @@ android {
         dex.useLegacyPackaging = false
         jniLibs.useLegacyPackaging = false
     }
-    // The scenes of the cities are packed as tightly as they can be; packed again they would only open slower.
-    androidResources { noCompress += "pack" }
+    // The scenes of the cities and the sheets of the lands are packed as tightly as they can be; packed again they would only open slower.
+    androidResources { noCompress += listOf("pack", "sheets") }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true

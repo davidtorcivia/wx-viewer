@@ -34,6 +34,20 @@ if [ "$(grep -c '^assets/cities/.*\.pack$' <<< "$entries")" != "$(wc -w <<< "$ci
   echo "Preview contains a city that its catalogue does not name" >&2
   exit 1
 fi
+# The same for the settings of all other places.
+lands=$(unzip -p "$apk" assets/sheets/catalogue.json | grep -oE '"land": *"[a-z]+"' | grep -oE '[a-z]+"$' | tr -d '"')
+for land in plains $lands; do
+  told=$(unzip -p "$apk" assets/sheets/catalogue.json | grep -E "\"land\": *\"$land\"" | grep -oE '"sha256": *"[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' || true)
+  here=$(unzip -p "$apk" "assets/sheets/$land.sheets" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+  if [ -z "$told" ] || [ "$told" != "$here" ]; then
+    echo "Preview does not carry the setting $land as its list tells it" >&2
+    exit 1
+  fi
+done
+if [ "$(grep -c '^assets/sheets/.*\.sheets$' <<< "$entries")" != "$(wc -w <<< "$lands")" ]; then
+  echo "Preview contains a setting that its list does not name" >&2
+  exit 1
+fi
 # The proving city and the prints it is held against lie with the device tests.
 if grep -qE '^assets/press/(proving|boston)|proving[^/]*\.pack$' <<< "$entries"; then
   echo "Preview contains what belongs to the tests" >&2

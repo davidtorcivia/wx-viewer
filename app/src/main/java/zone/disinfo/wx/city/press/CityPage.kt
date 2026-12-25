@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.CopyOnWriteArrayList
 import zone.disinfo.wx.print.Strokes
+import zone.disinfo.wx.sheet.NumberSeat
+import zone.disinfo.wx.sheet.PageScene
+import zone.disinfo.wx.sheet.SceneInks
 
 /** The hours a city is printed for. Whoever has a forecast makes them; an example of a city's own days is one like any other. */
 internal class CityForecast(val hours: Hours, val company: Company = Company.Weather, /** Those that are to hang as prints. */ val days: List<DayAt> = emptyList())
@@ -20,6 +23,9 @@ internal class CityPage {
     /** Measures the window and the words of a city, on any thread. Another size, foot or size of type is another [Measure]. */
     fun interface Measure {
         fun window(city: CityNumbers, forecast: CityForecast): PressWindow
+
+        /** The same for a sheet, whose names never stand on a beam and whose number would like to be [number] dp high on a phone. Null: this page shows only cities. */
+        fun window(number: Double): PressWindow? = null
     }
 
     private val wakes = CopyOnWriteArrayList<() -> Unit>()
@@ -60,6 +66,12 @@ internal class CityPage {
     /** The city that is on the page or comes in; null as long as there is none. */
     var view: CityView? by mutableStateOf(null)
 
+    /** The same for a sheet of a land. A page has never both for long; then the city counts. */
+    var sheet: PageScene? by mutableStateOf(null)
+
+    /** Whatever is printed under the words, city or sheet. */
+    val scene: PageScene? get() = view ?: sheet
+
     private fun wake() = wakes.forEach { it() }
 
     fun listen(wake: () -> Unit) = wakes.add(wake)
@@ -67,19 +79,35 @@ internal class CityPage {
     fun leave(wake: () -> Unit) = wakes.remove(wake)
 }
 
-/** A city as the page sees it. For the main thread. */
+/** A city as the page sees it. For the main thread. The page itself asks only what [PageScene] has. */
 internal class CityView(
     val numbers: CityNumbers,
     val forecast: CityForecast,
     val placed: Placed,
     private val mind: CityMind,
     /** The strip of hours of this city, for this forecast. For a worker. */
-    val strip: StripPainter,
+    override val strip: StripPainter,
     val days: List<CityDay> = emptyList(),
-) {
+) : PageScene {
     private val byDay = days.associateBy { it.day }
 
     fun day(day: Long): CityDay? = byDay[day]
+
+    override fun hour(day: Long): Int? = byDay[day]?.hour
+
+    override val beam: Boolean get() = numbers.city.lintel != null
+
+    override val seat: NumberSeat? = placed.run { if (numberTop == null || numberHeight == null) null else NumberSeat(numberLeft, numberRight, numberTop, numberHeight) }
+
+    override fun inks(hour: Float, wish: Wish?): SceneInks = light(hour, wish).let { l ->
+        Colour.rgb(l.tone.sky(0)).let { (r, g, b) -> SceneInks(words(l).argb, number(l).argb, top(l).argb, argb(r.toInt(), g.toInt(), b.toInt())) }
+    }
+
+    override fun isTopPale(hour: Float, wish: Wish?): Boolean = top(light(hour, wish)) != WordInk.Dark
+
+    private val WordInk.argb get() = argb(red, green, blue)
+
+    private fun argb(red: Int, green: Int, blue: Int) = 255 shl 24 or (red and 255 shl 16) or (green and 255 shl 8) or (blue and 255)
 
     fun light(hour: Float, wish: Wish?): Light = mind.light(PressMoment(hour.toDouble(), wish = wish))
 
@@ -90,7 +118,7 @@ internal class CityView(
     fun number(light: Light): WordInk = mind.number(light)
 
     /** What falls at this hour, over a picture in which it does not. */
-    fun strokes(hour: Float, wish: Wish? = null): Strokes? {
+    override fun strokes(hour: Float, wish: Wish?): Strokes? {
         val air = numbers.city.air ?: return null
         val light = light(hour, wish)
         if (!light.air.falls) return null
@@ -103,6 +131,8 @@ internal class CityView(
     }
 
     private val cuts = HashMap<List<Any>, Cut>()
+
+    override fun cut(i: Int, day: Long, aspect: Float, width: Float, height: Float): Cut? = byDay[day]?.let { cut(i, it, aspect, width, height) }
 
     /** The piece of a page of [width] x [height] dp that the print [i] of the wall of ten shows of [day]. It is looked for once, for the thread that draws. */
     fun cut(i: Int, day: CityDay, aspect: Float, width: Float, height: Float): Cut = cuts.getOrPut(listOf(i, day.day, aspect, width, height)) {

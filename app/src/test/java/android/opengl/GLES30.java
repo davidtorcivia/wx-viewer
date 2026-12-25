@@ -4,7 +4,7 @@ import java.nio.Buffer;
 
 /**
  * Stands in for the phone's OpenGL ES 3 in tests: whatever is asked goes to {@link #paper}, which notes it down. Without one nothing
- * happens. Only what the city press asks for is here. See PaperChip.
+ * happens. Only what the presses for cities and for sheets ask for is here. See PaperChip and SheetPaper.
  */
 public class GLES30 extends GLES20 {
     public interface Paper {
@@ -29,7 +29,7 @@ public class GLES30 extends GLES20 {
     public static void glBindTexture(int a, int b) { to("bindTexture", a, b); }
     public static void glBindVertexArray(int a) { to("bindVertexArray", a); }
     public static void glBlendFunc(int a, int b) { to("blendFunc", a, b); }
-    public static void glBufferData(int a, int size, Buffer v, int c) { to("bufferData", a, size, c); }
+    public static void glBufferData(int a, int size, Buffer v, int c) { if (v == null) to("bufferData", a, size, c); else to("bufferData", a, size, c, v); }
     public static int glCheckFramebufferStatus(int a) { return paper == null ? GL_FRAMEBUFFER_COMPLETE : paper.call("checkFramebufferStatus", a); }
     public static int glClientWaitSync(long a, int b, long c) { return paper == null ? GL_ALREADY_SIGNALED : paper.call("clientWaitSync", (int) a, b, (int) c); }
     public static void glClearBufferfv(int a, int b, float[] v, int from) { to("clearBufferfv", a, b, v); }
@@ -40,10 +40,14 @@ public class GLES30 extends GLES20 {
     public static void glDeleteShader(int a) { to("deleteShader", a); }
     public static void glDeleteSync(long a) { to("deleteSync", (int) a); }
     public static void glDeleteTextures(int n, int[] ids, int from) { for (int i = 0; i < n; i++) to("deleteTexture", ids[from + i]); }
+    public static void glDeleteVertexArrays(int n, int[] ids, int from) { for (int i = 0; i < n; i++) to("deleteVertexArray", ids[from + i]); }
     public static void glDisable(int a) { to("disable", a); }
     public static void glDrawArrays(int a, int b, int c) { to("drawArrays", a, b, c); }
+    public static void glDrawArraysInstanced(int a, int b, int c, int d) { to("drawArraysInstanced", a, b, c, d); }
+    public static void glDrawElements(int a, int b, int c, int d) { to("drawElements", a, b, c, d); }
     public static void glDrawBuffers(int n, int[] v, int from) { to("drawBuffers", (Object) java.util.Arrays.copyOfRange(v, from, from + n)); }
     public static void glEnable(int a) { to("enable", a); }
+    public static void glEnableVertexAttribArray(int a) { to("enableVertexAttribArray", a); }
     public static long glFenceSync(int a, int b) { return to("fenceSync", a, b); }
     public static void glFlush() { to("flush"); }
     public static void glFramebufferTexture2D(int a, int b, int c, int d, int e) { to("framebufferTexture2D", a, b, c, d, e); }
@@ -69,6 +73,7 @@ public class GLES30 extends GLES20 {
     public static void glTexParameteri(int a, int b, int c) { to("texParameteri", a, b, c); }
     public static void glTexSubImage2D(int a, int b, int c, int d, int e, int f, int g, int h, Buffer v) { to("texSubImage2D", a, b, c, d, e, f, g, h, v); }
     public static void glUniform1f(int a, float b) { to("uniform1f", a, b); }
+    public static void glUniform1fv(int a, int n, float[] v, int from) { to("uniform1fv", a, java.util.Arrays.copyOfRange(v, from, from + n)); }
     public static void glUniform1i(int a, int b) { to("uniform1i", a, b); }
     public static void glUniform1iv(int a, int n, int[] v, int from) { to("uniform1iv", a, java.util.Arrays.copyOfRange(v, from, from + n)); }
     public static void glUniform2i(int a, int b, int c) { to("uniform2i", a, b, c); }
@@ -76,6 +81,9 @@ public class GLES30 extends GLES20 {
     public static void glUniform3fv(int a, int n, float[] v, int from) { to("uniform3fv", a, java.util.Arrays.copyOfRange(v, from, from + n * 3)); }
     public static void glUniform4f(int a, float b, float c, float d, float e) { to("uniform4f", a, b, c, d, e); }
     public static void glUniform4fv(int a, int n, float[] v, int from) { to("uniform4fv", a, java.util.Arrays.copyOfRange(v, from, from + n * 4)); }
+    public static void glUniform4i(int a, int b, int c, int d, int e) { to("uniform4i", a, b, c, d, e); }
     public static void glUseProgram(int a) { to("useProgram", a); }
+    public static void glVertexAttribDivisor(int a, int b) { to("vertexAttribDivisor", a, b); }
+    public static void glVertexAttribPointer(int a, int b, int c, boolean d, int e, int f) { to("vertexAttribPointer", a, b, c, d ? 1 : 0, e, f); }
     public static void glViewport(int a, int b, int c, int d) { to("viewport", a, b, c, d); }
 }

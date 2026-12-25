@@ -21,6 +21,8 @@ internal enum class Moves {
     Steps,
     /** Rain or snow, at the same pace but in smaller steps where the chip has time: it must never stand still. */
     Falls,
+    /** All of it hangs in one wind, as in a sheet: thirty pictures a second, or fifteen where the chip has no time for more. */
+    Lives,
 }
 
 /**

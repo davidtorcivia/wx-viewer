@@ -15,10 +15,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.city.press.WordInk
@@ -72,8 +75,9 @@ internal fun DrawScope.paper(colour: Color, fibres: Brush?, from: Offset = Offse
  * the right end of the page. So letters turn with the sky and are cut by the edge of the paper without being composed again.
  * [left]: where on the page this stands, [page] how wide the page is, in pixels. Its sheet is cut at its edges, so it is [RIM] larger all round than what stands on it: the feet of the
  * last line and round figures reach over their own bounds.
+ * [parted]: a storm's edge goes through these letters, and behind it they have another ink.
  */
-internal fun Modifier.inked(ink: () -> Color, onPaper: Color, left: Float, page: Float, edge: () -> Float): Modifier =
+internal fun Modifier.inked(ink: () -> Color, onPaper: Color, left: Float, page: Float, parted: () -> Parted? = { null }, edge: () -> Float): Modifier =
     layout { measurable, constraints ->
         val rim = RIM.roundToPx()
         val sheet = measurable.measure(constraints.offset(2 * rim, 2 * rim))
@@ -82,10 +86,35 @@ internal fun Modifier.inked(ink: () -> Color, onPaper: Color, left: Float, page:
         drawContent()
         val cut = (page - edge() - left + RIM.toPx()).coerceIn(0f, size.width)
         if (cut > 0) drawRect(ink(), size = Size(cut, size.height), blendMode = BlendMode.SrcIn)
+        if (cut > 0) parted()?.let { p ->
+            val rim = RIM.toPx()
+            clipRect(right = cut) { drawPath(p.behind(rim, size), p.ink, blendMode = BlendMode.SrcIn) }
+        }
         if (cut < size.width) drawRect(onPaper, Offset(cut, 0f), Size(max(0f, size.width - cut), size.height), blendMode = BlendMode.SrcIn)
     }.padding(RIM)
 
 private val RIM = 6.dp
+
+/** The edge of a storm over letters: behind it, to its left if [isLeft], they stand in this [ink]. [edge] is its x for a y, both in pixels from the upper left corner of what stands there. */
+internal class Parted(val ink: Color, private val isLeft: Boolean, private val edge: (Float) -> Float) {
+    fun behind(rim: Float, size: Size): Path = Path().apply {
+        val side = if (isLeft) -1f else size.width + 1
+        moveTo(side, 0f)
+        var y = 0f
+        // It is torn, so nearly every row has its own.
+        while (true) {
+            lineTo(edge(y - rim) + rim, y)
+            if (y >= size.height) break
+            y = min(size.height, y + ROW)
+        }
+        lineTo(side, size.height)
+        close()
+    }
+
+    private companion object {
+        const val ROW = 3f
+    }
+}
 
 /** A row that can be pulled goes softly out at the ends that hide more of it. */
 internal fun Modifier.fading(before: () -> Boolean, after: () -> Boolean, soft: Float): Modifier =

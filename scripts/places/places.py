@@ -16,9 +16,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CITY_LIMIT, ALL_LIMIT = 1_000_000, 8_000_000  # docs/app-size.md; raised only when the owner of the app says so
+LAND_LIMIT, LANDS_LIMIT = 4_000_000, 32_000_000
 KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km")
 # Every test that goes through the cities of the catalogue.
 TESTS = ("*.city.CitiesTest", "*.city.CityPackTest", "*.city.press.CityEngineTest", "*.city.press.KitCitiesTest")
+
+# Every test that goes through the regions of the list: which there are, whether each opens and prints, and which place gets which.
+LAND_TESTS = ("*.sheet.SheetsTest", "*.sheet.SheetPacksTest", "*.sheet.SettingChoiceTest")
 
 
 class Stop(Exception):
@@ -34,6 +38,8 @@ class App:
         self.catalogue = self.assets / "catalogue.json"
         self.golden = self.root / "app/src/test/resources/cities-golden.txt"
         self.licences = self.root / "app/src/main/assets/licenses/Cities.txt"
+        self.sheets = self.root / "app/src/main/assets/sheets"
+        self.lands = self.sheets / "catalogue.json"
 
     def cities(self):
         return {c["city"]: c for c in json.loads(self.catalogue.read_text())["cities"]}
@@ -42,6 +48,14 @@ class App:
         # One city a line: scripts/verify-preview-apk.sh reads it so.
         lines = ["  " + json.dumps({k: cities[c][k] for k in KEYS if k in cities[c]}) for c in sorted(cities)]
         self.catalogue.write_text('{"format": 1, "cities": [\n' + ",\n".join(lines) + "\n]}\n")
+
+    def regions(self):
+        return {c["land"]: c for c in json.loads(self.lands.read_text())["sheets"]}
+
+    def write_regions(self, lands):
+        # One a line, as for the cities.
+        lines = ["  " + json.dumps({k: lands[c][k] for k in ("land", "bytes", "sha256")}) for c in sorted(lands)]
+        self.lands.write_text('{"format": 2, "sheets": [\n' + ",\n".join(lines) + "\n]}\n")
 
     def write_golden(self, city, lines):
         """The lines of [city] in the place of its old ones; none takes it out. In the order of the catalogue, as golden.js writes them all."""
@@ -164,8 +178,8 @@ def say(title, lines):
 
 
 def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle):
-    parser = argparse.ArgumentParser(prog="scripts/places/add", description="Holds a finished city pack against the app, prints it with the app's own press and puts it in. docs/ADD_A_PLACE.md")
-    parser.add_argument("pack", type=Path, help="<city>.pack, as the kit builds it")
+    parser = argparse.ArgumentParser(prog="scripts/places/add", description="Holds a finished city pack, or the sheets of a region, against the app, prints it with the app's own press and puts it in. docs/ADD_A_PLACE.md")
+    parser.add_argument("pack", type=Path, help="<city>.pack, as the kit builds it, or <region>.sheets")
     parser.add_argument("--lat", type=float, help="middle of the circle in which people get this city, degrees north")
     parser.add_argument("--lon", type=float, help="degrees east: in America below nought")
     parser.add_argument("--km", type=float, help="how far the circle reaches")
@@ -176,10 +190,10 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle):
     args = parser.parse_args(argv)
     app = app or App()
     try:
-        if args.pack.suffix == ".sheets":
-            raise Stop("This is a region. The app cannot show regions yet: docs/ADD_A_PLACE.md, \"A region\"")
         if not args.pack.is_file():
             raise Stop(f"There is no file {args.pack}")
+        if args.pack.suffix == ".sheets":
+            return add_region(app, args, test)
         data = args.pack.read_bytes()
         folder = app.root / "app/build/outputs/places" / args.pack.stem
         print("The app reads the pack and prints it. This takes some minutes.", flush=True)
@@ -210,6 +224,39 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle):
         return 1
 
 
+def add_region(app, args, test):
+    """The app itself says whether it can print the region: it is put in, asked, and taken out again if it cannot, or if somebody only looks."""
+    if any(v is not None for v in (args.lat, args.lon, args.km)):
+        raise Stop("A region has no circle. Which places it has, SettingChoice.kt says")
+    data, land, lands = args.pack.read_bytes(), args.pack.stem, app.regions()
+    if not re.fullmatch("[a-z]{1,24}", land):
+        raise Stop(f"\"{land}\" is no name for a region: small letters only")
+    if len(data) > LAND_LIMIT:
+        raise Stop(f"the region is {len(data):,} bytes, over the limit of {LAND_LIMIT:,}: make it lighter")
+    total = len(data) + sum(c["bytes"] for name, c in lands.items() if name != land)
+    if total > LANDS_LIMIT:
+        raise Stop(f"all regions together would be {total:,} bytes, over the limit of {LANDS_LIMIT:,}")
+    file = app.sheets / f"{land}.sheets"
+    before = {f: f.read_bytes() if f.exists() else None for f in (app.lands, file)}
+    log = app.root / "app/build/outputs/places" / land / "log.txt"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("")
+    done = False
+    try:
+        file.write_bytes(data)
+        app.write_regions({**lands, land: {"land": land, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}})
+        if test(app.root, LAND_TESTS, log, args.gradle.split()):
+            raise Stop(f"\nThe tests that go through the regions fail with it, so it was taken out again. More in {log}\n{failures(log)}")
+        done = not args.check
+    finally:
+        if not done:
+            for f, old in before.items():
+                f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
+    say("To know:", [f"{land} weighs {len(data):,} bytes, all regions {total:,} of {LANDS_LIMIT:,}"])
+    print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{land} is in the app. Look at it: docs/ADD_A_PLACE.md, \"A region\".")
+    return 0
+
+
 def put(app, line, data, args, values, test, log):
     """All of it or nothing: what fails leaves the app as it was."""
     city = line["city"]
@@ -238,7 +285,7 @@ def failures(log):
 
 
 def remove(argv=None, app=None):
-    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again. Its places get the plain weather page.")
+    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again. Its places get the picture of their region.")
     parser.add_argument("city", help="its short name, \"city\" in the catalogue")
     args = parser.parse_args(argv)
     app = app or App()

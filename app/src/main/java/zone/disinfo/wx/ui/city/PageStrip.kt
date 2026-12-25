@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.city.press.PictureCase
 import zone.disinfo.wx.city.press.StripAxis
-import zone.disinfo.wx.city.press.StripPainter
+import zone.disinfo.wx.sheet.StripPrint
 
 /** Which hours of the strip have a name under them, and where a day begins. Places are those of [StripAxis]. */
 internal object StripHours {
@@ -109,7 +109,7 @@ private fun letters(lie: PageLie, story: PageStory, measurer: TextMeasurer, dens
  * the hour that is meant. Nothing here is composed while the hours turn. [ink] is that of the foot, [now] the red of its first hour.
  */
 @Composable
-internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: StripPainter?, ink: Color, now: Color, moving: Boolean) {
+internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: StripPrint?, ink: Color, now: Color, moving: Boolean) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val measurer = rememberTextMeasurer(160)

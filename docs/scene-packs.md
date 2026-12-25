@@ -32,7 +32,7 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 `assets/cities/catalogue.json` lists city, name, kind, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The kind says which
 press a pack is made for: a place whose city is of the kind `kit` gets the page with the living picture, and the app knows that before it opens a pack. The phone
 measures the distance from the place that is shown to the middle of each circle. The nearest circle that holds it wins; outside all
-circles it is the river. The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, Augusta in Georgia 40) and can be
+circles it is the picture of its land ([land sheets](land-sheets.md)). The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, Augusta in Georgia 40) and can be
 changed in this one file.
 
 No place is sent anywhere, not even rounded. But when packs are hosted, **whoever hosts them sees which city's file an internet address

@@ -1,0 +1,438 @@
+package zone.disinfo.wx.sheet
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.city.CityCatalogue
+
+class SettingChoiceTest {
+    private class Town(val name: String, val lat: Double, val lon: Double, val metres: Double, val setting: Setting)
+
+    /** Name, latitude, longitude, height in metres, setting. */
+    private fun towns(text: String): List<Town> = text.trim().lines().filter { it.isNotBlank() }.map { line ->
+        val (name, lat, lon, metres, land) = line.split('|').map(String::trim)
+        Town(name, lat.toDouble(), lon.toDouble(), metres.toDouble(), Setting.entries.first { it.land == land })
+    }
+
+    private fun check(towns: List<Town>) {
+        val wrong = towns.flatMap { t ->
+            listOf(null, t.metres).mapNotNull { h -> SettingChoice.of(t.lat, t.lon, h).takeIf { it != t.setting }?.let { "${t.name}${if (h == null) "" else " at $h m"}: ${it.land}, not ${t.setting.land}" } }
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    /** With and without the height: most phones will not know it. */
+    @Test
+    fun townsHaveTheLandATravellerExpects() {
+        val all = towns(SURE)
+        assertTrue("${all.size} towns", all.size >= 120)
+        assertEquals("each once", all.size, all.distinctBy { it.name }.size)
+        assertEquals("every setting", Setting.entries.toSet(), all.map { it.setting }.toSet())
+        check(all)
+    }
+
+    /** Here one may think otherwise; NOTES.md of the design tells why. They stand here so that a line that is moved does not move them unseen. */
+    @Test
+    fun doubtfulTownsStayWhereTheyWerePut() = check(towns(DOUBTFUL))
+
+    @Test
+    fun abroadItIsTheNearestInKind() = check(towns(FAR))
+
+    @Test
+    fun aTownHighOverItsCountryHasSpruce() {
+        for ((name, lat, lon, metres) in listOf(
+            listOf("Big Bear Lake", 34.24, -116.91, 2060.0), listOf("Idyllwild", 33.74, -116.72, 1640.0), listOf("Government Camp", 45.30, -121.75, 1190.0), listOf("Angel Fire", 36.39, -105.29, 2560.0),
+            listOf("Cloudcroft", 32.96, -105.74, 2640.0),
+        )) assertEquals(name as String, Setting.Rockies, SettingChoice.of(lat as Double, lon as Double, metres as Double))
+        assertEquals("a wrong height changes nothing", Setting.California, SettingChoice.of(38.58, -121.49, Double.NaN))
+        assertEquals(Setting.California, SettingChoice.of(38.58, -121.49, 99_999.0))
+        assertEquals("the hills of the East are not the Rockies", Setting.Appalachia, SettingChoice.of(35.76, -82.27, 2037.0))
+    }
+
+    @Test
+    fun theFiveCitiesKeepTheirCircles() {
+        val catalogue = checkNotNull(CityCatalogue.read(File("src/main/assets/cities/catalogue.json").readText()))
+        fun city(lat: Double, lon: Double) = SettingChoice.home(catalogue, lat, lon).city?.city
+        val cities = catalogue.entries.filter { it.around != null }
+        assertEquals(setOf("atl", "aug", "door", "la", "ny"), cities.map { it.city }.toSet())
+        for (c in cities) {
+            val o = c.around!!
+            assertEquals(c.name, c.city, city(o.lat, o.lon))
+            val north = o.km / 111.2
+            assertEquals("${c.name}, just inside", c.city, city(o.lat + north * .98, o.lon))
+            assertNull("${c.name}, just outside", city(o.lat + north * 1.02, o.lon))
+        }
+        // Without its city each of them is still in a land that fits, for the day on which a pack is broken.
+        assertEquals(
+            listOf(Setting.South, Setting.South, Setting.Marsh, Setting.California, Setting.Marsh),
+            listOf("atl", "aug", "door", "la", "ny").map { n -> catalogue[n]!!.around!!.let { SettingChoice.of(it.lat, it.lon) } },
+        )
+        assertNull("the river stands for no place", city(38.63, -90.20))
+        val nowhere = SettingChoice.home(catalogue, Double.NaN, 0.0)
+        assertNull(nowhere.city)
+        assertEquals(Setting.Plains, nowhere.setting)
+    }
+
+    @Test
+    fun everyPlaceOnEarthHasASetting() {
+        for (lat in -90..90) for (lon in -360..360 step 3) assertNotNull(SettingChoice.of(lat.toDouble(), lon.toDouble()))
+        assertEquals("across the date line", SettingChoice.of(52.0, 179.0), SettingChoice.of(52.0, -181.0))
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, 91.0)) assertEquals(Setting.Plains, SettingChoice.of(bad, -100.0))
+        assertEquals(Setting.Plains, SettingChoice.of(40.0, Double.NaN))
+    }
+
+    /** Lines drawn by hand must not leave crumbs of a third land between two. Every setting is one area or a few large ones. */
+    @Test
+    fun noCrumbsLieBetweenTheLands() {
+        val rows = (0..100).map { 24.6 + it * .25 }
+        val columns = (0..230).map { -124.9 + it * .25 }
+        val grid = rows.map { lat -> columns.map { SettingChoice.of(lat, it) } }
+        val seen = Array(rows.size) { BooleanArray(columns.size) }
+        val crumbs = ArrayList<String>()
+        for (r in rows.indices) for (c in columns.indices) if (!seen[r][c]) {
+            val land = ArrayList<Pair<Int, Int>>()
+            val open = ArrayDeque(listOf(r to c))
+            seen[r][c] = true
+            while (open.isNotEmpty()) {
+                val (y, x) = open.removeFirst()
+                land += y to x
+                for (dy in -1..1) for (dx in -1..1) {
+                    val at = y + dy to x + dx
+                    if (at.first in rows.indices && at.second in columns.indices && !seen[at.first][at.second] && grid[at.first][at.second] == grid[y][x]) {
+                        seen[at.first][at.second] = true
+                        open += at
+                    }
+                }
+            }
+            if (land.size < 6) crumbs += "${grid[r][c].land} at ${rows[r]}, ${columns[c]}: ${land.size}"
+        }
+        assertEquals("", crumbs.joinToString("\n"))
+    }
+
+    @Test
+    fun theLeavesGoByLatitudeHeightAndSea() {
+        fun months(lat: Double, lon: Double, metres: Double? = null) = SettingChoice.leafless(lat, lon, metres).sorted()
+        assertEquals("Leadville", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(39.25, -106.29, 3100.0))
+        assertEquals("Stonington, Maine", listOf(1, 2, 3, 4, 11, 12), months(44.16, -68.67))
+        assertEquals("Red Cloud", listOf(1, 2, 3, 4, 11, 12), months(40.09, -98.52, 520.0))
+        assertEquals("Washington", listOf(1, 2, 3, 12), months(38.90, -77.04))
+        assertEquals("Seattle, by the mild sea", listOf(1, 2, 3, 12), months(47.61, -122.33))
+        assertEquals("Thibodaux", listOf(1, 2, 12), months(29.80, -90.82))
+        assertEquals("Okeechobee", emptyList<Int>(), months(27.24, -80.83))
+        assertEquals("Honolulu", emptyList<Int>(), months(21.31, -157.86))
+        assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
+        assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
+        assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
+        // July has leaves in all of the lower 48, and where January has leaves too it is the far south.
+        for (r in 0..100) for (c in 0..115) (24.6 + r * .25 to -124.9 + c * .5).let { (lat, lon) ->
+            assertTrue("$lat, $lon", months(lat, lon).none { it in 6..9 })
+            assertTrue("$lat, $lon", 1 in months(lat, lon) || lat < 30.75)
+        }
+    }
+
+    @Test
+    fun whereNoLeafFallsBareIsTheDryHalfOfTheYear() {
+        val none = CityCatalogue(emptyList())
+        assertEquals(setOf(11, 12, 1, 2, 3, 4), SettingChoice.home(none, 27.24, -80.83).bare)
+        assertEquals("Darwin", (5..10).toSet(), SettingChoice.home(none, -12.46, 130.84).bare)
+        SettingChoice.home(none, 44.16, -68.67).run { assertEquals(leafless, bare) }
+        assertEquals("green all the year, and no print for a dry season", emptySet<Int>(), SettingChoice.home(none, 25.90, -97.50).bare)
+    }
+
+    private companion object {
+        const val SURE = """
+Red Cloud NE | 40.09 | -98.52 | 520 | plains
+Lincoln NE | 40.81 | -96.70 | 360 | plains
+Omaha NE | 41.26 | -95.94 | 330 | plains
+North Platte NE | 41.12 | -100.77 | 855 | plains
+Scottsbluff NE | 41.87 | -103.66 | 1180 | plains
+Wichita KS | 37.69 | -97.34 | 400 | plains
+Dodge City KS | 37.75 | -100.02 | 760 | plains
+Goodland KS | 39.35 | -101.71 | 1125 | plains
+Kansas City MO | 39.10 | -94.58 | 275 | plains
+Oklahoma City OK | 35.47 | -97.52 | 365 | plains
+Tulsa OK | 36.15 | -95.99 | 220 | plains
+Amarillo TX | 35.19 | -101.84 | 1100 | plains
+Lubbock TX | 33.58 | -101.86 | 990 | plains
+Dallas TX | 32.78 | -96.80 | 130 | plains
+Abilene TX | 32.45 | -99.73 | 520 | plains
+Fargo ND | 46.88 | -96.79 | 275 | plains
+Bismarck ND | 46.81 | -100.78 | 515 | plains
+Minot ND | 48.23 | -101.30 | 490 | plains
+Sioux Falls SD | 43.55 | -96.73 | 450 | plains
+Pierre SD | 44.37 | -100.35 | 440 | plains
+Des Moines IA | 41.59 | -93.62 | 290 | plains
+Iowa City IA | 41.66 | -91.53 | 205 | plains
+Peoria IL | 40.69 | -89.59 | 150 | plains
+Springfield IL | 39.80 | -89.65 | 180 | plains
+Indianapolis IN | 39.77 | -86.16 | 220 | plains
+Miles City MT | 46.41 | -105.84 | 720 | plains
+Billings MT | 45.78 | -108.50 | 950 | plains
+Cheyenne WY | 41.14 | -104.82 | 1850 | plains
+Lamar CO | 38.09 | -102.62 | 1105 | plains
+Pueblo CO | 38.25 | -104.61 | 1430 | plains
+Walla Walla WA | 46.06 | -118.34 | 290 | plains
+Leadville CO | 39.25 | -106.29 | 3100 | rockies
+Aspen CO | 39.19 | -106.82 | 2440 | rockies
+Boulder CO | 40.01 | -105.27 | 1630 | rockies
+Colorado Springs CO | 38.83 | -104.82 | 1840 | rockies
+Durango CO | 37.28 | -107.88 | 1990 | rockies
+Steamboat Springs CO | 40.48 | -106.83 | 2050 | rockies
+Jackson WY | 43.48 | -110.76 | 1900 | rockies
+Cody WY | 44.53 | -109.06 | 1530 | rockies
+Laramie WY | 41.31 | -105.59 | 2190 | rockies
+Bozeman MT | 45.68 | -111.04 | 1460 | rockies
+Missoula MT | 46.87 | -113.99 | 980 | rockies
+Helena MT | 46.59 | -112.04 | 1180 | rockies
+Kalispell MT | 48.20 | -114.31 | 900 | rockies
+Sun Valley ID | 43.70 | -114.35 | 1800 | rockies
+Coeur d'Alene ID | 47.68 | -116.78 | 665 | rockies
+Salt Lake City UT | 40.76 | -111.89 | 1290 | rockies
+Park City UT | 40.65 | -111.50 | 2100 | rockies
+Truckee CA | 39.33 | -120.18 | 1775 | rockies
+South Lake Tahoe CA | 38.94 | -119.98 | 1900 | rockies
+Mammoth Lakes CA | 37.65 | -118.97 | 2400 | rockies
+Deadwood SD | 44.38 | -103.73 | 1380 | rockies
+Portland ME | 43.66 | -70.26 | 20 | maine
+Stonington ME | 44.16 | -68.67 | 10 | maine
+Bar Harbor ME | 44.39 | -68.20 | 15 | maine
+Bangor ME | 44.80 | -68.78 | 36 | maine
+Presque Isle ME | 46.68 | -68.02 | 135 | maine
+Portsmouth NH | 43.07 | -70.76 | 6 | maine
+Concord NH | 43.21 | -71.54 | 88 | maine
+North Conway NH | 44.05 | -71.13 | 160 | maine
+Burlington VT | 44.48 | -73.21 | 60 | maine
+Montpelier VT | 44.26 | -72.58 | 160 | maine
+Phoenix AZ | 33.45 | -112.07 | 330 | southwest
+Tucson AZ | 32.22 | -110.97 | 730 | southwest
+Yuma AZ | 32.69 | -114.63 | 43 | southwest
+Sedona AZ | 34.87 | -111.76 | 1320 | southwest
+Page AZ | 36.91 | -111.46 | 1310 | southwest
+Las Vegas NV | 36.17 | -115.14 | 610 | southwest
+Palm Springs CA | 33.83 | -116.55 | 145 | southwest
+Barstow CA | 34.90 | -117.02 | 660 | southwest
+Furnace Creek CA | 36.46 | -116.87 | -58 | southwest
+St. George UT | 37.10 | -113.58 | 870 | southwest
+Moab UT | 38.57 | -109.55 | 1230 | southwest
+Albuquerque NM | 35.08 | -106.65 | 1620 | southwest
+Santa Fe NM | 35.69 | -105.94 | 2190 | southwest
+Taos NM | 36.41 | -105.57 | 2120 | southwest
+Las Cruces NM | 32.32 | -106.77 | 1190 | southwest
+Roswell NM | 33.39 | -104.52 | 1090 | southwest
+El Paso TX | 31.76 | -106.49 | 1140 | southwest
+Terlingua TX | 29.32 | -103.62 | 880 | southwest
+New Orleans LA | 29.95 | -90.07 | 1 | south
+Thibodaux LA | 29.80 | -90.82 | 4 | south
+Lafayette LA | 30.22 | -92.02 | 11 | south
+Shreveport LA | 32.52 | -93.75 | 43 | south
+Natchez MS | 31.56 | -91.40 | 60 | south
+Jackson MS | 32.30 | -90.18 | 85 | south
+Biloxi MS | 30.40 | -88.89 | 6 | south
+Memphis TN | 35.15 | -90.05 | 100 | south
+Pine Bluff AR | 34.23 | -92.00 | 68 | south
+Mobile AL | 30.69 | -88.04 | 3 | south
+Montgomery AL | 32.37 | -86.30 | 73 | south
+Tallahassee FL | 30.44 | -84.28 | 60 | south
+Pensacola FL | 30.42 | -87.22 | 30 | south
+Albany GA | 31.58 | -84.16 | 60 | south
+Macon GA | 32.84 | -83.63 | 115 | south
+Houston TX | 29.76 | -95.37 | 15 | south
+Beaumont TX | 30.08 | -94.13 | 5 | south
+Miami FL | 25.76 | -80.19 | 2 | florida
+Key West FL | 24.56 | -81.78 | 2 | florida
+Okeechobee FL | 27.24 | -80.83 | 8 | florida
+Orlando FL | 28.54 | -81.38 | 30 | florida
+Tampa FL | 27.95 | -82.46 | 3 | florida
+Fort Myers FL | 26.64 | -81.87 | 3 | florida
+Naples FL | 26.14 | -81.79 | 2 | florida
+Gainesville FL | 29.65 | -82.32 | 50 | florida
+Daytona Beach FL | 29.21 | -81.02 | 3 | florida
+Jacksonville FL | 30.33 | -81.66 | 5 | florida
+Newburyport MA | 42.81 | -70.87 | 10 | marsh
+Barnstable MA | 41.70 | -70.30 | 10 | marsh
+Providence RI | 41.82 | -71.41 | 20 | marsh
+New Haven CT | 41.31 | -72.92 | 18 | marsh
+Montauk NY | 41.04 | -71.95 | 10 | marsh
+Atlantic City NJ | 39.36 | -74.42 | 2 | marsh
+Lewes DE | 38.77 | -75.14 | 4 | marsh
+Annapolis MD | 38.98 | -76.49 | 12 | marsh
+Baltimore MD | 39.29 | -76.61 | 10 | marsh
+Washington DC | 38.90 | -77.04 | 10 | marsh
+Norfolk VA | 36.85 | -76.29 | 2 | marsh
+Wilmington NC | 34.23 | -77.94 | 9 | marsh
+Charleston SC | 32.78 | -79.93 | 3 | marsh
+Savannah GA | 32.08 | -81.09 | 6 | marsh
+Brunswick GA | 31.15 | -81.49 | 3 | marsh
+Duluth MN | 46.79 | -92.10 | 210 | lakes
+Grand Marais MN | 47.75 | -90.33 | 190 | lakes
+Marquette MI | 46.54 | -87.40 | 200 | lakes
+Grand Marais MI | 46.67 | -85.99 | 200 | lakes
+Traverse City MI | 44.76 | -85.62 | 180 | lakes
+Detroit MI | 42.33 | -83.05 | 180 | lakes
+Grand Rapids MI | 42.96 | -85.67 | 195 | lakes
+Green Bay WI | 44.51 | -88.01 | 180 | lakes
+Milwaukee WI | 43.04 | -87.91 | 190 | lakes
+Chicago IL | 41.88 | -87.63 | 180 | lakes
+Michigan City IN | 41.71 | -86.90 | 190 | lakes
+Cleveland OH | 41.50 | -81.69 | 200 | lakes
+Erie PA | 42.13 | -80.09 | 200 | lakes
+Buffalo NY | 42.89 | -78.88 | 180 | lakes
+Rochester NY | 43.16 | -77.61 | 155 | lakes
+Oswego NY | 43.46 | -76.51 | 90 | lakes
+Marshall NC | 35.80 | -82.68 | 500 | appalachia
+Asheville NC | 35.60 | -82.55 | 650 | appalachia
+Boone NC | 36.22 | -81.67 | 1015 | appalachia
+Roanoke VA | 37.27 | -79.94 | 285 | appalachia
+Charlottesville VA | 38.03 | -78.48 | 180 | appalachia
+Charleston WV | 38.35 | -81.63 | 180 | appalachia
+Elkins WV | 38.93 | -79.85 | 590 | appalachia
+Knoxville TN | 35.96 | -83.92 | 270 | appalachia
+Chattanooga TN | 35.05 | -85.31 | 205 | appalachia
+Hazard KY | 37.25 | -83.19 | 265 | appalachia
+Pittsburgh PA | 40.44 | -80.00 | 230 | appalachia
+State College PA | 40.79 | -77.86 | 350 | appalachia
+Scranton PA | 41.41 | -75.66 | 230 | appalachia
+Binghamton NY | 42.10 | -75.92 | 260 | appalachia
+Woodstock NY | 42.04 | -74.12 | 170 | appalachia
+Seattle WA | 47.61 | -122.33 | 50 | northwest
+La Conner WA | 48.39 | -122.50 | 5 | northwest
+Olympia WA | 47.04 | -122.90 | 30 | northwest
+Forks WA | 47.95 | -124.39 | 90 | northwest
+Portland OR | 45.52 | -122.68 | 15 | northwest
+Eugene OR | 44.05 | -123.09 | 130 | northwest
+Astoria OR | 46.19 | -123.83 | 7 | northwest
+Coos Bay OR | 43.37 | -124.22 | 3 | northwest
+Hood River OR | 45.71 | -121.52 | 50 | northwest
+Eureka CA | 40.80 | -124.16 | 12 | northwest
+San Francisco CA | 37.77 | -122.42 | 16 | california
+Sacramento CA | 38.58 | -121.49 | 9 | california
+Fresno CA | 36.74 | -119.79 | 94 | california
+Bakersfield CA | 35.37 | -119.02 | 123 | california
+Monterey CA | 36.60 | -121.89 | 8 | california
+Cambria CA | 35.56 | -121.08 | 20 | california
+Santa Barbara CA | 34.42 | -119.70 | 15 | california
+San Diego CA | 32.72 | -117.16 | 19 | california
+Napa CA | 38.30 | -122.29 | 6 | california
+Redding CA | 40.59 | -122.39 | 172 | california
+Mendocino CA | 39.31 | -123.80 | 47 | california
+Sonora CA | 37.98 | -120.38 | 545 | california
+"""
+
+        const val DOUBTFUL = """
+Denver CO | 39.74 | -104.99 | 1609 | rockies
+Trinidad CO | 37.17 | -104.50 | 1835 | plains
+Casper WY | 42.85 | -106.32 | 1560 | plains
+Great Falls MT | 47.50 | -111.30 | 1010 | plains
+Rapid City SD | 44.08 | -103.23 | 980 | plains
+Spokane WA | 47.66 | -117.43 | 570 | rockies
+Boise ID | 43.62 | -116.20 | 820 | rockies
+Twin Falls ID | 42.56 | -114.46 | 1140 | rockies
+Yakima WA | 46.60 | -120.51 | 325 | plains
+Wenatchee WA | 47.42 | -120.31 | 240 | plains
+Bend OR | 44.06 | -121.31 | 1105 | rockies
+Klamath Falls OR | 42.22 | -121.78 | 1250 | rockies
+Medford OR | 42.33 | -122.87 | 420 | northwest
+Reno NV | 39.53 | -119.81 | 1370 | rockies
+Elko NV | 40.83 | -115.76 | 1540 | rockies
+Cedar City UT | 37.68 | -113.06 | 1780 | rockies
+Grand Junction CO | 39.06 | -108.55 | 1400 | southwest
+Flagstaff AZ | 35.20 | -111.65 | 2106 | rockies
+Midland TX | 32.00 | -102.08 | 850 | plains
+Austin TX | 30.27 | -97.74 | 150 | plains
+San Antonio TX | 29.42 | -98.49 | 200 | plains
+Laredo TX | 27.51 | -99.51 | 137 | southwest
+Brownsville TX | 25.90 | -97.50 | 10 | south
+Tyler TX | 32.35 | -95.30 | 165 | south
+Little Rock AR | 34.75 | -92.29 | 100 | south
+Fayetteville AR | 36.06 | -94.16 | 425 | appalachia
+Springfield MO | 37.21 | -93.29 | 395 | appalachia
+St. Louis MO | 38.63 | -90.20 | 140 | plains
+Paducah KY | 37.08 | -88.60 | 104 | south
+Nashville TN | 36.16 | -86.78 | 170 | appalachia
+Louisville KY | 38.25 | -85.76 | 142 | appalachia
+Cincinnati OH | 39.10 | -84.51 | 147 | appalachia
+Columbus OH | 39.96 | -83.00 | 275 | plains
+Akron OH | 41.08 | -81.52 | 306 | appalachia
+Bloomington IN | 39.17 | -86.53 | 235 | appalachia
+Birmingham AL | 33.52 | -86.80 | 187 | appalachia
+Charlotte NC | 35.23 | -80.84 | 230 | appalachia
+Raleigh NC | 35.78 | -78.64 | 96 | appalachia
+Greenville SC | 34.85 | -82.39 | 295 | appalachia
+Columbia SC | 34.00 | -81.03 | 89 | south
+Fayetteville NC | 35.05 | -78.88 | 70 | south
+Greenville NC | 35.61 | -77.37 | 17 | marsh
+Richmond VA | 37.54 | -77.44 | 50 | marsh
+Philadelphia PA | 39.95 | -75.17 | 12 | marsh
+Hartford CT | 41.76 | -72.69 | 18 | marsh
+Worcester MA | 42.26 | -71.80 | 146 | marsh
+Springfield MA | 42.10 | -72.59 | 21 | appalachia
+Albany NY | 42.65 | -73.75 | 45 | appalachia
+Lake Placid NY | 44.28 | -73.98 | 550 | appalachia
+Syracuse NY | 43.05 | -76.15 | 120 | lakes
+Lansing MI | 42.73 | -84.56 | 265 | lakes
+Toledo OH | 41.65 | -83.54 | 187 | lakes
+Madison WI | 43.07 | -89.40 | 266 | plains
+Wausau WI | 44.96 | -89.63 | 365 | lakes
+Minneapolis MN | 44.98 | -93.27 | 255 | plains
+Bemidji MN | 47.47 | -94.88 | 410 | lakes
+"""
+
+        const val FAR = """
+Anchorage | 61.22 | -149.90 | 30 | rockies
+Fairbanks | 64.84 | -147.72 | 136 | rockies
+Juneau | 58.30 | -134.42 | 17 | northwest
+Ketchikan | 55.34 | -131.65 | 5 | northwest
+Kodiak | 57.79 | -152.41 | 10 | northwest
+Dutch Harbor | 53.89 | -166.54 | 5 | maine
+Nome | 64.50 | -165.41 | 6 | plains
+Honolulu | 21.31 | -157.86 | 5 | florida
+Hilo | 19.71 | -155.08 | 18 | florida
+San Juan | 18.47 | -66.11 | 8 | florida
+Nassau | 25.05 | -77.35 | 5 | florida
+Vancouver | 49.26 | -123.11 | 70 | northwest
+Banff | 51.18 | -115.57 | 1383 | rockies
+Calgary | 51.05 | -114.07 | 1045 | plains
+Saskatoon | 52.13 | -106.67 | 480 | plains
+Winnipeg | 49.90 | -97.14 | 240 | plains
+Thunder Bay | 48.38 | -89.25 | 200 | lakes
+Toronto | 43.65 | -79.38 | 76 | lakes
+Ottawa | 45.42 | -75.70 | 70 | lakes
+Montreal | 45.50 | -73.57 | 30 | maine
+Quebec | 46.81 | -71.21 | 60 | maine
+Halifax | 44.65 | -63.58 | 20 | maine
+St. John's | 47.56 | -52.71 | 10 | maine
+Tijuana | 32.51 | -117.04 | 20 | california
+Hermosillo | 29.07 | -110.96 | 210 | southwest
+Monterrey | 25.67 | -100.31 | 540 | southwest
+Cancun | 21.16 | -86.85 | 5 | florida
+London | 51.51 | -.13 | 11 | marsh
+Dublin | 53.35 | -6.26 | 20 | northwest
+Edinburgh | 55.95 | -3.19 | 47 | northwest
+Bergen | 60.39 | 5.32 | 12 | northwest
+Amsterdam | 52.37 | 4.90 | 0 | marsh
+Copenhagen | 55.68 | 12.57 | 5 | marsh
+Helsinki | 60.17 | 24.94 | 10 | lakes
+Reykjavik | 64.15 | -21.94 | 15 | maine
+Rome | 41.90 | 12.50 | 21 | california
+Lisbon | 38.72 | -9.14 | 20 | california
+Innsbruck | 47.27 | 11.39 | 574 | rockies
+Prague | 50.08 | 14.44 | 200 | appalachia
+Kyiv | 50.45 | 30.52 | 179 | plains
+Cairo | 30.04 | 31.24 | 23 | southwest
+Riyadh | 24.71 | 46.68 | 612 | southwest
+Cape Town | -33.92 | 18.42 | 10 | california
+Singapore | 1.35 | 103.82 | 15 | florida
+Kyoto | 35.01 | 135.77 | 50 | appalachia
+Shanghai | 31.23 | 121.47 | 4 | south
+Alice Springs | -23.70 | 133.88 | 545 | southwest
+Melbourne | -37.81 | 144.96 | 31 | california
+Auckland | -36.85 | 174.76 | 20 | northwest
+Buenos Aires | -34.60 | -58.38 | 25 | plains
+Santiago | -33.45 | -70.67 | 570 | california
+La Paz | -16.50 | -68.15 | 3640 | rockies
+"""
+    }
+}

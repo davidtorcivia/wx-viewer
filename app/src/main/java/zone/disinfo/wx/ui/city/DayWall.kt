@@ -84,7 +84,7 @@ internal class GlassSeat(private val turn: PageTurn, private val page: CityPage)
     private val veil = Animatable(1f)
 
     /** The hour that the press is to print. Before the first day is wholly there, that is the last hour, which the wall covers. */
-    fun hour(): Float = turn.glass { page.view?.day(it.day.toEpochDay())?.hour }
+    fun hour(): Float = turn.glass { page.scene?.hour(it.day.toEpochDay()) }
 
     /** At which place of [turn] it hangs in a frame; null where it fills the page. */
     val at: Float? get() = if (turn.onWall) rested else null
@@ -130,8 +130,8 @@ internal class GlassSeat(private val turn: PageTurn, private val page: CityPage)
 @Composable
 internal fun DayWall(lie: PageLie, turn: PageTurn, days: List<Long>, frames: DayFrames, page: CityPage, seat: GlassSeat, motion: Boolean) {
     val fibres = rememberFibres()
-    val view = page.view
-    val strokes = remember(view) { days.associateWith { d -> view?.day(d)?.let { view.strokes(it.hour.toFloat()) } } }
+    val view = page.scene
+    val strokes = remember(view) { days.associateWith { d -> view?.hour(d)?.let { view.strokes(it.toFloat()) } } }
     val falls by remember(strokes) { derivedStateOf { turn.nearWall && strokes.values.any { it != null } } }
     val seconds = if (falls && motion) rememberFall() else null
     Canvas(Modifier.fillMaxSize()) {
