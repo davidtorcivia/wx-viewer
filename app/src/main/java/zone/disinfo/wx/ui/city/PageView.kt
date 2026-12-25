@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import zone.disinfo.wx.city.press.CityForecast
@@ -274,7 +275,8 @@ private data class PageMeasure(val plain: PageLie, private val beam: PageLie, pr
         val broad = (lie.width - lie.panel).toDouble()
         val tall = lie.height.toDouble()
         return if (lie.beside) PressWindow(broad, tall, printed, 0.0, 0.0, tall, widest.toDouble(), if (lie.numberBeside != null) 0.0 else min(high, tall * .3))
-        else PressWindow(broad, tall, printed, words, lie.namesFoot.toDouble(), lie.foot.toDouble(), widest.toDouble(), high)
+        // On the lowest pages it is as high as there is room: the camera makes it smaller only for what is in the picture.
+        else PressWindow(broad, tall, printed, words, lie.namesFoot.toDouble(), lie.foot.toDouble(), widest.toDouble(), min(high, max(LEAST_NUMBER, lie.foot - words - 6)))
     }
 
     private companion object {
@@ -282,6 +284,7 @@ private data class PageMeasure(val plain: PageLie, private val beam: PageLie, pr
         /** Against the number that the drawing of a city asks for on its own. */
         const val NUMBER = .76
     }
+        const val LEAST_NUMBER = 24.0
 }
 
 /** The hours as one thing for a screen reader and for keys: it has a value that can be raised and lowered, and says all there is to say of the hour as one sentence. */
