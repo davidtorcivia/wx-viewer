@@ -2,7 +2,9 @@ package zone.disinfo.wx.city.press
 
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.zip.GZIPInputStream
 import kotlin.math.abs
+import kotlin.math.max
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -24,7 +26,8 @@ import zone.disinfo.wx.city.Refusal
 class ProvingTest {
     private fun resource(name: String) = checkNotNull(javaClass.getResourceAsStream("/$name")) { name }.readBytes()
 
-    private val bytes = resource("proving.pack")
+    /** The device test prints it too, so it lies with the prints of that. */
+    private val bytes = File("src/androidTest/assets/press/proving.pack").readBytes()
     private val pack = CityPack.open(bytes, CityStore.sha256(bytes))
     private val numbers = CityNumbers.of(pack)
     private val values = JSONObject(String(resource("proving-values.json")))
@@ -253,44 +256,284 @@ class ProvingTest {
         override fun hairs(seed: Int) = picture("hairs", 824, 1784)
     }
 
-    /** With PRESS_PROOF=<folder> and PRESS_CITY=proving the calls are written there as [PressProofTest] does, so that a browser compiles both editions of the last pass. */
-    @Test
-    fun theHandPrintsTheCityWithItsWindowsAndWithItsClouds() = shelf.use { planes ->
-        val mind = CityMind(numbers, numbers.example(), Company.Story, planes.weights)
-        // The mind knows nothing of clouds and fronts yet: one of each, which no dot of the sheet belongs to, takes the longer text of the last pass.
-        var isMore = false
-        val both = object : PressMind by mind {
-            override fun frame(moment: PressMoment, page: PressPage): PressFrame = mind.frame(moment, page).let { if (isMore) more(it) else it }
-        }
-        val lay = PressLay(824, 1450, 0f, 0f, 2f, .5f)
-        val page = PressPage(lay, null, null, null, null)
-        PaperChip(System.getenv("PRESS_PROOF")?.let(::File)?.takeIf { System.getenv("PRESS_CITY") == "proving" }).use { paper ->
-            val hand = PressHand(both, planes, stock, { _, _ -> page }, Executor { it.run() }) {}
-            hand.open()
-            // In the browser the second and the third must be the same picture.
-            for ((m, with) in listOf("5" to false, "22.5" to false, "22.5" to true)) {
-                isMore = with
-                val moment = PressMoment(m.toDouble())
-                var tries = 0
-                while (!hand.print(moment, page) || !hand.isWhole) {
-                    hand.work()
-                    assertTrue("no picture", ++tries < 1000)
-                }
-                assertEquals(PressPrograms.frame(more = isMore, panes = true), paper.printed)
-                paper.name("h${m.replace('.', '_')}${if (with) "-more" else ""}")
+    /** Every fourth number a dot, row for row. */
+    private fun row(p: PressFrame, y: Int, from: Int, dots: Int) = p.palette.copyOfRange((y * PressFrame.PALETTE_WIDTH + from) * 4, (y * PressFrame.PALETTE_WIDTH + from + dots) * 4)
+
+    /** Within 1e-4. The kit's list has six figures of a number, so of 320.1234 the last ones are not in it. */
+    private fun assertNear(what: String, told: Double, here: Double) {
+        val far = far ?: return assertEquals(what, told, here, max(1e-4, abs(told) * 5.1e-6))
+        if (!(abs(told - here) <= max(1e-4, abs(told) * 5.1e-6))) far += "$what: $told, here $here"
+    }
+
+    /** Where many numbers are asked at once, all that are wrong are told together. */
+    private var far: ArrayList<String>? = null
+
+    private fun assertRow(what: String, told: JSONArray, here: FloatArray) {
+        assertEquals(what, told.length(), here.size)
+        for (i in here.indices) assertNear("$what, dot ${i / 4}, number ${i % 4}", told.getDouble(i), here[i].toDouble())
+    }
+
+    private fun assertDots(what: String, told: JSONArray, here: FloatArray) {
+        assertEquals(what, told.length() * 4, here.size)
+        for (i in here.indices) assertNear("$what, dot ${i / 4}, number ${i % 4}", told.getJSONArray(i / 4).optDouble(i % 4, 0.0), here[i].toDouble())
+    }
+
+    private class Asked(val name: String, val moment: PressMoment, val told: JSONObject)
+
+    /** The moments of the kit's list, by the names that the prints have. */
+    private val asked: List<Asked> = values.getJSONArray("moments").let { all -> List(all.length()) { all.getJSONObject(it) } }.map { o ->
+        when (val m = o.get("m")) {
+            is Number -> Asked("h${if (m.toDouble() < 10) "0" else ""}${if (m.toDouble() % 1 == 0.0) "${m.toInt()}" else "${m.toDouble()}".replace('.', '_')}", PressMoment(m.toDouble()), o)
+            is JSONObject -> {
+                val w = Weather.entries.first { it.name.lowercase() == m.getString("weather") }
+                Asked("${m.getString("weather")}-${m.getInt("clock")}", PressMoment(0.0, wish = Wish(w, m.getDouble("clock"), m.getDouble("amount"))), o)
             }
-            assertNotNull(paper.said["corner"])
-            assertEquals(listOf(1, 0), paper.said["nk"])
-            assertEquals(listOf(1, 0), paper.said["nf"])
+            else -> error("$m")
         }
     }
 
-    /** The same picture with one cloud and one front in row 4 that have no strength. */
-    private fun more(p: PressFrame) = PressFrame(
-        p.palette.copyOf().also { v ->
-            val dots = frontDots(numbers.story.fronts[1], 1, numbers.story.fronts[1].line[0].copyOfRange(1, 5), 0.0)
-            dots.copyInto(v, (PaletteDots.ROW * PressFrame.PALETTE_WIDTH + PaletteDots.FRONTS) * 4)
-        }, -1, p.figures, p.sky, p.band, p.wx1, p.wx2, p.wx3, p.sunp, p.moonp, p.moonk, p.qb1, p.qb2, p.qb3, p.foot, p.nc, p.cw, p.ci, p.fd, p.nl, p.lp, p.lq, p.lc, p.nz, p.bz, p.paper, p.kBand, p.kCl, p.kCs, p.kSun, p.kMoon, p.kFog, p.kLine,
-        p.kSnow, p.kWarm, p.kFlake, p.words, p.top, p.falls, p.moves, skies = 1, fronts = 1,
-    )
+    private val lay = PressLay(824, 1450, 0f, 0f, 2f, .5f)
+    private val page = PressPage(lay, null, null, null, null)
+
+    @Test
+    fun everyMomentHasAllNumbersOfTheWebPress() {
+        assertEquals(18, asked.size)
+        val mind = CityMind(numbers, numbers.example(), Company.Story)
+        val skies = CitySkies(numbers)
+        val windows = CityWindows(numbers)
+        val inks = numbers.inks.size
+        // Forwards and backwards: what a picture leaves in the palette is never seen in the next one.
+        for (q in asked + asked.asReversed()) {
+            val o = q.told
+            val a = mind.light(q.moment)
+            val w = a.air
+            val air = listOf(w.few, w.lid, w.fog, w.rain, w.drizzle, w.bolt, w.fall, w.lie, w.ice, w.smoke, w.heat, w.wind, w.wet)
+            o.getJSONArray("air").let { l -> air.forEachIndexed { i, v -> assertNear("${q.name} air $i", l.getDouble(i), v) } }
+            assertNear("${q.name} up", o.getDouble("up"), w.up)
+            val has = o.getJSONObject("has")
+            assertEquals("${q.name} has", has.keys().asSequence().toSet(), w.has.keys.map { it.name.lowercase() }.toSet())
+            for ((name, much) in w.has) assertNear("${q.name} has $name", has.getDouble(name.name.lowercase()), much)
+            assertEquals(q.name, o.getString("name"), a.name.name.lowercase())
+            val pen = mind.pen(a)
+            o.getJSONObject("pen").let {
+                assertEquals("${q.name} ink", it.getString("ink"), pen.ink.name.lowercase())
+                assertEquals("${q.name} ink of the number", it.getString("num"), pen.number.name.lowercase())
+                assertNear("${q.name} sure", it.getDouble("sure"), pen.sure)
+                assertNear("${q.name} sure of the number", it.getDouble("nsure"), pen.numberSure)
+            }
+
+            val clouds = skies.clouds(a, 0.0)
+            val c = o.getJSONArray("clouds")
+            assertEquals("${q.name} clouds", List(c.length()) { c.getJSONObject(it).run { getString("name") to getInt("over") } }, clouds.map { numbers.skies[numbers.story.clouds[it.place].sky].name to it.over })
+            clouds.forEachIndexed { i, k -> assertDots("${q.name} cloud $i", c.getJSONObject(i).getJSONArray("v"), k.dots) }
+            val fronts = skies.fronts(a)
+            val f = o.getJSONArray("fronts")
+            assertEquals("${q.name} fronts", List(f.length()) { f.getJSONObject(it).run { getInt("i") to flagged("light") } }, fronts.map { it.place to (it.facts.at == null) })
+            fronts.forEachIndexed { i, k -> assertDots("${q.name} front $i", f.getJSONObject(i).getJSONArray("v"), k.dots) }
+
+            val lit = o.getJSONObject("windows")
+            val burning = numbers.panes.associate { p -> p.id to windows.at(p.id, a.hour, a.clock, a.story != null) { w.lid } }.filterValues { (it?.on ?: 0.0) > 0 }
+            assertEquals("${q.name} windows", lit.keys().asSequence().toSet(), burning.keys)
+            for ((id, p) in burning) lit.getJSONObject(id).let {
+                assertNear("${q.name} window $id", it.getDouble("on"), p!!.on)
+                assertEquals("${q.name} window $id", it.optString("how"), when (p.how) { Lit.Plain -> ""; Lit.Blind -> "s"; Lit.Television -> "t" })
+                assertLab(it.getString("c"), p.colour)
+            }
+
+            val frame = mind.frame(q.moment, page)
+            val people = o.getJSONArray("people")
+            val here = frame.figures.filter { numbers.figures[it.figure].plant == null }
+            assertEquals("${q.name} people", List(people.length()) { people.getJSONArray(it).run { getString(0) to getInt(3) } }, here.map { numbers.figures[it.figure].name to it.pose })
+            here.forEachIndexed { i, p ->
+                val t = people.getJSONArray(i)
+                assertNear("${q.name} person $i x", t.getDouble(1), p.x.toDouble())
+                assertNear("${q.name} person $i y", t.getDouble(2), p.y.toDouble())
+                assertNear("${q.name} person $i size", t.getDouble(4), p.size.toDouble())
+            }
+
+            val rows = o.getJSONObject("rows")
+            for (y in listOf(0, 1, 5, 6)) row(frame, y, 1, inks).let { mine ->
+                val told = rows.optJSONArray("$y")
+                if (told == null) assertTrue("${q.name} row $y is empty", mine.all { it == 0f }) else assertRow("${q.name} row $y", told, mine)
+            }
+            rows.getJSONArray("4 clouds").let { assertRow("${q.name} clouds in the palette", it, row(frame, 4, 0, it.length() / 4)) }
+            rows.getJSONArray("4 front 96 to 119").let { assertRow("${q.name} what is behind", it, row(frame, 4, 96, 24)) }
+            rows.getJSONArray("24 windows").let { assertRow("${q.name} windows in the palette", it, row(frame, 24, 1, numbers.panes.size)) }
+            assertEquals(q.name, listOf(clouds.size, fronts.size), listOf(frame.skies, frame.fronts))
+            assertEquals(q.name, clouds.any { it.over > 0 }, frame.skiesOverLand)
+            assertEquals(q.name, a.sides.isNotEmpty(), frame.frontOfWeather)
+        }
+    }
+
+    /** Lays [value] at the end of [path] into the numbers of a city, or takes away what is there. */
+    private fun JSONObject.lay(path: JSONArray, value: Any?) {
+        var at: Any = this
+        for (i in 0 until path.length() - 1) at = path.get(i).let { k -> (at as? JSONObject)?.get(k as String) ?: (at as JSONArray).get(k as Int) }
+        val last = path.get(path.length() - 1)
+        when (val o = at) {
+            is JSONObject -> if (value == null || value == JSONObject.NULL) o.remove(last as String) else o.put(last as String, value)
+            is JSONArray -> o.put(last as Int, value)
+        }
+    }
+
+    /**
+     * `proving-more.json` has what the 18 moments do not ask: lights of the city's own by the clock and by the story, two inks of words, a moon with its own way, windows in a forecast, clouds by
+     * the sun, by the clock and by the weather, three kinds of fronts of light, all weathers of a city without low fog and high snow, and pictures that move. The web press made it with the same
+     * changes of the same pack.
+     */
+    @Test
+    fun whateverACitySaysTheNumbersAreThoseOfTheWebPress() {
+        val more = JSONObject(GZIPInputStream(resource("proving-more.json.gz").inputStream()).reader().readText())
+        val said = more.getJSONObject("page")
+        fun floats(name: String) = said.getJSONArray(name).let { l -> FloatArray(l.length()) { l.getDouble(it).toFloat() } }
+        val page = PressPage(PressLay(206, 363, 0f, 0f, .5f, .5f), floats("words"), floats("number"), null, floats("band"))
+        val variants = more.getJSONArray("variants")
+        val wrong = ArrayList<String>().also { far = it }
+        for (n in 0 until variants.length()) {
+            val variant = variants.getJSONObject(n)
+            val changes = variant.getJSONArray("changes")
+            val city = CityNumbers.read(changed { for (i in 0 until changes.length()) changes.getJSONArray(i).let { lay(it.getJSONArray(0), it.opt(1)) } })
+            val mind = CityMind(city, city.example(), Company.Story)
+            val moments = variant.getJSONArray("moments")
+            for (i in 0 until moments.length()) {
+                val o = moments.getJSONObject(i)
+                val step = o.optDouble("step", 0.0)
+                val moment = when (val m = o.get("m")) {
+                    is JSONObject -> PressMoment(0.0, step, o.has("step"), Wish(Weather.entries.first { it.name.lowercase() == m.getString("weather") }, m.getDouble("clock"), m.getDouble("amount")))
+                    else -> PressMoment((m as Number).toDouble(), step, o.has("step"))
+                }
+                val at = "${variant.getString("name")} ${o.get("m")}${if (o.has("step")) " step ${o.get("step")}" else ""}"
+                val a = mind.light(moment)
+                assertEquals(at, o.getString("name"), a.name.name.lowercase())
+                o.getJSONArray("tone").let { l -> for (k in a.tone.v.indices) assertNear("$at tone $k", l.getDouble(k), a.tone.v[k]) }
+                val pen = mind.pen(a)
+                assertEquals("$at pen", o.getJSONArray("pen").let { it.getString(0) to it.getString(2) }, pen.ink.name.lowercase() to pen.number.name.lowercase())
+                assertNear("$at sure", o.getJSONArray("pen").getDouble(1), pen.sure)
+                assertNear("$at sure of the number", o.getJSONArray("pen").getDouble(3), pen.numberSure)
+
+                val p = mind.frame(moment, page)
+                val told = o.getJSONObject("frame")
+                val here = mapOf(
+                    "band" to p.band, "Kband" to p.kBand, "wx1_" to p.wx1, "wx2_" to p.wx2, "wx3_" to p.wx3, "sunp" to p.sunp, "moonp" to p.moonp, "moonk_" to floatArrayOf(p.moonk), "Kmoon" to p.kMoon, "Ksun" to p.kSun,
+                    "Kcl_" to p.kCl, "Kcs_" to p.kCs, "Kfog_" to p.kFog, "Kline_" to p.kLine, "Ksnow_" to p.kSnow, "Kflake_" to p.kFlake, "qb1" to p.qb1, "qb3" to p.qb3, "lp" to p.lp, "lq" to p.lq, "lc" to p.lc, "bz" to p.bz,
+                    "nk" to floatArrayOf(p.skies.toFloat(), if (p.skiesOverLand) 1f else 0f), "nf" to floatArrayOf(p.fronts.toFloat(), if (p.frontOfWeather) 1f else 0f), "nc" to floatArrayOf(p.nc.toFloat()), "nz" to floatArrayOf(p.nz.toFloat()),
+                )
+                for (name in told.keys()) assertRow("$at $name", told.getJSONArray(name), here.getValue(name))
+                assertEquals("$at takes the longer text", told.has("nk"), p.hasMore)
+
+                val people = o.getJSONArray("people")
+                val who = p.figures.filter { city.figures[it.figure].plant == null }
+                assertEquals("$at people", List(people.length()) { people.getJSONArray(it).run { Triple(getString(0), getInt(3), getInt(5) == 1) } }, who.map { Triple(city.figures[it.figure].name, it.pose, it.flip) })
+                who.forEachIndexed { k, w -> people.getJSONArray(k).let { t -> for ((j, v) in listOf(1 to w.x, 2 to w.y, 4 to w.size)) assertNear("$at person $k, number $j", t.getDouble(j), v.toDouble()) } }
+
+                val rows = o.getJSONObject("rows")
+                fun hold(name: String, mine: FloatArray) {
+                    val t = rows.optJSONArray(name)
+                    for (k in mine.indices) assertNear("$at row $name, dot ${k / 4}, number ${k % 4}", t?.optDouble(k, 0.0) ?: 0.0, mine[k].toDouble())
+                }
+                for (y in listOf(0, 1, 5, 6)) hold("$y", row(p, y, 1, city.inks.size))
+                for (y in listOf(3, 7)) hold("$y", row(p, y, 100, 3))
+                hold("4", row(p, 4, 0, 150))
+                hold("lines", row(p, 4, 200, city.flats.size + 1))
+                hold("bares", row(p, 4, 230, city.flats.size + 1))
+                hold("24", row(p, 24, 1, city.panes.size))
+            }
+        }
+        assertTrue("${wrong.size} are wrong: ${wrong.take(40).joinToString("\n")}", wrong.isEmpty())
+    }
+
+    @Test
+    fun whoeverIsInAPictureIsAmongThoseItNeedsAlsoAtTheirWindows() {
+        val anna = numbers.figures.indexOfFirst { it.name == "anna" }
+        for (company in Company.entries) {
+            val mind = CityMind(numbers, numbers.example(), company)
+            var atHome = 0
+            for (i in 0..470) {
+                val moment = PressMoment(i / 10.0, i.toDouble(), true)
+                val now = mind.needs(moment).now
+                val there = mind.frame(moment, page).figures.map { it.figure }
+                assertTrue("$company at ${i / 10.0}: $there, but $now", now.containsAll(there))
+                if (anna in there) atHome++
+            }
+            // In a forecast her window is one of those that nobody lights.
+            if (company == Company.Story) assertTrue("$atHome", atHome > 20) else assertEquals(0, atHome)
+            // Her sheet is asked for before her light goes on.
+            if (company == Company.Story) assertTrue(anna in mind.needs(PressMoment(2.0)).run { next - now.toSet() })
+            for (w in Weather.entries) for (c in 0..47) {
+                val moment = PressMoment(0.0, wish = Wish(w, c / 2.0))
+                assertTrue("$w at ${c / 2.0}", mind.needs(moment).now.containsAll(mind.frame(moment, page).figures.map { it.figure }))
+            }
+        }
+    }
+
+    /** Only what is another is laid again: the palette goes to the chip as a whole. */
+    @Test
+    fun thePaletteIsNewOnlyWhereSomethingChanges() {
+        fun turns(mind: CityMind, hour: Double) = (1..5).map { mind.frame(PressMoment(hour, it.toDouble(), true), page).paletteTurn }.distinct().size
+        val plain = CityMind(numbers, numbers.example(), Company.Story)
+        for (hour in listOf(5.0, 17.0, 22.5, 41.0)) assertEquals("nothing drifts at $hour", 1, turns(plain, hour))
+        // Behind a change of weather the step of the rain stands in the palette.
+        assertEquals(5, turns(plain, 35.0))
+        val drifts = CityNumbers.read(changed { getJSONObject("story").getJSONArray("clouds").getJSONObject(2).put("drift", .2) })
+        val mind = CityMind(drifts, drifts.example(), Company.Story)
+        assertEquals("a cloud that drifts", 5, turns(mind, 3.0))
+        assertTrue(mind.frame(PressMoment(3.0, 1.0, true), page).moves)
+        assertEquals("a television", 5, turns(plain, 7.0))
+    }
+
+    /** Lights that a city names itself stand closer together on a short day, but none is left out and nothing jumps. */
+    @Test
+    fun ownLightsFindRoomOnAShortDay() {
+        val own = CityNumbers.read(changed {
+            getJSONObject("city").put("keys", JSONObject("""{"sunrise":[[-4,"night"],[-1,"ember"],[5,"morning"]],"sunset":[[-5,"late"],[0.5,"ember"],[5,"night"]]}"""))
+            put("light", JSONObject("""{"ember":{"like":"gold","haze":0.6}}"""))
+        })
+        val by = CityLight(own)
+        for (day in listOf(DayLight(7.2, 17.7), DayLight(11.0, 13.0), DayLight(2.0, 23.5), DayLight.ALWAYS, DayLight.NEVER)) {
+            val hours = Hours(0.0, listOf(Spell(0.0, Weather.Clear)), listOf(day), listOf(MoonNight(.5, 12.1, 12.2)))
+            val names = HashSet<LightName>()
+            var last: Light? = null
+            for (i in 0..4800) {
+                val a = by.at(hours, i / 200.0)
+                names += a.name
+                last?.let { l -> for (k in a.tone.v.indices) assertEquals("${day.sunrise}..${day.sunset} at ${i / 200.0}, number $k", l.tone.v[k], a.tone.v[k], .09) }
+                last = a
+            }
+            if (day.seen && day !== DayLight.ALWAYS) assertTrue("${day.sunrise}: $names", names.containsAll(listOf(LightName.Night, LightName.Gold, LightName.Morning, LightName.Noon, LightName.Late)))
+        }
+    }
+
+    /** Yes or no, or the kit's 1 and 0. */
+    private fun JSONObject.flagged(name: String) = when (val v = opt(name)) { null, JSONObject.NULL -> false; is Boolean -> v; else -> (v as Number).toInt() != 0 }
+
+    /**
+     * Without clouds and fronts the shorter text of the last pass, with them the longer one. With PRESS_PROOF=<folder> and PRESS_CITY=proving every moment is printed, and the calls are
+     * written there as [PressProofTest] does, so that a browser holds them against the web press.
+     */
+    @Test
+    fun theHandPrintsTheCityWithItsWindowsAndWithItsClouds() = shelf.use { planes ->
+        val mind = CityMind(numbers, numbers.example(), Company.Story, planes.weights)
+        val proof = System.getenv("PRESS_PROOF")?.let(::File)?.takeIf { System.getenv("PRESS_CITY") == "proving" }
+        PaperChip(proof).use { paper ->
+            val hand = PressHand(mind, planes, stock, { _, _ -> page }, Executor { it.run() }) {}
+            hand.open()
+            for (q in if (proof != null) asked else asked.filter { it.name in setOf("h08_5", "h22_5", "h35", "h36") }) {
+                var tries = 0
+                while (!hand.print(q.moment, page) || !hand.isWhole) {
+                    hand.work()
+                    assertTrue("no picture", ++tries < 1000)
+                }
+                val clouds = q.told.getJSONArray("clouds")
+                val fronts = q.told.getJSONArray("fronts")
+                val more = clouds.length() + fronts.length() > 0
+                assertEquals(q.name, PressPrograms.frame(more, panes = true), paper.printed)
+                if (more) {
+                    assertEquals(q.name, listOf(clouds.length(), if ((0 until clouds.length()).any { clouds.getJSONObject(it).getInt("over") > 0 }) 1 else 0), paper.said["nk"])
+                    assertEquals(q.name, listOf(fronts.length(), if ((0 until fronts.length()).any { !fronts.getJSONObject(it).flagged("light") }) 1 else 0), paper.said["nf"])
+                }
+                paper.name(q.name)
+            }
+            assertNotNull(paper.said["corner"])
+        }
+    }
 }

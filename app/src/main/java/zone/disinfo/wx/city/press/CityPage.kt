@@ -86,6 +86,9 @@ internal class CityView(
     /** Of headline, date and number. */
     fun words(light: Light): WordInk = mind.words(light)
 
+    /** Of the large number, where it has another ink than the words. */
+    fun number(light: Light): WordInk = mind.number(light)
+
     /** What falls at this hour, over a picture in which it does not. */
     fun strokes(hour: Float, wish: Wish? = null): Strokes? {
         val air = numbers.city.air ?: return null

@@ -39,6 +39,7 @@ internal class CityMind(
     private var laid: Light? = null
     private var laidTop = 0.0
     private var laidBeacon = 0.0
+    private var laidBeaconBehind = 0.0
 
     /** The light last asked for: a step of the water needs no new one. */
     private var light: Light? = null
@@ -52,8 +53,39 @@ internal class CityMind(
     }
     private val hasWater = numbers.inks.any { it.mirror != null }
     private val paper = FloatArray(3) { (Colour.PAPER[it] / 255).toFloat() }
-    private val kMoon = Colour.density(Colour.lab("#f3e9cb"))
+    private val kMoon = Colour.density(MOON)
     private val kWarm = Colour.density(Colour.lab("#f0b95e"))
+
+    private val skies = CitySkies(numbers)
+    private val windows = CityWindows(numbers)
+    /** Only such a city has anything in these rows of the palette; the others are not asked for it. */
+    private val hasSkies = numbers.story.fronts.isNotEmpty() || numbers.story.clouds.isNotEmpty()
+    /** What the light behind a front of light makes of the inks, by the place of the front. */
+    private val behindOf = numbers.story.fronts.map { f -> f.light?.let(lights::alone) }
+
+    private class Overhead(val light: Light, val step: Double, val clouds: List<CloudNow>, val fronts: List<FrontNow>)
+
+    private var overhead: Overhead? = null
+
+    /** Clouds and fronts belong to the light; only what drifts needs new numbers for a step. */
+    private fun overhead(a: Light, step: Double): Overhead {
+        val now = overhead
+        if (now != null && now.light === a && (now.step == step || now.clouds.none { numbers.story.clouds[it.place].drift != 0.0 })) return now
+        return Overhead(a, step, skies.clouds(a, step), if (now?.light === a) now.fronts else skies.fronts(a)).also { overhead = it }
+    }
+
+    private class Burning(val light: Light, val step: Double, val panes: List<PaneNow?>)
+
+    private var burning: Burning? = null
+
+    /** Every window of the house, in the order of the pack. Only a television needs new numbers for a step. */
+    private fun burning(a: Light, step: Double): Burning {
+        val now = burning
+        if (now != null && now.light === a && (now.step == step || now.panes.none { it?.how == Lit.Television && it.on > 0 })) return now
+        return Burning(a, step, numbers.panes.map { pane(it.id, a, step) }).also { burning = it }
+    }
+
+    private fun pane(id: String, a: Light, step: Double = 0.0): PaneNow? = windows.at(id, a.hour, a.clock, a.story != null, step) { (a.sides.firstOrNull() ?: a).air.lid }
 
     /** What of an ink does not change with the hour. */
     private class Wood(val takes: Double, val darkens: Double, val people: Boolean, val key: Boolean)
@@ -67,32 +99,34 @@ internal class CityMind(
         return lights.at(hours, moment.hour, moment.wish).also { light = it }
     }
 
-    private class Turn(val hour: Long, val wish: Wish?, val before: WordInk, val after: WordInk, val at: Double)
+    private class Turn(val hour: Long, val wish: Wish?, val before: WordInks, val after: WordInks, val at: Double)
 
     private var turn: Turn? = null
 
     /**
-     * The ink of headline, date and number at this moment. It belongs to the whole hours, for there the page rests. Where two neighbours have
+     * The ink of headline and date, and that of the number, at this moment. It belongs to the whole hours, for there the page rests. Where two neighbours have
      * different inks it turns between them: where the sky carries either ink, but never nearer to a whole hour than 21 minutes.
      */
     fun pen(a: Light): Pen {
         val x = if (a.wish == null) a.hour else a.clock - (hours.start - floor(hours.start))
         val hour = floor(x)
         val f = x - hour
-        if (f < 1e-6 || f > 1 - 1e-6) return Pen(rule(a), 1.0)
+        if (f < 1e-6 || f > 1 - 1e-6) return rule(a).let { Pen(it.head, 1.0, it.number, 1.0) }
         val known = turn?.takeIf { t ->
             t.hour == hour.toLong() && (t.wish == null) == (a.wish == null) && (a.wish == null || t.wish!!.weather == a.wish.weather && t.wish.amount == a.wish.amount && t.wish.wind == a.wish.wind)
         }
         val t = known ?: turn(a, hour.toLong(), f).also { turn = it }
-        return if (t.before == t.after) Pen(t.before, 1.0) else Pen(if (f < t.at) t.before else t.after, soft(0.0, .3, abs(f - t.at)))
+        val sure = soft(0.0, .3, abs(f - t.at))
+        val now = if (f < t.at) t.before else t.after
+        return Pen(now.head, if (t.before.head == t.after.head) 1.0 else sure, now.number, if (t.before.number == t.after.number) 1.0 else sure)
     }
 
     private fun turn(a: Light, hour: Long, f: Double): Turn {
-        fun at(d: Double) = if (a.wish != null) lights.at(hours, a.hour, a.wish.later(d - f)) else lights.at(hours, a.hour + d - f)
+        fun at(d: Double) = if (a.wish != null) lights.one(hours, a.hour, a.wish.later(d - f)) else lights.one(hours, a.hour + d - f)
         val before = rule(at(0.0))
         val after = rule(at(1.0))
         var t = .5
-        if (before != after) {
+        if (before.head != after.head) {
             fun dark(d: Double) = CityLight.bright(at(d).tone) > CityLight.EITHER
             val first = dark(0.0)
             if (dark(1.0) != first) {
@@ -110,12 +144,15 @@ internal class CityMind(
 
     fun words(a: Light): WordInk = pen(a).ink
 
-    /** The ink of a whole hour. */
-    private fun rule(a: Light): WordInk {
-        a.named?.words?.let { return it.head }
+    /** Of the large number: it may stand on another ground than the words. */
+    fun number(a: Light): WordInk = pen(a).number
+
+    /** The inks of a whole hour. */
+    private fun rule(a: Light): WordInks {
+        a.named?.words?.let { return it }
         val name = a.wish?.let { "${it.weather.name.lowercase()}@${whole(it.clock)}" } ?: "${whole(a.hour)}"
         // What the pack says to an hour belongs to the hours of its own example.
-        return numbers.wordInks[name]?.head.takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone)
+        return numbers.wordInks[name].takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone).let { WordInks(it, it) }
     }
 
     fun topWords(a: Light, words: WordInk = words(a)): WordInk = facts.topInk ?: if (a.band > .5) WordInk.Pale else words
@@ -134,12 +171,15 @@ internal class CityMind(
     override fun frame(moment: PressMoment, page: PressPage): PressFrame {
         val a = light(moment)
         val w = a.air
+        // While a front divides two weathers, the picture is that before it, and what is behind it stands in the palette.
+        val before = a.sides.getOrNull(0) ?: a
+        val behind = a.sides.getOrNull(1)
         val lay = page.lay
         val step = if (moment.moving) moment.step else 0.0
         val moving = moment.moving
         val horizon = facts.horizon
         val seen = beaconOn(a, step, moving)
-        palette(a, min(0.0, lay.y0.toDouble()), seen)
+        palette(a, min(0.0, lay.y0.toDouble()), step, moving)
 
         val foot = page.foot
         // A thing (soft) that stands on the floor before us, in the house we look out of, is shown whole or not at all, never half behind the hours.
@@ -148,41 +188,37 @@ internal class CityMind(
 
         val words = page.wordsBox?.takeIf { it[3] > it[1] }
         val number = page.numberBox
-        val sun = sun(a, words, number)
+        val sun = sun(a, before.air, words, number)
         val moon = facts.moon
         val way = a.moonWay
-        var moonX = mix(moon.path[0][0], moon.path[1][0], way)
-        var moonY = horizon + 30 - (horizon + 30 - min(moon.path[0][1], moon.path[1][1])) * sin(PI * .5 * min(1.0, way * 2.2))
+        val told = moonAt(way)
+        var moonX = told?.get(0) ?: mix(moon.path[0][0], moon.path[1][0], way)
+        var moonY = told?.get(1) ?: (horizon + 30 - (horizon + 30 - min(moon.path[0][1], moon.path[1][1])) * sin(PI * .5 * min(1.0, way * 2.2)))
         if (words != null) moonY = max(moonY, words[3] + moon.radius + 8)
         if (number != null && moonY < number[3] + moon.radius + 6 && moonX > number[0] - moon.radius - 10 && moonX < number[2] + moon.radius) moonX = number[0] - moon.radius - 10
 
+        val falls = w.falls || a.sides.any { it.air.falls }
         val clouds = clouds(a, step, moving)
         val lamps = if (max(a.house, seen) > .02) numbers.lamps else emptyList()
         val bolt = if (moment.bare) FloatArray(0) else bolt(a, step, moving, page)
+        val over = overhead(a, step)
+        if (behind != null) behind(a, behind, step, sun(a, behind.air, words, number)[3], moment.bare)
         val heavy = max(w.rain, w.drizzle * .55)
         val pen = pen(a)
         val ink = pen.ink
-        val pale = ink == WordInk.Pale
         val sure = pen.sure
-        // Near the hour at which the ink of the words turns, the ground behind them holds the one brightness that carries either ink. From there it opens
-        // softly: to the side of the ink until it is as deep or as light as that ink likes it, to the other side without end.
-        val open = max(1e-3, 1 - sure)
-        fun limits(forPale: Double, forDark: Double) =
-            if (pale) (if (sure < 1) .17 * open else -1.0) to mix(.19, forPale, sure) else mix(.17, forDark, sure) to if (sure < 1) .19 / open else 9.0
-        val behindWords = limits(.12, .25)
+        val behindWords = limits(pen.ink, pen.sure, .12, .25)
         // Rain falls over the number too, in pale strokes, so its ground is deeper there.
-        val behindNumber = if (page.numberBox == null) 1.0 to 0.0 else limits(mix(.20, .172, min(1.0, heavy * 1.6)), .165)
+        val behindNumber = if (page.numberBox == null) 1.0 to 0.0 else limits(pen.number, pen.numberSure, mix(.20, .172, min(1.0, heavy * 1.6)), .165)
         val fade = mix(110.0, 46.0, sure).let { if (number != null && number[3] > number[1]) it else it - 20 }
         val quiet = page.wordsBox != null || page.numberBox != null
         return PressFrame(
             palette = palette, paletteTurn = paletteTurn,
-            figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat()) },
+            figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat(), it.size.toFloat()) },
             sky = floats(facts.master[1], facts.master[3], horizon, w.ice),
-            band = if (page.band != null) floats(page.band[0].toDouble(), page.band[1].toDouble(), w.bolt * (1 - w.fog), a.band) else floats(0.0, 1.0, w.bolt * (1 - w.fog), 0.0),
-            wx1 = floats(w.lid, w.fog, if (heavy > .02 && !moment.bare) heavy else 0.0, if (moment.bare) 0.0 else w.fall),
-            wx2 = floats(max(w.lie, w.ice * .22), w.wet, w.wind, min(.55, w.wind * .013) * if (facts.windFromRight) 1 else -1),
-            wx3 = floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)),
-            sunp = sun, moonp = floats(moonX, moonY, if (a.moonUp > .01) moon.radius else 0.0, a.moonAge), moonk = soft(.05, .3, a.moonUp).toFloat(),
+            band = if (page.band != null) floats(page.band[0].toDouble(), page.band[1].toDouble(), head(before), a.band) else floats(0.0, 1.0, head(before), 0.0),
+            wx1 = wx1(before, moment.bare), wx2 = wx2(before, w.wind), wx3 = wx3(before, step),
+            sunp = sun, moonp = floats(moonX, moonY, if (max(before.moonUp, behind?.moonUp ?: 0.0) > .01) moon.radius else 0.0, a.moonAge), moonk = soft(.05, .3, before.moonUp).toFloat(),
             // How near the turn is, where the words begin, how softly the ground ends below, where they end.
             qb1 = if (quiet) floats(1 - sure, (page.wordsBox?.get(1) ?: 0f).toDouble(), fade, (page.wordsBox?.get(3) ?: 0f).toDouble()) else FloatArray(4), qb2 = page.numberBox ?: FloatArray(4),
             // The least and the most brightness behind words and number: contrast by rule.
@@ -191,27 +227,87 @@ internal class CityMind(
             nc = clouds.size, cw = clouds.flat(4) { it.place }, ci = clouds.flat(4) { it.cut },
             fd = depths.also { d -> numbers.flats.forEachIndexed { i, f -> d[i * 4 + 6] = (f.slide[1] * lay.slide).toFloat() } },
             nl = lamps.size,
-            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house) },
+            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house * twinkle(l, step, moving)) },
             lq = lamps.flat(4) { l -> floats(l.pool[0], l.pool[1], l.pool[2], if (l.beacon) 0.0 else max(w.wet, w.rain)) },
             lc = lamps.flat(3) { l -> if (l.beacon) Colour.density(Colour.lab(a.beacon.colour)) else kWarm },
             nz = bolt.size / 3, bz = bolt,
             paper = paper, kBand = a.bandColour?.let { Colour.density(it) } ?: FloatArray(3),
-            kCl = Colour.density(a.tone.colour(Tone.Part.cl)), kCs = Colour.density(a.tone.colour(Tone.Part.cs)),
+            kCl = kCl(before), kCs = kCs(before),
             // Always lighter than its sky; red only in smoke.
             kSun = Colour.density(Colour.mix(Colour.mix(SUN, LOW_SUN, a.sun?.low ?: 0.0), RED_SUN, soft(.15, .8, w.smoke))),
-            kMoon = kMoon,
-            kFog = Colour.density(Colour.mix(a.tone.sky(Tone.ROWS - 1), a.tone.colour(Tone.Part.cl), .35)),
-            kLine = Colour.density(a.tone.colour(Tone.Part.line)),
-            kSnow = Colour.density(a.tone.colour(Tone.Part.snow), Colour.PURE),
-            kWarm = kWarm,
-            kFlake = Colour.density(Colour.mix(FLAKE, a.tone.colour(Tone.Part.snow), if (a.day > .5) 0.0 else .35), Colour.PURE),
-            words = ink, number = pen.number, top = topWords(a, ink), falls = w.falls,
-            moves = moving && (hasWater || w.falls || w.bolt > .45 || w.fog > 0 || w.lid > .02 || clouds.isNotEmpty() && w.wind > 0 || a.beacon.flash && numbers.lamps.any { it.beacon } || actors.any { it.moves }),
+            // It may redden on its way down.
+            kMoon = moon.low?.let { Colour.density(Colour.mix(MOON, it.colour, soft(it.y - 20, it.y + 40, moonY))) } ?: kMoon,
+            kFog = kFog(before), kLine = kLine(before), kSnow = kSnow(before), kWarm = kWarm, kFlake = kFlake(before),
+            words = ink, number = pen.number, top = topWords(a, ink), falls = falls,
+            moves = moving && (hasWater || falls || w.bolt > .45 || w.fog > 0 || w.lid > .02 || clouds.isNotEmpty() && w.wind > 0 || a.beacon.flash && numbers.lamps.any { it.beacon } || actors.any { it.moves } ||
+                over.clouds.any { numbers.story.clouds[it.place].drift != 0.0 } || facts.twinkle > 0 && lamps.any { !it.beacon } || burning?.panes?.any { it?.how == Lit.Television && it.on > 0 } == true),
+            skies = over.clouds.size, skiesOverLand = over.clouds.any { it.over > 0 }, fronts = over.fronts.size, frontOfWeather = behind != null,
         )
     }
 
-    /** x, y, radius and strength. Beside the number the sun steps aside, it is never half there; under letters it goes out. */
-    private fun sun(a: Light, words: FloatArray?, number: FloatArray?): FloatArray {
+    /**
+     * The least and the most brightness behind letters of an [ink]. Near the hour at which it turns, the ground holds the one brightness that carries either ink. From there it opens
+     * softly: to the side of the ink until it is as deep or as light as that ink likes it, to the other side without end.
+     */
+    private fun limits(ink: WordInk, sure: Double, forPale: Double, forDark: Double): Pair<Double, Double> {
+        val open = max(1e-3, 1 - sure)
+        return if (ink == WordInk.Pale) (if (sure < 1) .17 * open else -1.0) to mix(.19, forPale, sure) else mix(.17, forDark, sure) to if (sure < 1) .19 / open else 9.0
+    }
+
+    /** Where the city itself says the way of the moon: x and y at the part [way] of its time. */
+    private fun moonAt(way: Double): DoubleArray? = moonWay?.let { wayAt(it, way, hold = true) }
+
+    private val moonWay = facts.moon.path.takeIf { it[0].size > 2 }?.map { doubleArrayOf(it[2], it[0], it[1]) }
+
+    /** Lamps far away are never quite still. */
+    private fun twinkle(l: LampFacts, step: Double, moving: Boolean): Double =
+        if (facts.twinkle > 0 && moving) 1 - .45 * facts.twinkle * max(0.0, sin(step * (.7 + .13 * (l.x % 7)) + l.x) * sin(step * .37 + l.y)) else 1.0
+
+    // Of one light, or of one side of a front: the weather at a dot, in three rows, and the inks that no block has.
+
+    private fun head(a: Light) = if (facts.hasHead) a.air.bolt * (1 - a.air.fog) else 0.0
+
+    private fun wx1(a: Light, bare: Boolean) = a.air.let { w ->
+        val heavy = max(w.rain, w.drizzle * .55)
+        floats(if (facts.hasDeck) w.lid else 0.0, w.fog, if (heavy > .02 && !bare) heavy else 0.0, if (bare) 0.0 else w.fall)
+    }
+
+    /** The [wind] and the slant of what falls belong to the whole sheet. */
+    private fun wx2(a: Light, wind: Double) = a.air.let { w -> floats(maxOf(w.lie, w.up, w.ice * .22), w.wet, wind, min(.55, wind * .013) * if (facts.windFromRight) 1 else -1) }
+
+    private fun wx3(a: Light, step: Double) = a.air.let { w -> floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)) }
+
+    private fun kCl(a: Light) = Colour.density(a.tone.colour(Tone.Part.cl))
+    private fun kCs(a: Light) = Colour.density(a.tone.colour(Tone.Part.cs))
+    private fun kFog(a: Light) = Colour.density(Colour.mix(a.tone.sky(Tone.ROWS - 1), a.tone.colour(Tone.Part.cl), .35))
+    private fun kLine(a: Light) = Colour.density(a.tone.colour(Tone.Part.line))
+    private fun kSnow(a: Light) = Colour.density(a.tone.colour(Tone.Part.snow), Colour.PURE)
+    private fun kFlake(a: Light) = Colour.density(Colour.mix(FLAKE, a.tone.colour(Tone.Part.snow), if (a.day > .5) 0.0 else .35), Colour.PURE)
+
+    /** What holds behind a change of weather, for the last pass: ten dots of the palette. They follow the page, so they are laid for every picture. */
+    private fun behind(a: Light, behind: Light, step: Double, sun: Float, bare: Boolean) {
+        val rows = listOf(
+            wx1(behind, bare), wx2(behind, a.air.wind), wx3(behind, step), kCl(behind), kCs(behind), kFog(behind), kLine(behind), kSnow(behind), kFlake(behind),
+            floatArrayOf(sun, soft(.05, .3, behind.moonUp).toFloat(), head(behind).toFloat()),
+        )
+        var isNew = false
+        rows.forEachIndexed { i, v -> if (put(PaletteDots.BEHIND + i, PaletteDots.ROW, v)) isNew = true }
+        if (isNew) paletteTurn++
+    }
+
+    /** Lays the numbers [v], as many as there are, into dot [x] of row [y]. False: they lay there already. */
+    private fun put(x: Int, y: Int, v: FloatArray, from: Int = 0, many: Int = v.size): Boolean {
+        val i = (y * PressFrame.PALETTE_WIDTH + x) * 4
+        var isNew = false
+        for (k in 0 until many) if (palette[i + k] != v[from + k]) {
+            palette[i + k] = v[from + k]
+            isNew = true
+        }
+        return isNew
+    }
+
+    /** x, y, radius and strength in this [air]. Beside the number the sun steps aside, it is never half there; under letters it goes out. */
+    private fun sun(a: Light, air: Air, words: FloatArray?, number: FloatArray?): FloatArray {
         val s = a.sun ?: return FloatArray(4)
         val r = facts.sun.radius
         var x = s.x
@@ -219,7 +315,7 @@ internal class CityMind(
             val right = number[2] + r + 9
             if (x < right && !(x < (number[0] + number[2]) / 2 && s.y > number[3] - 20)) x = right
         }
-        var strength = clamp(1 - a.air.lid * 1.15) * (1 - a.air.fog * .55)
+        var strength = clamp(1 - air.lid * 1.15) * (1 - air.fog * .55)
         if (words != null) strength *= soft(words[3] - 6.0, words[3] + r + 10, s.y)
         if (number != null) strength *= soft(r * .4, r + 10, hypot(max(max(number[0] - x, x - number[2]), 0.0), max(max(number[1] - s.y, s.y - number[3]), 0.0)))
         return floats(x, s.y, r * (1 + .12 * s.low), strength)
@@ -319,34 +415,114 @@ internal class CityMind(
         palette[i + 3] = last.toFloat()
     }
 
-    private fun palette(a: Light, skyTop: Double, beacon: Double) {
-        if (a === laid && skyTop == laidTop && beacon == laidBeacon) return
-        val first = laid == null
-        laid = a
-        laidTop = skyTop
-        laidBeacon = beacon
-        paletteTurn++
-        numbers.inks.forEachIndexed { j, k -> ink(j + 1, k, woods[j], a, beacon) }
+    private fun palette(a: Light, skyTop: Double, step: Double, moving: Boolean) {
+        val before = a.sides.getOrNull(0) ?: a
+        val behind = a.sides.getOrNull(1)
+        val beacon = beaconOn(before, step, moving)
+        val beaconBehind = if (behind == null) 0.0 else beaconOn(behind, step, moving)
+        val isNew = a !== laid || skyTop != laidTop || beacon != laidBeacon || beaconBehind != laidBeaconBehind
+        if (isNew) {
+            val first = laid == null
+            laid = a
+            laidTop = skyTop
+            laidBeacon = beacon
+            laidBeaconBehind = beaconBehind
+            paletteTurn++
+            if (first) grades()
+            if (hasSkies) {
+                clear(PaletteDots.ROW, 0, PaletteDots.LINES)
+                for (y in PaletteDots.INKS_BEHIND..PaletteDots.SKY_BEHIND) clear(y, 0, PressFrame.PALETTE_WIDTH)
+            }
+            light(before, skyTop, beacon, isBehind = false)
+            if (behind != null) light(behind, skyTop, beaconBehind, isBehind = true)
+        }
+        if (hasSkies) {
+            val over = overhead(a, step)
+            var turned = false
+            over.clouds.forEachIndexed { i, c -> for (k in 0 until PaletteDots.CLOUD) if (put(PaletteDots.CLOUDS + i * PaletteDots.CLOUD + k, PaletteDots.ROW, c.dots, k * 4, 4)) turned = true }
+            if (isNew) {
+                over.fronts.firstOrNull()?.rim?.let { put(PaletteDots.RIM, PaletteDots.ROW, it) }
+                over.fronts.forEachIndexed { i, f ->
+                    for (k in 0 until PaletteDots.FRONT) put(PaletteDots.FRONTS + i * PaletteDots.FRONT + k, PaletteDots.ROW, f.dots, k * 4, 4)
+                    if (f.facts.at == null) lightBehind(a, f, i)
+                }
+            } else if (turned) paletteTurn++
+        }
+        if (numbers.panes.isNotEmpty()) {
+            val now = burning(a, step)
+            var turned = false
+            val dot = FloatArray(4)
+            now.panes.forEachIndexed { i, p ->
+                dot.fill(0f)
+                p?.takeIf { it.on > 0 }?.let {
+                    Colour.density(it.colour!!, dot)
+                    dot[3] = (it.on * (1 - before.air.fog * .2)).toFloat()
+                }
+                if (put(i + 1, PaletteDots.PANES, dot)) turned = true
+            }
+            if (turned && !isNew) paletteTurn++
+        }
+    }
+
+    private fun clear(y: Int, from: Int, to: Int) = palette.fill(0f, (y * PressFrame.PALETTE_WIDTH + from) * 4, (y * PressFrame.PALETTE_WIDTH + to) * 4)
+
+    /** Behind a front of light the inks that it names are others; the fourth number of their manner says which front it is. */
+    private fun lightBehind(a: Light, f: FrontNow, place: Int) {
+        val shade = f.facts.shade?.let { Colour.density(it.first) }
+        numbers.inks.forEachIndexed { j, k ->
+            if (f.place !in k.fronts) return@forEachIndexed
+            val from = (j + 1) * 4
+            val to = (PaletteDots.INKS_BEHIND * PressFrame.PALETTE_WIDTH + j + 1) * 4
+            val name = k.key.substringAfterLast('.')
+            val named = f.facts.own["${k.flat}.$name"] ?: f.facts.own[name]
+            val other = behindOf[f.place]
+            when {
+                named != null -> Colour.density(named, palette, to)
+                shade != null -> for (c in 0..2) palette[to + c] = palette[from + c] + shade[c] * f.facts.shade.second.toFloat()
+                other != null -> Colour.density(a.on(k.colour, Light.said(other.own) { it.ink(k.key) }, k.depth, woods[j].key, woods[j].people, other.tone), palette, to)
+                else -> Colour.density(a.on(k.colour, a.said(k.key), k.depth, woods[j].key, woods[j].people), palette, to)
+            }
+            palette[to + 3] = palette[from + 3]
+            val manner = (PressFrame.PALETTE_WIDTH + j + 1) * 4
+            val there = (PaletteDots.MANNERS_BEHIND * PressFrame.PALETTE_WIDTH + j + 1) * 4
+            for (c in 0..2) palette[there + c] = palette[manner + c]
+            palette[there + 3] = (place + 1).toFloat()
+        }
+    }
+
+    /** All inks, the sky, lines and bare paper in one light: rows 0 to 4, or their places for what is behind a change of weather. */
+    private fun light(a: Light, skyTop: Double, beacon: Double, isBehind: Boolean) {
+        numbers.inks.forEachIndexed { j, k -> ink(j + 1, k, woods[j], a, beacon, isBehind) }
         val w = a.air
         val top = facts.master[1]
         val bottom = facts.master[3]
         val colour = DoubleArray(3)
+        val sky = if (isBehind) PaletteDots.SKY_BEHIND else 3
+        val lines = if (isBehind) PaletteDots.LINES_BEHIND else PaletteDots.LINES
+        val bares = if (isBehind) PaletteDots.BARES_BEHIND else PaletteDots.BARES
         // A sky over snow or ice may be colder than the paper.
         val lightest = if (w.lie > .1 || w.ice > .1) Colour.PURE else Colour.INK
         for (i in 0 until PressFrame.PALETTE_WIDTH) {
             a.tone.skyAt((mix(top, bottom, i / 254.0) - skyTop) / (facts.horizon - skyTop), colour)
-            setInk(i, 3, colour, 0.0, lightest)
+            setInk(i, sky, colour, 0.0, lightest)
         }
         for (f in 0..MAX_FLATS) {
             val flat = if (f > 0) numbers.flats.getOrNull(f - 1) else null
             val depth = if (f == 0) .7 else flat?.depth ?: 1.0
-            setInk(200 + f, 4, a.on(BARE, a.said("key"), depth, line = true), 1.0)
+            // A line may have a colour of its own on a flat, or the light says it for `flat.key`.
+            val line = flat?.key?.let { a.on(it, a.said("fline"), depth) } ?: a.on(BARE, a.said("key"), depth, line = true)
+            setInk(lines + f, PaletteDots.ROW, flat?.let { a.said("${it.name}.key") }?.over(line) ?: line, 1.0)
             val bare = a.on(BARE, a.said("bare"), depth)
             val cold = if (flat?.winter != null) soft(.2, .6, max(w.lie, w.ice)) else 0.0
-            setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, a.on(flat!!.winter!!, a.said("bare"), depth), cold) else bare, 1.0)
+            setInk(bares + f, PaletteDots.ROW, if (cold > 0) Colour.mix(bare, a.on(flat!!.winter!!, a.said("bare"), depth), cold) else bare, 1.0)
         }
-        // The wipes belong to the city, not to the hour.
-        if (first) numbers.grades.forEachIndexed { j, g ->
+    }
+
+    /** The wipes belong to the city, not to the hour. */
+    private fun grades() {
+        val top = facts.master[1]
+        val bottom = facts.master[3]
+        numbers.grades.forEachIndexed { j, g ->
             for (i in 0 until PressFrame.PALETTE_WIDTH) {
                 val y = mix(top, bottom, i / 254.0)
                 var n = 0
@@ -357,7 +533,7 @@ internal class CityMind(
         }
     }
 
-    private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double) {
+    private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double, isBehind: Boolean) {
         val w = a.air
         val own = a.said(k.key)
         var c = a.on(k.colour, own, k.depth, wood.key, wood.people)
@@ -385,7 +561,11 @@ internal class CityMind(
             Manner.Wet -> kind = 2
             Manner.WetLamp -> {
                 kind = 7
-                load *= if (k.house) a.house else a.lamp
+                if (k.pane != null) pane(k.pane, a).let { p ->
+                    // The light of that window in the wet street.
+                    load *= p?.on ?: 0.0
+                    p?.colour?.let { c = it }
+                } else load *= if (k.house) a.house else a.lamp
             }
             Manner.Ice -> kind = 6
             Manner.Snow -> kind = 3
@@ -423,15 +603,24 @@ internal class CityMind(
                 darkens = wood.darkens
             }
         }
-        if (k.panes) kind = PaletteDots.PANE_KIND
+        // Where snow lies on some flats alone, no other ink has any.
+        if (w.up > 0) when {
+            k.snows -> if (kind == 0) takes = k.takes ?: max(takes, .9)
+            else -> {
+                takes = 0.0
+                if (kind == 3 || kind == 8) load = 0.0 else if (kind == 5) kind = 0
+            }
+        }
         if (k.veil) {
             kind = 9
             load = burns
             c = LIT
         }
-        if (k.pure) setInk(x, 0, k.colour, load, Colour.PURE) else setInk(x, 0, c, load)
-        set(x, 1, kind.toDouble(), takes, darkens, k.grade.toDouble())
-        k.mirror?.let { set(x, 2, it[0], it[1], k.ripple, 1 + k.own) }
+        if (k.panes) kind = PaletteDots.PANE_KIND
+        val row = if (isBehind) PaletteDots.INKS_BEHIND else 0
+        if (k.pure) setInk(x, row, k.colour, load, Colour.PURE) else setInk(x, row, c, load)
+        set(x, row + 1, kind.toDouble(), takes, darkens, if (isBehind) 1.0 else k.grade.toDouble())
+        if (!isBehind) k.mirror?.let { set(x, 2, it[0], it[1], k.ripple, 1 + k.own) }
     }
 
     companion object {
@@ -443,6 +632,7 @@ internal class CityMind(
         private const val MAX_CLOUDS = 6
         private const val TRUNK = 13
 
+        private val MOON = Colour.lab("#f3e9cb")
         private val SUN = Colour.lab("#fff3d2")
         private val LOW_SUN = Colour.lab("#ffe2a6")
         private val RED_SUN = Colour.lab("#d8512f")

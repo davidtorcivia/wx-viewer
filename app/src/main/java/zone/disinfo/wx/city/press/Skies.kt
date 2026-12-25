@@ -62,6 +62,130 @@ internal class FrontNow(
 /** A window at one moment: how much it burns, 0 where nobody is up, and its colour (OKLab). */
 internal class PaneNow(val on: Double, val how: Lit = Lit.Plain, val colour: DoubleArray? = null)
 
+/** Which of the city's own clouds and fronts there are in a light, and how: `SKIES.at` and `FRONTS.at` of the kit. */
+internal class CitySkies(private val numbers: CityNumbers) {
+    private val story = numbers.story
+    private val flatOf = numbers.flats.withIndex().associate { it.value.name to it.index + 1 }
+    /** The key of an ink of a cloud, as a light may name it. */
+    private val keys = story.clouds.map { k -> INKS.map { "${numbers.skies[k.sky].name}.$it" } }
+
+    /**
+     * What a cloud or a front goes by: hours of the page in the story; the amount of its weathers, 0 to 1, which grows from nought as they come; or hours of the clock,
+     * before (-) or after sunrise or sunset. Null: it is not there.
+     */
+    private fun way(a: Light, cue: Cue): Double? {
+        val told = a.story != null
+        if (cue.story != null && cue.story != told) return null
+        if (cue.weathers != null) {
+            val much = cue.weathers.maxOfOrNull { a.air.has[it] ?: 0.0 } ?: 0.0
+            if (much <= 0) return null
+            if (cue.by == null) return much
+        } else if (!told && cue.by == null) return null
+        val from = when (cue.by) {
+            null -> return a.hour
+            Clockwork.Clock -> return a.clock
+            Clockwork.Sunrise -> a.sunlight.sunrise
+            Clockwork.Sunset -> a.sunlight.sunset
+        }
+        val v = a.skyClock - from
+        return if (v > 12) v - 24 else if (v < -12) v + 24 else v
+    }
+
+    /** From back to front; what is too much is left out. */
+    fun clouds(a: Light, step: Double): List<CloudNow> {
+        if (story.clouds.isEmpty()) return emptyList()
+        val out = ArrayList<CloudNow>()
+        for ((i, k) in story.clouds.withIndex()) {
+            if (out.size == PressFrame.SKIES) break
+            val v = way(a, k.cue) ?: continue
+            val at = if (k.at == null) WHERE_DRAWN else wayAt(k.at, v, hold = k.cue.weathers != null && k.cue.by == null) ?: continue
+            var strength = at[2] * k.strength
+            val gone = k.bank?.let { wayAt(it.go, v, hold = true)!![0] } ?: 0.0
+            if (strength <= .003 || k.bank != null && gone <= 0) continue
+            if (k.dark != null) strength *= mix(1.0, k.dark, 1 - a.day)
+            val sky = numbers.skies[k.sky]
+            val over = k.over?.let { flatOf[it] } ?: 0
+            val flat = numbers.flats.getOrNull(over - 1)
+            val told = k.inks?.let { inksAt(it, v) }
+            val dots = FloatArray(PaletteDots.CLOUD * 4)
+            fun put(dot: Int, x: Double, y: Double, z: Double, w: Double) {
+                dots[dot * 4] = x.toFloat()
+                dots[dot * 4 + 1] = y.toFloat()
+                dots[dot * 4 + 2] = z.toFloat()
+                dots[dot * 4 + 3] = w.toFloat()
+            }
+            fun ink(dot: Int, which: Int, paint: Paint?, unsaid: Tone.Part, last: Double) {
+                Colour.density(told?.get(which) ?: tone(a, paint, unsaid, flat?.depth ?: IN_THE_SKY).let { a.said(keys[i][which])?.over(it) ?: it }, dots, dot * 4)
+                dots[dot * 4 + 3] = last.toFloat()
+            }
+            put(0, sky.box[0] + at[0] + (flat?.slide?.get(0) ?: 0.0) + k.drift * step, sky.box[1] + at[1] + (flat?.slide?.get(1) ?: 0.0), 1 / k.size, strength)
+            put(1, sky.u.toDouble(), sky.v.toDouble(), sky.box[2] - sky.box[0], sky.box[3] - sky.box[1])
+            put(2, sky.dots, over.toDouble(), 2 * sky.reach * k.size * 1.0039, (sky.run or (if (k.prints) 16 else 0) or (if (sky.cut) 32 else 0)).toDouble())
+            k.bank?.let { put(3, gone, if (it.fromRight) -1.0 else 1.0, it.rise, it.soft) }
+            ink(4, 0, k.body, Tone.Part.cl, k.tear?.let { wayAt(it, v, hold = true)!![0] } ?: WHOLE)
+            ink(5, 1, k.shade, Tone.Part.cs, k.shadeLoad)
+            ink(6, 2, k.edge, Tone.Part.line, k.edgeStrength)
+            // No wider than the plane knows the way to the edge.
+            put(7, max(-sky.reach * k.size / 1.7, min(sky.reach * k.size * .95, k.edgeWidth)), i * 19.0 + 7, if (k.edgeFades) 1.0 else 0.0, 0.0)
+            out += CloudNow(i, over, dots)
+        }
+        return out
+    }
+
+    private fun tone(a: Light, paint: Paint?, unsaid: Tone.Part, depth: Double): DoubleArray {
+        paint?.colour?.let { return a.on(it, a.said("cloud"), depth) }
+        return a.tone.colour(
+            when (paint?.part) {
+                null -> unsaid
+                Paint.Part.Lamp -> return LAMP
+                Paint.Part.Cl -> Tone.Part.cl
+                Paint.Part.Cs -> Tone.Part.cs
+                Paint.Part.Line -> Tone.Part.line
+                Paint.Part.Snow -> Tone.Part.snow
+            },
+        )
+    }
+
+    /** The colours that a cloud has on its way; null where the light says it. Halfway to such a one the light says it already. */
+    private fun inksAt(inks: List<CloudInks>, v: Double): List<DoubleArray?> {
+        if (v <= inks.first().at) return inks.first().colours
+        if (v >= inks.last().at) return inks.last().colours
+        var i = 0
+        while (v >= inks[i + 1].at) i++
+        val a = inks[i]
+        val b = inks[i + 1]
+        val t = (v - a.at) / (b.at - a.at)
+        return List(a.colours.size) { j -> a.colours[j]?.let { c -> if (b.leftOut[j]) c else b.colours[j]?.let { Colour.mix(c, it, t) } } }
+    }
+
+    /** The one that divides two weathers, if it passes now, and then those of light. */
+    fun fronts(a: Light): List<FrontNow> {
+        if (story.fronts.isEmpty()) return emptyList()
+        val out = ArrayList<FrontNow>()
+        for ((i, f) in story.fronts.withIndex()) {
+            if (f.at != null) {
+                if (a.sides.isEmpty() || a.air.front !== f) continue
+                out.add(0, FrontNow(i, f, frontDots(f, i, wayAt(f.line, a.hour, hold = true)!!, 1.0), f.rim?.let { Colour.density(it.colour) + it.width.toFloat() }))
+                continue
+            }
+            val line = wayAt(f.line, way(a, f.cue) ?: continue, hold = false) ?: continue
+            val strength = f.strength * if (f.sky) (1 - a.air.lid) * (1 - a.air.fog) * (1 - a.air.smoke) else 1.0
+            if (strength >= .01) out += FrontNow(i, f, frontDots(f, i, line, strength))
+        }
+        return if (out.size > PressFrame.FRONTS) out.subList(0, PressFrame.FRONTS) else out
+    }
+
+    private companion object {
+        val INKS = listOf("body", "shade", "edge")
+        val WHERE_DRAWN = doubleArrayOf(0.0, 0.0, 1.0)
+        val LAMP = Colour.lab("#f0b95e")
+        /** Depth of a cloud that lies over no flat. */
+        const val IN_THE_SKY = .35
+        /** Of a cloud that is not torn. */
+        const val WHOLE = -2.0
+    }
+}
+
 /** The numbers at [v] of a way whose rows begin with where they are, straight from one to the next. Before its beginning and after its end it is null, or stays if it is to [hold]. */
 internal fun wayAt(way: List<DoubleArray>, v: Double, hold: Boolean): DoubleArray? {
     val first = way.first()

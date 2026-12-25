@@ -1,10 +1,11 @@
 package zone.disinfo.wx.city.press
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 /** Who comes, where the hours are not those of the city's own example. */
@@ -19,7 +20,7 @@ internal enum class Company {
 }
 
 /** Somebody at one moment, [CAST.at] of the kit. */
-internal class Actor(val figure: Int, val x: Double, val y: Double, val pose: Int, /** From 1, the farthest. */ val flat: Int, val flip: Boolean, val bend: Double, val soft: Boolean, val plant: Boolean, val moves: Boolean)
+internal class Actor(val figure: Int, val x: Double, val y: Double, val pose: Int, /** From 1, the farthest. */ val flat: Int, val flip: Boolean, val bend: Double, val soft: Boolean, val plant: Boolean, val moves: Boolean, /** 1 as they are drawn. */ val size: Double = 1.0)
 
 /**
  * Who is there. Whoever walks goes on in whole steps of the pose, so feet do not slip. Trees sway with two slow waves; a boat glides on while the
@@ -34,15 +35,16 @@ internal class CityCast(private val numbers: CityNumbers) {
         val w = p.walk!!
         DoubleArray(w.size).also { d -> for (k in 1 until w.size) d[k] = d[k - 1] + hypot(w[k][0] - w[k - 1][0], w[k][1] - w[k - 1][1]) }
     }
+    private val windows = CityWindows(numbers)
 
     private fun flat(name: String): Int = flatOf[name] ?: numbers.flats.lastIndex
 
     /** The weather and the clock by which people of a chosen weather come; null: those of the story do. */
     private fun byWeather(weather: Weather, wish: Wish?, company: Company): Weather? = if (wish != null) wish.weather else if (company == Company.Weather) weather else null
 
-    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?): Boolean {
-        // The windows of a house tell who is at home; until the mind knows them, nobody is.
-        if (window != null) return false
+    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?, lid: () -> Double): Boolean {
+        // Somebody at home is there while that window is lit, and gone with its light.
+        if (window != null) return (weather != null || hour >= from && hour <= to) && (windows.at(window, hour, clock, weather == null, lid = lid)?.on ?: 0.0) > 0
         if (weathers == null) return weather == null && hour >= from && hour <= to
         if (weather == null || weather !in weathers) return false
         val c = if (from <= to || clock >= from) clock else clock + 24
@@ -63,19 +65,26 @@ internal class CityCast(private val numbers: CityNumbers) {
         val weather = byWeather(air.weather, wish, company)
         for (p in numbers.story.people) {
             val i = figureOf[p.who] ?: continue
-            if (!p.isThere(hour, clock, weather)) continue
+            if (!p.isThere(hour, clock, weather) { air.lid }) continue
             val f = numbers.figures[i]
             val j = flat(p.on)
             var x: Double
             val y: Double
             var pose: Int
             var flip = p.flip
+            var size = p.size
             val walk = p.walk
-            if (walk != null) {
+            if (walk != null && p.sizes != null) {
+                val s = growing(p, walk, p.sizes, if (f.step > 0) f.step else 4.0, share(p, hour, clock))
+                x = s.x
+                y = s.y
+                size = s.size
+                pose = s.steps % f.poses
+                flip = s.right
+            } else if (walk != null) {
                 val d = ways.getValue(p)
                 val way = d.last()
-                var r = if (p.weathers != null) ((clock - p.from) * 1.7 + .31) % 1 else (hour - p.from) / (p.to - p.from)
-                if (r < 0) r += 1
+                val r = share(p, hour, clock)
                 val pace = if (f.step > 0) f.step else 4.0
                 val n = floor(r * way / pace).toInt()
                 val gone = n * pace
@@ -95,22 +104,49 @@ internal class CityCast(private val numbers: CityNumbers) {
                 val lane = p.laneTo - p.laneFrom
                 x = ((x - p.laneFrom + p.glide * step) % lane + lane) % lane + p.laneFrom
             }
-            out += Actor(i, x + numbers.flats[j].slide[0] * slide, y + numbers.flats[j].slide[1] * slide, pose % f.poses, j + 1, flip, 0.0, p.soft, plant = false, moves = p.glide != 0.0 || (p.poses?.distinct()?.size ?: 1) > 1)
+            out += Actor(i, x + numbers.flats[j].slide[0] * slide, y + numbers.flats[j].slide[1] * slide, pose % f.poses, j + 1, flip, 0.0, p.soft || p.window != null, plant = false, moves = p.glide != 0.0 || (p.poses?.distinct()?.size ?: 1) > 1, size = size)
         }
         out.sortWith { a, b -> if (a.flat != b.flat) a.flat - b.flat else a.y.compareTo(b.y) }
         return out
     }
 
+    /** Which part of the way is done, 0 to 1. */
+    private fun share(p: Person, hour: Double, clock: Double): Double {
+        val r = if (p.weathers != null) ((clock - p.from) * 1.7 + .31) % 1 else (hour - p.from) / (p.to - p.from)
+        return if (r < 0) r + 1 else r
+    }
+
+    private class Stand(val x: Double, val y: Double, val size: Double, val steps: Int, val right: Boolean)
+
+    /** Away from us or towards us: a size at every corner of the way, and steps that grow and shrink with it, so that no foot slips. */
+    private fun growing(p: Person, walk: List<DoubleArray>, sizes: DoubleArray, pace: Double, share: Double): Stand {
+        val d = ways.getValue(p)
+        val steps = DoubleArray(walk.size)
+        for (k in 1 until walk.size) {
+            val a = sizes[k - 1]
+            val b = sizes[k]
+            steps[k] = steps[k - 1] + (d[k] - d[k - 1]) / pace * if (abs(b - a) < 1e-4) 1 / a else ln(b / a) / (b - a)
+        }
+        val n = floor(share * steps.last())
+        var k = 1
+        while (k < walk.size - 1 && n > steps[k]) k++
+        val a = sizes[k - 1]
+        val b = sizes[k]
+        val m = (n - steps[k - 1]) * pace / (d[k] - d[k - 1]).let { if (it == 0.0) 1.0 else it }
+        val t = clamp(if (abs(b - a) < 1e-4) m * a else a * (exp(m * (b - a)) - 1) / (b - a))
+        return Stand(mix(walk[k - 1][0], walk[k][0], t), mix(walk[k - 1][1], walk[k][1], t), mix(a, b, t), n.toInt(), walk[k][0] > walk[k - 1][0])
+    }
+
     /** What [a] covers, in units. */
     fun box(a: Actor): DoubleArray {
         val f = numbers.figures[a.figure]
-        val b = f.each.getOrNull(a.pose) ?: f.box
+        val b = (f.each.getOrNull(a.pose) ?: f.box).let { b -> if (a.size == 1.0) b else DoubleArray(4) { b[it] * a.size } }
         return if (a.flip) doubleArrayOf(a.x - b[2], a.y + b[1], a.x - b[0], a.y + b[3]) else doubleArrayOf(a.x + b[0], a.y + b[1], a.x + b[2], a.y + b[3])
     }
 
     /**
      * How far each figure is from being needed, in hours, for those within [reach]; 0 is there now. Nobody looks past the ends of the forecast of
-     * [last] hours. Of people that come with the weather it is known by quarters of an hour.
+     * [last] hours. Of people that come with the weather or sit at a window it is known by quarters of an hour.
      */
     fun near(hours: Hours, hour: Double, wish: Wish?, company: Company, reach: Double, last: Double): Map<Int, Double> {
         val far = HashMap<Int, Double>()
@@ -118,30 +154,23 @@ internal class CityCast(private val numbers: CityNumbers) {
             if (d <= reach && d < (far[i] ?: Double.MAX_VALUE)) far[i] = d
         }
         numbers.figures.forEachIndexed { i, f -> if (f.plant != null) put(i, 0.0) }
+        val told = wish == null && company == Company.Story
         for (p in numbers.story.people) {
             val i = figureOf[p.who] ?: continue
             when {
-                p.window != null -> Unit
-                p.weathers == null -> if (wish == null && company == Company.Story) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
+                p.window == null && p.weathers == null -> if (told) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
                 wish != null -> {
-                    if (p.isThere(hour, wish.clock, wish.weather)) put(i, 0.0)
-                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather)) put(i, k / 4.0)
+                    val lid = { Air.of(wish.weather, wish.amount, wish.wind).lid }
+                    if (p.isThere(hour, wish.clock, wish.weather, lid)) put(i, 0.0)
+                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather, lid)) put(i, k / 4.0)
                 }
-                company == Company.Weather -> for (k in 0..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) {
+                told && p.weathers != null && p.window == null -> Unit
+                else -> for (k in 0..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) {
                     val h = hour + d
-                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), weatherAt(hours.spells, h))) put(i, k / 4.0)
+                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), if (told) null else hours.weather(h)) { hours.air(h).lid }) put(i, k / 4.0)
                 }
             }
         }
         return far
-    }
-
-    companion object {
-        /** The weather whose name an hour has; a change has it 54 minutes before it is done. */
-        fun weatherAt(spells: List<Spell>, hour: Double): Weather {
-            var i = 0
-            while (i < spells.size - 1 && hour + .9 >= spells[i + 1].from) i++
-            return spells[min(i, spells.lastIndex)].weather
-        }
     }
 }
