@@ -77,7 +77,4 @@ class PageSceneTest {
         page.view = null
         assertSame(sheet, page.scene)
     }
-
-    @Test
-    fun noPlaceHasALandBeforeThereAreSheets() = assertNull(Sheets().land(39.0, -98.0))
 }

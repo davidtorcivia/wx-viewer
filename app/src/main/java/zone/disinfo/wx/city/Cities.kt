@@ -212,7 +212,7 @@ internal class Cities(
     }
 }
 
-private fun InputStream.upTo(most: Int): ByteArray {
+internal fun InputStream.upTo(most: Int): ByteArray {
     val out = ByteArray(most)
     var size = 0
     while (size < most) {

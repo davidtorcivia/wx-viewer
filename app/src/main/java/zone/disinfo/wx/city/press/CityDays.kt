@@ -41,8 +41,10 @@ internal object CityDays {
      * For each of the days, in their order, the hour at which it is printed: while the sun is up, in the very weather of its noon, and near noon where nothing speaks against it. Three
      * sunny days would be one picture three times, so a day like the one before is printed in another part of the day, early or late, and with other people.
      */
-    fun hours(numbers: CityNumbers, hours: Hours, company: Company, noons: List<Int>): List<Int> {
-        val cast = CityCast(numbers)
+    fun hours(numbers: CityNumbers, hours: Hours, company: Company, noons: List<Int>): List<Int> = CityCast(numbers).let { cast -> hours(hours, noons) { folk(cast, hours, company, it).toSet() } }
+
+    /** The same for any picture: [folk] says who is there at an hour. */
+    fun hours(hours: Hours, noons: List<Int>, folk: (Int) -> Set<Int>): List<Int> {
         val chances = noons.map { noon ->
             val weather = hours.air(noon.toDouble()).weather
             BESIDE.map { noon + it }.filter { h ->
@@ -50,7 +52,7 @@ internal object CityDays {
                     hours.air(h.toDouble()).run { this.weather == weather && done >= 1 })
             }.ifEmpty { listOf(noon) }
         }
-        val there = chances.flatten().distinct().associateWith { folk(cast, hours, company, it).toSet() }
+        val there = chances.flatten().distinct().associateWith(folk)
         val seen = ArrayList<Set<Int>>()
         /** The parts of the day in which each weather was printed last; a little cloud makes no other light. */
         val parts = HashMap<Weather, List<Int>>()

@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import zone.disinfo.wx.sheet.SheetStrip
 import zone.disinfo.wx.sheet.StripPrint
 
 /**
@@ -22,8 +23,13 @@ import zone.disinfo.wx.sheet.StripPrint
  * It holds nothing that changes, so several workers may ask it at once, and pieces that lie side by side fit: whatever is scattered over the strip has its place
  * and its chance by the hour of the year. So a house stays with its hour, too, when the hour before it is over.
  */
-internal class StripPainter(numbers: CityNumbers, private val hours: Hours, private val find: () -> StripLand?) : StripPrint {
-    constructor(numbers: CityNumbers, hours: Hours, land: StripLand?) : this(numbers, hours, { land })
+internal class StripPainter(
+    numbers: CityNumbers, private val hours: Hours,
+    /** The colours of a sheet at an hour. Then sky and land are printed in them and stand on dry ground, and rain in dark strokes. Null, as for every city: all of it stands in the light of the hour. */
+    private val own: ((Double) -> SheetStrip?)? = null,
+    private val find: () -> StripLand?,
+) : StripPrint {
+    constructor(numbers: CityNumbers, hours: Hours, land: StripLand?) : this(numbers, hours, null, { land })
 
     private val lights = CityLight(numbers)
     private val lean = if (numbers.city.windFromRight) 1f else -1f
@@ -115,9 +121,39 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
             val c = Colour.rgb(sky)
             for (k in 0..2) out[at + SKY + row * 3 + k] = c[k].toFloat()
         }
+        val mine = own?.invoke(hour)
+        if (mine != null) return sheet(mine, land, l, out, at)
         if (land == null) return
         val s = Season.of(land.leaves, hours, hour)
         land.layers.forEachIndexed { j, layer -> inks(land, l, layer.depth, sunny, s, out, at + INKS + j * land.inks.size * 4) }
+    }
+
+    /** The same column in the inks of a sheet: its sky from the top down, its ground far and near. Snow and night are in them already. */
+    private fun sheet(mine: SheetStrip, land: StripLand?, l: Light, out: FloatArray, at: Int) {
+        fun plain(ink: Int, k: Int) = (ink shr (16 - 8 * k) and 255).toFloat()
+        // Not every sheet has a night for its fog and its snow. On the strip night is dark all the same, or moon and stars would stand in a bright sky.
+        val bright = mine.sky.sumOf { ink -> (0..2).sumOf { plain(ink, it) * LIGHTNESS[it] } } / mine.sky.size
+        val night = min(1.0, (NIGHT + (255 - NIGHT) * l.day) / max(bright, 1.0)).toFloat()
+        fun part(ink: Int, k: Int) = plain(ink, k) * (1 - (1 - night) * BLUE[k])
+        fun sky(y: Float, k: Int): Float {
+            val x = y * (mine.sky.size - 1)
+            val i = min(x.toInt(), mine.sky.size - 1)
+            return part(mine.sky[i], k).let { it + (part(mine.sky[min(i + 1, mine.sky.size - 1)], k) - it) * (x - i) }
+        }
+        for (row in 0 until ROWS) for (k in 0..2) out[at + SKY + row * 3 + k] = sky(row / (ROWS - 1f), k)
+        out[at + LIES] = 0f
+        val light = (0..2).sumOf { sky(.5f, it) * LIGHTNESS[it] }
+        for (k in 0..2) {
+            // A cover in the sky's own two colours, and what stands before it a little darker than any of them.
+            out[at + COLOURS + CLOUD * 3 + k] = sky(1f, k) * .9f + PAPER[k] * .1f * l.day.toFloat()
+            out[at + COLOURS + SHADE * 3 + k] = sky(.15f, k) * .86f
+            out[at + COLOURS + MIST * 3 + k] = sky(1f, k) * .6f + PAPER[k] * (.1f + .3f * l.day.toFloat())
+            out[at + COLOURS + FALLS * 3 + k] = if (light > 92) DARK_STROKE[k] else PALE_STROKE[k]
+        }
+        if (land != null) for (j in land.layers.indices) land.inks.forEachIndexed { i, ink ->
+            for (k in 0..2) out[at + INKS + (j * land.inks.size + i) * 4 + k] = part(if (i == 0) mine.far else mine.ground, k)
+            out[at + INKS + (j * land.inks.size + i) * 4 + 3] = ink.load.toFloat()
+        }
     }
 
     /** Four numbers an ink: its colour, and how much of it is there. */
@@ -255,7 +291,7 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
             if (wood != null) {
                 val water = (WATER * dots).toInt().coerceIn(0, h)
                 wood.layers.forEachIndexed { j, l -> if (!l.mirror) layer(l.wood, INKS + j * wood.inks.size * 4, along, 0.0, 0, w, wrap = true) }
-                water(water, wood)
+                if (own == null) water(water, wood)
                 wood.layers.forEachIndexed { j, l -> if (l.mirror) layer(l.wood, INKS + j * wood.inks.size * 4, along, 0.0, 0, w, wrap = true) }
             }
             fog()
@@ -683,6 +719,14 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
         private const val ROWS = 24
         private const val INKS = SKY + ROWS * 3
         private const val SKY_FOOT = 46f
+
+        private val LIGHTNESS = doubleArrayOf(.299, .587, .114)
+        /** So light, of 255, is the sky of the strip at most when no day is left; and the night takes less of the blue. */
+        private const val NIGHT = 58.0
+        private val BLUE = floatArrayOf(1f, .97f, .86f)
+        private val PAPER = floatArrayOf(238f, 229f, 203f)
+        private val DARK_STROKE = floatArrayOf(44f, 54f, 62f)
+        private val PALE_STROKE = floatArrayOf(196f, 207f, 214f)
 
         private val BARE = Colour.lab("#f1ead6")
         private val PALE = Colour.lab("#eee5cb")

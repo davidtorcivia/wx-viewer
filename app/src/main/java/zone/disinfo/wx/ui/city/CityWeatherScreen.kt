@@ -118,7 +118,7 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
     // A city comes out of its pack through the engine. A sheet is there from the start, as the river is; so it needs none.
     val land = if (hasCity(place)) null else landOf(place)
     val engine = remember(page, land) { if (land == null) SceneEngine.here(context, page) { newest } else null }
-    val river = remember(page, land) { if (land == null) NoScene else Sheets.of(context).source(land, page) { newest } }
+    val river = remember(page, land) { if (land == null) NoScene else Sheets.of(context).source(land, place.lat, page) { newest } }
     DisposableEffect(river) { onDispose(river::close) }
     LaunchedEffect(page, forecast) { page.forecast = forecast }
     // An hour that somebody looks at stays when the clock goes on; Now stays Now.
