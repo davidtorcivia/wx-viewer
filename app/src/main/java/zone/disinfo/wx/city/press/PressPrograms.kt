@@ -796,8 +796,8 @@ void main() {
         return HEAD + CHANCE + LAST.lineSequence().filter { line ->
             when {
                 line.startsWith("#ifdef ") -> { open += line.substring(7) in on; false }
-                line == "#else" -> { open += !open.removeLast(); false }
-                line == "#endif" -> { open.removeLast(); false }
+                line == "#else" -> { open += !open.removeAt(open.lastIndex); false }
+                line == "#endif" -> { open.removeAt(open.lastIndex); false }
                 else -> open.all { it }
             }
         }.joinToString("\n")
