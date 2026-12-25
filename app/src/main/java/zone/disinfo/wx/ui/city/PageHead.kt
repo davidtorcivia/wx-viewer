@@ -19,17 +19,20 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -39,6 +42,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -51,6 +56,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -66,19 +74,24 @@ internal fun PlacesRow(lie: PageLie, doors: PageDoors, inked: Modifier) {
     val high = max(FINGER, line)
     // Every name has half of the way to the next one, so that a finger finds it.
     val half = lie.nameGap / 2
+    val before = lie.left - half
     Row(Modifier.offset(y = (lie.names + line / 2 - high / 2).dp).width(lie.room.dp).requiredHeight(high.dp).then(inked), verticalAlignment = Alignment.CenterVertically) {
         val scroll = rememberScrollState()
         val names = Modifier.weight(1f)
         Pulled { Row(
             names.fillMaxHeight().fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density)
-                .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = (lie.left - half).dp),
+                .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = before.dp),
         ) {
             for (place in doors.places) {
                 val here = place.id == doors.here.id
-                val sight = remember { BringIntoViewRequester() }
-                if (here) LaunchedEffect(place.id) { sight.bringIntoView() }
+                var at by remember { mutableStateOf<Rect?>(null) }
+                // As far as it must to be seen; a name that is broader than all the room begins where the room begins.
+                if (here) LaunchedEffect(place.id) {
+                    val name = snapshotFlow { at }.filterNotNull().first()
+                    scroll.animateScrollTo(min(max(scroll.value.toFloat(), name.right + before * density.density - scroll.viewportSize), name.left).roundToInt())
+                }
                 Box(
-                    Modifier.bringIntoViewRequester(sight).selectable(here, remember { MutableInteractionSource() }, null, role = Role.Tab) { doors.onPlace(place) }
+                    Modifier.onPlaced { at = Rect(it.positionInParent(), it.size.toSize()) }.selectable(here, remember { MutableInteractionSource() }, null, role = Role.Tab) { doors.onPlace(place) }
                         .fillMaxHeight().widthIn(min = FINGER.dp).padding(horizontal = half.dp),
                     Alignment.CenterStart,
                 ) { Seated(pageName(place), lie, if (here) Face.HERE else Face.PLACE, line) }

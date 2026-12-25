@@ -87,7 +87,7 @@ import zone.disinfo.wx.ui.webFont
 
 /**
  * Boston from its pack, behind the same door that a page will use: the two days the city was drawn with, to swipe through, and every weather to
- * choose. Debug app only; the city itself is only in there, too. This screen is no page: it has what the press must lie right with, the
+ * choose. The city is in every build, this screen in the debug app only. It is no page: it has what the press must lie right with, the
  * words, the number and something at the bottom, and shows them in the simplest way that is true.
  */
 class CityActivity : ComponentActivity() {

@@ -1,7 +1,11 @@
+import base64
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import unittest
 
@@ -89,6 +93,27 @@ class InstrumentationContractTest(unittest.TestCase):
         self.assertIn('-e press true', script)
         self.assertIn(f"OK \\({len(names)} tests\\)", script)
         self.assertNotIn('press', coverage.LANES)
+
+    def test_the_press_lane_prints_what_stood_on_the_glass_only_when_a_test_failed(self):
+        picture = bytes(range(256)) * 9
+        with tempfile.TemporaryDirectory() as directory:
+            root, output = Path(directory), Path(directory) / 'out'
+            (root / 'picture.jpg').write_bytes(picture)
+            adb = root / 'adb'
+            adb.write_text(f'#!/bin/bash\ncase "$*" in *"am instrument"*) echo "$ANSWER";; pull*) cp "{root}/picture.jpg" "{output}/page-failed-example.jpg";; esac\n')
+            adb.chmod(0o755)
+            for answer, code in (('OK (25 tests)', 0), ('OK (24 tests)', 1), ('Tests run: 25,  Failures: 1', 1)):
+                env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'], ANSWER=answer)
+                run = subprocess.run(['bash', HERE.resolve().parents[1] / 'scripts/run-press-device.sh', 'app.apk', 'tests.apk', output], capture_output=True, text=True, env=env)
+                self.assertEqual(run.returncode, code, run.stderr)
+                found = re.search(r'^----- begin page-failed-example.jpg -----\n(.*?)^----- end page-failed-example.jpg -----$', run.stdout, re.M | re.S)
+                self.assertEqual(base64.b64decode(found.group(1)) if found else None, picture if code else None)
+
+    def test_the_press_lane_may_stand_apart_only_while_painted_pages_are_off_by_default(self):
+        # Whoever switches them on for everybody must first make the press lane one of those that hold back changes.
+        app = (HERE.resolve().parents[1] / 'app/src/main/java/zone/disinfo/wx/ui/WxApp.kt').read_text()
+        rule = 'fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =\n    settings.paintedMap ?: debug\n'
+        self.assertTrue(rule in app or 'press' in coverage.LANES)
 
     def test_the_app_s_press_is_held_against_the_web_without_a_device(self):
         root = HERE.resolve().parents[1]

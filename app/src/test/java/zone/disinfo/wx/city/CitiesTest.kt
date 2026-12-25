@@ -133,6 +133,10 @@ class CitiesTest {
         assertEquals("kit", cities.kind(place("Boston", 42.355, -71.07)))
         assertEquals("four metres on it is still Boston", "kit", cities.kind(place("Here", 42.35504, -71.07)))
         assertEquals("made for the older press", "city", cities.kind(place("New York", 40.71, -74.0)))
+        // The device tests ask Boston for the page of a city, and New York and Denver for the plain one: see WeatherPages.kt there.
+        assertEquals("kit", cities.kind(place("Boston", 42.3601, -71.0589)))
+        assertEquals("city", cities.kind(place("New York", 40.7128, -74.006)))
+        assertNull(cities.kind(place("Denver", 39.7392, -104.9903)))
         // Worcester is 63 km away.
         assertNull(cities.open(place("Worcester", 42.263, -71.802)))
         assertNull(cities.kind(place("Worcester", 42.263, -71.802)))

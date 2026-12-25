@@ -646,10 +646,7 @@ class RadarRasterContinuityTest {
                 assertRetired(reloadedSecondInstance)
                 emptyAction.put("instanceAfter", emptyReloadInstance)
                 snapshotNative("empty-selection-reload-requested")
-                repeat(5) {
-                    val empty = capture("empty-selection-blocked-reload")
-                    assertTrue("Explicitly empty selection must not revive old weather before reload",
-                        Marker.entries.all { empty.fraction(it) < .01 })
+                fun assertReloadStaged() {
                     instrumentation.runOnMainSync {
                         val layer = requireNotNull(nativeMap.get().style)
                             .getLayerAs<RasterLayer>(emptyReloadInstance)
@@ -658,6 +655,23 @@ class RadarRasterContinuityTest {
                     }
                     assertTrue("Blocked empty-selection reload must not claim a new EndParse",
                         (sourceParses[emptyReloadSource]?.get() ?: 0) == 0)
+                }
+                // The style is changed on the main thread and drawn on the map's own: until its next picture is on
+                // the glass, the one before it still stands there. Only that whole old picture is allowed until then.
+                // The weather was put back at once, without waiting for an empty picture. Its tiles are held, so new
+                // green cannot end this wait, and from the first empty picture on no sample at all may show any.
+                compose.waitUntil(5_000) {
+                    assertReloadStaged()
+                    val sampled = capture("empty-selection-clearing")
+                    val gone = Marker.entries.all { sampled.fraction(it) < .01 }
+                    if (!gone) assertComposite(sampled, "empty-selection-clearing", listOf(Marker.GREEN))
+                    gone
+                }
+                repeat(5) {
+                    val empty = capture("empty-selection-blocked-reload")
+                    assertTrue("Explicitly empty selection must not revive old weather before reload",
+                        Marker.entries.all { empty.fraction(it) < .01 })
+                    assertReloadStaged()
                 }
                 emptyAction.put("requestsBlocked", gates[1].requests.get())
                     .put("parsesBlocked", sourceParses[emptyReloadSource]?.get() ?: 0)

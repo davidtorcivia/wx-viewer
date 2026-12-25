@@ -58,7 +58,10 @@ class ManualRefreshLifecycleE2eTest {
     private val server = "https://wx-refresh-lifecycle-e2e.invalid"
     private val otherServer = "https://wx-refresh-lifecycle-other-e2e.invalid"
     private val current = Place("here", "Current location", 40.7128, -74.006, true, System.currentTimeMillis() - 60_000)
-    private val boston = Place("refresh-boston", "Boston", 42.3601, -71.0589)
+    /** It has the page of a city; [current] and [denver] have the plain one. */
+    private val boston = Place("refresh-boston", "Boston", BOSTON_LAT, BOSTON_LON)
+    private val denver = Place("refresh-denver", "Denver", DENVER_LAT, DENVER_LON)
+    private val places = listOf(current, boston, denver)
     private val savedPayloads = linkedMapOf<Pair<String, String>, CachedPayload?>()
     private val savedLegacy = linkedMapOf<String, String?>()
     private var originalPlumes: Map<String, *> = emptyMap<String, Any>()
@@ -94,7 +97,7 @@ class ManualRefreshLifecycleE2eTest {
         DisplayCache.initialize(context)
         val legacy = context.getSharedPreferences("wx_forecasts_v1", Context.MODE_PRIVATE)
         for (origin in listOf(server, otherServer)) {
-            for (place in listOf(current, boston)) {
+            for (place in places) {
                 val key = forecastCacheKey(origin, place)
                 savedLegacy[key] = legacy.getString(key, null)
                 assertTrue(legacy.edit().remove(key).commit())
@@ -104,12 +107,14 @@ class ManualRefreshLifecycleE2eTest {
                 }
             }
         }
+        cityPageHasNodded(context)
         SettingsStore(context).save(
             AppSettings(
                 serverUrl = server,
-                places = listOf(boston),
+                places = listOf(boston, denver),
                 currentPlace = current,
                 locationEnabled = true,
+                paintedMap = true,
             )
         )
         WeatherRepository.clearMemoryCache()
@@ -233,9 +238,24 @@ class ManualRefreshLifecycleE2eTest {
     }
 
     @Test
-    fun placeAndServerChangesCancelOldRefreshesAndKeepOnlyFinalTargetData() {
+    fun placeAndServerChangesCancelOldRefreshesAndKeepOnlyFinalTargetData() =
+        changePlaceAndServer(current, denver, WeatherPage.Plain)
+
+    @Test
+    fun placeAndServerChangesKeepOnlyFinalTargetDataOnThePageOfACity() =
+        changePlaceAndServer(current, boston, WeatherPage.City)
+
+    @Test
+    fun fromThePageOfACityPlaceAndServerChangesKeepOnlyFinalTargetData() =
+        changePlaceAndServer(boston, denver, WeatherPage.Plain)
+
+    /** With a refresh of [from] on its way to [to], and with one of that on its way to the other server. */
+    private fun changePlaceAndServer(from: Place, to: Place, page: WeatherPage) {
         seedForecasts()
         launchAndSettle()
+        onMain { model.selectPlace(from.id) }
+        onSettledWeather { Unit }
+        compose.assertShows(if (from == boston) WeatherPage.City else WeatherPage.Plain, from, temperature("FIRST", from))
         lateinit var originalRequest: Request
         lateinit var placeRequest: Request
         val finalRequest = onMain {
@@ -243,12 +263,12 @@ class ManualRefreshLifecycleE2eTest {
             originalRequest = captureRequest()
             assertTrue(model.state.refreshing)
 
-            model.selectPlace(boston.id)
+            model.selectPlace(to.id)
             assertTrue(originalRequest.load.isCancelled)
-            assertEquals(boston.id, model.state.selectedPlaceId)
+            assertEquals(to.id, model.state.selectedPlaceId)
             assertFalse(model.state.refreshing)
-            assertEquals(55.0, model.state.forecast!!.observation!!.tempF!!, .001)
-            assertHistoryOnlyFrom("FIRST-BOS")
+            assertEquals(temperature("FIRST", to).toDouble(), model.state.forecast!!.observation!!.tempF!!, .001)
+            assertHistoryOnlyFrom(station("FIRST", to))
             model.refreshFromGesture()
             placeRequest = captureRequest()
             assertTrue(model.state.refreshing)
@@ -256,10 +276,10 @@ class ManualRefreshLifecycleE2eTest {
             model.updateSettings(model.state.settings.copy(serverUrl = otherServer))
             assertTrue(placeRequest.load.isCancelled)
             assertEquals(otherServer, model.state.settings.serverUrl)
-            assertEquals(boston.id, model.state.selectedPlaceId)
+            assertEquals(to.id, model.state.selectedPlaceId)
             assertFalse(model.state.refreshing)
-            assertEquals(32.0, model.state.forecast!!.observation!!.tempF!!, .001)
-            assertHistoryOnlyFrom("SECOND-BOS")
+            assertEquals(temperature("SECOND", to).toDouble(), model.state.forecast!!.observation!!.tempF!!, .001)
+            assertHistoryOnlyFrom(station("SECOND", to))
             model.refreshFromGesture()
             captureRequest()
         }
@@ -269,15 +289,15 @@ class ManualRefreshLifecycleE2eTest {
         }
         onMain {
             assertEquals(otherServer, model.state.settings.serverUrl)
-            assertEquals(boston.id, model.state.selectedPlaceId)
-            assertEquals(32.0, model.state.forecast!!.observation!!.tempF!!, .001)
-            assertEquals("SECOND-BOS", model.state.history!!.stationId)
+            assertEquals(to.id, model.state.selectedPlaceId)
+            assertEquals(temperature("SECOND", to).toDouble(), model.state.forecast!!.observation!!.tempF!!, .001)
+            assertEquals(station("SECOND", to), model.state.history!!.stationId)
             assertTrue(model.state.warnings.isEmpty())
             assertNull(model.state.rainNowcast)
             assertFalse(model.state.loading)
             assertFalse(model.state.refreshing)
         }
-        compose.onNodeWithTag("hero_temperature").assertTextContains("32", substring = true)
+        compose.assertShows(page, to, temperature("SECOND", to))
     }
 
     @Test
@@ -452,15 +472,18 @@ class ManualRefreshLifecycleE2eTest {
         }
     }
 
+    /** No two are alike, so that a number on the screen tells its place and its server. */
+    private fun temperature(prefix: String, place: Place): Int =
+        (if (prefix == "FIRST") listOf(68, 55, 47) else listOf(41, 32, 23))[places.indexOf(place)]
+
+    private fun station(prefix: String, place: Place) = "$prefix-${listOf("NYC", "BOS", "DEN")[places.indexOf(place)]}"
+
     private fun seedForecasts(ageMillis: Long = 60_000) = runBlocking {
         val now = System.currentTimeMillis()
-        for ((origin, prefix, temperatures) in listOf(
-            Triple(server, "FIRST", listOf(68.0, 55.0)),
-            Triple(otherServer, "SECOND", listOf(41.0, 32.0)),
-        )) {
-            for ((index, place) in listOf(current, boston).withIndex()) {
+        for ((origin, prefix) in listOf(server to "FIRST", otherServer to "SECOND")) {
+            for (place in places) {
                 val key = forecastCacheKey(origin, place)
-                val temperature = temperatures[index]
+                val temperature = temperature(prefix, place).toDouble()
                 val body = forecastFixture(instrumentation.context, now)
                     .put("lat", place.lat).put("lon", place.lon)
                 body.remove("station")
@@ -468,7 +491,7 @@ class ManualRefreshLifecycleE2eTest {
                 val temperaturesJson = body.getJSONObject("hourly").getJSONArray("tmp")
                 for (hour in 0 until temperaturesJson.length()) temperaturesJson.put(hour, temperature)
                 DisplayCache.write("forecast", key, body.toString().toByteArray(), now - ageMillis)
-                val station = "$prefix-${if (index == 0) "NYC" else "BOS"}"
+                val station = station(prefix, place)
                 val history = JSONObject()
                     .put("station", JSONObject().put("id", station).put("name", station).put("km", 12))
                     .put("hours", JSONArray().put(JSONObject().put("t", now)

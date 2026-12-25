@@ -578,6 +578,59 @@ class ProvingTest {
         assertEquals(3, fronts)
     }
 
+    /**
+     * What the season does besides colour: leaves that lie nowhere are printed as the ground under them, loose ones are as many as have fallen, bare paper is winter's. And a downpour has more
+     * strokes than a steady rain. With the same weather on both sides of a front all of it is the same before it and behind it.
+     */
+    @Test
+    fun whatLiesFallsAndPoursIsTheSameOnBothSidesOfAFront() {
+        val (loose, leaves, ground) = listOf("hill", "wallb", "sand").map { key -> numbers.inks.indexOfFirst { it.key == key && it.flat == "mid" } }
+        val own = CityNumbers.read(changed {
+            getJSONObject("city").put("leaves", JSONArray("[121,286,319]"))
+            getJSONArray("inks").run {
+                getJSONObject(loose).put("loose", 1)
+                getJSONObject(leaves).put("lies", "sand").put("summer", "#00ff00")
+            }
+            getJSONArray("flats").let { l -> for (i in 0 until l.length()) l.getJSONObject(i).put("winter", "#406080") }
+        })
+        val front = own.story.fronts.first { it.at != null }.at!!
+        val inks = own.inks.size
+        fun on(day: Int, spells: List<Spell>) = own.example().let { CityMind(own, Hours(it.start, spells, it.days, it.nights, it.temperatures, day = day, story = it.story), Company.Story) }
+
+        // A front of weather, with a downpour before it and behind it.
+        val pours = listOf(Spell(0.0, Weather.Rain, 1.0), Spell(front, Weather.Rain, 1.0))
+        val seen = listOf(190, 300, 330, 20).associateWith { day ->
+            val p = on(day, pours).frame(PressMoment(front - 1), page)
+            assertTrue("no front of weather", p.frontOfWeather)
+            fun bares(from: Int) = row(p, PaletteDots.ROW, from, own.flats.size + 1).toList()
+            fun manners(y: Int) = row(p, y, 1, inks).toList().chunked(4).map { it.take(3) }
+            assertEquals("day $day, inks", row(p, 0, 1, inks).toList(), row(p, PaletteDots.INKS_BEHIND, 1, inks).toList())
+            assertEquals("day $day, their manners", manners(1), manners(PaletteDots.MANNERS_BEHIND))
+            assertEquals("day $day, bare paper", bares(PaletteDots.BARES), bares(PaletteDots.BARES_BEHIND))
+            assertEquals("day $day, what falls", p.wx1.toList(), row(p, PaletteDots.ROW, PaletteDots.BEHIND, 1).toList())
+            assertEquals("day $day, a downpour", 1 + CityMind.POUR, p.wx1[2].toDouble(), 1e-6)
+            fun ink(i: Int) = row(p, 0, i + 1, 1).toList()
+            Triple(ink(leaves) == ink(ground), ink(loose)[3], bares(PaletteDots.BARES))
+        }
+        assertEquals("where leaves lie", listOf(true, false, false, true), seen.values.map { it.first })
+        assertEquals("loose ones", listOf(0f, 1f), listOf(190, 300).map { seen.getValue(it).second })
+        assertTrue("some still lie in December", seen.getValue(330).second in .01f.. .99f)
+        assertTrue("winter's paper", seen.getValue(20).third != seen.getValue(190).third)
+
+        // Fronts of light.
+        var fronts = 0
+        for (q in asked) {
+            if (q.moment.wish != null) continue
+            val summer = on(190, own.example().spells).frame(q.moment, page)
+            if (summer.fronts == 0 || summer.frontOfWeather) continue
+            fronts++
+            fun behind(p: PressFrame, i: Int) = listOf(PaletteDots.INKS_BEHIND, PaletteDots.MANNERS_BEHIND).map { row(p, it, i + 1, 1).toList() }
+            assertEquals("${q.name}, summer", behind(summer, ground), behind(summer, leaves))
+            assertTrue("${q.name}, October", on(300, own.example().spells).frame(q.moment, page).let { behind(it, ground) != behind(it, leaves) })
+        }
+        assertEquals(2, fronts)
+    }
+
     /** Only what is another is laid again: the palette goes to the chip as a whole. */
     @Test
     fun thePaletteIsNewOnlyWhereSomethingChanges() {

@@ -16,9 +16,11 @@ PHASE_ONLY = {
     'zone.disinfo.wx.ui.RadarOfflineIntegrationTest#coldProcessRadarRestoresActualImageWithoutFrameMetadata',
 }
 
-# Printing on the device has a lane of its own (.github/workflows/press.yml), which demands real passes. No page
-# prints yet, so neither the emulator's graphics nor its speed may hold back changes to the rest of the app. Move
-# these into the debug lane before the first page prints.
+# Printing on the device has a lane of its own (.github/workflows/press.yml), which demands real passes. The
+# painted pages (Radar as one map, the weather of a place with a city) are in the shipped app, but there they are off
+# until somebody switches them on, so neither the emulator's graphics nor its speed may hold back changes to the rest
+# of the app. Before they are on by default in a build that is not for debugging, these must hold back changes like
+# every other device test: test_contracts.py fails until then.
 PRESS_LANE = {
     'zone.disinfo.wx.print.PressParityTest#bothPressesPrintTheSamePicture',
     'zone.disinfo.wx.print.PressParityTest#benchmarkShowsTimesAndPictures',

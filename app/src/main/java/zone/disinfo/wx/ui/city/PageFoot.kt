@@ -72,7 +72,7 @@ internal class LinkSpot(val link: String, val x: Float, val middle: Float, val f
 internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: Float, weight: Int) -> Float): List<LinkSpot> {
     fun row(links: List<String>, size: Float, middle: Float, top: Float, high: Float): List<LinkSpot> {
         val broads = links.map { broad(it, size, PageLie.weight(it)) }
-        val gap = (lie.room - 2 * lie.footSide - broads.sum()) / (links.size - 1)
+        val gap = max(0f, lie.room - 2 * lie.footSide - broads.sum()) / (links.size - 1)
         var x = lie.footSide
         return links.mapIndexed { i, link ->
             // Of the row that never changes Weather keeps the place, whatever word stands there.
@@ -83,7 +83,7 @@ internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: 
     if (lie.rows == FootRows.Fold) {
         val rows = listOf(listOf(if (away) PageLie.NOW else PageLie.WEATHER, PageLie.DETAILS, PageLie.TEN_DAYS), PageDoors.PAGES)
         val broads = (0..2).map { i -> max(broad(listOf(PageLie.WEATHER, PageLie.DETAILS, PageLie.TEN_DAYS)[i], lie.linkSize, 620), broad(PageDoors.PAGES[i], lie.linkSize, 620)) }
-        val gap = (lie.room - 2 * lie.footSide - broads.sum()) / 2
+        val gap = max(0f, lie.room - 2 * lie.footSide - broads.sum()) / 2
         return rows.flatMapIndexed { row, links ->
             val top = lie.reel + lie.links + row * lie.fold
             links.mapIndexed { i, link ->

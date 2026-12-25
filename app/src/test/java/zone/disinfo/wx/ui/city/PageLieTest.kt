@@ -79,4 +79,32 @@ class PageLieTest {
         assertEquals("7\u00a0mph, gusts 11", PageLie.glued("7 mph, gusts 11"))
         assertEquals("rain from 20:00", PageLie.glued("rain from 20:00"))
     }
+
+    /** From the smallest window that Android gives an app beside another one, 220 dp, to a large tablet. */
+    private fun windows(least: Int = 220): List<Pair<Int, Int>> = (least..1400 step 18).flatMap { w -> (220..1400 step 18).map { w to it } }
+
+    @Test
+    fun noWindowIsSoSmallOrSoLargeThatThePageCannotBeLaid() {
+        for (window in windows() + listOf(412 to 250, 412 to 267, 412 to 300, 412 to 320, 360 to 300, 870 to 1280, 900 to 1280)) for (type in listOf(1f, 1.3f, 2f)) {
+            val lie = fit(window, type)
+            val name = "$window $type"
+            assertTrue("$name: the names begin at ${lie.left - lie.nameGap / 2}", lie.left - lie.nameGap / 2 >= 0)
+            assertTrue("$name: ${lie.panel} are for the words", lie.panel <= window.first - 100 && lie.linkSize > 0)
+            for (away in listOf(false, true)) for (s in linkSpots(lie, away) { text, size, _ -> text.length * size * .5f }) assertTrue("$name ${s.link}: ${s.x} from ${s.from} to ${s.to}", s.x >= s.from && s.to > s.from)
+        }
+    }
+
+    /** A phone upright whose lower or upper third the page has: 412 or 360 dp broad and about 270 high. */
+    @Test
+    fun inASmallShareOfTheGlassEverythingCanStillBeRead() {
+        for (width in 360..620 step 4) for (height in 250..420 step 5) for (type in listOf(1f, 1.15f, 1.3f, 2f)) {
+            val lie = fit(width to height, type)
+            val name = "$width x $height $type, ${lie.rows}, short ${lie.short}"
+            assertTrue("$name: words to ${lie.words}, foot at ${lie.foot}", lie.words + (if (lie.beside) 6 else 46) <= lie.foot)
+            assertTrue("$name: links of ${lie.linkSize}", lie.linkSize >= 11)
+            val spots = linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }
+            for (row in spots.groupBy { it.middle }.values) for ((a, b) in row.zipWithNext()) assertTrue("$name: ${a.link} runs into ${b.link}", a.x + a.link.length * a.size * .5f + 6.9f <= b.x)
+        }
+        assertEquals("where there is room nothing is left out", 0, fit(640 to 360).short)
+    }
 }

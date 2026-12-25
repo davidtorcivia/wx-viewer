@@ -1,7 +1,7 @@
 name: Press on a device
 
-# Prints with the emulator's graphics and with its processor. On its own and not part of android-e2e, because no page of
-# the app prints yet: see PRESS_LANE in scripts/ci/check-instrumentation.py.
+# Prints with the emulator's graphics and with its processor. On its own and not part of android-e2e, because the
+# pages that print are off in the shipped app until somebody switches them on: see PRESS_LANE in scripts/ci/check-instrumentation.py.
 on:
   push:
     paths:

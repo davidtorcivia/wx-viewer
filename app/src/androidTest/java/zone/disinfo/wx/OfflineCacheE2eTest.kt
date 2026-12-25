@@ -118,19 +118,9 @@ class OfflineCacheE2eTest {
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
         val places = listOf(
             Place("offline-strip-nyc", "NYC", 40.7128, -74.006),
-            Place("offline-strip-boston", "Boston", 42.3601, -71.0589),
+            Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON),
         )
-        runBlocking {
-            places.forEachIndexed { index, saved ->
-                val forecast = forecastFixture(instrumentation.context)
-                    .put("lat", saved.lat).put("lon", saved.lon)
-                forecast.getJSONObject("now").put("tmp", if (index == 0) 68.0 else 55.0)
-                put("forecast", forecastCacheKey(server, saved), forecast.toString(),
-                    System.currentTimeMillis() - 20 * 60_000)
-            }
-        }
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = places))
-        WeatherRepository.clearMemoryCache()
+        savePlaces(places)
         scenario = ActivityScenario.launch(MainActivity::class.java)
         fun name(text: String) = compose.onNodeWithText(text, useUnmergedTree = true)
         fun top() = compose.onNodeWithTag("weather_overview").fetchSemanticsNode().boundsInRoot.top
@@ -142,12 +132,48 @@ class OfflineCacheE2eTest {
         }
         awaitHero("68°")
         val pageTop = top()
-        for ((next, hero) in listOf("Boston" to "55°", "NYC" to "68°")) {
+        for ((next, hero) in listOf("Denver" to "55°", "NYC" to "68°")) {
             name(next).performClick()
             awaitHero(hero)
             compose.waitForIdle()
             for (place in places) name(place.name).assertIsDisplayed()
             assertEquals(pageTop, top(), .5f)
+        }
+    }
+
+    /** The page of a city has its own row of names and its own number. It, too, comes out of the store of a phone that has been restarted. */
+    @Test
+    fun savedPlacesAndNamesStayOnScreenOnThePageOfACityToo() {
+        val boston = Place("offline-strip-boston", "Boston", BOSTON_LAT, BOSTON_LON)
+        val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
+        val places = listOf(boston, denver)
+        // Old enough for the page of the city to say so, and to give what was expected of this hour instead of what was
+        // measured hours ago. The plain page goes on giving the measurement, and says when it was made.
+        savePlaces(places, ageMillis = 3 * 3_600_000L)
+        cityPageHasNodded(context)
+        fun shows(page: WeatherPage, place: Place, degrees: Int) {
+            compose.waitUntil(5_000) { compose.shows(page, place, degrees) }
+            compose.waitForIdle()
+            assertTrue("$place lost its number", compose.shows(page, place, degrees))
+            for (saved in places) compose.onNodeWithText(saved.name, useUnmergedTree = true).assertIsDisplayed()
+        }
+        repeat(2) { launch ->
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            shows(WeatherPage.City, boston, 61)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Saved 3 h ago", substring = true), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            if (launch == 0) {
+                compose.onNodeWithText("Denver", useUnmergedTree = true).performClick()
+                shows(WeatherPage.Plain, denver, 55)
+                compose.onNodeWithText("Boston", useUnmergedTree = true).performClick()
+                shows(WeatherPage.City, boston, 61)
+            }
+            scenario!!.close()
+            scenario = null
+            // Nothing is left but what lies on the disk.
+            WeatherRepository.clearMemoryCache()
         }
     }
 
@@ -211,6 +237,26 @@ class OfflineCacheE2eTest {
             }
         }
         compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+    }
+
+    /**
+     * Each forecast is one of the moment at which it was saved, its measurement included. The first of [places] had 68
+     * degrees then and the second 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
+     */
+    private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L) {
+        val savedAt = System.currentTimeMillis() - ageMillis
+        runBlocking {
+            places.forEachIndexed { index, saved ->
+                val forecast = forecastFixture(instrumentation.context, savedAt)
+                    .put("lat", saved.lat).put("lon", saved.lon)
+                forecast.getJSONObject("now").put("tmp", if (index == 0) 68.0 else 55.0)
+                val expected = forecast.getJSONObject("hourly").getJSONArray("tmp")
+                for (hour in 0 until expected.length()) expected.put(hour, if (index == 0) 61.0 else 48.0)
+                put("forecast", forecastCacheKey(server, saved), forecast.toString(), savedAt)
+            }
+        }
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = places, paintedMap = true))
+        WeatherRepository.clearMemoryCache()
     }
 
     private fun scrollToSection(listTag: String, sectionKey: String, targetTag: String) {

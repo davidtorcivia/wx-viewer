@@ -51,6 +51,11 @@ internal data class PageLie(
     val rows: FootRows = FootRows.One,
     /** The small line is needed even on a low page. */
     val must: Boolean = false,
+    /**
+     * How short of room a page with its words beside the picture is, in a window that shares the glass with another app: 1, its strip is as low as that of an upright page and the small line
+     * is not there; 2, the hours are not there either and the links stand in two rows of three.
+     */
+    val short: Int = 0,
     /** The lower edge of the words, at the stop that has most of them: so the picture never jumps while the hours turn. */
     val words: Float = 0f,
 ) {
@@ -58,7 +63,7 @@ internal data class PageLie(
     /** A phone on its side with large letters: the words get more of the page, and the number hangs over the picture. */
     private val broad = PageLayout.panel(width.toDouble(), height.toDouble()) > 0 && type > 1.19f && height < 560
     /** What is left of the picture and belongs to the words; 0 where they stand over it. */
-    val panel: Float = if (broad) round((width * .54f).coerceIn(290f, 500 * large)) else PageLayout.panel(width.toDouble(), height.toDouble()).toFloat()
+    val panel: Float = if (broad) min(round((width * .54f).coerceIn(290f, 500 * large)), width - LEAST_PICTURE) else PageLayout.panel(width.toDouble(), height.toDouble()).toFloat()
     val beside: Boolean = panel > 0
     /** The width that head and foot have. */
     val room: Float = if (beside) panel else width
@@ -71,8 +76,8 @@ internal data class PageLie(
 
     val names = if (beside) max(14f, top) else max(29.8f * grow, top + 10)
     val namesFoot = names + 22 * letters
-    /** From one name to the next. */
-    val nameGap = .06f * room
+    /** From one name to the next. Half of it lies before the first one, so on the widest pages it grows no more. */
+    val nameGap = min(.06f * room, 2 * left)
     /** From a sign to what is before it. */
     val signGap = .053f * room
 
@@ -83,7 +88,7 @@ internal data class PageLie(
     val low = !beside && height < 680
     val leadSize = 31 * (.484f * letters + .516f * min(1f, .4f + .6f * grow)) * lead * if (low) .9f else 1f
     val leadLine = leadSize * 1.129f
-    val hasLine = !low || must
+    val hasLine = !low && short == 0 || must
     val headline = date + 17 * letters + if (beside) 2 else 0
     val lineAir = if (beside) 5f else 6 * grow
     /** How broad the small line may run. Very large letters would reach what stands at the edge of the picture. */
@@ -93,18 +98,19 @@ internal data class PageLie(
     private val under = if (bottom > 32) bottom + 2 else max(11f, bottom - 6)
 
     /** The strip of hours: how much of its picture is seen, and with the labels under it. */
-    val strip = if (rows == FootRows.Fold) 3f else if (beside) 60f else 44f
+    val strip = if (rows == FootRows.Fold) 3f else if (beside && short == 0) 60f else 44f
     val reel = if (rows == FootRows.Fold) strip else strip + (if (beside) 38 else 36) * letters
 
     /** The letters of the foot are a little smaller where six words are to stand in a narrow row. */
     val narrow = room / size < 410
+    /** Beside a small picture the three pillars of links come nearer to the edges than all other words. */
+    val footSide = if (beside && rows == FootRows.Fold) ((room - 160) / 2).coerceIn(12f, SIDE) else if (rows != FootRows.One || beside) SIDE else if (narrow) 18f else 24f
     val linkSize: Float = when (rows) {
         FootRows.One -> (if (narrow) 14f else 15f) * letters
         FootRows.Two -> Face.LINK.size * letters
-        FootRows.Fold -> min(min(15.2f * letters, 28f), room * .066f)
+        FootRows.Fold -> min(min(15.2f * letters, 28f), if (beside) (room - 2 * footSide - 2 * LEAST_GAP) / PILLARS else room * .066f)
     }
     val linkLine = if (rows == FootRows.Fold) linkSize * 1.3f else if (rows == FootRows.Two) 18 * letters else 20 * letters
-    val footSide = if (rows != FootRows.One || beside) SIDE else if (narrow) 18f else 24f
     /** How high each of the two rows of very large letters is. */
     val fold = max(48f, linkLine)
     /** From the strip to the words of the first row, and from there to those of the second, all in the height of the foot. */
@@ -135,6 +141,8 @@ internal data class PageLie(
         const val SIDE = 26f
         /** Letters over so many times the plain size are very large. */
         private const val LARGE = 1.4f
+        /** However large the letters are, so much of a page on its side is the picture's. */
+        private const val LEAST_PICTURE = 100f
         /** Letters of all sizes that stand in one row share a baseline: so many em under the middle of the line. */
         const val SEAT = .35f
         /** And those of the words over the picture. */
@@ -162,16 +170,26 @@ internal data class PageLie(
         fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, stops: List<PageStop>, ruler: Ruler, must: Boolean = false): PageLie {
             val leads = stops.map { s -> s.headline.map(::glued) }.distinct()
             val lines = stops.mapNotNull { s -> s.line?.let(::glued) }.distinct()
+            fun PageLie.long(link: String, size: Float) = ruler.width(link, size, Face(15f, weight(link)))
             /** Whether the pages of the app fit into a row of their own, and Now, Details and Ten days into the one over it. */
             fun four(lie: PageLie): Boolean {
-                val pages = (listOf(WEATHER) + PageDoors.PAGES).sumOf { ruler.width(it, Face.PLACE.size * lie.letters, Face(15f, weight(it))).toDouble() } + 3 * LEAST_GAP
-                val own = listOf(NOW, DETAILS, TEN_DAYS).sumOf { ruler.width(it, Face.LINK.size * lie.letters, Face(15f, weight(it))).toDouble() } + 2 * Face.LINK.size * lie.letters * SIGN + 2 * 18
+                val pages = (listOf(WEATHER) + PageDoors.PAGES).sumOf { lie.long(it, Face.PLACE.size * lie.letters).toDouble() } + 3 * LEAST_GAP
+                val own = listOf(NOW, DETAILS, TEN_DAYS).sumOf { lie.long(it, Face.LINK.size * lie.letters).toDouble() } + 2 * Face.LINK.size * lie.letters * SIGN + 2 * 18
                 return max(pages, own) <= lie.room - 2 * SIDE
             }
+            /** And whether three pillars of two words fit beside one another. */
+            fun three(lie: PageLie) = listOf(WEATHER, DETAILS, TEN_DAYS).zip(PageDoors.PAGES).sumOf { (a, b) -> max(lie.long(a, lie.linkSize), lie.long(b, lie.linkSize)).toDouble() } + 2 * LEAST_GAP <= lie.room - 2 * lie.footSide
+            fun isLinked(lie: PageLie) = when (lie.rows) {
+                FootRows.One -> true
+                FootRows.Two -> four(lie)
+                FootRows.Fold -> three(lie)
+            }
+            /** Whether the words are clear of the foot, on an upright page with a small number between them. */
+            fun isClear(lie: PageLie) = lie.words + (if (lie.beside) 6f else 10 * lie.letters + SMALL_NUMBER) <= lie.foot
             fun laid(lie: PageLie): PageLie {
-                val six = links(false).sumOf { ruler.width(it, lie.copy(rows = FootRows.One).linkSize, Face(15f, weight(it))).toDouble() }
+                val six = lie.copy(rows = FootRows.One).run { links(false).sumOf { long(it, linkSize).toDouble() } }
                 val rows = when {
-                    !lie.beside && lie.type > LARGE -> FootRows.Fold
+                    !lie.beside && lie.type > LARGE || lie.short == 2 -> FootRows.Fold
                     lie.copy(rows = FootRows.One).run { room - 2 * footSide } - six >= 5 * LEAST_GAP -> FootRows.One
                     lie.beside || four(lie) -> FootRows.Two
                     else -> FootRows.Fold
@@ -181,16 +199,39 @@ internal data class PageLie(
                 val line = max(1, lines.maxOfOrNull { rowsOf(it, lie.lineRoom) { t -> ruler.width(t, Face.LINE.size * lie.letters, Face.LINE) } } ?: 0)
                 return lie.copy(rows = rows, words = lie.headline + lead * lie.leadLine + if (!lie.hasLine) 0f else lie.lineAir + (if (lie.low) 1 else line) * 20 * lie.letters)
             }
-            var lie = laid(PageLie(width, height, top, bottom, type, beam, must = must))
-            if (lie.beside) while ((lie.less * type > 1 || lie.lead > .72f) && (lie.words + 6 > lie.foot || lie.rows == FootRows.Two && !four(lie))) {
-                lie = laid(if ((lie.lead > .8f || lie.less * type <= 1) && lie.words + 6 > lie.foot) lie.copy(lead = lie.lead - .05f) else lie.copy(less = lie.less - .0625f / type))
+            /** Gives way until the words are clear of the foot and its links fit into their rows. For the words alone all letters fall below the plain size only where nothing is left to be left out. */
+            fun eased(page: PageLie): PageLie {
+                val least = if (page.beside && page.short < 2) 1f else LEAST_LETTERS
+                val lead = if (page.short == 2) .62f else .72f
+                var lie = laid(page)
+                while (true) {
+                    val isClear = isClear(lie)
+                    lie = laid(
+                        when {
+                            !isClear && lie.lead > lead && (lie.lead > .8f || lie.less * type <= least) -> lie.copy(lead = lie.lead - .05f)
+                            !isClear && lie.less * type > least || !isLinked(lie) && lie.less * type > LEAST_LETTERS -> lie.copy(less = lie.less - .0625f / type)
+                            else -> return lie
+                        }
+                    )
+                }
             }
-            else if (type > 1.1f) {
+            val page = laid(PageLie(width, height, top, bottom, type, beam, must = must))
+            // What is in the way first is left out first.
+            if (page.beside) return (0..2).asSequence().map { eased(page.copy(short = it)) }.run { firstOrNull { isClear(it) && isLinked(it) } ?: last() }
+            var lie = page
+            if (type > 1.1f) {
                 val number = 113 * min(1.12f, min(max(max(height / 892, width / 412), .62f), 1.5f))
                 while (lie.lead > .72f && lie.foot - 30 - lie.words < min(number, 113 * width / 392)) lie = laid(lie.copy(lead = lie.lead - .04f))
             }
-            return lie
+            return eased(lie)
         }
+
+        /** Dp for the number and its air on the lowest pages. */
+        private const val SMALL_NUMBER = 36f
+        /** Letters under so many times the plain size shrink no more; none are smaller than .8. */
+        private const val LEAST_LETTERS = .86f
+        /** The widest words of the three pillars together, in em, and a little more. */
+        private const val PILLARS = 12f
 
         /** Dp between two words of the foot. */
         private const val LEAST_GAP = 7f

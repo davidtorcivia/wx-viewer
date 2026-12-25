@@ -35,6 +35,8 @@ once, from a node of its own (`map_reading`), and nothing is said when it goes.
 - **Switch:** Settings, Pages, "Painted pages" (`AppSettings.paintedMap`; the same switch gives a place whose city can be printed its painted weather page). Until somebody chooses, it is on in debug builds
   and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
   so; the switch, or the next start of the app, tries again.
+  Before it is on from the start in a build that is not for debugging, the press lane must hold back changes like every other
+  device lane: `scripts/ci/test_contracts.py` fails until then.
 - **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
   (`MapSpan`). `MapClock` is live, playing or held.
   Live creeps on with the motion, at most four times a second and only as often as the picture changes. When the last
