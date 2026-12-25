@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.onAncestors
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -249,7 +252,7 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithTag("settings_dark").tapWord("")
         compose.onNodeWithTag("theme_dark").performScrollTo()
         minimumTarget("theme_dark")
-        assertInsideScreen("theme_dark")
+        assertInsideSheet("theme_dark")
         compose.onNodeWithTag("sheet_done").performClick()
         compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
 
@@ -258,7 +261,7 @@ class ScreenBeautyE2eTest {
         minimumTarget("alerts_all", width = false)
         compose.onNodeWithTag("alerts_all").performScrollTo().performClick()
         minimumTarget("enable_alerts", width = false)
-        compose.onNodeWithTag("alerts_info_details").assertExists()
+        compose.onNodeWithTag("alerts_info_details", useUnmergedTree = true).assertExists()
         screenshot("$prefix-painted-alerts-all")
         compose.onNodeWithTag("sheet_done").performClick()
 
@@ -293,8 +296,13 @@ class ScreenBeautyE2eTest {
         if (width) assertTrue("$tag width ${bounds.width} < $minimum", bounds.width >= minimum)
     }
 
-    private fun assertInsideScreen(tag: String) {
-        val root = compose.onNodeWithTag("beauty_screen").fetchSemanticsNode().boundsInRoot
+    private fun assertInsideScreen(tag: String) = assertInside(tag, compose.onNodeWithTag("beauty_screen"))
+
+    /** A sheet has a window of its own, as broad as the phone and not as the page under it. */
+    private fun assertInsideSheet(tag: String) = assertInside(tag, compose.onNodeWithTag(tag).onAncestors().onLast())
+
+    private fun assertInside(tag: String, screen: SemanticsNodeInteraction) {
+        val root = screen.fetchSemanticsNode().boundsInRoot
         val node = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         assertTrue("$tag spills past left edge", node.left >= root.left - 1f)
         assertTrue("$tag spills past right edge", node.right <= root.right + 1f)

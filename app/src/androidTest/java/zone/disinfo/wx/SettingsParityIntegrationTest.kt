@@ -1,6 +1,9 @@
 package zone.disinfo.wx
 
+import android.Manifest
+import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -20,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import zone.disinfo.wx.data.AlertSettings
 import zone.disinfo.wx.data.AppSettings
@@ -35,6 +39,7 @@ import zone.disinfo.wx.data.WindUnit
 @RunWith(AndroidJUnit4::class)
 class SettingsParityIntegrationTest {
     @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule val name = TestName()
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -46,6 +51,10 @@ class SettingsParityIntegrationTest {
 
     @Before
     fun launchSettings() {
+        // The sentence of an alert has words to change only while alerts are on and Android lets them through.
+        val alertsOn = name.methodName.startsWith("threshold")
+        if (alertsOn && Build.VERSION.SDK_INT >= 33)
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         original = store.load()
         store.save(
             AppSettings(
@@ -55,7 +64,7 @@ class SettingsParityIntegrationTest {
                         Place("denver", "Denver, CO", DENVER_LAT, DENVER_LON),
                         Place("pueblo", "Pueblo, CO", PUEBLO_LAT, PUEBLO_LON),
                     ),
-                alerts = AlertSettings(enabledPlaceIds = setOf("denver", "pueblo")),
+                alerts = AlertSettings(enabled = alertsOn, enabledPlaceIds = setOf("denver", "pueblo")),
             )
         )
         scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -186,7 +195,8 @@ class SettingsParityIntegrationTest {
         assertEquals("95°F", value())
         slider.performTouchInput {
             down(center)
-            moveTo(centerRight)
+            // To the end, and on by the way a finger goes before it counts as dragging.
+            moveTo(centerRight + Offset(viewConfiguration.touchSlop, 0f))
         }
         compose.waitForIdle()
         assertEquals("115°F", value())
