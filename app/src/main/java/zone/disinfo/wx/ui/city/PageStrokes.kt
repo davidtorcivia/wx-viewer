@@ -141,7 +141,11 @@ internal fun Modifier.pageStrokes(turn: PageTurn, pull: PagePull, scope: Corouti
                 val way = finger.position - down.position
                 if (way.getDistance() < SLOP * density || isRested) continue
                 if (abs(way.y) > abs(way.x) * 1.1f) pulls = true else turns = true
-                if (pulls) pull.hold()
+                if (pulls) {
+                    // The finger may have stopped the hours on their way. They go to the nearest one, for this stroke is not theirs.
+                    if (!turn.runs) turn.settle(scope)
+                    pull.hold()
+                }
                 began = finger.position
                 finger.consume()
                 pace.add(finger)
