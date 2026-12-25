@@ -130,12 +130,13 @@ private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Bool
     val rows = remember(lie, days.size) { DayRows.of(lie, days.size) }
     val view = page.view
     val strokes = remember(view, days) { days.map { d -> view?.day(d.day.toEpochDay())?.let { view.strokes(it.hour.toFloat()) } } }
+    val washes = remember(days) { days.map { WashSheet() } }
     val seconds = if (motion && strokes.any { it != null }) rememberFall() else null
     Layout({
         head()
         days.forEachIndexed { i, day ->
             val rise = Modifier.graphicsLayer { risen(i).let { alpha = it; translationY = (1 - it) * 10 * this.density } }
-            Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0) })
+            Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0); wash(washes[i], day) })
             CardWords(lie, day, rise.clearAndSetSemantics {})
             Box(Modifier.clickable(role = Role.Button) { onDay(day) }.semantics {
                 contentDescription = PageSpoken.of(day.name, day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
@@ -181,6 +182,12 @@ private fun DrawScope.card(lie: PageLie, page: CityPage, i: Int, day: Long, stro
     val at = inner.topLeft - Offset(cut.left, cut.top) * (scale * density)
     picture(print, inner, at, broad * scale, lie.height * scale)
     if (strokes != null) clipRect(inner) { fall(strokes, seconds, at, density * scale) }
+}
+
+/** The rain of [day] in wash over the picture of its card; a dry day has none. */
+private fun DrawScope.wash(sheet: WashSheet, day: PageDay) {
+    val rain = day.rain ?: return
+    with(sheet) { lay(day, Rect(Offset.Zero, size).deflate(5 * density)) { width, height -> Wash.shower(width, height, rain.inches, rain.chance, day.day.dayOfYear) } }
 }
 
 /** "Thu 58° 45°", the day in stronger letters, and what the day will be. */

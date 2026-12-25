@@ -1,6 +1,7 @@
 package zone.disinfo.wx.ui.rooms
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -17,6 +18,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.ui.city.PAPER
+import zone.disinfo.wx.ui.city.Wash
+import zone.disinfo.wx.ui.city.WashSheet
 
 /** The hours along a river [width] dp wide: they end before the edge, so that the numbers of the last hour have room. */
 internal class RiverAxis(private val width: Float, private val last: Int, letters: Float) {
@@ -81,7 +84,7 @@ internal class RiverPlace(river: River, size: Size, marks: Float, letters: Float
 }
 
 /** [river] with its scale, the numbers of its last hour, the hours under it, and the hour that is [read]. */
-internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, read: Int?, marks: Float, letters: Float, measurer: TextMeasurer, label: TextStyle, strong: TextStyle, under: List<Triple<Int, String, String>>, /** The strongest hour in words. */ peakWord: String?) {
+internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, read: Int?, marks: Float, letters: Float, measurer: TextMeasurer, label: TextStyle, strong: TextStyle, under: List<Triple<Int, String, String>>, sheet: WashSheet, /** The strongest hour in words. */ peakWord: String?) {
     val at = RiverPlace(river, size, marks, letters, density)
     val flat = river.subject.falls
     val dp = density
@@ -93,14 +96,17 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
     val right = river.subject == Subject.Wind || river.subject == Subject.RainBy3
     val estimate = at.line(river.hours.map { it.hour to it.value })
     // The scale: thin cuts in the land with one number each, but none where the estimate runs.
+    // The rain is a wash: it stands on one line and tells its range at its end.
+    val isWash = river.subject == Subject.Rain
     for (tick in river.ticks) {
+        if (isWash && tick != 0.0) continue
         val y = at.y(tick)
         drawRect(ink.rule, Offset(0f, y - .4f * dp), Size(end, .8f * dp))
         val from = if (right) end - 56 * dp else at.x(0f) - 4 * dp
         val isFree = estimate.none { it.x in from..from + 56 * dp && abs(it.y - y + 9 * dp) < 13 * dp }
         if (tick != 0.0 && isFree) put(tickWord(river, tick, units), label, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f)
     }
-    if (!river.isDry) clipRect(right = end + 6 * dp) { water(river, at, ink, flat, estimate) }
+    if (!river.isDry) clipRect(right = end + 6 * dp) { if (isWash) rain(river, at, ink, estimate, sheet) else water(river, at, ink, flat, estimate) }
     // The last hour, each number at its own height, a small cut leading to it; where they would touch only the estimate is said.
     river.at(river.last.toFloat())?.takeIf { river.subject != Subject.RainBy3 }?.let { last ->
         val three = listOf(last.high to false, last.value to true, last.low to false).filter { it.second || river.subject.figures(it.first, units) != river.subject.figures(last.value, units) }
@@ -141,6 +147,52 @@ private fun tickWord(river: River, tick: Double, units: DisplayUnits): String {
     val text = if (tick == Math.rint(tick)) tick.toLong().toString() else tick.toBigDecimal().setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     return text + if (river.subject == Subject.Temperature) "°" else if (tick == river.ticks.last()) " ${river.subject.unit(units)}" else ""
 }
+
+/** How high the [curve] through [points], which never swings over them, runs at [x]. */
+internal fun heightAt(points: List<Offset>, x: Float): Float {
+    val i = points.indexOfLast { it.x <= x }
+    if (i < 0) return points.first().y
+    if (i >= points.lastIndex) return points.last().y
+    fun slope(k: Int) = (points[k + 1].y - points[k].y) / (points[k + 1].x - points[k].x)
+    fun way(k: Int): Float {
+        val a = if (k > 0) slope(k - 1) else return slope(0)
+        val b = if (k < points.lastIndex) slope(k) else return a
+        return if (a * b <= 0) 0f else 2 * a * b / (a + b)
+    }
+    val (a, b) = points[i] to points[i + 1]
+    val d = b.x - a.x
+    val t = (x - a.x) / d
+    val u = 1 - t
+    return u * u * u * a.y + 3 * u * u * t * (a.y + way(i) * d / 3) + 3 * u * t * t * (b.y - way(i + 1) * d / 3) + t * t * t * b.y
+}
+
+/** The total of the rain in green watercolour, from where it begins to rain, with the pale line of the estimate through it. */
+private fun DrawScope.rain(river: River, at: RiverPlace, ink: RiverInk, estimate: List<Offset>, sheet: WashSheet) {
+    val dp = density
+    val high = at.line(river.hours.map { it.hour to it.high })
+    val low = at.line(river.hours.map { it.hour to it.low })
+    val zero = at.y(0.0)
+    val top = high.minOf { it.y } - AIR * dp
+    val place = Rect(high.first().x, top, high.last().x, zero + AIR * dp)
+    val isNight = ink.word == PAPER
+    with(sheet) {
+        lay(river to isNight, place) { width, height ->
+            Wash.range(width, height, isNight) { x ->
+                val px = place.left + x * dp / Wash.STEP
+                val upper = heightAt(high, px)
+                if (zero - upper < .6f * dp) null else {
+                    val middle = heightAt(estimate, px)
+                    Wash.Column((minOf(upper, middle - 1.6f * dp) - top) / dp * Wash.STEP, (maxOf(heightAt(low, px), middle + 1.6f * dp) - top) / dp * Wash.STEP, (middle - top) / dp * Wash.STEP)
+                }
+            }
+        }
+    }
+    val from = high.indexOfFirst { zero - it.y >= .6f * dp }.coerceAtLeast(1) - 1
+    drawPath(Path().apply { curve(estimate.drop(from), flat = true) }, RiverInk.estimate, style = Stroke(2.4f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** So much paper is around a wash, in dp, for the unevenness of its shores. */
+private const val AIR = 6
 
 private fun DrawScope.water(river: River, at: RiverPlace, ink: RiverInk, flat: Boolean, estimate: List<Offset>) {
     val dp = density

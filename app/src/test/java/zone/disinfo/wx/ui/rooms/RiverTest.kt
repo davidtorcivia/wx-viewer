@@ -118,4 +118,12 @@ class RiverTest {
         }
         assertNotNull(roomSpots(320f, 24f) { 100f }.last { it.row == 1 })
     }
+
+    @Test
+    fun theShoreOfTheRainRunsThroughEveryValueAndNeverFallsBack() {
+        val points = listOf(0f to 100f, 10f to 100f, 20f to 60f, 30f to 55f, 40f to 55f).map { (x, y) -> androidx.compose.ui.geometry.Offset(x, y) }
+        for (p in points) assertEquals(p.y, heightAt(points, p.x), .01f)
+        val all = (0..80).map { heightAt(points, it / 2f) }
+        for ((a, b) in all.zipWithNext()) assertTrue(b <= a + .001f)
+    }
 }

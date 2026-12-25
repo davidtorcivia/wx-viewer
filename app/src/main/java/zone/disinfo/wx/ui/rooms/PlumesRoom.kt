@@ -93,6 +93,7 @@ import zone.disinfo.wx.ui.city.Face
 import zone.disinfo.wx.ui.city.Numeral
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageLie
+import zone.disinfo.wx.ui.city.WashSheet
 import zone.disinfo.wx.ui.city.fading
 import zone.disinfo.wx.ui.ensembleSavedAge
 import zone.disinfo.wx.ui.land.rememberMotion
@@ -258,6 +259,7 @@ private fun RiverView(at: RoomLie, river: River, units: DisplayUnits, zone: Stri
     }
     val read by rememberUpdatedState(onRead)
     val letters = min(at.lie.letters, 1.4f)
+    val sheet = remember { WashSheet() }
     val label = roomStyle(at, Face.HOUR, 14f * letters)
     val strong = roomStyle(at, Face.TEMPERATURE, 16f * letters)
     val under = remember(river, units, zone) { riverMarks(river.now, river.last, units, zone).map { (h, word) -> Triple(h, word, river.at(h.toFloat())?.let { river.subject.says(it.value, units) }.orEmpty()) } }
@@ -301,5 +303,5 @@ private fun RiverView(at: RoomLie, river: River, units: DisplayUnits, zone: Stri
                 setProgress { to -> true.also { read(to.roundToInt().coerceIn(0, river.last).takeIf { h -> h > 0 }) } }
             }
             .graphicsLayer { alpha = seen.value }
-    ) { river(river, RiverInk.of(at), units, hour, marks.dp.toPx(), letters, measurer, label, strong, under, peakWord) }
+    ) { river(river, RiverInk.of(at), units, hour, marks.dp.toPx(), letters, measurer, label, strong, under, sheet, peakWord) }
 }
