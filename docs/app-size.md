@@ -4,7 +4,7 @@ All numbers are decimal megabytes (1 MB = 1,000,000 bytes), read from files buil
 `preview` build). Nothing on this page was measured on a phone.
 
 **Since then the painted map came in** (its paint, its land, its letters): the app without cities is now 6.61 as sent and 16.72 on the phone (arm64), 6.20 and
-13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **17.5 MB on the phone until MapLibre is replaced**; it was 16.
+13.62 (armv7). The tables below are from before it, except where they say otherwise. The owner allows **20 MB on the phone**; it was 16, then 17.5. The point is to keep things small, so whoever adds weight still says what weighs.
 
 **The app and its cities are counted apart.** Five scene packs are built in for now, 4.66 MB, until it is decided where they are hosted
 ([scene packs](scene-packs.md)). The tables below are the app without them.
@@ -112,7 +112,7 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 ## The gate
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities, is over 8 MB as sent or
-over 17.5 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
+over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
 together are over 5 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
 **Open question for the owner: does the limit on the phone hold for Android 8 too?** There the app without cities is over it:
@@ -126,9 +126,6 @@ does not fail, and the limit has not been changed. Two ways out, both computed a
 bash gradlew :app:assemblePreview
 python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk
 ```
-
-**There are only 0.29 MB left on the phone, cities not counted.** The river scene, or the land and letters of the painted map (0.9 MB), go over the
-limit as long as MapLibre is in the app. Then the gate must fail; do not raise the limit without asking the owner.
 
 The goal is 4 MB to download and 6 MB on the phone. MapLibre alone is more than that on the phone, so the goal needs our own map:
 [without MapLibre](without-maplibre.md).
