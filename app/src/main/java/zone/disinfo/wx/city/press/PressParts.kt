@@ -44,8 +44,8 @@ internal class PressCity(
     }
 }
 
-/** A window at rest: the number of its flat, and its box in units. */
-internal class PressPane(val flat: Int, val box: FloatArray)
+/** A window at rest: the number of its flat, its box in units, and how far it goes with that flat when the camera's slide is 1. */
+internal class PressPane(val flat: Int, val box: DoubleArray, val slideX: Double, val slideY: Double)
 
 /** Where the planes of a cloud lie on the sheet of all, in dots. */
 internal class PressCloud(val name: String, val u: Int, val v: Int, val width: Int, val height: Int)

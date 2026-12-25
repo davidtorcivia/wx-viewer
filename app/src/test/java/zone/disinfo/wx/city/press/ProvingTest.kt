@@ -172,6 +172,61 @@ class ProvingTest {
         refused("half a colour") { getJSONArray("inks").getJSONObject(0).put("c", "#12345") }
         refused("a colour of three letters") { getJSONArray("inks").getJSONObject(0).put("c", "#xyz") }
         refused("words in three inks") { put("light", JSONObject("""{"words":{"21":"pale/dark/pale"}}""")) }
+        fun master(side: Int) = JSONArray(listOf(-120, -60, side - 120, side - 60))
+        refused("a sheet too wide for the picture of its windows") { getJSONObject("city").put("master", master(2049)) }
+        CityNumbers.read(changed { getJSONObject("city").put("master", master(2048)) })
+        CityNumbers.read(changed { remove("panes"); getJSONObject("city").put("master", master(4096)) })
+        refused("more windows than wall") { getJSONArray("panes").let { p -> for (i in 0..1) p.getJSONObject(i).put("box", JSONArray("[-120,-60,560,461]")) } }
+    }
+
+    /** What the kit has learned since is refused, and not printed as if nobody had said it. */
+    @Test
+    fun whatOnlyALaterPressPrintsIsRefusedByName() {
+        fun later(where: String, path: String, value: Any) {
+            val keys = path.split('.')
+            try {
+                CityNumbers.read(changed {
+                    var at: Any = this
+                    for (k in keys.dropLast(1)) at = (at as? JSONObject)?.let { it.opt(k) ?: JSONObject().also { n -> it.put(k, n) } } ?: (at as JSONArray).get(k.toInt())
+                    (at as JSONObject).put(keys.last(), value)
+                })
+            } catch (e: PackRefused) {
+                assertEquals("$path, ${e.message}", Refusal.Newer, e.why)
+                assertTrue("${e.message} says $where", where in e.message!!)
+                return
+            }
+            fail("$path was taken")
+        }
+        for ((word, value) in listOf("strokes" to JSONArray("[1,1,1]"), "slant" to 0, "wipe" to 1, "snowflat" to 1, "fogline" to 1, "slides" to JSONArray("[0,0.5]"))) later("city.$word", "city.$word", value)
+        later("city.moon.fog", "city.moon.fog", 0)
+        later("light.noon.rain", "light.noon.rain", "#223344")
+        later("light.h7.band", "light.h7.band", 0)
+        for (word in listOf("low", "shafts", "steam", "stars")) later("story.$word", "story.$word", JSONObject())
+        later("story.lights", "story.lights", JSONArray("[[1,2,\"noon\",0.2]]"))
+        later("story.windows.big", "story.windows.big", JSONArray("[\"B\",\"hall\",[1,2,\"x\"]]"))
+        later("clouds[1].plain", "story.clouds.1.plain", 2)
+        later("clouds[0].tall", "story.clouds.0.tall", JSONArray("[0,9]"))
+        later("people[0].tall", "story.people.0.tall", JSONArray("[0,9]"))
+        for (word in listOf("plain", "unlit")) later("flats[2].$word", "flats.2.$word", 1)
+        later("lamps[0].soft", "lamps.0.soft", 1)
+        later("lamps[0].hours", "lamps.0.hours", JSONArray("[[1,2]]"))
+        for (word in listOf("ground", "matt")) later("inks[4].$word", "inks.4.$word", 1)
+        later("inks[21].takes", "inks.21.takes", .4)
+        later("inks[10].own", "inks.10.own", 1)
+        // The same words where they say what this press does anyway.
+        CityNumbers.read(changed {
+            getJSONObject("city").put("slides", JSONArray("[1]"))
+            getJSONArray("flats").getJSONObject(0).put("plain", 0)
+            getJSONArray("inks").getJSONObject(10).put("own", .9)
+            put("light", JSONObject("""{"noon":{"band":"#223344"}}"""))
+        })
+    }
+
+    @Test
+    fun aMoonThatIsNeverSeenIsNoFault() {
+        val n = CityNumbers.read(changed { getJSONObject("city").getJSONObject("moon").put("r", 0) })
+        val mind = CityMind(n, n.example(), Company.Story)
+        for (hour in listOf(8.0, 12.0)) assertEquals(0f, mind.frame(PressMoment(hour), page).moonp[2], 0f)
     }
 
     /** The three fronts of the city, one at a time, against the kit. */
@@ -378,8 +433,8 @@ class ProvingTest {
 
     /**
      * `proving-more.json` has what the 18 moments do not ask: lights of the city's own by the clock and by the story, two inks of words, a moon with its own way, windows in a forecast, clouds by
-     * the sun, by the clock and by the weather, three kinds of fronts of light, all weathers of a city without low fog and high snow, and pictures that move. The web press made it with the same
-     * changes of the same pack.
+     * the sun, by the clock and by the weather, three kinds of fronts of light, all weathers of a city without low fog and high snow, and pictures that move; inks with names of two words, and such
+     * as are called like a word of the light; how each ink is cut, and which window is the nearest where they stand close. The web press made it with the same changes of the same pack.
      */
     @Test
     fun whateverACitySaysTheNumbersAreThoseOfTheWebPress() {
@@ -394,6 +449,13 @@ class ProvingTest {
             val changes = variant.getJSONArray("changes")
             val city = CityNumbers.read(changed { for (i in 0 until changes.length()) changes.getJSONArray(i).let { lay(it.getJSONArray(0), it.opt(1)) } })
             val mind = CityMind(city, city.example(), Company.Story)
+            variant.getJSONArray("grain").let { told -> for (k in 0 until told.length()) assertNear("${variant.getString("name")} grain of ink ${k / 16}, number ${k % 16}", told.getDouble(k), mind.city.grain[k].toDouble()) }
+            variant.optJSONObject("panes")?.let { told ->
+                for (slide in told.keys()) {
+                    val map = paneMap(mind.city, slide.toFloat())
+                    assertEquals("windows with slide $slide", told.getLong(slide), map.bytes.fold(-2128831035) { h, v -> (h xor (v.toInt() and 255)) * 16777619 }.toUInt().toLong())
+                }
+            }
             val moments = variant.getJSONArray("moments")
             for (i in 0 until moments.length()) {
                 val o = moments.getJSONObject(i)

@@ -55,10 +55,18 @@ The SHA-256 and size of the whole file come first, then the first 32 bytes, then
 room made. Each part has a checksum of its own, checked when it is read, so a broken late part (snow, storm) spoils only itself.
 A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
 
+**The words of a city that this press does not know yet.** The kit has gone on under the same number 2. Each of these words changes the picture, so a pack that uses one is refused
+by its name (`Newer`), and is not printed without it: `city.strokes`, `slant`, `wipe`, `snowflat`, `fogline`, more than one of `slides`, `moon.fog`; in a light a colour `rain` or a number for `band`; in the
+story `low`, `shafts`, `steam`, `stars`, `clouds.plain` and `tall`, `people.tall`, lights with a fourth number, windows of the kind `x`; `plain` and `unlit` of a flat; `soft` and `hours` of a lamp;
+`ground`, `matt`, `own` of 1, `lit` with `veil` and `takes` with `wet` of an ink. Whoever teaches the press one of them takes it out of `CityNumbers.refuseLater`. What the kit learns
+after these belongs under engine 3: an unknown word that is not in this list is still passed over in silence.
+
+A city with windows one by one may be at most 2,048 units wide and high, and its windows together no larger than its sheet: which window is nearest is drawn at two dots a unit.
+
 `CityPack.ENGINE` is 2. A pack asks for engine 2 if it has clouds of its own (`skies`, the parts `sky.<name>`), fronts, windows one by one (`panes`), lights by names
 of its own or snow on some flats only. Boston asks for 1, and pays nothing for the rest: a picture without clouds of the city's own and without fronts is printed by the
-shorter text of the last pass. `ProvingTest` holds the mind against the web press in a small city that has each of these things once, `proving.pack`: 18 moments with all
-their numbers (`proving-values.json`), and 80 more with the city's numbers changed so that they ask what those do not (`proving-more.json.gz`). `CityPressDeviceTest`
+shorter text of the last pass, and the longer one is made only when a picture asks for it, or behind the first picture. `ProvingTest` holds the mind against the web press in a small city that has each of these things once, `proving.pack`: 18 moments with all
+their numbers (`proving-values.json`), and 90 more with the city's numbers changed so that they ask what those do not (`proving-more.json.gz`), with how each ink is cut and which window is the nearest. `CityPressDeviceTest`
 prints six of the moments on a chip. The pack lies with the device tests and is never part of the app.
 
 All JSON, the table of a pack as well as a catalogue, must be written exactly as RFC 8259 says: words in double quotes, no comments, nothing

@@ -224,26 +224,30 @@ internal fun frontDots(f: FrontFacts, place: Int, line: DoubleArray, strength: D
 
 /**
  * Which window is the nearest one: two dots a unit of the whole sheet, 0 for none within three units, else the number of the window. The windows
- * move with their flats, so there is one for each [slide] of the camera.
+ * move with their flats, so there is one for each [slide] of the camera. It is made row by row, so it takes no more memory than it holds in the end, a byte a dot.
  */
 internal fun paneMap(city: PressCity, slide: Float): Grey {
     val w = ceil(city.width * 2).toInt()
     val h = ceil(city.height * 2).toInt()
     val out = ByteArray(w * h)
-    val far = FloatArray(w * h) { NEVER }
-    city.panes.forEachIndexed { i, pane ->
-        val flat = city.flats[pane.flat - 1]
-        val dx = flat.slideX.toDouble() * slide - city.left
-        val dy = flat.slideY.toDouble() * slide - city.top
-        val left = (pane.box[0] + dx) * 2
-        val top = (pane.box[1] + dy) * 2
-        val right = (pane.box[2] + dx) * 2
-        val bottom = (pane.box[3] + dy) * 2
-        for (y in max(0, floor(top - NEAR).toInt()) until min(h, ceil(bottom + NEAR).toInt())) for (x in max(0, floor(left - NEAR).toInt()) until min(w, ceil(right + NEAR).toInt())) {
-            val d = hypot(max(max(left - x - .5, x + .5 - right), 0.0), max(max(top - y - .5, y + .5 - bottom), 0.0)).toFloat()
-            if (d <= far[y * w + x]) {
-                far[y * w + x] = d
-                out[y * w + x] = (i + 1).toByte()
+    val boxes = city.panes.map { p ->
+        val dx = p.slideX * slide - city.left
+        val dy = p.slideY * slide - city.top
+        doubleArrayOf((p.box[0] + dx) * 2, (p.box[1] + dy) * 2, (p.box[2] + dx) * 2, (p.box[3] + dy) * 2)
+    }
+    val far = FloatArray(w)
+    for (y in 0 until h) {
+        far.fill(NEVER)
+        boxes.forEachIndexed { i, (left, top, right, bottom) ->
+            if (y < floor(top - NEAR) || y >= bottom + NEAR) return@forEachIndexed
+            val above = max(max(top - y - .5, y + .5 - bottom), 0.0)
+            for (x in max(0, floor(left - NEAR).toInt()) until min(w, ceil(right + NEAR).toInt())) {
+                // Of two that are equally near the kit takes the later one, but it asks the whole number against a kept one of 24 bits. So it is done here.
+                val d = hypot(max(max(left - x - .5, x + .5 - right), 0.0), above)
+                if (d <= far[x]) {
+                    far[x] = d.toFloat()
+                    out[y * w + x] = (i + 1).toByte()
+                }
             }
         }
     }

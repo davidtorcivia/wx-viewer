@@ -29,7 +29,7 @@ internal class CityMind(
         numbers.flats.mapIndexed { i, f -> PressFlat(i + 1, f.name, sheetBox(f.box, f.width, f.height, f.dots), f.slide[0].toFloat(), f.slide[1].toFloat(), f.inks) },
         numbers.figures.map { f -> PressFigure(f.name, sheetBox(f.box, f.width, f.height, f.dots), f.columns, f.rows, f.poses, f.inks) },
         facts.master[0].toFloat(), facts.master[1].toFloat(), (facts.master[2] - facts.master[0]).toFloat(), (facts.master[3] - facts.master[1]).toFloat(),
-        numbers.panes.map { p -> PressPane(p.flat, FloatArray(4) { p.box[it].toFloat() }) },
+        numbers.panes.map { p -> numbers.flats[p.flat - 1].slide.let { PressPane(p.flat, p.box, it[0], it[1]) } },
         numbers.skies.map { PressCloud(it.name, it.u, it.v, it.width, it.height) }, numbers.skyWidth, numbers.skyHeight, numbers.story.fronts.isNotEmpty(),
     )
 
@@ -684,7 +684,7 @@ internal class CityMind(
             "field" to doubleArrayOf(0.0, .5, 0.0, .03, 84.0, .008, .032, .09, 0.0, 0.0, .018, .6),
         )
 
-        /** Which wood an ink is cut in, by its name. The order counts. */
+        /** Which wood an ink is cut in, by the last word of its key. The order counts. */
         private val WOODS = listOf(
             "water" to Regex("water|canal|river|sea|puddle"), "straw" to Regex("straw|reed|sand|hay|rice"), "field" to Regex("^(slope|field|hill|grass|ground|meadow|bank)"),
             "foliage" to Regex("leaf|green|tree|bush|moss|foliage"), "stone" to Regex("wall|stone|road|path|brick|concrete"), "wood" to Regex("wood|deck|fence|trunk|bark|stem|boat"),
@@ -699,7 +699,11 @@ internal class CityMind(
                 g.forEachIndexed { i, v -> out[row * 16 + 4 + i] = (if (i == 4) v * PI / 180 else v).toFloat() }
             }
             put(0, GRAIN.getValue("sky"))
-            numbers.inks.forEachIndexed { i, k -> put(i + 1, GRAIN[k.grain] ?: GRAIN.getValue(WOODS.firstOrNull { it.second.containsMatchIn(k.key) }?.first ?: "plain")) }
+            numbers.inks.forEachIndexed { i, k ->
+                // `hill.road` is a road, whatever it lies in.
+                val name = k.key.substringAfterLast('.')
+                put(i + 1, GRAIN[k.grain] ?: GRAIN.getValue(WOODS.firstOrNull { it.second.containsMatchIn(name) }?.first ?: "plain"))
+            }
             return out
         }
 

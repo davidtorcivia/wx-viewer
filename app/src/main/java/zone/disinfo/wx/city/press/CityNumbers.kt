@@ -55,6 +55,8 @@ internal class CityNumbers(
         private const val MAX_OF_ONE = 62
         private const val MAX_FIGURES = 1000
         private const val MAX_PEOPLE = 4000
+        /** Where windows are asked one by one, a picture of two dots a unit is made of the whole sheet: so wide it may be. */
+        private const val MAX_PANE_SHEET = 2048
 
         fun of(pack: CityPack): CityNumbers {
             if (pack.kind != KIND) throw PackRefused(Refusal.Engine, "the press of the kit does not print a ${pack.kind}")
@@ -65,6 +67,7 @@ internal class CityNumbers(
             val all = Told(PlainJson.read(text) ?: throw PackRefused(Refusal.Damaged, "the numbers do not read"), PART)
             val version = all.real("v")
             if (version != 1.0) throw PackRefused(Refusal.Newer, "numbers of edition $version")
+            refuseLater(all)
             val city = city(all.one("city"))
             val lights = all.oneOr("light")
             val inks = all.list("inks", 1..MAX_INKS).map(::ink)
@@ -77,6 +80,13 @@ internal class CityNumbers(
             val sheet = if (skies.isEmpty()) intArrayOf(0, 0) else all.numbers("skz", 2).map { v -> v.toInt().also { if (it.toDouble() != v || it !in 1..MAX_SKY) all.wrong("skz") } }.toIntArray()
             skies.forEachIndexed { i, s -> if (s.u + s.width > sheet[0] || s.v + s.height > sheet[1]) all.wrong("skies[$i]") }
             val panes = if (all.has("panes")) all.list("panes", 0..MAX_PANES).map { p -> PaneFacts(p.name("id"), p.whole("flat", 1..flats.size), p.box("box")) } else emptyList()
+            if (panes.isNotEmpty()) {
+                val wide = city.master[2] - city.master[0]
+                val high = city.master[3] - city.master[1]
+                if (wide > MAX_PANE_SHEET || high > MAX_PANE_SHEET) all.wrong("city.master")
+                // Windows lie side by side in walls. If all together are more than the sheet, nobody has drawn them, and the picture of them would take minutes.
+                if (panes.sumOf { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) } > wide * high) all.wrong("panes")
+            }
             val story = story(all.one("story"), skies)
             inks.forEachIndexed { i, ink -> if (ink.fronts.any { it !in story.fronts.indices }) all.wrong("inks[$i].fr") }
             return CityNumbers(
@@ -89,6 +99,45 @@ internal class CityNumbers(
                 all.list("figs", 0..MAX_FIGURES).map { figure(it, inks.size) },
                 skies, sheet[0], sheet[1], panes,
             )
+        }
+
+        /**
+         * What the kit has learned after this press, still under engine 2. An unknown field is passed over, but each of these changes the picture: without them the city would be
+         * printed otherwise than it was drawn, and nobody would hear of it. So such a pack is refused by name. Whoever teaches the press one of them takes it out here.
+         */
+        private fun refuseLater(all: Told) {
+            fun Told.no(vararg names: String) = names.forEach { if (has(it)) later(it) }
+            fun Told.noFlag(vararg names: String) = names.forEach { if (!isNo(it)) later(it) }
+            fun Told.each(name: String, of: Told.() -> Unit) = if (has(name)) list(name, 0..Int.MAX_VALUE).forEach(of) else Unit
+            all.one("city").run {
+                no("strokes", "slant")
+                noFlag("wipe", "snowflat", "fogline")
+                oneOr("moon")?.no("fog")
+                // Several slides: the land goes with the page.
+                if (has("slides") && row("slides").size > 1) later("slides")
+            }
+            all.oneOr("light")?.let { l ->
+                for (name in l.names()) if (name != "words") l.one(name).run {
+                    no("rain")
+                    if (isNumber("band")) later("band")
+                }
+            }
+            all.one("story").run {
+                no("low", "shafts", "steam", "stars")
+                each("clouds") { noFlag("plain"); no("tall") }
+                each("people") { no("tall") }
+                if (has("lights")) rows("lights", 0..Int.MAX_VALUE).forEach { if (it.has(3)) later("lights") }
+                oneOr("windows")?.let { w -> for (id in w.names()) w.row(id).run { for (i in 0 until size) if (isRow(i) && rowAt(i).wordOr(2) == "x") w.later(id) } }
+            }
+            all.each("flats") { noFlag("plain", "unlit") }
+            all.each("lamps") { noFlag("soft"); no("hours") }
+            all.each("inks") {
+                noFlag("ground", "matt")
+                if (!isNo("veil")) no("lit")
+                if (wordOr("as") == "wet") no("takes")
+                // Water without a mirror. Up to now it was the same as .9.
+                if (isNumber("own") && real("own") >= 1) later("own")
+            }
         }
 
         private fun city(o: Told): CityFacts {
@@ -111,7 +160,7 @@ internal class CityNumbers(
                 master = master, page = o.box("page"), horizon = horizon, sunrise = sunrise, sunset = sunset,
                 start = o.oneOr("start")?.realOr("hour", 0.0..23.999) ?: 14.0, seed = (o.wholeOr("seed", 0..1_000_000) ?: 17),
                 sun = SunFacts(sun?.realOr("from") ?: 60.0, sun?.realOr("to") ?: 350.0, sun?.realOr("top") ?: -30.0, /* 0: it is never seen. */ sun?.realOr("r", 0.0..200.0) ?: 17.0),
-                moon = MoonFacts(MoonNight(moon?.realOr("age", 0.0..1.0) ?: .6, from[0], from[1]), moon?.realOr("r", 1.0..200.0) ?: 13.0, moon?.let(::moonPath) ?: listOf(doubleArrayOf(300.0, 330.0), doubleArrayOf(352.0, 120.0)),
+                moon = MoonFacts(MoonNight(moon?.realOr("age", 0.0..1.0) ?: .6, from[0], from[1]), moon?.realOr("r", 0.0..200.0) ?: 13.0, moon?.let(::moonPath) ?: listOf(doubleArrayOf(300.0, 330.0), doubleArrayOf(352.0, 120.0)),
                     if (moon?.has("low") == true) moon.rowOf("low", 2..2).let { MoonLow(it.real(0), Colour.lab(it.colour(1))) } else null),
                 clouds = clouds, windFromRight = o.wordOr("windFrom") == "right", bolt = if (o.has("bolt")) o.rows("bolt", 2..2).map { it.numbers(2) } else null,
                 number = NumberFacts(num.real("h", 1.0..1000.0), num.real("right"), num.real("bottom"), num.wordOr("side")),
@@ -247,15 +296,18 @@ internal class CityNumbers(
             }
             val parts = HashMap<Tone.Part, DoubleArray>()
             val inks = HashMap<String, DoubleArray>()
-            for (name in o.names() - setOf("sky", "band", "words", "like")) {
+            for (name in o.names() - setOf("sky", "words", "like")) {
                 val part = Tone.Part.entries.find { it.name == name }
-                when {
-                    part == null -> inks[name] = Colour.lab(o.colour(name))
-                    part.colour -> parts[part] = Colour.lab(o.colour(name))
-                    else -> parts[part] = doubleArrayOf(o.real(name))
+                if (part != null && !part.colour) {
+                    parts[part] = doubleArrayOf(o.real(name))
+                    continue
                 }
+                // The colour of a part, or of the band, is also that of the inks with this name: `snow` is the light's word for snow, and `range.snow` an ink.
+                val colour = Colour.lab(o.colour(name))
+                if (part != null) parts[part] = colour
+                inks[name] = colour
             }
-            return OwnLight(sky, parts, inks, if (o.has("band")) Colour.lab(o.colour("band")) else null, if (o.has("words")) o.wordInks("words") else null)
+            return OwnLight(sky, parts, inks, inks["band"], if (o.has("words")) o.wordInks("words") else null)
         }
 
         private fun ink(o: Told): InkFacts {
@@ -529,6 +581,7 @@ internal class PlantFacts(val x: Double, val y: Double, val sway: Double, val si
 internal class Told(private val o: JSONObject, private val path: String) {
     fun missing(name: String): Nothing = throw PackRefused(Refusal.Missing, "$path.$name")
     fun wrong(name: String): Nothing = throw PackRefused(Refusal.Table, "$path.$name")
+    fun later(name: String): Nothing = throw PackRefused(Refusal.Newer, "$path.$name is for a later press")
 
     fun names(): List<String> = o.keys().asSequence().toList()
 
@@ -552,6 +605,13 @@ internal class Told(private val o: JSONObject, private val path: String) {
         is Boolean -> v
         is Number -> v.toDouble() != 0.0
         else -> wrong(name)
+    }
+
+    /** It is not there, or 0 or false. */
+    fun isNo(name: String): Boolean = when (val v = o.opt(name)) {
+        null, JSONObject.NULL, false -> true
+        is Number -> v.toDouble() == 0.0
+        else -> false
     }
 
     fun word(name: String): String = any(name) as? String ?: wrong(name)
@@ -607,6 +667,7 @@ internal class Row(private val a: JSONArray, private val path: String) {
     val size: Int get() = a.length()
 
     fun isRow(i: Int) = a.opt(i) is JSONArray
+    fun rowAt(i: Int) = Row(a.opt(i) as? JSONArray ?: wrong("$i"), "$path[$i]")
     fun wordOr(i: Int): String? = a.opt(i) as? String
 
     /** The rows among the entries from [first] on. */
