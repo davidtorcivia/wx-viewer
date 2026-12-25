@@ -28,15 +28,13 @@ import zone.disinfo.wx.city.Refusal
  *
  * Two or three threads may ask at once ([workers]). A part is only unpacked once, and two at the same time only if both have room. The shelf owns the [pack] and closes it.
  */
-internal class PlaneShelf(private val pack: CityPack, private val numbers: CityNumbers, root: File?, limit: Long = MAX_BYTES, private val tidy: () -> Unit = System::gc, private val room: () -> Long = ::spareRoom) : PressPlanes {
+internal class PlaneShelf(private val pack: CityPack, private val numbers: CityNumbers, root: File?, limit: Long = MAX_BYTES, tidy: () -> Unit = System::gc, room: () -> Long = ::spareRoom) : PressPlanes {
     private val cache = if (root != null && SHA.matches(pack.sha256)) PlaneCache(root, pack.city, pack.sha256, limit) else null
     private val kept = ConcurrentHashMap<String, ByteArray>()
     private val partOf = HashMap<String, CityPack.Part>()
     private val sizeOf = HashMap<String, CityPack.SheetPlan>()
     private val locks = HashMap<String, Any>()
-    private val turn = ReentrantLock()
-    private val less = turn.newCondition()
-    private var unpacking = 0L
+    private val room = UnpackRoom(room, tidy)
 
     init {
         for (part in pack.parts) for (sheet in part.sheets) {
@@ -140,18 +138,7 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
 
     private fun unpack(part: CityPack.Part, take: (PressBlock) -> Unit) {
         val need = pack.roomFor(listOf(part.id))
-        var all = room()
-        // What nobody needs any more counts as taken until it is collected. Only what is still short after that is refused.
-        if (need > all) {
-            tidy()
-            all = room()
-        }
-        turn.withLock {
-            // Two at once only if both fit; one alone is measured by the pack itself.
-            while (unpacking > 0 && unpacking + need > all) less.await()
-            unpacking += need
-        }
-        try {
+        room.take(need) { all ->
             var name: String? = null
             var planes = arrayOfNulls<PressPlane>(PlaneName.entries.size)
             fun done() = name?.let {
@@ -172,11 +159,6 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
                 }
             }
             done()
-        } finally {
-            turn.withLock {
-                unpacking -= need
-                less.signalAll()
-            }
         }
     }
 
@@ -233,6 +215,39 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
             val out = ByteArray(cw * ch)
             for (v in 0 until ch) bytes.copyInto(out, v * cw, (y + v) * w + x, (y + v) * w + x + cw)
             return PressPlane(out, x, y, cw, ch)
+        }
+    }
+}
+
+/** The memory in which the workers of one shelf unpack. [free] says how much there is, and [tidy] collects what nobody needs any more: until then it counts as taken. */
+internal class UnpackRoom(private val free: () -> Long, private val tidy: () -> Unit) {
+    private val turn = ReentrantLock()
+    private val less = turn.newCondition()
+    private var taken = 0L
+
+    /** Does a [work] that needs so many bytes, and tells it how many it may take. That can be less than it needs: then it has to refuse. */
+    fun <T> take(need: Long, work: (Long) -> T): T {
+        val all = turn.withLock {
+            var all = free()
+            // Two at once only if both fit. Whoever was waited for has given his room back, so it is measured anew each time.
+            while (taken > 0 && taken + need > all) {
+                less.await()
+                all = free()
+            }
+            if (need > all) {
+                tidy()
+                all = free()
+            }
+            taken += need
+            all
+        }
+        try {
+            return work(all)
+        } finally {
+            turn.withLock {
+                taken -= need
+                less.signalAll()
+            }
         }
     }
 }

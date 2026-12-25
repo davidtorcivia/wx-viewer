@@ -2,7 +2,11 @@ package zone.disinfo.wx.city.press
 
 import java.io.File
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -139,6 +143,35 @@ class PlanesTest {
                 if (after == need) shelf.flat(1) else refused(Refusal.Big) { shelf.flat(1) }
                 assertEquals(1, tidied)
             }
+        }
+    }
+
+    /** Two at once, and room for one: the second waits, and then has the room that the first has given back. */
+    @Test
+    fun `who waited for room is not refused for what the other one held`() {
+        val free = AtomicLong(31)
+        val looks = AtomicInteger()
+        val tidied = AtomicInteger()
+        val room = UnpackRoom({ free.get().also { looks.incrementAndGet() } }, { tidied.incrementAndGet() })
+        val begun = CountDownLatch(1)
+        val end = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val one = pool.submit(Callable { room.take(18) { all -> free.addAndGet(-18); begun.countDown(); end.await(); free.addAndGet(18); all } })
+            assertTrue(begun.await(9, TimeUnit.SECONDS))
+            val two = pool.submit(Callable { room.take(30) { it } })
+            // The second has looked while the first holds its 18, and can only wait.
+            while (looks.get() < 2) Thread.sleep(1)
+            assertEquals(false, two.isDone)
+            end.countDown()
+            assertEquals(31L, one.get(9, TimeUnit.SECONDS))
+            assertEquals(31L, two.get(9, TimeUnit.SECONDS))
+            assertEquals("nothing was short", 0, tidied.get())
+            // Two that fit go side by side.
+            assertEquals(31L, room.take(18) { pool.submit(Callable { room.take(13) { it } }).get(9, TimeUnit.SECONDS) })
+        } finally {
+            end.countDown()
+            pool.shutdownNow()
         }
     }
 
