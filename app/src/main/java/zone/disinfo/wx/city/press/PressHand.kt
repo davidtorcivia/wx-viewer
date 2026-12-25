@@ -575,7 +575,7 @@ internal class PressHand(
             for (it in who) {
                 val wood = folk[it.figure] ?: continue
                 val f = city.figures[it.figure]
-                p.four("at", it.x, it.y, 0f, 0f); p.four("box", f.box)
+                p.four("at", it.x, it.y, it.size, 0f); p.four("box", f.box)
                 p.four("cel", (it.pose % f.columns).toFloat(), (it.pose / f.columns).toFloat(), 1f / f.columns, 1f / f.rows)
                 p.one("bend", it.bend); p.one("flip", if (it.flip) 1f else 0f); p.one("flat_", it.flat)
                 p.numbers("lut", f.inks); p.two("sheet", wood.width, wood.height)
@@ -590,7 +590,7 @@ internal class PressHand(
     private fun same(a: List<FigureAt>, b: List<FigureAt>) = a.size == b.size && a.indices.all { k ->
         val x = a[k]
         val y = b[k]
-        x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend
+        x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend && x.size == y.size
     }
 
     private fun frame(on: Laid, f: PressFrame) {
@@ -601,8 +601,8 @@ internal class PressHand(
         chip.bind(p, "cu", clouds.getValue("cu")); chip.bind(p, "dk", clouds.getValue("dk")); chip.bind(p, FLECK, fleck)
         p.two("size", on.lay.width.toFloat(), on.lay.height.toFloat())
         p.four("cam", on.at); p.four("sky_", f.sky); p.four("band", f.band)
-        p.four("wx1", f.wx1); p.four("wx2", f.wx2); p.four("wx3", f.wx3)
-        p.four("sunp", f.sunp); p.four("moonp", f.moonp); p.one("moonk", f.moonk)
+        p.four("wx1_", f.wx1); p.four("wx2_", f.wx2); p.four("wx3_", f.wx3)
+        p.four("sunp", f.sunp); p.four("moonp", f.moonp); p.one("moonk_", f.moonk)
         p.four("qb1", f.qb1); p.four("qb2", f.qb2); p.four("qb3", f.qb3); p.three("foot", f.foot)
         p.one("nc", f.nc)
         if (f.nc > 0) { p.four("cw", f.cw, f.nc); p.four("ci", f.ci, f.nc) }
@@ -611,9 +611,9 @@ internal class PressHand(
         if (f.nl > 0) { p.four("lp", f.lp, f.nl); p.four("lq", f.lq, f.nl); p.three("lc", f.lc, f.nl) }
         p.one("nz", f.nz)
         if (f.nz > 0) p.three("bz", f.bz, f.nz)
-        p.three("paper", f.paper); p.three("Kband", f.kBand); p.three("Kcl", f.kCl); p.three("Kcs", f.kCs); p.three("Ksun", f.kSun)
-        p.three("Kmoon", f.kMoon); p.three("Kfog", f.kFog); p.three("Kline", f.kLine); p.three("Ksnow", f.kSnow); p.three("Kwarm", f.kWarm)
-        p.three("Kflake", f.kFlake)
+        p.three("paper", f.paper); p.three("Kband", f.kBand); p.three("Kcl_", f.kCl); p.three("Kcs_", f.kCs); p.three("Ksun", f.kSun)
+        p.three("Kmoon", f.kMoon); p.three("Kfog_", f.kFog); p.three("Kline_", f.kLine); p.three("Ksnow_", f.kSnow); p.three("Kwarm", f.kWarm)
+        p.three("Kflake_", f.kFlake)
         chip.draw()
     }
 

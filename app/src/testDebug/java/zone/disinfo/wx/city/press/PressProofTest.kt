@@ -89,9 +89,9 @@ class PressProofTest {
             for (name in listOf("h00", "h09", "thunder-22", "snowy-10")) {
                 print(paper, page, listOf(name))
                 val p = city.mind().frame(moment(name), page)
-                for ((what, want) in listOf("sunp" to p.sunp, "moonp" to p.moonp, "band" to p.band, "wx1" to p.wx1, "wx2" to p.wx2, "wx3" to p.wx3, "qb1" to p.qb1, "qb2" to p.qb2, "qb3" to p.qb3, "sky_" to p.sky, "foot" to p.foot, "fd" to p.fd, "paper" to p.paper, "Ksun" to p.kSun, "Kmoon" to p.kMoon, "Kfog" to p.kFog, "Kcl" to p.kCl, "Kcs" to p.kCs, "Kline" to p.kLine, "Ksnow" to p.kSnow, "Kwarm" to p.kWarm, "Kflake" to p.kFlake, "Kband" to p.kBand))
+                for ((what, want) in listOf("sunp" to p.sunp, "moonp" to p.moonp, "band" to p.band, "wx1_" to p.wx1, "wx2_" to p.wx2, "wx3_" to p.wx3, "qb1" to p.qb1, "qb2" to p.qb2, "qb3" to p.qb3, "sky_" to p.sky, "foot" to p.foot, "fd" to p.fd, "paper" to p.paper, "Ksun" to p.kSun, "Kmoon" to p.kMoon, "Kfog_" to p.kFog, "Kcl_" to p.kCl, "Kcs_" to p.kCs, "Kline_" to p.kLine, "Ksnow_" to p.kSnow, "Kwarm" to p.kWarm, "Kflake_" to p.kFlake, "Kband" to p.kBand))
                     org.junit.Assert.assertArrayEquals("$name $what", want, numbers(paper.said[what]), 0f)
-                org.junit.Assert.assertEquals(name, p.moonk, paper.said["moonk"])
+                org.junit.Assert.assertEquals(name, p.moonk, paper.said["moonk_"])
             }
         }
     }

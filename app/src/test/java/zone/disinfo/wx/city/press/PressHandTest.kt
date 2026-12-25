@@ -25,6 +25,7 @@ class PressHandTest {
 
     private val programs = listOf(
         PressPrograms.WHOLE, PressPrograms.FLAT, PressPrograms.FOLK, PressPrograms.LOADS, PressPrograms.NUMBERS, PressPrograms.GRAIN, PressPrograms.PAPER, PressPrograms.FIGURE, PressPrograms.FRAME, PressPrograms.OVER,
+        PressPrograms.frame(more = true, panes = false), PressPrograms.frame(more = false, panes = true), PressPrograms.frame(more = true, panes = true),
     )
 
     private fun plane(w: Int, h: Int) = PressPlane(ByteArray(w * h) { 1 }, 1, 2, w, h)
@@ -98,7 +99,7 @@ class PressHandTest {
     /** Four planes of a figure. */
     private val somebody = 4 * 200
     /** One dot, the palette, the fleck, the clouds: they lie there always. */
-    private val always = 1 + 256 * 24 * 16 + 512 * 512 + 2 * 64
+    private val always = 1 + 256 * PressFrame.PALETTE_HEIGHT * 16 + 512 * 512 + 2 * 64
 
     @Test
     fun noProgramReadsMoreThanSixteenTexturesAndAllIsReckonedFully() {
@@ -109,6 +110,22 @@ class PressHandTest {
             assertTrue("a shader is read as plain letters", text.all { it.code < 128 })
         }
         assertEquals(listOf(8, 9, 15, 11), listOf(PressPrograms.LOADS, PressPrograms.NUMBERS, PressPrograms.GRAIN, PressPrograms.FRAME).map { PressPrograms.samplers(it).size })
+    }
+
+    /** What only later engines print is not in the text that a city like Boston gives to the chip. */
+    @Test
+    fun theLastPassHasOnlyTheWordsThatAPrintNeeds() {
+        val plain = PressPrograms.FRAME
+        assertEquals(listOf("A2", "B2", "I2", "J2", "FA", "FB", "pap", "pal", "cu", "dk", "tK"), PressPrograms.samplers(plain))
+        assertEquals(plain, PressPrograms.frame(more = false, panes = false))
+        val new = listOf("pm", "nk", "nf", "skz", "corner", "front", "lay", "side", "pq")
+        fun words(text: String) = new.filter { Regex("""\b$it\b""").containsMatchIn(text.replace(Regex("//.*"), "")) }
+        assertEquals(emptyList<String>(), words(plain))
+        assertEquals(new - setOf("pm", "corner", "pq"), words(PressPrograms.frame(more = true, panes = false)))
+        assertEquals(listOf("pm", "corner", "pq"), words(PressPrograms.frame(more = false, panes = true)))
+        assertEquals(new, words(PressPrograms.frame(more = true, panes = true)))
+        assertEquals(PressPrograms.samplers(plain).toSet() + "pm" + "sk", PressPrograms.samplers(PressPrograms.frame(more = true, panes = true)).toSet())
+        for (text in programs) assertFalse(Regex("^#(ifdef|else|endif)", RegexOption.MULTILINE).containsMatchIn(text))
     }
 
     @Test

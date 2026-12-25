@@ -85,14 +85,16 @@ internal class FigureAt(
     val flip: Boolean,
     /** `bend`: what the wind does to a plant. */
     val bend: Float,
+    /** `at.z`: how large, 1 as they are drawn. */
+    val size: Float = 1f,
 )
 
 /** The hand must know which letters the app prints; it needs them for nothing else. */
 internal enum class WordInk(val red: Int, val green: Int, val blue: Int) { Pale(250, 243, 222), Dark(8, 14, 26) }
 
 /**
- * All numbers of one picture: palette, figures, and the uniforms of the last pass, `FRAME`, by their names there (`sky` is
- * `sky_`). Whoever gets one must be done with it before asking for the next: the arrays are used again.
+ * All numbers of one picture: palette, figures, and the uniforms of the last pass, `FRAME`, by their names there; some end in `_`
+ * (`sky_`, `wx1_`), because within the shader the short name is what holds at one dot. Whoever gets one must be done with it before asking for the next: the arrays are used again.
  */
 internal class PressFrame(
     /** Texture `pal`: [PALETTE_WIDTH] x [PALETTE_HEIGHT] dots RGBA32F. Only new when [paletteTurn] is another number than before. */
@@ -148,7 +150,7 @@ internal class PressFrame(
 ) {
     companion object {
         const val PALETTE_WIDTH = 256
-        const val PALETTE_HEIGHT = 24
+        const val PALETTE_HEIGHT = 25
         /** Points of lightning, at most. */
         const val BOLT = 30
     }
