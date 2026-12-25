@@ -216,7 +216,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
 
     private fun box(m: SheetMix, i: Int) = m.boxes()[i]
 
-    override fun inks(state: SheetState, place: SheetPlace): SheetInks = inks(SheetHour.of(state), place, null)
+    override fun inks(state: SheetState, place: SheetPlace, before: SheetInks?): SheetInks = inks(SheetHour.of(state), place, before)
 
     /** The same; [before], the inks that stand there now, stay until the others are clearly better. */
     fun inks(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetInks = inks(mix(hour, place), false, before)
@@ -224,7 +224,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     /** The line at the foot is always pale. */
     private fun inks(m: SheetMix, behind: Boolean, before: SheetInks?) = SheetInks(ink(m, box(m, 0), behind, before?.small), ink(m, box(m, 1), behind, before?.number), LETTERS[0])
 
-    override fun front(state: SheetState, place: SheetPlace): SheetFront? = front(SheetHour.of(state), place, null)
+    override fun front(state: SheetState, place: SheetPlace, before: SheetInks?): SheetFront? = front(SheetHour.of(state), place, before)
 
     fun front(hour: SheetHour, place: SheetPlace, before: SheetInks?): SheetFront? {
         val m = mix(hour, place)
@@ -239,15 +239,20 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
         // Colours of the strip belong to the hour, not to a glass.
         val m = SheetMix(table, SheetHour.of(state), SheetPlace(tall.x, tall.foot - 752 / tall.z, 412 / tall.z, 752 / tall.z, emptyList(), tall.foot))
         val f = m.front
-        val shares = (m.weights.map { it.light to it.share * (1 - (f?.way ?: 0.0)) } + listOfNotNull(f?.let { it.light to it.way })).filter { it.first.strip != null && it.second > 0 }
-        val all = shares.sumOf { it.second }
+        val shares = (m.weights.map { SheetMix.Weight(it.light, it.share * (1 - (f?.way ?: 0.0)), it.night) } + listOfNotNull(f?.let { SheetMix.Weight(it.light, it.way, it.night) })).filter { it.light.strip != null && it.share > 0 }
+        val all = shares.sumOf { it.share }
         if (all <= 0) return null
+        // A light without a night of its own goes through that of its plate, here too.
         fun mix(ink: (StripInks) -> IntArray): Int {
             var out = 255
-            for (c in 0..2) out = out shl 8 or shares.sumOf { (l, share) -> ink(checkNotNull(l.strip))[c] * share / all }.roundToInt().coerceIn(0, 255)
+            for (c in 0..2) out = out shl 8 or shares.sumOf { w ->
+                val v = ink(checkNotNull(w.light.strip))[c] / 255.0
+                val nk = SheetMix.nk(w.light)
+                255 * (v * (1 - w.night) + v.pow(nk[3].toDouble()) * nk[c] * w.night) * w.share / all
+            }.roundToInt().coerceIn(0, 255)
             return out
         }
-        val rows = shares.maxOf { checkNotNull(it.first.strip).sky.size }
+        val rows = shares.maxOf { checkNotNull(it.light.strip).sky.size }
         return SheetStrip(mix { it.ground }, mix { it.far }, IntArray(rows) { r -> mix { it.sky[if (rows == 1) 0 else (r * (it.sky.size - 1f) / (rows - 1)).roundToInt()] } })
     }
 

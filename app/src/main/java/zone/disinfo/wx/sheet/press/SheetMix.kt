@@ -40,7 +40,8 @@ internal fun sm(x: Double): Double = ss(0.0, 1.0, x)
 
 /** What the framing of a glass says: how many page units one unit of the land is, and whether the glass is a tall one. */
 internal val SheetPlace.z: Double get() = 412.0 / width
-internal val SheetPlace.isTall: Boolean get() = height * z >= 722
+/** By what is seen over the strip of hours: the window itself goes on under it. */
+internal val SheetPlace.isTall: Boolean get() = (foot - top) * z >= 722
 
 /**
  * Which lights an hour has and how much of each, who is there, where a storm's edge stands: `mix`, `wants` and `edgeAt` of press.js, number for number. No byte and no chip; the picture without a chip, the inks of the

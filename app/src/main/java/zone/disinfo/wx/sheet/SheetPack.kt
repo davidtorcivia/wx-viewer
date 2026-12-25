@@ -35,11 +35,14 @@ internal interface SheetPack : AutoCloseable {
     /** Units that rain falls to the left for each unit down in a whole wind, as in [zone.disinfo.wx.print.Strokes]; below 0 to the right. */
     val slant: Float
 
-    /** The inks of the letters, before the edge if there is a [front]. Quick, for the main thread, and never mixed. */
-    fun inks(state: SheetState, place: SheetPlace): SheetInks
+    /**
+     * The inks of the letters, before the edge if there is a [front]. Quick, for the main thread, and never mixed. [before]: those that stand there now; they stay until others are clearly better, so
+     * nothing flickers.
+     */
+    fun inks(state: SheetState, place: SheetPlace, before: SheetInks? = null): SheetInks
 
     /** The edge of the storm as the press prints it at this moment; null if none is on the way. Quick, for the main thread. */
-    fun front(state: SheetState, place: SheetPlace): SheetFront?
+    fun front(state: SheetState, place: SheetPlace, before: SheetInks? = null): SheetFront?
 
     /** For the strip of hours, mixed as the lights are; null where the land has none. Quick. */
     fun strip(state: SheetState): SheetStrip?
