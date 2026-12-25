@@ -29,7 +29,8 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 
 ## Which city
 
-`assets/cities/catalogue.json` lists city, name, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The phone
+`assets/cities/catalogue.json` lists city, name, kind, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The kind says which
+press a pack is made for: a place whose city is of the kind `kit` gets the page with the living picture, and the app knows that before it opens a pack. The phone
 measures the distance from the place that is shown to the middle of each circle. The nearest circle that holds it wins; outside all
 circles it is the river. The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, Augusta in Georgia 40) and can be
 changed in this one file.
@@ -187,7 +188,7 @@ This proves formulas, layout, planes, camera and light. It does not prove a phon
 Hold a finger on the debug app's icon and choose "Living Boston" (`CityActivity`). It shows the two days Boston was drawn with, to swipe through, and at the bottom
 all thirteen weathers. Date, headline, line and number stand where the page will have them, in the press's inks; the screen is a proof, not a page.
 
-The pack is `app/src/debug/assets/cities/door.pack` (version 9, 714,632 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
+The pack is `app/src/debug/assets/cities/door.pack` (version 15, 715,957 bytes), and beside it lies a catalogue that takes the place of the app's own: the same five
 entries and Boston, 40 km around 42.355, -71.07. `DebugCitiesTest` holds the two together: **whoever changes the app's catalogue changes this one too.** Release and
 preview files carry neither the pack nor its entry; `scripts/verify-preview-apk.sh` refuses a preview that does. It stays so for now because all six cities
 together would be 5.38 MB, over the limit of 5 MB.

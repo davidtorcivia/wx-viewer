@@ -36,7 +36,9 @@ def main(argv=None):
         old = before.get(city, {})
         if old and old["sha256"] != sha and told["version"] <= old["version"]:
             sys.exit(f"{city}: another pack needs a higher version than {old['version']}")
-        entry = {key: told[key] for key in ("city", "name", "version", "engine", "format", "bytes", "sha256")}
+        # Which press a pack is made for: the app chooses the page by it before it opens one.
+        kind = told.get("kind") or old.get("kind") or sys.exit(f"{city}: index.json does not say its kind")
+        entry = {key: (told | {"kind": kind})[key] for key in ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256")}
         entry.update({key: old[key] for key in ("lat", "lon", "km") if key in old})
         if "km" not in entry:
             print(f"{city} serves no place: give it lat, lon and km in {catalogue.name}, unless it is the river")

@@ -103,7 +103,7 @@ class CitiesTest {
             assertEquals("Run scripts/cities/bundle.py", e.sha256, PackKit.sha(b))
             assertTrue("${e.city} is ${b.size} bytes", b.size <= 1_000_000)
             CityPack.open(b).use { p ->
-                assertEquals(listOf(e.city, e.name, e.version), listOf(p.city, p.name, p.version))
+                assertEquals(listOf(e.city, e.name, e.version, e.kind), listOf(p.city, p.name, p.version, p.kind))
                 for (l in p.licences) assertTrue("$l", l.what in licences && l.licence in licences)
             }
         }

@@ -50,6 +50,7 @@ class DebugCitiesTest {
         assertEquals("kit", cities(more, ours).kind(boston))
         assertEquals("made for the older press", "city", cities(more, ours).kind(Place("n", "New York", 40.71, -74.0)))
         assertNull(cities(ours).kind(boston))
+        assertEquals("four metres on it is still Boston", "kit", cities(more, ours).kind(Place("gps:42.35504,-71.07", "Here", 42.35504, -71.07)))
         // Worcester is 63 km away.
         assertNull(cities(more, ours).open(Place("w", "Worcester", 42.263, -71.802)))
     }

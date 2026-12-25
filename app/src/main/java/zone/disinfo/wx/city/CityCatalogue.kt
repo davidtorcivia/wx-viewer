@@ -19,6 +19,8 @@ internal data class CityEntry(
     val bytes: Int,
     val sha256: String,
     val around: Circle?,
+    /** The [CityPack.kind] of its pack; null for the first kind of all. */
+    val kind: String? = null,
 ) {
     data class Circle(val lat: Double, val lon: Double, val km: Double)
 
@@ -87,6 +89,7 @@ internal class CityCatalogue(val entries: List<CityEntry>) {
                     (o.whole("bytes", 1L..CityPack.MAX_FILE) ?: return null).toInt(),
                     o.word("sha256")?.takeIf(SHA::matches) ?: return null,
                     circle,
+                    o.word("kind"),
                 )
             }
             return CityCatalogue(entries).takeIf { entries.distinctBy { it.city }.size == entries.size }
