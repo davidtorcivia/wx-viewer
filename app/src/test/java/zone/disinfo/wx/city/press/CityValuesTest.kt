@@ -13,6 +13,7 @@ import zone.disinfo.wx.city.PackKit
 
 /**
  * The cities whose packs ask for more than the first engine, moment by moment: every number of the last pass, the whole palette, who is there and the ink of the words, against the web press.
+ * A weather at a clock is held twice: chosen by hand, and as an hour of a forecast, which is what the page shows.
  * `values-<city>.json.gz` is made from the pack in the app by scripts/cities/kit_golden.js, so a new pack needs a new one.
  */
 class CityValuesTest {
@@ -45,15 +46,16 @@ class CityValuesTest {
             val lay = PressLay(width, height, cam.getDouble("x0").toFloat(), cam.getDouble("y0").toFloat(), (width / cam.getDouble("w") * cam.getDouble("s")).toFloat(), cam.getDouble("slide").toFloat())
             val quiet = cam.getJSONArray("quiet")
             val page = PressPage(lay, floats(quiet.getJSONArray(0)), quiet.optJSONArray(1)?.let(::floats), box(cam, "foot"), box(cam, "band"), cam.getDouble("w"))
-            val mind = CityMind(numbers, numbers.example(), Company.Story)
+            val story = CityMind(numbers, numbers.example(), Company.Story)
             val moments = told.getJSONArray("moments").let { l -> List(l.length()) { l.getJSONObject(it) } }
             val kinds = moments.map { it.getString("name") }
             assertTrue("$city: ${moments.size} moments, $kinds", moments.size >= 8)
             // There and back: nothing of a picture may stay for the next one.
-            for (o in moments + moments.asReversed()) {
-                val name = o.getString("m")
-                val at = "$city $name"
-                val moment = moment(name)
+            val chosen = (moments + moments.asReversed()).map { Triple(it, story, moment(it.getString("m"))) }
+            val live = chosen.mapNotNull { (o, _, m) -> m.wish?.let { Triple(o, forecast(numbers, it.weather), PressMoment(it.clock, m.step, m.moving)) } }
+            assertTrue("$city: no weather at a clock", live.isNotEmpty())
+            for ((o, mind, moment) in chosen + live) {
+                val at = "$city ${o.getString("m")}${if (mind === story) "" else " in a forecast"}"
                 val a = mind.light(moment)
                 val pen = mind.pen(a)
                 o.getJSONObject("pen").let {
@@ -100,6 +102,23 @@ class CityValuesTest {
         }
         assertTrue("${wrong.size} are wrong:\n${wrong.take(60).joinToString("\n")}", wrong.isEmpty())
     }
+
+    /** What a pack says about the words in a weather at a clock holds for a forecast as for a weather chosen by hand, at every hour. */
+    @Test
+    fun theWordsOfAForecastHaveTheInkOfTheirWeather() {
+        for (city in PackKit.catalogue.entries.filter { it.kind == CityNumbers.KIND }.map { it.city }) {
+            val numbers = CityNumbers.of(PackKit.file(city).let { CityPack.open(it, CityStore.sha256(it)) })
+            for (weather in Weather.entries) {
+                val mind = forecast(numbers, weather)
+                fun ink(m: PressMoment) = mind.pen(mind.light(m)).let { it.ink to it.number }
+                for (h in 0..47) assertEquals("$city $weather at hour $h", ink(PressMoment(0.0, wish = Wish(weather, h % 24.0, .7))), ink(PressMoment(h.toDouble())))
+            }
+        }
+    }
+
+    /** Two days of one weather, told as the page is told a forecast. */
+    private fun forecast(numbers: CityNumbers, weather: Weather) =
+        CityMind(numbers, Hours.of(0.0, List(48) { HourSky(weather, .7, null, 60.0) }, listOf(DayLight(numbers.city.sunrise, numbers.city.sunset))), Company.Weather)
 
     private fun moment(name: String): PressMoment {
         val (what, step) = name.split('+').let { it[0] to it.getOrNull(1)?.toDouble() }

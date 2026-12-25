@@ -151,9 +151,9 @@ internal class CityMind(
     /** The inks of a whole hour. */
     private fun rule(a: Light): WordInks {
         a.named?.words?.let { return it }
-        val name = a.wish?.let { "${it.weather.name.lowercase()}@${whole(it.clock)}" } ?: "${whole(a.hour)}"
-        // What the pack says to an hour belongs to the hours of its own example.
-        return numbers.wordInks[name].takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone).let { WordInks(it, it) }
+        // What the pack says to an hour alone belongs to the hours of its own example; what it says to a weather at a clock, to every such hour.
+        val name = if (a.wish == null && company == Company.Story) "${whole(a.hour)}" else "${(a.wish?.weather ?: hours.weather(a.hour)).name.lowercase()}@${whole(a.clock) % 24}"
+        return numbers.wordInks[name] ?: CityLight.words(a.tone).let { WordInks(it, it) }
     }
 
     fun topWords(a: Light, words: WordInk = words(a)): WordInk = facts.topInk ?: onBeam(a) ?: if (a.band > .5) WordInk.Pale else words
