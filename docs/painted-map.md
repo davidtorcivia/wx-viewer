@@ -216,21 +216,43 @@ draw into a clear `TextureView` (`textureMode`, `translucentTextureSurface`, a s
 lends MapLibre a `SurfaceTexture` of its own context (`TextureView.setSurfaceTexture`; the map's view stays unseen and only
 takes fingers and TalkBack), and prints paint and ink into one `SurfaceView`.
 
-The camera of each picture of the map is known: `OnCameraIsChanging` is called at once (`MapLibreMap`'s listeners come one
-turn later), and notes the camera with `MapView.queueEvent` on the map's own thread, which runs such notes before it draws.
-The picture carries the time when it was handed over (`SurfaceTexture.getTimestamp`); its camera is the last one noted
-before.
+**The camera of each picture of the map is known**, in three steps:
 
-While a finger throws the map, lines and times fade and come back a quarter of a second after it slows down (`Haste`): they
-are drawn by the screen and would swim on their paper by one picture.
+1. *Asked of the map itself.* `MapLibreMap.getCameraPosition()` only remembers a camera. It is made anew when the app moves the
+   map, when it comes to rest and after a finished picture, but not by the steps of a finger or of a throw (`Transform.moveBy`,
+   `setZoom`); so in a drag it was that of the picture before, and paint, hatching and words hung behind the land by the way of
+   the finger in one picture. `PaintStage.camera()` asks `getZoom()` and `Projection.fromScreenLocations()`, which go straight to
+   the native map, for the middle of the glass and a spot beside it (`PaintCamera.live`). That is two calls for a step. Padding
+   is in the answer. MapLibre reckons with whole dp, rounded up, and draws them over the whole view; the paint does the same.
+   `OnCameraIsChanging` is told while the map glides by itself, and only `OnCameraDidChange` while a finger drags it. Whoever follows
+   the map needs both (`MapLibreMap`'s own listeners come a turn later).
+2. *Noted at the right moment.* While MapLibre tells of a new camera its drawing thread does not have it yet: it is handed over in the
+   next turn of the main thread (`AndroidRendererFrontend`), after the rest of the screen's picture. A picture begun in that time
+   is still of the old camera. So the note, which goes to the map's thread by `MapView.queueEvent` and runs there before the next
+   picture, waits until that turn is over (`PaintNotes`); so no picture can be drawn between the camera and its note, on either side. It waits 40 ms at most, for
+   the main thread may be waiting in turn; after that the note is given the time at which the camera was handed over.
+3. *Found again by time.* The picture carries the time when it was handed over (`SurfaceTexture.getTimestamp`); its camera is
+   the last one noted before (`PaintSteps`).
 
-At most sixty pictures a second are shown, also where the glass could do more. While the weather runs, the next two scans are
+The bare paper under the ring of the place is a spot of the ground (`PaintGap`), and each picture says where that lies.
+
+**Words and lines** are drawn by the screen on another glass. Laid for the live camera they would run ahead of their ground, laid
+for the last picture that was shown they would hang behind. `PaintFlight` measures the way from the finger to the glass and gives
+the camera that will be there with them. It cannot be better than one picture now and then: Android puts the two glasses together
+as each is ready. Only since Android 14 can they be tied (`SurfaceSyncGroup`), and then the land would wait for the words. In a throw of 6000 dots a second one picture is 100 dots at 60
+a second and 50 at 120. That would be seen, so words and lines fade from 200 dp a second on and are gone at 700, and
+come back a quarter of a second after the map slows down (`Haste`); at 200 dp a second one picture is 3.3 dp.
+
+At most sixty pictures a second are shown, also where the glass could do more: land and paint wait together, being one picture.
+Only a map that shows itself (below) is followed as often as it moves. While the weather runs, the next two scans are
 brought to the chip ahead, a piece for each picture.
 
 When something is missing:
 
 1. No picture of the map arrives on our glass within 4 seconds in front: the map gets a glass of its own again and shows
-   itself, clear, above the paint, which follows its camera. They may be one picture apart. What counts is the picture that
+   itself, clear, above the paint. As soon as Android has taken one of its pictures (`onSurfaceTextureUpdated`), the paint is laid for the
+   camera of that very one. They may be one picture apart, for they are two glasses.
+   What counts is the picture that
    arrived, not what the phone promised (`PaintWay`).
 2. Nothing arrives that way either, no OpenGL ES 3, no half floats, no external textures, or two failures:
    `PaintLoop.State.Refused`. The host then shows today's radar.
@@ -300,8 +322,11 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
 
 `map/**` in the JVM tests: motion against a storm with a known way, loop and pace, `PaintWay`, uniforms and reads of the
 shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, hatched ground, seats, land.
-`PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the background and back,
-and forces the second way. `PaintedMapDeviceTest` opens the page itself with a storm and a land made up in the test
+`PaintFollowTest` holds the live camera against a map with bearing, padding and date line, runs MapLibre's two threads in small to
+see that every picture gets its own camera (and that it would not with the remembered one, nor without the wait), and counts how far
+words are from their ground. `PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the
+background and back, and forces the second way. With events of a finger that drags, throws, pinches and turns the map it copies the glass after each picture
+and looks where black squares of the land are: at most 1.5 dots from where the camera of the paint puts them. `PaintedMapDeviceTest` opens the page itself with a storm and a land made up in the test
 (`InventedWorld.kt`; tiles and radar are answered inside the process, no network), touches it, plays it at a city and from afar, where the
 run must begin again and go on, taps nearer, sets large type and turns the phone. With an advisory of 288 made-up islands and a narrow warning in it, it looks for red lines on the land,
 more of them at the border and under the warning, none on the lake and none beyond the border, looks again nearer, and waits until they have run out. It takes the whole screen as the system shows it, looks for rain in the west, dry paper in the east

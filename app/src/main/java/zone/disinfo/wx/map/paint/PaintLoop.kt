@@ -34,6 +34,10 @@ internal class PaintLoop(
     private val steps: PaintSteps,
     private val pace: PaintPace = PaintPace(),
     private val clock: () -> Long = System::nanoTime,
+    /** The cameras of the pictures of a map that shows itself, as they come to the glass. */
+    private val alone: PaintSteps = steps,
+    /** A picture laid for this camera has gone to the glass. */
+    private val shown: (PaintCamera) -> Unit = {},
     private val tell: (State) -> Unit,
 ) {
     sealed interface State {
@@ -126,7 +130,7 @@ internal class PaintLoop(
 
     /**
      * Draws if there is something new to see: a new picture of the map, another minute, other words. Without a picture of
-     * the map ([captures] false) the newest camera counts. Gives the milliseconds until it wants to be asked again, -1 for
+     * the map ([captures] false) the camera counts with which the map shows itself. Gives the milliseconds until it wants to be asked again, -1 for
      * never: a map that rests costs nothing.
      */
     fun tick(scene: PaintScene?, captures: Boolean): Long {
@@ -141,7 +145,7 @@ internal class PaintLoop(
             }
             take(chip)
             // Without a new picture of the map the weather may have changed under the one that is there.
-            return show(scene, (if (captures) landCamera else steps.last()) ?: return NEVER, chip)
+            return show(scene, (if (captures) landCamera else alone.last()) ?: return NEVER, chip, captures)
         } catch (e: ChipRefused) {
             return failed(e.message.orEmpty())
         }
@@ -156,7 +160,7 @@ internal class PaintLoop(
         landed = true
     }
 
-    private fun show(scene: PaintScene, camera: PaintCamera, chip: PaintChip): Long {
+    private fun show(scene: PaintScene, camera: PaintCamera, chip: PaintChip, captures: Boolean): Long {
         val now = clock()
         turn(scene, now)
         // The last step of the way is drawn too, so that it ends where it should.
@@ -173,7 +177,8 @@ internal class PaintLoop(
         val inks = inking.old !== inking.new
         if (!moved && !land && !stale && !inks) return NEVER
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
-        if (now < due - EARLY) return FRAME
+        // But a map that shows itself does so as often as the glass can, and its paint may not stay behind.
+        if (now < due - EARLY && (captures || !moved)) return FRAME
         val anew = stale && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
         count++
         // Every second picture is left out while it plays; there is nothing new to see then.
@@ -194,6 +199,7 @@ internal class PaintLoop(
                     paintedCamera = camera
                 }
                 shownCamera = camera
+                shown(camera)
                 if (over >= 1f) from = null
                 if (inking.over >= 1f) hatched = hatching
                 if (++good >= STEADY) failures = 0
