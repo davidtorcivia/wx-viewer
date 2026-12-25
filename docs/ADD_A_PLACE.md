@@ -1,0 +1,110 @@
+# Add a place
+
+How a finished scene gets into the app: a **city** (one named town) or a **region** (all places of one kind of land). The scene is made in the art library, not here; its `BUILD.md` says how and what
+"finished" means there. What arrives here is one file. Nothing else from that library is copied into this repository, for this one is public.
+
+**State on 25 December 2026.** Cities: everything below works. Regions: the app cannot show one yet, see [A region](#a-region).
+
+## What you need
+- JDK 17 and the Android SDK 35, `ANDROID_HOME` set ([BUILDING.md](../BUILDING.md)).
+- `node` with `playwright` and its Chromium, `NODE_PATH` set. No graphics chip and no phone.
+- The art library, with a pack that its own check passes: `kit check <city> all` says "all tests passed", `kit build <city> pack` made `<city>.pack`.
+- Which place it is for: latitude and longitude of its middle, and how many kilometres around it people should see it. A town 30 to 40, a large city 60 to 80. The nearest circle wins; outside
+  all of them people get the plain weather page.
+
+## A city, step by step
+
+**1. Look.** Nothing is put in yet.
+```sh
+scripts/places/add <city>.pack --lat 39.95 --lon -75.17 --km 40 --check
+```
+The app's own reader opens the pack, its own press prints it (`KitCitiesTest`), and a browser turns the calls of the press into eight pictures: four hours of the city's own days, four weathers. It takes
+some minutes and says in plain words what is **wrong** (the city stays out), what is **missing** (the app does without, but people see it: mend it as well) and what is good to know.
+Without network add `--gradle='--offline'`.
+
+**2. Look at the pictures**, `app/build/outputs/places/<city>/prints/`, each one large. They must be the prints that hang in the art library, in the same light, without words. Is one different, stop: either the
+pack is old, or the app's press does something else than the web's. That is a fault in the press and is mended there, never by changing the city until it looks right.
+
+**3. Put it in.** The same command without `--check`, and with the kit, whose own reader is the second witness for what is in the pack:
+```sh
+scripts/places/add <city>.pack --lat 39.95 --lon -75.17 --km 40 --kit <art library>/kit
+```
+It writes the pack and its line in the catalogue (both in `app/src/main/assets/cities/`) and its check values (`app/src/test/resources/cities-golden.txt`), and runs every test that goes through the cities.
+If one of them fails, all is taken out again and the test is named. `scripts/places/remove <city>` takes a city out at any later time, and lists what else speaks of it.
+
+**4. Write down**, by hand:
+- `CitiesTest.placesGetTheirCityAndOthersTheRiver`: a town near the edge of the new circle, and one just outside. If this test names a place in the new circle as having no city (Philadelphia is one of them), take another one
+  far from every city in its stead, *before* step 3.
+- [app-size.md](app-size.md): the row of the cities, the sum, and what is left of 8 MB.
+- [scene-packs.md](scene-packs.md): how many packs there are, and which the press prints.
+
+**5. Test and build** what CI will, as far as a machine without a phone can:
+```sh
+python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assemblePreview
+for apk in app/build/outputs/apk/preview/*.apk; do bash scripts/verify-preview-apk.sh "$apk"; done
+python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk
+```
+
+**6. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
+
+### A new version of a city that is there
+The same command; without `--lat --lon --km` it keeps its circle. The version must be higher; the kit counts it up with every build. Two things differ:
+- **Boston** (`door`) is what the press itself is proved with. A new pack of it needs new prints and numbers from the web press in the same commit: [scene-packs.md](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved).
+- **Atlanta, Augusta, Los Angeles, New York and the river** are packs of an older press, and some tests use them as such: `CityPackTest` takes Atlanta and Los Angeles apart. When a pack of the kit takes the place of one,
+  give those tests another pack of the older kind, in the end the river. Do not take the test away.
+
+## When it says no
+| it says | then |
+| --- | --- |
+| `.. is for a later press` | the city uses a word that the kit knows and the app does not (only the first such word is told). Two ways: draw it without that word, or teach the app's press first (`CityNumbers.refuseLater`, with a test against the web press). Never delete the refusal alone: the city would be printed wrong, and nobody would hear of it |
+| `needs engine 3` | the same: `CityPack.ENGINE` is what this app can print |
+| `Table: numbers.city.moon.path` | the moon's way has two points, or more of which each says when the moon is there: `[x, y, share of its time, 0 to 1]`. The web press takes others without a word and uses only two of them |
+| `Table: ..` | this number is not as `CityNumbers` needs it; the name says where in the city it stands |
+| `over the limit` | make the pack lighter. The limits are the owner's: 1.0 MB a city, 8 MB together |
+| `lacks this line` | somebody else's work is in the pack. Make sure that the app may carry it, then add the line to `Cities.txt` |
+| `no room for the number`, `.. MB on the graphics chip` | mend the scene in the art library |
+| `The tests .. fail with it` | read the test. It is right until the owner says otherwise |
+
+**Try the pack early**, with step 1, as soon as the land stands and long before the city is beautiful. On 25 December 2026 ten packs made with the kit were tried. Three opened. Three were refused for words that
+only a later press knows (Atlanta, Los Angeles and New York as they were drawn anew), four for the way of the moon.
+
+## Done means
+1. Step 3 ended without a word under "wrong", and nothing is left under "missing".
+2. You have looked at all eight pictures, large, beside the prints of the art library.
+3. Step 5 is green, and so is CI, where it runs: read the runs, do not guess.
+4. The documents of step 4 are true again.
+5. You have said what nobody has seen (below).
+
+## What CI tests
+- **Android** (`android.yml`), on every push. `build`: the scripts' own tests, all unit tests, lint, all app files; every city of the catalogue is in each of them, unchanged; the app and its cities are within their limits. Of a city by name it needs
+  nothing: it opens in the middle of its circle (`CitiesTest`), every dot and word of it is what the kit packed (`CityPackTest`), all of it is read and printed on a chip of paper (`KitCitiesTest`). Then the device lanes test the rest of the app.
+- **Press on a device** (`press.yml`), as soon as a pack changes. It holds four prints of Boston against the web press and runs Boston on an emulator. **It does not print the new city on a device.**
+
+More: [android-ci.md](android-ci.md), [scene-packs.md](scene-packs.md).
+
+## What no machine here can show
+A real phone. Nobody knows from these tests how fast the city prints on a graphics chip, whether the phone has the memory, whether it gets warm, how a swipe feels under a finger, and how colours look on that glass. The pictures of step 1 are the app's
+own calls, done by a browser, with Boston's hairs in the paper and without words, number and strip. Say so when you hand over, and let somebody look at a phone.
+
+## The trial app for the client
+1. **Which file.** `bash ./gradlew :app:assemblePreview` makes `app/build/outputs/apk/preview/wx-viewer-arm64-v8a.apk`, right for nearly every phone. CI has the same as the artifact `wx-viewer-phone-arm64-ci-key`. Never send the file that
+   is for all phones, nor the debug app: both are several times as heavy.
+2. **Whose key.** Those are signed with a key of the machine. Android refuses to put them over an app with another key; the old one must be removed first, with its settings. For somebody who already has the app make the update with
+   `scripts/build-delivery-preview.sh` and the approved key ([BUILDING.md](../BUILDING.md)). If you do not have that key, say so and stop: never make another.
+3. **What to do on the phone**, to be sent along: open Settings, Pages, switch "Painted pages" on (in the preview they are off at first), then search for the town and add it. Slide through the hours, once by day and once in the evening. In
+   Android's settings "Remove animations" must give a still picture that is whole.
+4. **What to ask**: does it come at once, does it follow the finger, does rain stand still anywhere, are all words easy to read, and is it beautiful.
+
+The debug app has a screen "Living Boston" (hold a finger on its icon) with every weather to choose. It shows Boston only. Other cities are seen on their own page, in the weather that is there.
+
+## A region
+**What stands** in this app: nothing yet that shows one. `scripts/places/add` refuses a `.sheets` file. A place outside all circles has the plain weather page.
+
+**What is coming**, from the one who builds it; do not build on it before it is here:
+- a region's pack is `assets/sheets/<land>.sheets`, up to 2.6 MB, and does not count as a city;
+- the page asks a region the same questions as a city, so page, strip and swipe stay the same;
+- which region a place has is decided on the phone from where it lies. A city's circle goes before it.
+
+Not there: the reader of the file, its press, the choice of the region, a limit for all regions together, tests, and one region that has been seen through a whole day. Until then a region ends in the art library, with its pack
+and its set of prints. **Whoever finishes the region press makes `scripts/places/add` take a `.sheets` file, held as strictly as a city, and rewrites this chapter in the same change.**

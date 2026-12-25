@@ -12,7 +12,9 @@ import org.json.JSONObject
 /** Writes packs for the tests: real ones with another table, and small ones of their own. */
 internal object PackKit {
     val assets = File("src/main/assets/cities")
-    val cities = listOf("atl", "aug", "door", "la", "ny", "river")
+    val catalogue by lazy { checkNotNull(CityCatalogue.read(File(assets, "catalogue.json").readText())) }
+    /** All that the app has: a new one is held by every test that goes through them. */
+    val cities by lazy { catalogue.entries.map { it.city } }
 
     fun file(city: String): ByteArray = File(assets, "$city.pack").readBytes()
 

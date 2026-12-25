@@ -33,7 +33,7 @@ import zone.disinfo.wx.print.SceneEngine
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.print.SceneSource
 
-/** Five of the cities that are in the app were drawn for another press. The engine says so at once, and the river stays. */
+/** Some of the cities that are in the app were drawn for another press. The engine says so at once, and the river stays. */
 class CityEngineTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -62,18 +62,18 @@ class CityEngineTest {
         override fun close() = error("The river is never closed")
     }
 
-    private val packs = PackKit.assets.listFiles { f -> f.name.endsWith(".pack") && f.name != "door.pack" }!!.sortedBy { it.name }
+    private val older = PackKit.catalogue.entries.filter { it.kind != CityNumbers.KIND }
 
     @Test
     fun theOlderCitiesAreRefusedBeforeAnythingOfThemIsRead() {
-        assertEquals(listOf("atl", "aug", "la", "ny", "river"), packs.map { it.name.removeSuffix(".pack") })
-        for (file in packs) {
+        assertTrue("$older", older.any { it.city == "river" })
+        for (city in older.map { it.city }) {
             // Whatever comes after the table is spoilt: reading any of it would be found out.
-            val bytes = file.readBytes()
+            val bytes = PackKit.file(city)
             val table = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             bytes.fill(0, 32 + table)
             val pack = CityPack.open(bytes)
-            assertNull(file.name, engine.scene(pack))
+            assertNull(city, engine.scene(pack))
             assertNull(page.view)
             assertThrows(PackRefused::class.java) { pack.sheets(listOf(pack.parts.first { it.sheets.isNotEmpty() }.id)) {} }
         }
@@ -82,7 +82,7 @@ class CityEngineTest {
     @Test
     fun theRiverStaysAtEachOfTheirPlaces() = runBlocking {
         val cities = Cities({ File(PackKit.assets, it).inputStream() }, CityStore(temporary.newFolder(), free = { 1_000_000_000L }), null, CoroutineScope(Job()))
-        for ((lat, lon) in listOf(33.749 to -84.388, 33.474 to -81.975, 34.052 to -118.244, 40.713 to -74.006)) {
+        for ((lat, lon) in older.mapNotNull { it.around }) {
             asked = 0
             val change = SceneChange(River, waits = true) { null }
             val job = launch { CityScene(change, cities, counting).follow(Place("p", "p", lat, lon)) { false } }

@@ -216,18 +216,14 @@ all thirteen weathers. Date, headline, line and number stand where the page has 
 
 ## A new or changed city
 
-```sh
-python3 scripts/cities/bundle.py <folder of the kit with the packs and index.json>
-node scripts/cities/golden.js <folder of the kit with unpack.js> > app/src/test/resources/cities-golden.txt
-```
-
-The first checks the packs, copies them and writes the catalogue; a changed pack needs a higher version. A new city needs its circle by hand.
-The second notes what the kit's own reader finds in them, and `CityPackTest` compares the app's reader with that.
+[Add a place](ADD_A_PLACE.md) says how, step by step. `scripts/places/add` holds a pack against the app and puts it in, `scripts/places/remove` takes it out. Whether the app can print it is not asked of a script but of the app:
+`KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
+(`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.
 Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
 
 ## From built in to hosted
 
-1. `python3 scripts/cities/bundle.py <kit folder> --host <empty folder>` writes the files as a host needs them: `<city>.<version>.<first 12 of SHA-256>.pack`
+1. `scripts/places/host <empty folder>` writes the files as a host needs them: `<city>.<version>.<first 12 of SHA-256>.pack`
    and `catalogue.json`.
 2. Put them on any host of plain files. The packs never change: `Cache-Control: public, max-age=31536000, immutable`. The catalogue: a few minutes, with an
    `ETag`. No `Content-Encoding`, no redirects; `Range` should work, but need not.

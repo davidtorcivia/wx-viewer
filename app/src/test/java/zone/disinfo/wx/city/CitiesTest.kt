@@ -94,13 +94,13 @@ class CitiesTest {
 
     @Test
     fun everyBuiltInPackIsTheOneInItsCatalogueAndWithinItsLimit() {
-        val catalogue = checkNotNull(CityCatalogue.read(File(PackKit.assets, "catalogue.json").readText()))
+        val catalogue = PackKit.catalogue
         assertEquals(PackKit.assets.list()!!.toSet(), catalogue.entries.map { "${it.city}.pack" }.toSet() + "catalogue.json")
         val licences = File("src/main/assets/licenses/Cities.txt").readText()
         for (e in catalogue.entries) {
             val b = PackKit.file(e.city)
             assertEquals(e.city, e.bytes, b.size)
-            assertEquals("Run scripts/cities/bundle.py", e.sha256, PackKit.sha(b))
+            assertEquals("Run scripts/places/add", e.sha256, PackKit.sha(b))
             assertTrue("${e.city} is ${b.size} bytes", b.size <= 1_000_000)
             CityPack.open(b).use { p ->
                 assertEquals(listOf(e.city, e.name, e.version, e.kind), listOf(p.city, p.name, p.version, p.kind))
@@ -112,7 +112,7 @@ class CitiesTest {
 
     @Test
     fun placesGetTheirCityAndOthersTheRiver() {
-        val catalogue = CityCatalogue.read(File(PackKit.assets, "catalogue.json").readText())!!
+        val catalogue = PackKit.catalogue
         fun at(lat: Double, lon: Double) = catalogue.near(lat, lon)?.city
         assertEquals("la", at(33.77, -118.19)) // Long Beach
         assertEquals("atl", at(33.95, -84.55)) // Marietta
@@ -120,6 +120,19 @@ class CitiesTest {
         assertEquals("ny", at(40.65, -73.95)) // Brooklyn
         assertEquals("door", at(42.37, -71.11)) // Cambridge
         for ((lat, lon) in listOf(39.95 to -75.17, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
+    }
+
+    /** A new city needs no line above to be held here: in the middle of its circle it is the nearest, and it opens. */
+    @Test
+    fun everyCityIsFoundAndSoundInTheMiddleOfItsCircle() = runBlocking {
+        val cities = Cities({ File(PackKit.assets, it).inputStream() }, store, null, scope)
+        for (e in PackKit.catalogue.entries) {
+            val middle = e.around?.let { place(e.name, it.lat, it.lon) } ?: continue
+            assertEquals(e.city, e.kind, cities.kind(middle))
+            val pack = checkNotNull(cities.open(middle)) { "${e.city} does not open" }
+            pack.use { assertEquals(e.city to e.version, it.city to it.version) }
+        }
+        assertEquals("the river alone serves no place, for it stands in everywhere", listOf("river"), PackKit.catalogue.entries.filter { it.around == null }.map { it.city })
     }
 
     /** Boston comes through the same door as every city, out of the files of the app itself: every build has these and no others. */
@@ -132,7 +145,6 @@ class CitiesTest {
         pack.close()
         assertEquals("kit", cities.kind(place("Boston", 42.355, -71.07)))
         assertEquals("four metres on it is still Boston", "kit", cities.kind(place("Here", 42.35504, -71.07)))
-        assertEquals("made for the older press", "city", cities.kind(place("New York", 40.71, -74.0)))
         // The device tests ask Boston for the page of a city, and New York and Denver for the plain one: see WeatherPages.kt there.
         assertEquals("kit", cities.kind(place("Boston", 42.3601, -71.0589)))
         assertEquals("city", cities.kind(place("New York", 40.7128, -74.006)))
