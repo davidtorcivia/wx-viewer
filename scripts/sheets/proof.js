@@ -2,7 +2,7 @@
    1. node scripts/sheets/proof.js begin <folder> <library> [shot or land ...]
    2. SHEET_PROOF=<folder> bash ./gradlew :app:testDebugUnitTest --tests '*SheetProofTest*' --rerun
    3. node scripts/sheets/proof.js end <folder> [out]
-   <library> a checkout of wx-city-library: its press.js, read.js, packs and days are copied, so that both sides see the same however it moves on
+   <library> a checkout of the art library: its press.js, read.js, packs and days are copied, so that both sides see the same however it moves on
    <folder>  between the steps: the pictures of the packs as plain bytes, what is to be printed (shots.json), what the web press reckons for every quarter
              of an hour (hours.json), then every call that the app's own press gave to OpenGL ES 3, in their order (calls.jsonl), and the bytes that went
              with them (bytes.bin); some 250 MB for a land, so ask for one at a time where the disk is small
