@@ -23,7 +23,6 @@ import zone.disinfo.wx.ui.LocationFix
 import zone.disinfo.wx.ui.LocationProblem
 import zone.disinfo.wx.ui.Note
 import zone.disinfo.wx.ui.PillAction
-import zone.disinfo.wx.ui.PlumeParameter
 import zone.disinfo.wx.ui.ServerChoice
 import zone.disinfo.wx.ui.SwitchRow
 import zone.disinfo.wx.ui.Wx
@@ -52,12 +51,16 @@ internal fun unitSentence(place: Place?, forecast: Forecast?, units: DisplayUnit
         text("Temperatures are in "), SettingWord("°${units.temperatureUnit.code}", Setting.Temperature), text(", wind in "), SettingWord(units.windLabel, Setting.Wind), text(" and rain in "),
         SettingWord(if (units.precipitationUnit == PrecipitationUnit.MM) "millimeters" else "inches", Setting.Rain), text(". The clock says "), clock, text("."),
     )
-    val rain = forecast.hours.filter { it.timeMillis >= now }.sumOf { it.precipIn ?: 0.0 }
+    val ahead = forecast.hours.filter { it.timeMillis >= now }
+    val rain = ahead.sumOf { it.precipIn ?: 0.0 }
+    val snow = ahead.sumOf { it.snowIn ?: 0.0 }
+    // Snow is told as snow, and only where some is to come.
+    val fall = if (snow >= .1) Subject.Snow to snow else Subject.Rain to rain
     val name = if (place.isCurrent) " here at " else " in ${pageName(place)} at "
     return listOf(
         text("It is "), SettingWord("${degrees(temperature, units)}${units.temperatureUnit.code}", Setting.Temperature), text(name), clock,
         text(if (gust == null) ". Wind is told in " else ". Gusts are at "), SettingWord(if (gust == null) units.windLabel else wind(gust, units), Setting.Wind), text(", with "),
-        SettingWord(Subject.Rain.says(PlumeParameter.PRECIPITATION.convert(rain, units), units), Setting.Rain), text(" of rain to come."),
+        SettingWord(fall.first.run { says(of.convert(fall.second, units), units) }, Setting.Rain), text(" of ${fall.first.word.lowercase()} to come."),
     )
 }
 

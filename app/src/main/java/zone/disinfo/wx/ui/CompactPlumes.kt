@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.ui.rooms.snowAhead
 
 /** Empty while the copy is within the repository's 15-minute refresh interval. */
 internal fun ensembleSavedAge(data: EnsembleData, now: Long = System.currentTimeMillis()): String {
@@ -46,6 +47,7 @@ internal val compactParameters =
         PlumeParameter.TEMPERATURE,
         PlumeParameter.PRECIPITATION,
         PlumeParameter.WIND,
+        PlumeParameter.SNOW,
     )
 
 @Composable
@@ -61,7 +63,9 @@ fun CompactPlumes(
 ) {
     if (station == null || !station.near) return
     var selected by rememberSaveable(station.id) { mutableStateOf(PlumeParameter.TEMPERATURE.name) }
-    val parameter = compactParameters.find { it.name == selected } ?: PlumeParameter.TEMPERATURE
+    var userSelected by remember(station.id) { mutableStateOf(false) }
+    var showSnow by remember(station.id) { mutableStateOf(false) }
+    val parameter = PlumeParameter.valueOf(selected)
     val tabScroll = rememberScrollState()
     var tabViewport by remember { mutableIntStateOf(0) }
     var selectedTabBounds by remember { mutableStateOf(0 to 0) }
@@ -83,10 +87,29 @@ fun CompactPlumes(
     }
     var pending by remember(serverUrl, station.id, selected) { mutableStateOf(bundle == null) }
     var building by remember(serverUrl, station.id, selected) { mutableStateOf(false) }
+    var snowRefreshRevision by remember(serverUrl, station.id) {
+        mutableIntStateOf(refreshRevision)
+    }
     var bundleRefreshRevision by remember(serverUrl, station.id, parameter) {
         mutableIntStateOf(refreshRevision)
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, serverUrl, station.id, cycle, networkAvailability, refreshRevision) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val force = snowRefreshRevision != refreshRevision
+            snowRefreshRevision = refreshRevision
+            try {
+                EnsembleRepository.observe(serverUrl, station.id, "refs", cycle, "Total-SNO",
+                    force = force, allowPreviousCycle = true)
+                    .collect { d ->
+                        showSnow = d.snowAhead(System.currentTimeMillis())
+                        if (showSnow && d.mean.any { it.value >= 1 } && !userSelected)
+                            selected = PlumeParameter.SNOW.name
+                    }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { /* Optional snow discovery should not hide other cached charts. */ }
+        }
+    }
     LaunchedEffect(lifecycle, serverUrl, station.id, parameter, cycle, networkAvailability,
         refreshRevision) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -124,11 +147,13 @@ fun CompactPlumes(
         Row(Modifier.fillMaxWidth().onSizeChanged { tabViewport = it.width }.horizontalScroll(tabScroll)) {
         PlumeSegments {
             compactParameters
+                .filter { it != PlumeParameter.SNOW || showSnow }
                 .forEach { spec ->
                     PlumePill(
                         spec.label,
                         parameter == spec,
                         onClick = {
+                            userSelected = true
                             selected = spec.name
                         },
                         modifier = Modifier.onGloballyPositioned { coordinates ->

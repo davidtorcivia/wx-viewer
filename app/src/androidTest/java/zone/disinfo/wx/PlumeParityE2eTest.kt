@@ -197,6 +197,8 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("tab_plumes").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty() }
         screenshot("plumes-river-synthetic")
+        // These runs hold no snow, so nothing speaks of it.
+        compose.onAllNodesWithTag("plume_subject_Total-SNO").assertCountEquals(0)
         compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithTag("plume_charts").performClick()
         compose.waitUntil(20_000) {
@@ -304,15 +306,22 @@ class PlumeParityE2eTest {
         org.junit.Assert.fail("$tag was not fully visible after $maximumSwipes real vertical swipes")
     }
 
-    /** However much snow the runs hold, no chart of the forecast speaks of it. */
     @Test
-    fun compactSnowIsNotShownSynthetic() {
+    fun compactSnowAutomaticallySelectedSynthetic() {
         compose.onNodeWithTag("weather_overview").performScrollToNode(hasTestTag("compact_plumes"))
+        compose.onNodeWithTag("compact_plumes").assertIsDisplayed()
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("plume_chart_Total-SNO").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onAllNodesWithTag("compact_tab_SNOW").assertCountEquals(0)
-        compose.onAllNodesWithTag("plume_chart_Total-SNO").assertCountEquals(0)
+        compose
+            .onNodeWithTag("weather_overview")
+            .performScrollToNode(hasTestTag("plume_chart_Total-SNO"))
+        compose.onNodeWithTag("plume_chart_Total-SNO").assertIsDisplayed()
+        compose.onNodeWithTag("compact_tab_SNOW").assertIsSelected().assertIsDisplayed()
+        screenshot("plumes-compact-snow-synthetic")
+        compose.onNodeWithTag("tab_plumes").performClick()
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_subject_Total-SNO").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("plume_subject_Total-SNO").performScrollTo().performClick().assertIsSelected()
     }
 
     private fun screenshot(label: String) {

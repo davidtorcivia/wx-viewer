@@ -75,11 +75,9 @@ class PlumeLogicTest {
         assertTrue(priorPlumes(current, listOf(run(cycle.previous(11)) { .5 }), true).isEmpty())
     }
 
-    /** Client's law: the drawn band shows the range, no sentence does, and the forecast has no snow. */
+    /** Client's law: the drawn band shows the range, no sentence does. */
     @Test
-    fun theChartsShowNoSnowAndSayOnlyPeaks() {
-        assertEquals(listOf("TEMPERATURE", "PRECIPITATION", "WIND", "PRECIPITATION_3H"), PlumeParameter.shown.map { it.name })
-        assertTrue(compactParameters.none { it.snow })
+    fun theChartsSayOnlyPeaks() {
         val peak = run(half = { 7.0 }) { if (it == 9) 60.0 else 50.0 }
         assertEquals("High 60° at 4 PM, low 50° at 1 PM.", plumePeaks(peak, PlumeParameter.TEMPERATURE, imperial, zone, now).plain())
         assertNull(plumePeaks(peak, PlumeParameter.PRECIPITATION, imperial, zone, now))

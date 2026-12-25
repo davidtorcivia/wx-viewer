@@ -1,6 +1,9 @@
 package zone.disinfo.wx.ui.city
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -13,11 +16,15 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import zone.disinfo.wx.data.WeatherDay
 
 /**
- * Rain as green watercolour. It is reckoned dot by dot into a small picture, [STEP] dots to a dp, which is laid down soft: pigment that is thin where it runs out, gathers at its shores
+ * Rain as green watercolour, and a total of snow in blue. It is reckoned dot by dot into a small picture, [STEP] dots to a dp, which is laid down soft: pigment that is thin where it runs out, gathers at its shores
  * and is never quite even. All lengths are in dp. The dots are colours with their strength, as Android keeps them.
  */
 internal object Wash {
@@ -26,8 +33,14 @@ internal object Wash {
 
     const val STEP = 1f
 
+    /** The colours of the brush, by day and by night, each from thin to thick. */
+    enum class Pigment(val day: Pair<Int, Int>, val night: Pair<Int, Int>) {
+        Rain(0x9bbf98 to 0x154727, 0x5f8f74 to 0x98c8a6),
+        Snow(0x9dbbd2 to 0x1c4a7e, 0x5f82ad to 0xa6c6ea),
+    }
+
     /** The range of a total [width] by [height]; [at] is asked for every place along it, and answers null where no rain is yet. */
-    fun range(width: Int, height: Int, night: Boolean, at: (Float) -> Column?): IntArray {
+    fun range(width: Int, height: Int, pigment: Pigment, night: Boolean, at: (Float) -> Column?): IntArray {
         val dots = IntArray(width * height)
         // From where to where there is water: it is brushed out at its end.
         val columns = Array(width) { at(it.toFloat()) }
@@ -47,57 +60,67 @@ internal object Wash {
                 val rim = exp(-inside.coerceAtLeast(0f) / 1.6f)
                 var strength = .36f + .52f * deep + .16f * rim
                 strength *= 1 + (cloud(x * .035f, y * .05f, 7) - .5f) * .5f + (cloud(x * .8f, y * .8f, 9) - .5f) * .3f
-                // The brush leaves the paper in streaks.
-                val end = (last - x + (cloud(3f, y * .2f, 11) - .5f) * 22) / 16f
-                dots[y * width + x] = green(strength.coerceIn(.12f, 1f) * shore * smooth(end), night)
+                // The brush leaves the paper unevenly: long tears, short ones in them, and grains of dry paper between.
+                val torn = (cloud(3f, y * .043f, 11) - .5f) * 26 + (cloud(5f, y * .13f, 13) - .5f) * 11 + (cloud(x * .12f, y * .55f, 15) - .5f) * 9
+                val end = (last - x - 4 + torn) / 24f
+                dots[y * width + x] = dot(pigment, strength.coerceIn(.12f, 1f) * shore * smooth(end), night)
             }
         }
         return dots
     }
 
-    /** The rain of a day hanging from the sky of its print: [inches] make it broad and long, [chance] makes it strong. [seed]: no two days are alike. */
+    /**
+     * The rain of a day hanging from the sky of its print, right of the middle and a little aslant: [inches] make it broad, [chance] makes it strong. It falls in threads of unequal length that thin out before the ground, and the
+     * picture stays to be seen through it. [seed]: no two days are alike.
+     */
     fun shower(width: Int, height: Int, inches: Double, chance: Double, seed: Int): IntArray {
         val dots = IntArray(width * height)
         val strong = strength(chance)
         if (inches <= 0 || strong <= 0) return dots
-        val size = size(inches)
-        val half = maxOf(5f, width * .42f * size)
-        // Under a broad one there is no room to stand aside.
-        val middle = width * (.5f + (hash(seed, 1, 2) - .5f) * .4f * (1 - size))
-        val foot = height * (.5f + .32f * size)
-        for (x in 0 until width) {
-            val streak = cloud(x * .22f, 0f, seed + 3)
-            val side = half - abs(x - middle)
-            for (y in 0 until height) {
-                val edge = side + (cloud(x * .1f, y * .06f, seed + 5) - .5f) * minOf(9f, half)
-                val low = foot + (streak - .5f) * height * .3f - y
-                if (edge <= 0 || low <= 0) continue
-                val soft = smooth(edge / 6) * smooth(low / (height * .22f))
-                val body = .72f + (streak - .5f) * .5f + (cloud(x * .3f, y * .05f, seed + 8) - .5f) * .5f
-                dots[y * width + x] = green((body * soft).coerceIn(0f, 1f) * (.35f + .65f * strong), false, strong)
-            }
+        val broad = width * size(inches)
+        val right = minOf(width * .64f + broad / 2, width * .9f)
+        val left = right - broad
+        val soft = minOf(9f, broad * .36f)
+        for (y in 0 until height) for (x in 0 until width) {
+            // Along a thread, which leans; its shore wanders like that of water.
+            val along = x + y * .13f
+            val at = x + (y - height * .2f) * .13f + (cloud(y * .07f, x * .03f, seed) - .5f) * minOf(18f, broad * .42f) + (cloud(y * .3f, x * .12f, seed + 1) - .5f) * minOf(7f, broad * .2f)
+            val side = smooth((at - left + soft / 2) / (soft * 1.5f)) * smooth((right + soft / 2 - at) / (soft * 1.5f))
+            if (side <= 0) continue
+            val thread = cloud(along * .45f, y * .02f, seed + 3)
+            val fine = cloud(along * 1.2f, y * .035f, seed + 4)
+            val foot = height * (.64f + .08f * minOf(1f, inches.toFloat() / .8f) + (thread - .5f) * .34f + (fine - .5f) * .12f)
+            val fall = smooth((foot - y) / (foot - height * .1f)).pow(.85f)
+            var deep = side * fall * (.26f + .86f * strong) * (.62f + .46f * thread + .36f * fine)
+            deep *= 1 + (cloud(x * .06f, y * .05f, seed + 5) - .5f) * .8f + (cloud(x * .9f, y * .9f, seed + 6) - .5f) * .25f
+            dots[y * width + x] = thin(deep.coerceIn(0f, .85f))
         }
         return dots
     }
 
-    /** How broad the rain of so many inches hangs, 0 to 1. */
-    fun size(inches: Double): Float = sqrt(inches / 1.1).coerceIn(0.0, 1.0).toFloat()
+    /** How much of the breadth of a print the rain of so many inches takes, 0 to 1. */
+    fun size(inches: Double): Float = (.75 * (inches / 1.3).pow(.68)).coerceIn(.08, .8).toFloat()
 
     /** How strong a chance of so many in a hundred is painted, 0 to 1. */
-    fun strength(chance: Double): Float = (chance / 100).coerceIn(0.0, 1.0).pow(1.7).toFloat()
+    fun strength(chance: Double): Float = (chance / 100).coerceIn(0.0, 1.0).pow(1.25).toFloat()
 
-    /** Thin pigment is light and lets the paper through, thick is deep; by night it is a pale body colour that lies on the dark. [cover]: how much of it holds at most. */
-    private fun green(strength: Float, night: Boolean, cover: Float = 1f): Int {
+    /** Thin pigment is light and lets the paper through, thick is deep; by night it is a pale body colour that lies on the dark. */
+    private fun dot(pigment: Pigment, strength: Float, night: Boolean): Int {
         if (strength <= 0) return 0
         val s = strength.coerceAtMost(1f)
-        val (from, to) = if (night) NIGHT else DAY
-        val a = ((if (night) .75f * s else 1 - (1 - s).pow(2.4f)) * (.4f + .6f * cover) * 255).roundToInt()
+        val (from, to) = if (night) pigment.night else pigment.day
+        val a = ((if (night) .75f * s else 1 - (1 - s).pow(2.4f)) * 255).roundToInt()
         fun mix(shift: Int) = ((from shr shift and 255) + ((to shr shift and 255) - (from shr shift and 255)) * s).roundToInt() shl shift
         return a shl 24 or mix(16) or mix(8) or mix(0)
     }
 
-    private val DAY = 0x9bbf98 to 0x154727
-    private val NIGHT = 0x5f8f74 to 0x98c8a6
+    /** Green water, never so deep that nothing is seen through it: of white paper it takes most of the red, half of the blue and little of the green. */
+    private fun thin(deep: Float): Int {
+        if (deep <= .004f) return 0
+        val red = exp(-1.89f * deep)
+        fun left(take: Float) = ((exp(-take * deep) - red) / (1 - red) * 255).roundToInt()
+        return ((1 - red) * 255).roundToInt() shl 24 or (0x12 shl 16) or (left(.83f) shl 8) or left(1.27f)
+    }
 
     private fun smooth(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
@@ -119,30 +142,35 @@ internal object Wash {
     }
 }
 
-/** A wash that has been painted once and is laid down again as long as nothing changes: painting takes longer than a frame may. */
-internal class WashSheet {
-    private var key: Any? = null
-    private var sheet: ImageBitmap? = null
+/** A wash that has been painted once and is laid down again as long as nothing changes. Painting takes longer than a frame may, so it is done aside, in [scope], and the wash is there a moment later. */
+internal class WashSheet(private val scope: CoroutineScope) {
+    private var asked: Any? = null
+    private var work: Job? = null
+    private var sheet by mutableStateOf<Pair<Any, ImageBitmap>?>(null)
 
-    /** Lays the wash of [key] over [place]; [paint] gets its size in dots. */
+    /** Lays the wash of [key] over [place]; [paint] gets its size in dots, and is asked by a worker. */
     fun DrawScope.lay(key: Any, place: Rect, paint: (Int, Int) -> IntArray) {
         val width = (place.width / density * Wash.STEP).roundToInt()
         val height = (place.height / density * Wash.STEP).roundToInt()
         if (width < 1 || height < 1) return
         val whole = Triple(key, width, height)
-        val made = sheet?.takeIf { this@WashSheet.key == whole } ?: Bitmap.createBitmap(paint(width, height), width, height, Bitmap.Config.ARGB_8888).asImageBitmap().also {
-            sheet = it
-            this@WashSheet.key = whole
+        if (asked != whole) {
+            asked = whole
+            work?.cancel()
+            work = scope.launch {
+                sheet = whole to withContext(Dispatchers.Default) { Bitmap.createBitmap(paint(width, height), width, height, Bitmap.Config.ARGB_8888).asImageBitmap() }
+            }
         }
+        val made = sheet?.takeIf { it.first == whole }?.second ?: return
         drawImage(made, dstOffset = IntOffset(place.left.roundToInt(), place.top.roundToInt()), dstSize = IntSize(place.width.roundToInt(), place.height.roundToInt()), filterQuality = FilterQuality.Medium)
     }
 }
 
-/** What rains on a day of Ten days. Null in [PageDay] on a dry day, and on one whose fall is not rain. */
+/** What rains on a day of Ten days. Null in [PageDay] on a day whose words tell no rain ([DayWords]), and on one whose fall is not rain. */
 internal class DayRain(val inches: Double, val chance: Double)
 
 internal fun dayRain(d: WeatherDay): DayRain? {
     val inches = d.precipIn ?: return null
     val chance = d.pop ?: return null
-    return DayRain(inches, chance).takeIf { inches >= .01 && chance >= 20 && !SkyRule.snow(d) && d.precipType != "ice" }
+    return DayRain(inches, chance).takeIf { inches >= .01 && (chance.roundToInt() >= DayWords.MAYBE || SkyRule.day(d).weather in SkyRule.FALLS) && !SkyRule.snow(d) && d.precipType != "ice" }
 }

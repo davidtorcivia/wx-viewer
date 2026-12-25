@@ -26,8 +26,23 @@ class RiverTest {
     }
 
     @Test
-    fun noSubjectIsSnowAndNoWordTellsARange() {
-        assertTrue(Subject.entries.none { it.of.snow || it.word.contains("snow", ignoreCase = true) })
+    fun snowIsToldWhereSomeIsForecastAndNowhereElse() {
+        assertFalse(runs(0.0) { 0.0 }.snowAhead(now))
+        assertFalse("too little for a tenth of an inch", runs(0.0) { it * .001 }.copy(series = mapOf("Mean" to runs(0.0) { it * .001 }.mean)).snowAhead(now))
+        assertFalse("all of it has fallen", runs(0.0) { if (it < 3) 0.0 else 2.0 }.snowAhead(now))
+        assertFalse(EnsembleData(emptyMap(), cycle, "refs").snowAhead(now))
+        val snow = runs(1.0) { (it * .1).coerceAtMost(4.0) }
+        assertTrue(snow.snowAhead(now))
+        assertTrue("one run is enough", runs(0.0) { 0.0 }.let { dry -> dry.copy(series = dry.series + ("b" to snow.mean)) }.snowAhead(now))
+        val river = River.of(snow, Subject.Snow, imperial, now)!!
+        assertEquals("a total tells its end", river.last, river.rest)
+        assertEquals("By Thursday, 5 PM", riverWhen(Subject.Snow, river.rest, now, imperial, zone))
+        assertEquals("4.0 in", Subject.Snow.says(river.at(river.last.toFloat())!!.value, imperial))
+        assertEquals("10.2 cm", Subject.Snow.says(River.of(snow, Subject.Snow, metric, now)!!.at(54f)!!.value, metric))
+    }
+
+    @Test
+    fun noWordTellsARange() {
         val river = River.of(runs(9.0) { 50.0 + it }, Subject.Temperature, imperial, now)!!
         val said = (0..river.last).map { riverWhen(Subject.Temperature, it, now, imperial, zone) + " " + Subject.Temperature.says(river.at(it.toFloat())!!.value, imperial) } + riverMarks(now, river.last, imperial, zone).map { it.second }
         for (word in listOf("likely", "sure", "between", "from", "snow")) assertTrue(said.none { it.contains(word, ignoreCase = true) })

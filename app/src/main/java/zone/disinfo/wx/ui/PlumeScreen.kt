@@ -106,7 +106,7 @@ fun PlumeScreen(
         remember(serverUrl, station, epoch, refresh) {
             mutableStateMapOf<PlumeParameter, PlumeBundle>().apply {
                 if (station != null)
-                    for (spec in PlumeParameter.shown)
+                    for (spec in PlumeParameter.entries)
                         EnsembleRepository.peek(serverUrl, station, "refs", cycle, spec.api)
                             ?.let { put(spec, PlumeBundle(it, emptyList())) }
             }
@@ -130,7 +130,7 @@ fun PlumeScreen(
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
             loading = data.isEmpty()
             coroutineScope {
-                PlumeParameter.shown.forEach { spec ->
+                PlumeParameter.entries.forEach { spec ->
                     launch {
                         val prior = arrayOfNulls<EnsembleData>(3)
                         fun publish(current: EnsembleData) {
@@ -169,7 +169,7 @@ fun PlumeScreen(
                 launch {
                     try {
                         EnsembleRepository.observePrecipitationTypes(serverUrl, station, cycle)
-                            .collect { ptypes = it.map { hour -> if (hour.kind == "snow") hour.copy(kind = null) else hour } }
+                            .collect { ptypes = it }
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* Precipitation type overlays are optional. */ }
                 }
@@ -201,6 +201,7 @@ fun PlumeScreen(
         }
     }
     val sections = buildList {
+        if (data[PlumeParameter.SNOW]?.current?.hasSnow() == true) add(PlumeParameter.SNOW)
         add(PlumeParameter.TEMPERATURE)
         add(PlumeParameter.PRECIPITATION)
         add(PlumeParameter.WIND)
@@ -586,6 +587,7 @@ private fun FullPlumeSection(
     val parameter =
         when {
             total -> section
+            section == PlumeParameter.SNOW -> PlumeParameter.SNOW_3H
             section == PlumeParameter.PRECIPITATION -> PlumeParameter.PRECIPITATION_3H
             else -> section
         }

@@ -13,7 +13,7 @@ class WashTest {
     private fun isGreen(dot: Int) = (dot shr 8 and 255).let { it > (dot shr 16 and 255) && it > (dot and 255) }
 
     /** Rain begins at 40, and stands between 30 and 90 with its middle at 55. */
-    private fun range(night: Boolean) = Wash.range(200, 120, night) { if (it < 40) null else Wash.Column(30f, 90f, 55f) }
+    private fun range(night: Boolean) = Wash.range(200, 120, Wash.Pigment.Rain, night) { if (it < 40) null else Wash.Column(30f, 90f, 55f) }
 
     @Test
     fun theRangeIsGreenAndBeginsWithTheRain() {
@@ -50,8 +50,27 @@ class WashTest {
     }
 
     @Test
+    fun aTotalOfSnowIsBlue() {
+        for (night in listOf(false, true)) {
+            val dots = Wash.range(200, 120, Wash.Pigment.Snow, night) { Wash.Column(30f, 90f, 55f) }
+            assertTrue(strength(dots[60 * 200 + 100]) > 0)
+            for (dot in dots) if (strength(dot) > 0) assertTrue((dot and 255) > (dot shr 8 and 255) && (dot shr 8 and 255) > (dot shr 16 and 255))
+        }
+    }
+
+    @Test
+    fun thePictureIsSeenThroughTheRain() {
+        val dots = Wash.shower(120, 140, 1.3, 100.0, 3)
+        assertTrue(dots.maxOf(::strength) < 215)
+        // It is gone before the ground.
+        assertEquals(0, dots.drop(120 * 133).sumOf(::strength))
+    }
+
+    @Test
     fun onlyRainIsPaintedOnADay() {
         assertNotNull(dayRain(WeatherDay("2026-12-22", highF = 58.0, pop = 80.0, precipIn = .3)))
+        // Of a small chance the words say nothing, so the print does not rain either.
+        assertNull(dayRain(WeatherDay("2026-12-22", highF = 58.0, pop = 25.0, precipIn = .05, cloud = 30.0)))
         assertNull(dayRain(WeatherDay("2026-12-22", highF = 58.0, pop = 5.0, precipIn = .3)))
         assertNull(dayRain(WeatherDay("2026-12-22", highF = 58.0, pop = 80.0, precipIn = 0.0)))
         assertNull(dayRain(WeatherDay("2026-12-22", highF = 30.0, pop = 80.0, precipIn = .5, snowIn = 5.0, precipType = "snow")))

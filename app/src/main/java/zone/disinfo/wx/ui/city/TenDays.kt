@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,7 +134,8 @@ private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Bool
     val seconds = if (motion && strokes.any { it != null }) rememberFall() else null
     Layout({
         head()
-        val washes = remember(days) { days.map { WashSheet() } }
+        val aside = rememberCoroutineScope()
+        val washes = remember(days) { days.map { WashSheet(aside) } }
         days.forEachIndexed { i, day ->
             val rise = Modifier.graphicsLayer { risen(i).let { alpha = it; translationY = (1 - it) * 10 * this.density } }
             Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0); wash(washes[i], day) })

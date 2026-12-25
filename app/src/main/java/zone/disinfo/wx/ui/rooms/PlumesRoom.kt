@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -127,6 +128,7 @@ private fun rememberRuns(server: String, station: String?, network: NetworkAvail
                         throw error
                     } catch (_: Exception) {
                         runs.failed[subject] = true
+                        runs.building = false
                     }
                 }
             }
@@ -163,7 +165,10 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
         }
     }
     val runs = rememberRuns(state.settings.serverUrl, station, state.networkAvailability, state.refreshRevision, System.currentTimeMillis())
-    var subject by rememberSaveable { mutableStateOf(Subject.Temperature) }
+    var wanted by rememberSaveable { mutableStateOf(Subject.Temperature) }
+    val snows = remember(runs.data[Subject.Snow], now) { runs.data[Subject.Snow]?.snowAhead(now) == true }
+    val subjects = Subject.entries.filter { it != Subject.Snow || snows }
+    val subject = wanted.takeIf { it in subjects } ?: Subject.Temperature
     var read by rememberSaveable(place.id) { mutableIntStateOf(NOBODY) }
     val units = state.settings.displayUnits
     val zone = state.forecast?.timeZone ?: ZoneId.systemDefault().id
@@ -177,10 +182,10 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
     val says = riverState(station != null, nearest != null, river != null, runs.building, subject in runs.failed || data != null && river == null, data?.let(::ensembleSavedAge).orEmpty())
     val numeral = LocalContext.current.let { remember { Numeral.of(it) } }
 
-    Room(state, doors, "Plumes", onTop, { light.floatValue }, words = { it.headline + big(it) + FINGER }) { at ->
+    Room(state, doors, "Plumes", onTop, { light.floatValue }, words = { number(it) + big(it) + FINGER }) { at ->
         val lie = at.lie
         val big = big(lie)
-        val row = lie.headline + big + 6 * lie.grow
+        val row = number(lie) + big + 6 * lie.grow
         Box(Modifier.width(lie.room.dp).offset(y = (lie.date + 8.5f * lie.letters - FINGER / 2).dp).height(FINGER.dp).padding(horizontal = lie.left.dp)) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 if (hour != null) RoomWord("Now", at, "plume_now", Modifier.padding(end = 14.dp)) { read = NOBODY }
@@ -192,7 +197,7 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 RoomWord("All charts", at, "plume_charts") { charts = true }
             }
         }
-        Row(Modifier.width(lie.room.dp).offset(y = lie.headline.dp).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
+        Row(Modifier.width(lie.room.dp).offset(y = number(lie).dp).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
             val value = river?.at(shown.toFloat())?.value
             if (value != null) {
                 val figures = subject.figures(value, units)
@@ -208,13 +213,15 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 Modifier.weight(1f).align(Alignment.Bottom).padding(start = if (value == null) 0.dp else 16.dp).testTag(if (river == null) "plume_state" else "plume_saved").semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Subjects(at, Modifier.offset(y = row.dp), subject) { subject = it }
+        Subjects(at, Modifier.offset(y = row.dp), subjects, subject) { wanted = it }
         val x = at.panel
         val top = if (x > 0) lie.names else row + max(FINGER, 22 * lie.letters) + 8
-        val marks = 40 * min(lie.letters, 1.4f)
-        val foot = if (x > 0) lie.height - max(8f, lie.height - at.foot - FINGER) else at.foot
-        Box(Modifier.offset(x.dp, top.dp).width((lie.width - x).dp).height(max(60f, foot - top).dp)) {
-            if (river != null) RiverView(at.over, river, units, zone, hour, marks) { read = it ?: NOBODY }
+        // The hours stand on the dark ground of the foot; beside the words that ground is their own.
+        val under = if (x > 0) lie.bottom else 0f
+        val marks = 46 * min(lie.letters, 1.4f) + under
+        val foot = if (x > 0) lie.height else at.foot
+        Box(Modifier.offset(x.dp, top.dp).width((lie.width - x).dp).height(max(60f, foot - top).dp).then(if (river != null) Modifier.mist(at.over) else Modifier)) {
+            if (river != null) RiverView(at.over.mist, under, river, units, zone, hour, marks) { read = it ?: NOBODY }
             else if (station == null) RoomWord("Choose a station", at.over, "plume_station_missing", Modifier.padding(horizontal = lie.left.dp)) { charts = true }
         }
     }
@@ -224,17 +231,20 @@ private const val NOBODY = -1
 
 private fun hourOf(time: Long) = time - Math.floorMod(time, ENSEMBLE_HOUR)
 
+/** Where the big number begins, clear of the line over it. */
+private fun number(lie: PageLie) = lie.headline + 7 * lie.letters
+
 /** The height of the big number, in dp. */
-private fun big(lie: PageLie) = if (lie.beside) min(70f, lie.height * .16f) else (if (lie.letters > 1.2f) 60f else 70f) * min(1f, lie.grow + .04f)
+private fun big(lie: PageLie) = if (lie.beside) min(66f, lie.height * .16f) else (if (lie.letters > 1.2f) 60f else 66f) * min(1f, lie.grow + .04f)
 
 /** The subjects in one row that can be pulled aside. */
 @Composable
-private fun Subjects(at: RoomLie, modifier: Modifier, chosen: Subject, onChoose: (Subject) -> Unit) {
+private fun Subjects(at: RoomLie, modifier: Modifier, subjects: List<Subject>, chosen: Subject, onChoose: (Subject) -> Unit) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current.density
     val high = max(FINGER, 22 * at.lie.letters)
     Row(modifier.width(at.lie.room.dp).fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density).horizontalScroll(scroll).padding(horizontal = (at.lie.left - 10).dp)) {
-        for (subject in Subject.entries) {
+        for (subject in subjects) {
             val isChosen = subject == chosen
             val ink = at.ink
             Box(
@@ -248,7 +258,7 @@ private fun Subjects(at: RoomLie, modifier: Modifier, chosen: Subject, onChoose:
 
 /** The river itself with the hours under it, and for screen readers and keys one thing with a value: the hour. */
 @Composable
-private fun RiverView(at: RoomLie, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, onRead: (Int?) -> Unit) {
+private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, onRead: (Int?) -> Unit) {
     val measurer = rememberTextMeasurer(64)
     val motion = rememberMotion()
     val seen = remember { Animatable(1f) }
@@ -259,7 +269,8 @@ private fun RiverView(at: RoomLie, river: River, units: DisplayUnits, zone: Stri
     }
     val read by rememberUpdatedState(onRead)
     val letters = min(at.lie.letters, 1.4f)
-    val sheet = remember { WashSheet() }
+    val aside = rememberCoroutineScope()
+    val sheet = remember { WashSheet(aside) }
     val label = roomStyle(at, Face.HOUR, 14f * letters)
     val strong = roomStyle(at, Face.TEMPERATURE, 16f * letters)
     val under = remember(river, units, zone) { riverMarks(river.now, river.last, units, zone).map { (h, word) -> Triple(h, word, river.at(h.toFloat())?.let { river.subject.says(it.value, units) }.orEmpty()) } }
@@ -303,5 +314,5 @@ private fun RiverView(at: RoomLie, river: River, units: DisplayUnits, zone: Stri
                 setProgress { to -> true.also { read(to.roundToInt().coerceIn(0, river.last).takeIf { h -> h > 0 }) } }
             }
             .graphicsLayer { alpha = seen.value }
-    ) { river(river, RiverInk.of(at), units, hour, marks.dp.toPx(), letters, measurer, label, strong, under, sheet, peakWord) }
+    ) { river(river, RiverInk.of(at), units, hour, marks.dp.toPx(), low.dp.toPx(), letters, measurer, label, strong, under, sheet, peakWord) }
 }

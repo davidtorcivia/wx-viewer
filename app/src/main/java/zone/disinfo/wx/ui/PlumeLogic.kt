@@ -22,11 +22,6 @@ internal enum class PlumeParameter(
     val snow
         get() = this == SNOW || this == SNOW_3H
 
-    companion object {
-        /** The forecast shows no snow anywhere. The numbers for it stay, for the alerts that can be set for it. */
-        val shown = entries.filter { !it.snow }
-    }
-
     val precip
         get() = this == PRECIPITATION || this == PRECIPITATION_3H
 
