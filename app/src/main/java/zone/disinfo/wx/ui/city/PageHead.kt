@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -99,11 +100,11 @@ internal fun PlacesRow(lie: PageLie, doors: PageDoors, inked: Modifier) {
         } }
         // The signs stand 22 dp wide; between them, too, the way is shared.
         val between = max(lie.signGap / 2, 11f)
-        Sign("Find a place", max(FINGER, 22 + 2 * between), between, doors.onSearch) {
+        Sign("Find a place", "find_place", max(FINGER, 22 + 2 * between), between, doors.onSearch) {
             drawCircle(Color.Black, 6.3f, Offset(9.5f, 9.5f), style = Stroke(1.6f))
             stroke(14.3f, 14.3f, 19.5f, 19.5f)
         }
-        Sign("Settings", between + 22 + lie.left, lie.left, doors.onSettings) {
+        Sign("Settings", "settings", between + 22 + lie.left, lie.left, doors.onSettings) {
             stroke(2f, 7f, 12.6f, 7f)
             stroke(18.6f, 7f, 20f, 7f)
             drawCircle(Color.Black, 2.8f, Offset(15.6f, 7f), style = Stroke(1.6f))
@@ -133,9 +134,9 @@ private fun DrawScope.stroke(x: Float, y: Float, toX: Float, toY: Float) = drawL
 
 /** A drawn sign in the last 22 dp but [after] of a place [broad] dp wide; [draw] draws on a sheet of 22 x 22. */
 @Composable
-private fun Sign(name: String, broad: Float, after: Float, onClick: () -> Unit, draw: DrawScope.() -> Unit) {
+private fun Sign(name: String, tag: String, broad: Float, after: Float, onClick: () -> Unit, draw: DrawScope.() -> Unit) {
     Box(
-        Modifier.width(broad.dp).height(FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+        Modifier.width(broad.dp).height(FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = name },
         Alignment.CenterEnd,
     ) {
         Canvas(Modifier.padding(end = after.dp).size(22.dp)) { scale(density, density, Offset.Zero, draw) }

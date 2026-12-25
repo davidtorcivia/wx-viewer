@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -114,7 +115,7 @@ internal const val SIGN = 1.15f
 
 @Composable
 private fun Link(lie: PageLie, link: String, open: Boolean, ink: Color, links: PageLinks, modifier: Modifier, sign: Boolean, size: Float = lie.linkSize) = Row(
-    Modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { links.go(link) }.then(modifier),
+    Modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { links.go(link) }.testTag("tab_${link.lowercase()}").then(modifier),
     Arrangement.Start, Alignment.CenterVertically,
 ) {
     if (sign && link == PageLie.NOW) Chevron(size, ink, back = true)

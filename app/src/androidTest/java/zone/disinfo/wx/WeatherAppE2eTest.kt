@@ -126,7 +126,7 @@ class WeatherAppE2eTest {
         val fixture = forecastFixture(instrumentation.context, now)
         fixtureDetailDay = fixture.getJSONArray("daily").getJSONObject(1).getString("date")
         val body = fixture.toString()
-        val place = fixtureSettings.places.single()
+        val place = requireNotNull(fixtureSettings.currentPlace)
         val canonical =
             fixtureSettings.serverUrl +
                 "|" +
