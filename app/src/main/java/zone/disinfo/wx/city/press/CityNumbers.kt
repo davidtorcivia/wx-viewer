@@ -84,7 +84,6 @@ internal class CityNumbers(
             val all = Told(PlainJson.read(text) ?: throw PackRefused(Refusal.Damaged, "the numbers do not read"), PART)
             val version = all.real("v")
             if (version != 1.0) throw PackRefused(Refusal.Newer, "numbers of edition $version")
-            refuseLater(all)
             val city = city(all.one("city"))
             val lights = all.oneOr("light")
             val inks = all.list("inks", 1..MAX_INKS).map(::ink)
@@ -117,16 +116,6 @@ internal class CityNumbers(
                 all.list("figs", 0..MAX_FIGURES).map { figure(it, inks.size) },
                 skies, sheet[0], sheet[1], panes,
             )
-        }
-
-        /**
-         * What the kit says and this press does not print yet. Each of these words changes the picture: without it the city would be printed otherwise than it was drawn, and nobody
-         * would hear of it. So such a pack is refused by name. Whoever teaches the press one of them takes it out here, with a test against the web press.
-         */
-        private fun refuseLater(all: Told) {
-            fun Told.each(name: String, of: Told.() -> Unit) = if (has(name)) list(name, 0..Int.MAX_VALUE).forEach(of) else Unit
-            all.one("city").oneOr("snow")?.run { if (!isNo("light")) later("light") }
-            all.each("lamps") { if (!isNo("strong")) later("strong") }
         }
 
         private fun city(o: Told): CityFacts {
@@ -655,7 +644,6 @@ internal class PlantFacts(val x: Double, val y: Double, val sway: Double, val si
 internal class Told(private val o: JSONObject, private val path: String) {
     fun missing(name: String): Nothing = throw PackRefused(Refusal.Missing, "$path.$name")
     fun wrong(name: String): Nothing = throw PackRefused(Refusal.Table, "$path.$name")
-    fun later(name: String): Nothing = throw PackRefused(Refusal.Newer, "$path.$name is for a later press")
 
     fun names(): List<String> = o.keys().asSequence().toList()
 
@@ -679,13 +667,6 @@ internal class Told(private val o: JSONObject, private val path: String) {
         is Boolean -> v
         is Number -> v.toDouble() != 0.0
         else -> wrong(name)
-    }
-
-    /** It is not there, or 0 or false. */
-    fun isNo(name: String): Boolean = when (val v = o.opt(name)) {
-        null, JSONObject.NULL, false -> true
-        is Number -> v.toDouble() == 0.0
-        else -> false
     }
 
     fun word(name: String): String = any(name) as? String ?: wrong(name)

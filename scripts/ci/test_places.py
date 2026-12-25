@@ -121,10 +121,10 @@ class PlacesTest(unittest.TestCase):
         self.refused("needs a higher version than 12", said={**SOUND, "city": "ny", "name": "New York", "version": 12}, circle=[])
 
     def test_another_pack_of_a_city_keeps_its_circle_and_brings_its_kind(self):
-        code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 33}, circle=[], values=["la numbers 1"])
+        code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 35}, circle=[], values=["la numbers 1"])
         self.assertEqual(0, code, said)
         la = self.app.cities()["la"]
-        self.assertEqual(("kit", 33, 34.052, -118.244, 80), tuple(la[k] for k in ("kind", "version", "lat", "lon", "km")))
+        self.assertEqual(("kit", 35, 34.052, -118.244, 80), tuple(la[k] for k in ("kind", "version", "lat", "lon", "km")))
         self.assertEqual(["la numbers 1"], [line for line in self.app.golden.read_text().splitlines() if line.startswith("la ")])
 
     def test_a_foreign_licence_must_be_readable_in_the_app(self):

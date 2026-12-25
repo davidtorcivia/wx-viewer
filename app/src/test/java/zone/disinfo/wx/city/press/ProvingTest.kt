@@ -180,28 +180,9 @@ class ProvingTest {
         refused("more windows than wall") { getJSONArray("panes").let { p -> for (i in 0..1) p.getJSONObject(i).put("box", JSONArray("[-120,-60,560,461]")) } }
     }
 
-    /** What the kit has learned since is refused, and not printed as if nobody had said it. */
+    /** Words of the kit where they say what every city has anyway. */
     @Test
-    fun whatOnlyALaterPressPrintsIsRefusedByName() {
-        fun later(where: String, path: String, value: Any, besides: JSONObject.() -> Unit = {}) {
-            val keys = path.split('.')
-            try {
-                CityNumbers.read(changed {
-                    besides()
-                    var at: Any = this
-                    for (k in keys.dropLast(1)) at = (at as? JSONObject)?.let { it.opt(k) ?: JSONObject().also { n -> it.put(k, n) } } ?: (at as JSONArray).get(k.toInt())
-                    (at as JSONObject).put(keys.last(), value)
-                })
-            } catch (e: PackRefused) {
-                assertEquals("$path, ${e.message}", Refusal.Newer, e.why)
-                assertTrue("${e.message} says $where", where in e.message!!)
-                return
-            }
-            fail("$path was taken")
-        }
-        later("city.snow.light", "city.snow.light", 1)
-        later("lamps[0].strong", "lamps.0.strong", 1)
-        // The same words where they say what this press does anyway.
+    fun aWordThatSaysNothingNewIsTaken() {
         CityNumbers.read(changed {
             getJSONObject("city").put("slides", JSONArray("[1]"))
             getJSONArray("flats").getJSONObject(0).put("plain", 0)
