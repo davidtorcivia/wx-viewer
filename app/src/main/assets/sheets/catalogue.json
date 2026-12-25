@@ -1,7 +1,7 @@
 {"format": 2, "sheets": [
   {"land": "appalachia", "bytes": 2489752, "sha256": "dfe3ccd5a1806a1b2a1e506da7cd7c21a2e07323ed9364a5993360aaffa34abf"},
   {"land": "california", "bytes": 1519736, "sha256": "d5aa092e9779b5c59adc40bea8080a3e95171187a6edc62d6cb4122fabb196d6"},
-  {"land": "florida", "bytes": 2344616, "sha256": "7f83f2d2ea6e80e8d821b227bf48ce5b50e2c918476bc526188916b001644832"},
+  {"land": "florida", "bytes": 2021072, "sha256": "54d1908942ac70ab433e2bdfcc20586dca04523965fe9ac0936044c00b20cb29"},
   {"land": "lakes", "bytes": 3767448, "sha256": "d305767d65a2aebf50c7b8d3830e3fd40fe3a6f359dcfe906b14b1d4c2417d8e"},
   {"land": "maine", "bytes": 2586912, "sha256": "bed10c158a5d52c7047e27767c7f123b9d35b1b4cf6ea64b248d917f70a283cf"},
   {"land": "marsh", "bytes": 3483320, "sha256": "00d41c56e9e35b7a246c7d9229387d5043d49f34459277ab8f8f93a54ee08ead"},
