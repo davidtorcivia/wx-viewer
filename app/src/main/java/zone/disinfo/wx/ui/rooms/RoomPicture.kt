@@ -1,5 +1,7 @@
 package zone.disinfo.wx.ui.rooms
 
+import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,13 +13,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import java.io.IOException
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.WxState
+import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.press.CityForecast
+import zone.disinfo.wx.city.press.CityLight
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
+import zone.disinfo.wx.city.press.FinishedLooks
+import zone.disinfo.wx.city.press.Hours
+import zone.disinfo.wx.city.press.PictureCase
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.data.Place
@@ -36,6 +44,21 @@ internal data class RoomWindow(val width: Float, val height: Float, val names: F
 
 /** A picture of a place: [show] prints it, [isPale] says whether letters on it have to be pale; null while there is nothing to be seen yet. */
 internal class RoomPicture(val isPale: () -> Boolean?, val show: @Composable (Modifier) -> Unit)
+
+/** A small finished picture of [place] under [sky], for a print on a wall; null where it has none. Reads files. Like [roomPicture] the only place that is asked. */
+internal suspend fun roomStill(context: Context, place: Place, sky: Hours): Bitmap? = withContext(Dispatchers.IO) {
+    val cities = Cities.of(context)
+    if (cities.kind(place) != CityNumbers.KIND) return@withContext null
+    try {
+        cities.open(place)?.use { pack ->
+            val numbers = CityNumbers.of(pack)
+            FinishedLooks.of(pack, numbers, PictureCase.System)?.at(CityLight(numbers).at(sky, 0.0))?.let(PictureCase.System::bitmap)
+        }
+    } catch (_: IOException) {
+        // A broken pack is told by the page that opens it.
+        null
+    }
+}
 
 /**
  * The picture of [place] behind a room, at the [hour] that is read there, counted from the present one; null where it has none, and the room is paper. The only

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -69,14 +70,14 @@ class SettingsParityIntegrationTest {
 
     @Test
     fun independentUnitsAndThemeSurviveColdLaunch() {
-        compose.onNodeWithTag("units_metric").performScrollTo().performClick().assertIsSelected()
+        choose("settings_sentence", "°F", "units_metric")
         // Choosing Celsius must not implicitly choose metric wind or precipitation.
         assertEquals(WindUnit.MPH, store.load().displayUnits.windUnit)
         assertEquals(PrecipitationUnit.IN, store.load().displayUnits.precipitationUnit)
-        compose.onNodeWithTag("units_wind_kts").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("units_precip_mm").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("units_clock_24").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("theme_dark").performScrollTo().performClick().assertIsSelected()
+        choose("settings_sentence", "mph", "units_wind_kts")
+        choose("settings_sentence", " in", "units_precip_mm", instead = "inches")
+        choose("settings_sentence", ":", "units_clock_24")
+        choose("settings_dark", "", "theme_dark")
         val persisted = store.load()
         assertEquals(TemperatureUnit.C, persisted.displayUnits.temperatureUnit)
         assertEquals(WindUnit.KNOTS, persisted.displayUnits.windUnit)
@@ -88,14 +89,52 @@ class SettingsParityIntegrationTest {
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithTag("settings").performClick()
-        listOf("units_metric", "units_wind_kts", "units_precip_mm", "units_clock_24", "theme_dark")
-            .forEach {
-                compose.onNodeWithTag(it).performScrollTo().assertIsSelected()
-            }
+        open("settings_sentence", "°C")
+        compose.onNodeWithTag("units_metric").assertIsSelected()
+        compose.onNodeWithTag("sheet_done").performClick()
+        open("settings_sentence", "kt")
+        compose.onNodeWithTag("units_wind_kts").assertIsSelected()
+        compose.onNodeWithTag("sheet_done").performClick()
+        open("settings_sentence", "mm", instead = "millimeters")
+        compose.onNodeWithTag("units_precip_mm").assertIsSelected()
+        compose.onNodeWithTag("sheet_done").performClick()
+        open("settings_sentence", ":")
+        compose.onNodeWithTag("units_clock_24").assertIsSelected()
+        compose.onNodeWithTag("sheet_done").performClick()
+        open("settings_dark", "always")
+        compose.onNodeWithTag("theme_dark").assertIsSelected()
     }
+
+    /** Opens the choices of the word that holds [part]; [instead]: what stands there as long as there is no forecast. */
+    private fun open(sentence: String, part: String, instead: String = part) {
+        val node = compose.onNodeWithTag(sentence)
+        try {
+            node.tapWord(part)
+        } catch (error: AssertionError) {
+            if (instead == part) throw error
+            node.tapWord(instead)
+        }
+    }
+
+    private fun choose(sentence: String, part: String, tag: String, instead: String = part) {
+        open(sentence, part, instead)
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        // One of several shuts its sheet, and is chosen when it is opened again.
+        compose.onNodeWithTag(tag).assertDoesNotExist()
+    }
+
+    /** The places are arranged on their wall: Settings gives way to it. */
+    private fun openWall() {
+        compose.onNodeWithTag("settings_close").performClick()
+        compose.onNodeWithTag("find_place").performClick()
+    }
+
+    private fun manage(id: String) = compose.onNodeWithTag("place_print_$id").performScrollTo().performTouchInput { longClick() }
 
     @Test
     fun renameReorderAndRemovePreserveOtherAlertSelections() {
+        openWall()
+        manage("brooklyn")
         compose.onNodeWithTag("rename_brooklyn").performScrollTo().performClick()
         compose.onNodeWithTag("rename_place_name").performTextReplacement("Home")
         compose.onNodeWithTag("confirm_rename_place").performClick()
@@ -103,6 +142,8 @@ class SettingsParityIntegrationTest {
         compose.onNodeWithTag("move_up_brooklyn").performScrollTo().performClick()
         assertEquals(listOf("brooklyn", "nyc"), store.load().places.map { it.id })
         assertEquals(setOf("nyc", "brooklyn"), store.load().alerts.enabledPlaceIds)
+        compose.onNodeWithTag("sheet_done").performClick()
+        manage("nyc")
         compose.onNodeWithTag("remove_nyc").performScrollTo().performClick()
         assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
         assertEquals(setOf("brooklyn"), store.load().alerts.enabledPlaceIds)
@@ -112,6 +153,8 @@ class SettingsParityIntegrationTest {
     @Test
     fun undoRestoresPlaceOrderAndAlertChoiceUntilSomethingElseChanges() {
         val before = store.load()
+        openWall()
+        manage("nyc")
         compose.onNodeWithTag("remove_nyc").performScrollTo().performClick()
         compose.onNodeWithText("Removed New York").assertExists()
         assertEquals(listOf("brooklyn"), store.load().places.map { it.id })
@@ -120,9 +163,13 @@ class SettingsParityIntegrationTest {
         assertEquals(before.alerts, store.load().alerts)
         compose.onNodeWithTag("removed_place").assertDoesNotExist()
 
+        manage("brooklyn")
         compose.onNodeWithTag("remove_brooklyn").performScrollTo().performClick()
         compose.onNodeWithTag("removed_place").assertExists()
-        compose.onNodeWithTag("units_metric").performScrollTo().performClick()
+        manage("nyc")
+        compose.onNodeWithTag("rename_nyc").performClick()
+        compose.onNodeWithTag("rename_place_name").performTextReplacement("Home")
+        compose.onNodeWithTag("confirm_rename_place").performClick()
         compose.onNodeWithTag("removed_place").assertDoesNotExist()
     }
 
@@ -132,7 +179,7 @@ class SettingsParityIntegrationTest {
         compose.onNodeWithTag("tab_alerts").performClick()
         compose.onNodeWithTag("alert_page_hot").performScrollTo().performClick()
         // The degrees in the sentence are the word that opens the slider.
-        compose.onNodeWithTag("alert_sentence").performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag == "95°" }
+        compose.onNodeWithTag("alert_sentence").tapWord("95°")
         val slider = compose.onNodeWithContentDescription("Heat: temperature reaches")
         slider.performScrollTo()
         fun value() = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]

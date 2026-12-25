@@ -85,7 +85,9 @@ import zone.disinfo.wx.ui.city.PageNotice
 import zone.disinfo.wx.ui.city.WarningTexts
 import zone.disinfo.wx.ui.city.hasCityPage
 import zone.disinfo.wx.ui.rooms.AlertsRoom
+import zone.disinfo.wx.ui.rooms.PlacesRoom
 import zone.disinfo.wx.ui.rooms.PlumesRoom
+import zone.disinfo.wx.ui.rooms.SettingsRoom
 
 @Composable
 fun WxApp(
@@ -198,8 +200,9 @@ fun WxApp(
     var noPicture by remember(state.place?.id) { mutableStateOf(false) }
     val hasCity = paintedMapWanted(state.settings) && !noPicture && state.place?.let { hasCityPage(it) } == true
     val cityPage = page == "Weather" && !showSettings && hasCity
-    // Plumes and Alerts in the hand of that page, by the same switch.
-    val room = paintedMapWanted(state.settings) && !showSettings && state.place != null && page in listOf("Plumes", "Alerts")
+    // The other pages in the hand of that page, by the same switch.
+    val rooms = paintedMapWanted(state.settings)
+    val room = rooms && (showSettings || state.place != null && page in listOf("Plumes", "Alerts"))
     val whole = painted || cityPage || room
     var cityTop by remember { mutableStateOf(true) }
     val doors: @Composable (Place) -> PageDoors = { here ->
@@ -399,6 +402,8 @@ fun WxApp(
                     else "${state.place?.id}:$page"
                 ) {
                     when {
+                        showSettings && rooms ->
+                            SettingsRoom(state, model, { showSettings = false }, { cityTop = it }, locate, cannotPaint) { refusedIn = 0 }
                         showSettings ->
                             SettingsScreen(
                                 state,
@@ -518,20 +523,17 @@ fun WxApp(
                 }
             }
         }
-        if (showSearch)
-            SearchDialog(
-                state,
-                model,
-                onDismiss = {
-                    model.search("")
-                    showSearch = false
-                },
-                onLocate = {
-                    model.search("")
-                    showSearch = false
-                    locate()
-                },
-            )
+        if (showSearch) {
+            val shut = {
+                model.search("")
+                showSearch = false
+            }
+            val find = {
+                shut()
+                locate()
+            }
+            if (rooms) PlacesRoom(state, model, shut, find) else SearchDialog(state, model, onDismiss = shut, onLocate = find)
+        }
         if (locationConsent)
             AlertDialog(
                 onDismissRequest = { locationConsent = false },
