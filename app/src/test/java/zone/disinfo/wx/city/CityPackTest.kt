@@ -167,7 +167,7 @@ class CityPackTest {
             table("another order") { parts().first { it.getString("type") == "sheets" }.put("order", JSONArray(listOf(0, 1, 2))) }
             // A pack of the kit has finished looks in their place.
             if (PackKit.table(b).parts().none { it.getString("type") == "moods" }) {
-                assertEquals("door", city)
+                assertEquals(city, "kit", CityPack.open(b).kind)
                 continue
             }
             fun JSONObject.moods() = parts().first { it.getString("type") == "moods" }
