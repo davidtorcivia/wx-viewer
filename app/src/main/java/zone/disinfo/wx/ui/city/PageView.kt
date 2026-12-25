@@ -64,12 +64,10 @@ import kotlin.math.roundToInt
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
-import zone.disinfo.wx.city.press.CityView
-import zone.disinfo.wx.city.press.Colour
 import zone.disinfo.wx.city.press.PageLayout
-import zone.disinfo.wx.city.press.Placed
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
+import zone.disinfo.wx.sheet.PageScene
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.land.stepsTo
 
@@ -127,7 +125,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             if (page.measure != both) page.measure = both
         }
         // For the moment before there is a city the page is paper. If the moment is long, the words do not wait for it.
-        val view = page.view
+        val view = page.scene
         val isLate by produceState(false, view == null) {
             value = false
             if (view == null) {
@@ -135,8 +133,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                 value = true
             }
         }
-        val city = view?.numbers?.city
-        val lie = both.lie(city?.lintel != null)
+        val lie = both.lie(view?.beam == true)
         val broad = lie.width - lie.panel
         val onPicture = view != null && !lie.beside
         val inks = remember(view, turn) { PageInks(view, seat, page) }
@@ -161,7 +158,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val daysAlone by remember { derivedStateOf { wall.value >= 1 } }
 
         Box(Modifier.fillMaxSize().pageStrokes(turn, pull, scope) { touches }.then(if (sheet == PageSheet.TenDays) Modifier.clearAndSetSemantics {} else Modifier)) {
-            val frames = remember(lie, view) { DayFrames(lie, if (lie.beside) 0f else view?.placed?.run { numberTop?.plus(numberHeight ?: 0.0)?.toFloat() } ?: lie.words) }
+            val frames = remember(lie, view) { DayFrames(lie, if (lie.beside) 0f else view?.seat?.run { top + height }?.toFloat() ?: lie.words) }
             Box(
                 Modifier.offset(x = lie.panel.dp).width(broad.dp).fillMaxHeight().graphicsLayer {
                     val place = seat.at
@@ -185,7 +182,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             }
             Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
             if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
-                numberPlace(lie, story.stops[stop], numeral, view?.placed)?.let { digits ->
+                numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
                     val ink = remember(inked, digits.left, digits.onPaper) { inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) }
                     // Not half behind the sheet of Details.
                     Number(lie, digits, story.stops[stop] is PageDay, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
@@ -199,7 +196,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                     Modifier.align(Alignment.BottomStart).heightIn(max = (if (lie.beside) lie.height - 20 else lie.foot - lie.namesFoot - 14).dp)
                         .onSizeChanged { pull.high = it.height / density.density }.offset { IntOffset(0, ceil((1 - pull.at) * 1.02f * pull.high * this.density).roundToInt()) },
                 ) {
-                    val number = view?.placed?.run { numberTop?.plus(numberHeight ?: 0.0)?.toFloat() }?.takeIf { !lie.beside && lie.type <= 1.4f }
+                    val number = view?.seat?.run { top + height }?.toFloat()?.takeIf { !lie.beside && lie.type <= 1.4f }
                     DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4)
                 }
             }
@@ -238,11 +235,11 @@ private class Widths(private val ruler: PageLie.Companion.Ruler) : PageLie.Compa
 private const val LATE = 700L
 
 /** The inks of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them. */
-private class PageInks(private val view: CityView?, private val seat: GlassSeat, private val page: CityPage) {
+private class PageInks(private val view: PageScene?, private val seat: GlassSeat, private val page: CityPage) {
     private data class All(val words: Color, val number: Color, val top: Color, val sky: Color)
 
     private val all by derivedStateOf {
-        view?.run { light(seat.hour(), page.wish).let { All(words(it).colour, number(it).colour, top(it).colour, Colour.rgb(it.tone.sky(0)).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } }
+        view?.inks(seat.hour(), page.wish)?.run { All(Color(words), Color(number), Color(top), Color(sky)) }
             ?: All(WordInk.Pale.colour, WordInk.Pale.colour, WordInk.Pale.colour, SUMI)
     }
 
@@ -265,9 +262,12 @@ private data class PageMeasure(val plain: PageLie, private val beam: PageLie, pr
 
     fun lie(isBeam: Boolean) = if (isBeam) beam else plain
 
-    override fun window(city: CityNumbers, forecast: CityForecast): PressWindow {
-        val lie = lie(city.city.lintel != null)
-        val high = PageLayout.numberHeight(city.city, lie.width.toDouble(), lie.height.toDouble()) * NUMBER
+    override fun window(city: CityNumbers, forecast: CityForecast): PressWindow = lie(city.city.lintel != null).let { window(it, PageLayout.numberHeight(city.city, it.width.toDouble(), it.height.toDouble())) }
+
+    override fun window(number: Double): PressWindow = window(plain, PageLayout.numberHeight(number, plain.width.toDouble(), plain.height.toDouble()))
+
+    private fun window(lie: PageLie, number: Double): PressWindow {
+        val high = number * NUMBER
         // Half a line stays free under the words.
         val words = lie.words + 10.0 * lie.letters
         val printed = min(2f, dots).toDouble()
@@ -321,19 +321,20 @@ private class Digits(val path: Numeral, val value: Int, val left: Float, val top
     val broad = path.width(value) * high
 }
 
-private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, placed: Placed?): Digits? {
+private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageScene?): Digits? {
     val value = stop.number ?: return null
     fun ending(right: Float, top: Float, high: Float, onPaper: Boolean) = Digits(numeral, value, right - numeral.width(value) * high, top, high, onPaper)
     lie.numberBeside?.let { return ending(lie.panel - lie.left, lie.foot - 12 - it, it, true) }
     // Without a picture it stands under the words, on paper.
-    if (placed == null) return (lie.foot - lie.words - 40).takeIf { it > 40 }?.let { ending(lie.width - lie.left, lie.words + 18, min(it, 86 * lie.grow), true) }
-    val high = placed.numberHeight?.toFloat() ?: return null
-    val top = placed.numberTop?.toFloat() ?: return null
+    if (view == null) return (lie.foot - lie.words - 40).takeIf { it > 40 }?.let { ending(lie.width - lie.left, lie.words + 18, min(it, 86 * lie.grow), true) }
+    val seat = view.seat ?: return null
+    val high = seat.height.toFloat()
+    val top = seat.top.toFloat()
     // Over a framed print it stands inside of the margin; over paper it ends where the prints end.
     val isDay = stop is PageDay
     val inside = if (isDay && lie.beside) 22f else 0f
-    placed.numberLeft?.let { return Digits(numeral, value, lie.panel + it.toFloat() + inside, top + inside, high, false) }
-    return ending(if (isDay) lie.width - lie.left - inside else lie.panel + (placed.numberRight ?: return null).toFloat(), top + inside, high, false)
+    seat.left?.let { return Digits(numeral, value, lie.panel + it.toFloat() + inside, top + inside, high, false) }
+    return ending(if (isDay) lie.width - lie.left - inside else lie.panel + (seat.right ?: return null).toFloat(), top + inside, high, false)
 }
 
 @Composable

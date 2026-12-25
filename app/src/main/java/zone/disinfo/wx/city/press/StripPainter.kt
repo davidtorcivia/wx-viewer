@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import zone.disinfo.wx.sheet.StripPrint
 
 /**
  * Prints the strip of hours piece by piece. Every column stands in the light that the press has at its hour, and has the weather of it: the sky with sun, moon,
@@ -21,7 +22,7 @@ import kotlin.math.sin
  * It holds nothing that changes, so several workers may ask it at once, and pieces that lie side by side fit: whatever is scattered over the strip has its place
  * and its chance by the hour of the year. So a house stays with its hour, too, when the hour before it is over.
  */
-internal class StripPainter(numbers: CityNumbers, private val hours: Hours, private val find: () -> StripLand?) {
+internal class StripPainter(numbers: CityNumbers, private val hours: Hours, private val find: () -> StripLand?) : StripPrint {
     constructor(numbers: CityNumbers, hours: Hours, land: StripLand?) : this(numbers, hours, { land })
 
     private val lights = CityLight(numbers)
@@ -41,13 +42,13 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
     private val end = if (hours.until.isInfinite()) 1e9f else StripAxis.x(hours.until.toFloat())
 
     /** All of it with the paper at its end, in dp. */
-    val wide: Int = ceil(if (hours.until.isInfinite()) StripAxis.x(240f) else end + StripAxis.TAIL).toInt()
+    override val wide: Int = ceil(if (hours.until.isInfinite()) StripAxis.x(240f) else end + StripAxis.TAIL).toInt()
 
     /** The first dp of the strip, counted along the hours of the year. */
     private val first: Int = ((hours.day ?: 0) * 24 + floor(hours.start).toInt()) * StripAxis.HOUR
 
     /** [width] dp of the strip from [left] dp on, [HIGH] dp high, with [dots] to a dp. */
-    fun paint(left: Int, width: Int, dots: Float): Pixels {
+    override fun paint(left: Int, width: Int, dots: Float): Pixels {
         // A coarse glass has fewer dots than the wood: twice as fine, then four dots to one, and thin lines stay whole.
         if (dots < 2.2f) return halved(Sheet(left, width, dots * 2).print())
         return Sheet(left, width, dots).print()

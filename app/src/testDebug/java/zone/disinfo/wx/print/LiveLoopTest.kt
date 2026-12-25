@@ -501,6 +501,22 @@ class LiveLoopTest {
     }
 
     @Test
+    fun aSheetIsPrintedThirtyTimesASecondOrHalfAsOftenAtTheSamePace() {
+        for ((millis, often) in listOf(4 to 30, 14 to 15)) city(millis * 1_000_000L, Moves.Lives) { chip, shares ->
+            seconds(0, 1)
+            chip.steps.clear()
+            seconds(1, 3)
+            assertEquals("$millis ms", often * 2.0, chip.steps.size.toDouble(), 2.0)
+            assertEquals("seven steps a second", 14.0, chip.steps.last() - chip.steps.first(), .8)
+            assertTrue(shares.isEmpty())
+            // What moves is timed again and again, as rain is.
+            assertEquals(1, chip.asked)
+            seconds(3, 50)
+            assertEquals(2, chip.asked)
+        }
+    }
+
+    @Test
     fun aSlowChipGetsACoarserGlassAndTheOldPictureStaysMeanwhile() = city(30_000_000) { chip, shares ->
         seconds(0, 1)
         assertTrue("a bad reading is asked again first", shares.isEmpty() && chip.asked in 2..4)

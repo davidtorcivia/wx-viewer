@@ -191,6 +191,9 @@ internal class LivePace {
     /** Pictures a second of what falls. */
     val often: Int get() = if (cost <= EASY) 24 else if (cost <= GOOD) 14 else 7
 
+    /** The same for a sheet, in which everything moves. */
+    val lively: Int get() = if (least <= THIRTIETH) 30 else 15
+
     /** The chip has as much rest again, and half: nanoseconds from one picture to the next at least. */
     val least: Long get() = cost * 5 / 2
 
@@ -198,6 +201,7 @@ internal class LivePace {
         const val NOT = Long.MAX_VALUE
         private const val EASY = 8_000_000L
         private const val GOOD = 15_000_000L
+        private const val THIRTIETH = 1_000_000_000L / 30
         private const val SOON = 450_000_000L
         private const val LATER = 4_000_000_000L
         /** What falls is timed again so long after a good reading, and any other sort when it comes back after so long. */
@@ -355,7 +359,7 @@ internal class LiveLoop(
                     bent = false
                     state = State.Live
                     if (chip.moves != null) {
-                        pace.turn(nanos, chip.sort, chip.moves == Moves.Falls)
+                        pace.turn(nanos, chip.sort, chip.moves == Moves.Falls || chip.moves == Moves.Lives)
                         if (timed) chip.took().let { if (it <= 0) pace.unknown(nanos) else if (pace.told(nanos, it)) another() } else pace.waited(nanos, watch.nanos() - from)
                     }
                 }
@@ -386,7 +390,11 @@ internal class LiveLoop(
         return if (often == 7) floor(steps) else floor(steps * often / 7) * 7 / often
     }
 
-    private fun often(chip: LiveChip) = if (chip.moves == Moves.Falls) pace.often else 7
+    private fun often(chip: LiveChip) = when (chip.moves) {
+        Moves.Falls -> pace.often
+        Moves.Lives -> pace.lively
+        else -> 7
+    }
 
     /** Nanoseconds that a chip which needs long is still to be left alone. The hand never waits for this. */
     private fun early(nanos: Long, chip: LiveChip): Long = if (chip.moves == null) 0 else shownAt + pace.least - nanos

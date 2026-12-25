@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,7 +42,6 @@ import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
 import zone.disinfo.wx.city.press.DayAt
 import zone.disinfo.wx.city.press.Hours
-import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.Forecast
 import zone.disinfo.wx.data.OfficialAlert
@@ -50,14 +50,26 @@ import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.print.LivingPlace
 import zone.disinfo.wx.print.NoScene
 import zone.disinfo.wx.print.SceneEngine
+import zone.disinfo.wx.sheet.Sheets
 import zone.disinfo.wx.ui.WarningCard
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.positionAge
 import zone.disinfo.wx.ui.severityRank
 
-/** Whether [place] has a city that this page can show. The catalogue in the app says so at once: a place without one never sees this page. */
+/** Whether [place] has a city or a sheet that this page can show. The catalogues in the app say so at once: a place without one never sees this page. */
 @Composable
-internal fun hasCityPage(place: Place): Boolean {
+internal fun hasCityPage(place: Place): Boolean = hasCity(place) || landOf(place) != null
+
+/** The land whose sheets [place] gets where it has no city; null if there is none. Asked again when one has turned out to be broken. */
+@Composable
+private fun landOf(place: Place): String? {
+    val sheets = Sheets.of(LocalContext.current)
+    val arrived by sheets.arrived.collectAsState()
+    return remember(place.lat, place.lon, arrived) { sheets.land(place.lat, place.lon) }
+}
+
+@Composable
+private fun hasCity(place: Place): Boolean {
     val cities = Cities.of(LocalContext.current)
     // Again when a pack has come, and when one has turned out to be broken.
     val arrived by cities.arrived.collectAsState()
@@ -86,7 +98,7 @@ private fun clock(vararg news: Any?): Long {
 }
 
 /**
- * The weather of a place that has a city: the page around its living picture, and the forecast in it. [onTop]: whether the names stand in pale letters. [onNoPicture]: there is a city, and
+ * The weather of a place that has a city or a sheet: the page around its living picture, and the forecast in it. [onTop]: whether the names stand in pale letters. [onNoPicture]: there is a city, and
  * nothing of it can be shown.
  */
 @Composable
@@ -103,7 +115,11 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
     // Words may change under a picture; another sky goes into the city that is there.
     val forecast = remember(page, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky, days = days(story)) }
     val newest by rememberUpdatedState(forecast)
-    val engine = remember(page) { SceneEngine.here(context, page) { newest } }
+    // A city comes out of its pack through the engine. A sheet is there from the start, as the river is; so it needs none.
+    val land = if (hasCity(place)) null else landOf(place)
+    val engine = remember(page, land) { if (land == null) SceneEngine.here(context, page) { newest } else null }
+    val river = remember(page, land) { if (land == null) NoScene else Sheets.of(context).source(land, page) { newest } }
+    DisposableEffect(river) { onDispose(river::close) }
     LaunchedEffect(page, forecast) { page.forecast = forecast }
     // An hour that somebody looks at stays when the clock goes on; Now stays Now.
     var looked by rememberSaveable { mutableStateOf<String?>(null) }
@@ -118,18 +134,18 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
     }
     LaunchedEffect(turn, story) { snapshotFlow { turn.stop }.collect { looked = if (it > 0) story.stops[it].key() else null } }
     val top by rememberUpdatedState(onTop)
-    LaunchedEffect(page, turn) { snapshotFlow { page.view?.run { top(light(turn.glass { day(it.day.toEpochDay())?.hour }, page.wish)) } != WordInk.Dark }.distinctUntilChanged().collect { top(it) } }
+    LaunchedEffect(page, turn) { snapshotFlow { page.scene?.run { isTopPale(turn.glass { hour(it.day.toEpochDay()) }, page.wish) } != false }.distinctUntilChanged().collect { top(it) } }
     val motion = rememberMotion()
     LaunchedEffect(turn, motion) {
         // The first time of all the page shows that it can be turned.
         val seen = context.getSharedPreferences("city_page", Context.MODE_PRIVATE)
         if (!motion || story.stops.size < 2 || seen.getBoolean(NODDED, false)) return@LaunchedEffect
-        snapshotFlow { page.view }.first { it != null }
+        snapshotFlow { page.scene }.first { it != null }
         delay(1200)
         seen.edit().putBoolean(NODDED, true).apply()
         if (turn.place == 0f && !turn.runs) turn.nod(this)
     }
-    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors)) else doors) { hour, isSeen -> LivingPlace(NoScene, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = onNoPicture) }
+    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors)) else doors) { hour, isSeen -> LivingPlace(river, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = { if (land == null) onNoPicture() }) }
 }
 
 /** All of Ten days, and the last hour, over which the wall of the days comes in. */
