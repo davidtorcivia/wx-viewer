@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.ui.rooms.snowAhead
 
 /** Empty while the copy is within the repository's 15-minute refresh interval. */
 internal fun ensembleSavedAge(data: EnsembleData, now: Long = System.currentTimeMillis()): String {
@@ -101,9 +102,8 @@ fun CompactPlumes(
                 EnsembleRepository.observe(serverUrl, station.id, "refs", cycle, "Total-SNO",
                     force = force, allowPreviousCycle = true)
                     .collect { d ->
-                        showSnow = (d.mean.mapNotNull { it.p90 } + d.rrfs.map { it.value })
-                            .any { it >= .1 }
-                        if (d.mean.any { it.value >= 1 } && !userSelected)
+                        showSnow = d.snowAhead(System.currentTimeMillis())
+                        if (showSnow && d.mean.any { it.value >= 1 } && !userSelected)
                             selected = PlumeParameter.SNOW.name
                     }
             } catch (error: CancellationException) { throw error }
@@ -179,13 +179,6 @@ fun CompactPlumes(
             if (savedAge.isNotEmpty())
                 WebText(savedAge, 13f, color = Wx.colors.inkSoft,
                     modifier = Modifier.padding(bottom = 6.dp).testTag("compact_ensemble_cache_age"))
-            val verdict = remember(b, parameter, units, timeZone) {
-                plumeVerdict(b.current, parameter, units, timeZone)
-            }
-            if (verdict != null) WebText(verdict, 19f, 620, lineHeight = 24f)
-            val trend = remember(b, parameter, units) { plumeTrend(b, parameter, units) }
-            if (trend.isNotBlank())
-                WebText(trend, 13.5f, color = Wx.colors.inkSoft, modifier = Modifier.padding(top = 2.dp))
             val mean =
                 remember(b) {
                     b.current.mean.filter {

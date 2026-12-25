@@ -110,7 +110,7 @@ fun RainWatchControls(settings: AppSettings) {
 }
 
 /** Remove routine counts, while keeping failed, stale and skipped-target details visible. */
-private fun compactWatchSummary(summary: String): String {
+internal fun compactWatchSummary(summary: String): String {
     when (summary) {
         "Rain watch is off" -> return "Off"
         "Rain watch stopped" -> return "Stopped"
@@ -139,7 +139,7 @@ private fun compactWatchSummary(summary: String): String {
     return (listOf(short) + details).joinToString(". ")
 }
 
-private fun Context.findActivity(): ComponentActivity? =
+internal fun Context.findActivity(): ComponentActivity? =
     when (this) {
         is ComponentActivity -> this
         is ContextWrapper -> if (baseContext !== this) baseContext.findActivity() else null

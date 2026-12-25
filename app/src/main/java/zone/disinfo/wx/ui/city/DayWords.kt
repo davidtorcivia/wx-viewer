@@ -22,7 +22,7 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
     fun falls(day: LocalDate, d: WeatherDay, next: WeatherDay?): DayFall {
         val whole = wholeDay(day)
         val chance = d.pop
-        val maybe = if (chance == null && d.precipIn == null && whole == null) DayFall.UNKNOWN else if ((chance ?: 0.0) >= 30) DayFall(if (SkyRule.snow(d)) "Snow" else "Rain", sure = false) else DayFall.DRY
+        val maybe = if (chance == null && d.precipIn == null && whole == null) DayFall.UNKNOWN else if ((chance ?: 0.0) >= MAYBE) DayFall(if (SkyRule.snow(d)) "Snow" else "Rain", sure = false) else DayFall.DRY
         if (whole != null) {
             val all = runs(whole.first, whole.last + 1) { it in SkyRule.FALLS }
             val run = all.firstOrNull { it.first > whole.first || whole.first == 0 || it.count() >= 8 || hours[whole.first - 1].sky.weather !in SkyRule.FALLS }
@@ -58,7 +58,7 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
             else -> null
         }
         if (falls != null) return Sums(falls, chance)
-        if (chance >= 30) return Sums(if (SkyRule.snow(d)) "Maybe some snow" else if ((d.thunder ?: 0.0) >= 40) "Maybe a storm" else "Maybe a shower", chance)
+        if (chance >= MAYBE) return Sums(if (SkyRule.snow(d)) "Maybe some snow" else if ((d.thunder ?: 0.0) >= 40) "Maybe a storm" else "Maybe a shower", chance)
         val night = next?.nightPop?.roundToInt() ?: 0
         if (night >= 50) return Sums(if (SkyRule.snow(next!!) && next.precipType != "rain") "Snow at night" else "Rain at night", night)
         val cloud = d.cloud
@@ -184,7 +184,10 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
         }
     }.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
 
-    private companion object {
-        const val HOUR = 3_600_000L
+    companion object {
+        /** From how many in a hundred on the words say "Maybe". */
+        const val MAYBE = 30
+
+        private const val HOUR = 3_600_000L
     }
 }

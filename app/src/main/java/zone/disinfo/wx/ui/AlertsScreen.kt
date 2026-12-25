@@ -114,7 +114,7 @@ fun AlertsScreen(
 
 private const val NO_RADAR = "No live radar here"
 
-private typealias SaveAlerts = (AlertSettings.() -> AlertSettings) -> Unit
+internal typealias SaveAlerts = (AlertSettings.() -> AlertSettings) -> Unit
 
 @Composable
 private fun AlertsInfo() {
@@ -202,7 +202,7 @@ private fun CurrentWarnings(state: WxState, onOpen: (() -> Unit)?) {
 }
 
 @Composable
-private fun NotificationStatus(
+internal fun NotificationStatus(
     state: WxState,
     here: LocationNote,
     store: AlertStatusStore,
@@ -274,7 +274,7 @@ private fun NotificationStatus(
 }
 
 @Composable
-private fun WhereSection(
+internal fun WhereSection(
     state: WxState,
     model: WxViewModel,
     here: LocationNote,
@@ -283,6 +283,8 @@ private fun WhereSection(
     save: SaveAlerts,
     onEnableBackgroundLocation: () -> Unit,
     onLocate: () -> Unit,
+    /** A sheet has this heading already. */
+    isHeaded: Boolean = false,
 ) {
     val context = LocalContext.current
     val settings = state.settings
@@ -297,7 +299,7 @@ private fun WhereSection(
                 context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         }
     Column {
-        SectionHeading("Where", rule = true)
+        if (!isHeaded) SectionHeading("Where", rule = true)
         SwitchRow(
             "Your location",
             if (state.locating) "Finding your position…"
@@ -508,7 +510,7 @@ private fun WhatSection(state: WxState, save: SaveAlerts) {
     }
 }
 
-private fun typeTag(type: AlertType) = "alert_type_${type.name.lowercase()}"
+internal fun typeTag(type: AlertType) = "alert_type_${type.name.lowercase()}"
 
 @Composable
 private fun GroupTitle(title: String, detail: String) {
@@ -520,7 +522,7 @@ private fun GroupTitle(title: String, detail: String) {
 
 /** A forecast alert with its own threshold directly under its switch. */
 @Composable
-private fun ThresholdAlert(
+internal fun ThresholdAlert(
     type: AlertType,
     title: String,
     condition: String,

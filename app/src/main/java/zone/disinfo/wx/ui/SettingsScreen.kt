@@ -28,7 +28,7 @@ import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
 
 /** [after] is the settings right after removal, so any later change retires the offer to undo. */
-private data class RemovedPlace(
+internal data class RemovedPlace(
     val place: Place,
     val index: Int,
     val alertsEnabled: Boolean,
@@ -48,14 +48,9 @@ fun SettingsScreen(
 ) {
     val settings = state.settings
     val units = settings.displayUnits.asPreferences()
-    var url by rememberSaveable(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var pendingServer by remember { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var newName by rememberSaveable { mutableStateOf("") }
     var info by rememberSaveable { mutableStateOf(false) }
     var removed by remember { mutableStateOf<RemovedPlace?>(null) }
-    var confirmClearCache by remember { mutableStateOf(false) }
     fun saveUnits(value: UnitPreferences) =
         model.updateSettings(
             model.state.settings.copy(
@@ -65,16 +60,6 @@ fun SettingsScreen(
                     else Units.IMPERIAL,
             )
         )
-    fun movePlace(id: String, delta: Int) {
-        val current = model.state.settings
-        val places = current.places.toMutableList()
-        val from = places.indexOfFirst { it.id == id }
-        if (from >= 0 && from + delta in places.indices) {
-            val place = places.removeAt(from)
-            places.add(from + delta, place)
-            model.updateSettings(current.copy(places = places))
-        }
-    }
     fun removePlace(place: Place, index: Int) {
         val alertsEnabled = place.id in settings.alerts.enabledPlaceIds
         model.removePlace(place.id)
@@ -122,13 +107,12 @@ fun SettingsScreen(
                     key(place.id) {
                         PlaceRow(
                             place,
-                            onMoveUp = { movePlace(place.id, -1) }.takeIf { index > 0 },
+                            onMoveUp = { model.movePlace(place.id, -1) }.takeIf { index > 0 },
                             onMoveDown =
-                                { movePlace(place.id, 1) }
+                                { model.movePlace(place.id, 1) }
                                     .takeIf { index < settings.places.lastIndex },
                             onRename = {
                                 renamingId = place.id
-                                newName = place.name
                             },
                             onRemove = { removePlace(place, index) },
                         )
@@ -233,50 +217,10 @@ fun SettingsScreen(
             }
             Column {
                 SectionHeading("Advanced", rule = true)
-                OutlinedTextField(
-                    url,
-                    {
-                        url = it
-                        error = null
-                    },
-                    label = { Text("Weather server") },
-                    singleLine = true,
-                    isError = error != null,
-                    supportingText = {
-                        val problem = error
-                        if (problem != null) Note(problem, error = true)
-                        else Note("Gets your saved places to look up their weather. Must use HTTPS.")
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("server_url"),
-                )
-                PillAction(
-                    "Save server",
-                    Modifier.testTag("save_server"),
-                    enabled = url != settings.serverUrl,
-                ) {
-                    try {
-                        val normalized = normalizeServerUrl(url)
-                        if (normalized != settings.serverUrl) pendingServer = normalized
-                        else url = normalized
-                    } catch (e: IllegalArgumentException) {
-                        error = e.message
-                    }
-                }
+                ServerChoice(state, model)
                 Spacer(Modifier.height(20.dp))
                 WebText("Downloaded data", 16f, weight = 600)
-                Note(
-                    state.cacheClearStatus ?: "Up to 96 MB on this phone",
-                    Modifier.testTag("downloaded_data_status"),
-                )
-                PillAction(
-                    if (state.clearingCache) "Clearing downloaded data…"
-                    else "Clear downloaded data",
-                    Modifier.testTag("clear_downloaded_data"),
-                    enabled = !state.clearingCache,
-                ) {
-                    confirmClearCache = true
-                }
+                DownloadedData(state, model)
                 Spacer(Modifier.height(12.dp))
                 TextButton(
                     onClick = { info = !info },
@@ -286,105 +230,17 @@ fun SettingsScreen(
                 }
                 if (info)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Note(
-                            "No account and no analytics. Your places and settings stay on this phone and are left out of Android backup."
-                        )
-                        Note(
-                            "Forecasts send coordinates to your weather server. Maps load from their own providers. Background location and notifications stay off until you turn them on in Alerts."
-                        )
-                        Note(
-                            "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes; Old Standard by Alexey Kryukov, SIL OFL. MapLibre: BSD."
-                        )
+                        Credits()
                     }
                 Spacer(Modifier.height(8.dp))
             }
         }
     }
-    if (confirmClearCache)
-        AlertDialog(
-            onDismissRequest = { confirmClearCache = false },
-            title = { Text("Clear downloaded data?") },
-            text = { Text("Saved weather and map images will need to download again.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmClearCache = false
-                        model.clearDownloadedData()
-                    },
-                    modifier = Modifier.testTag("confirm_clear_downloaded_data"),
-                ) {
-                    Text("Clear")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearCache = false }) { Text("Cancel") }
-            },
-        )
-    renamingId?.let { id ->
-        AlertDialog(
-            onDismissRequest = { renamingId = null },
-            title = { Text("Name this place") },
-            text = {
-                OutlinedTextField(
-                    newName,
-                    { newName = it.take(60) },
-                    singleLine = true,
-                    modifier = Modifier.testTag("rename_place_name"),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val name = newName.trim()
-                        if (name.isNotEmpty()) {
-                            val current = model.state.settings
-                            model.updateSettings(
-                                current.copy(
-                                    places =
-                                        current.places.map {
-                                            if (it.id == id) it.copy(name = name.take(60)) else it
-                                        }
-                                )
-                            )
-                            renamingId = null
-                        }
-                    },
-                    enabled = newName.isNotBlank(),
-                    modifier = Modifier.testTag("confirm_rename_place"),
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = { TextButton(onClick = { renamingId = null }) { Text("Cancel") } },
-        )
-    }
-    pendingServer?.let { newServer ->
-        AlertDialog(
-            onDismissRequest = { pendingServer = null },
-            title = { Text("Use this weather server?") },
-            text = {
-                Text(
-                    "Saved places and any enabled current position will be sent to $newServer for forecasts, search and alerts. This changes the recipient of your location data."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        model.updateSettings(model.state.settings.copy(serverUrl = newServer))
-                        pendingServer = null
-                        error = null
-                    }
-                ) {
-                    Text("Use server")
-                }
-            },
-            dismissButton = { TextButton(onClick = { pendingServer = null }) { Text("Cancel") } },
-        )
-    }
+    renamingId?.let { id -> RenamePlace(model, id, settings.places.find { it.id == id }?.name.orEmpty()) { renamingId = null } }
 }
 
 @Composable
-private fun RemovedRow(removed: RemovedPlace, model: WxViewModel) {
+internal fun RemovedRow(removed: RemovedPlace, model: WxViewModel) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("removed_place"),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,4 +311,171 @@ private fun PlaceAction(icon: ImageVector, label: String, tag: String, onClick: 
     ) {
         Icon(icon, label, Modifier.size(22.dp))
     }
+}
+
+/** Saves the place [id] so many places further on; nothing beyond the ends. */
+internal fun WxViewModel.movePlace(id: String, delta: Int) {
+    val current = state.settings
+    val places = current.places.toMutableList()
+    val from = places.indexOfFirst { it.id == id }
+    if (from >= 0 && from + delta in places.indices) {
+        val place = places.removeAt(from)
+        places.add(from + delta, place)
+        updateSettings(current.copy(places = places))
+    }
+}
+
+/** The address of the weather server. A new one gets the places of the phone, so it is asked for once more. */
+@Composable
+internal fun ServerChoice(state: WxState, model: WxViewModel) {
+    val settings = state.settings
+    var url by rememberSaveable(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pendingServer by remember { mutableStateOf<String?>(null) }
+    OutlinedTextField(
+        url,
+        {
+            url = it
+            error = null
+        },
+        label = { Text("Weather server") },
+        singleLine = true,
+        isError = error != null,
+        supportingText = {
+            val problem = error
+            if (problem != null) Note(problem, error = true)
+            else Note("Gets your saved places to look up their weather. Must use HTTPS.")
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("server_url"),
+    )
+    PillAction(
+        "Save server",
+        Modifier.testTag("save_server"),
+        enabled = url != settings.serverUrl,
+    ) {
+        try {
+            val normalized = normalizeServerUrl(url)
+            if (normalized != settings.serverUrl) pendingServer = normalized
+            else url = normalized
+        } catch (e: IllegalArgumentException) {
+            error = e.message
+        }
+    }
+    pendingServer?.let { newServer ->
+        AlertDialog(
+            onDismissRequest = { pendingServer = null },
+            title = { Text("Use this weather server?") },
+            text = {
+                Text(
+                    "Saved places and any enabled current position will be sent to $newServer for forecasts, search and alerts. This changes the recipient of your location data."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        model.updateSettings(model.state.settings.copy(serverUrl = newServer))
+                        pendingServer = null
+                        error = null
+                    }
+                ) {
+                    Text("Use server")
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingServer = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** What is saved for later on this phone, and the way to be rid of it. */
+@Composable
+internal fun DownloadedData(state: WxState, model: WxViewModel) {
+    var confirmClearCache by remember { mutableStateOf(false) }
+    Note(
+        state.cacheClearStatus ?: "Up to 96 MB on this phone",
+        Modifier.testTag("downloaded_data_status"),
+    )
+    PillAction(
+        if (state.clearingCache) "Clearing downloaded data…"
+        else "Clear downloaded data",
+        Modifier.testTag("clear_downloaded_data"),
+        enabled = !state.clearingCache,
+    ) {
+        confirmClearCache = true
+    }
+    if (confirmClearCache)
+        AlertDialog(
+            onDismissRequest = { confirmClearCache = false },
+            title = { Text("Clear downloaded data?") },
+            text = { Text("Saved weather and map images will need to download again.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearCache = false
+                        model.clearDownloadedData()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_downloaded_data"),
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCache = false }) { Text("Cancel") }
+            },
+        )
+}
+
+@Composable
+internal fun Credits() {
+    Note(
+        "No account and no analytics. Your places and settings stay on this phone and are left out of Android backup."
+    )
+    Note(
+        "Forecasts send coordinates to your weather server. Maps load from their own providers. Background location and notifications stay off until you turn them on in Alerts."
+    )
+    Note(
+        "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes; Old Standard by Alexey Kryukov, SIL OFL. MapLibre: BSD."
+    )
+}
+
+/** Asks for a new name of the place [id], which is called [name] now. */
+@Composable
+internal fun RenamePlace(model: WxViewModel, id: String, name: String, onClose: () -> Unit) {
+    var newName by rememberSaveable(id) { mutableStateOf(name) }
+    AlertDialog(
+        onDismissRequest = { onClose() },
+        title = { Text("Name this place") },
+        text = {
+            OutlinedTextField(
+                newName,
+                { newName = it.take(60) },
+                singleLine = true,
+                modifier = Modifier.testTag("rename_place_name"),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val name = newName.trim()
+                    if (name.isNotEmpty()) {
+                        val current = model.state.settings
+                        model.updateSettings(
+                            current.copy(
+                                places =
+                                    current.places.map {
+                                        if (it.id == id) it.copy(name = name.take(60)) else it
+                                    }
+                            )
+                        )
+                        onClose()
+                    }
+                },
+                enabled = newName.isNotBlank(),
+                modifier = Modifier.testTag("confirm_rename_place"),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = { onClose() }) { Text("Cancel") } },
+    )
 }

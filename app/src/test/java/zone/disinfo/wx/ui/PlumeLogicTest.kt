@@ -64,15 +64,6 @@ class PlumeLogicTest {
             }
             assertTrue(point.timeMillis >= cycle.epoch)
         }
-        assertEquals(
-            "Little change from the 06Z run",
-            plumeTrend(
-                PlumeBundle(current, priors),
-                PlumeParameter.PRECIPITATION,
-                imperial,
-                now,
-            ),
-        )
     }
 
     @Test
@@ -84,67 +75,12 @@ class PlumeLogicTest {
         assertTrue(priorPlumes(current, listOf(run(cycle.previous(11)) { .5 }), true).isEmpty())
     }
 
+    /** Client's law: the drawn band shows the range, no sentence does. */
     @Test
-    fun trendNamesTheRunItComparesWith() {
-        val older = run(cycle.previous(2)) { 50.0 }
-        val bundle = PlumeBundle(run { 60.0 }, priorPlumes(run { 60.0 }, listOf(null, older), false))
-        assertEquals("", plumeTrend(bundle, PlumeParameter.TEMPERATURE, imperial, now))
-        val last = PlumeBundle(
-            run { 60.0 },
-            priorPlumes(run { 60.0 }, listOf(run(cycle.previous(1)) { 51.0 }, older), false),
-        )
-        assertEquals("Warmer than the 06Z run by 9°", plumeTrend(last, PlumeParameter.TEMPERATURE, imperial, now).plain())
-        assertEquals("Warmer than the 06Z run by 5°", plumeTrend(last, PlumeParameter.TEMPERATURE, metric, now).plain())
-    }
-
-    @Test
-    fun verdictFollowsTheSpread() {
-        fun say(p: PlumeParameter, units: DisplayUnits = imperial, half: (Int) -> Double?, value: (Int) -> Double) =
-            plumeVerdict(run(cycle, half, value), p, units, zone, now).plain()
-        val peak = { h: Int -> if (h == 9) 60.0 else 50.0 }
-        assertEquals("Runs agree: 58 to 62° at 4 PM", say(PlumeParameter.TEMPERATURE, half = { 1.6 }, value = peak))
-        assertEquals("Runs agree: 15 to 16° at 16:00", say(PlumeParameter.TEMPERATURE, metric, { 1.6 }, peak))
-        // One uncertain hour late in the run is enough to stop claiming agreement.
-        assertEquals(
-            "Wide spread: 43 to 57° at Thu 7 PM",
-            say(PlumeParameter.TEMPERATURE, half = { if (it == 60) 7.0 else 1.0 }, value = peak),
-        )
-        assertEquals("Runs agree: dry through Thu 7 PM", say(PlumeParameter.PRECIPITATION, half = { 0.0 }) { 0.0 })
-        assertEquals(
-            "Some spread: 0.40 to 0.80 in by Thu 7 PM",
-            say(PlumeParameter.PRECIPITATION, half = { .2 }) { it * .01 },
-        )
-        assertEquals(
-            "Wide spread: 0.10 to 1.10 in by Thu 7 PM",
-            say(PlumeParameter.PRECIPITATION, half = { .5 }) { it * .01 },
-        )
-        assertEquals(
-            "Runs agree: 0.08 in at most by Thu 7 PM",
-            say(PlumeParameter.PRECIPITATION, half = { .04 }) { .04 },
-        )
-        assertEquals(
-            "Some spread: 5 to 10 mm over 3 hours, to 16:00",
-            say(PlumeParameter.PRECIPITATION_3H, metric, { if (it == 9) .1 else 0.0 }) { if (it == 9) .3 else 0.0 },
-        )
-    }
-
-    @Test
-    fun noVerdictWithoutARangeAhead() {
-        assertNull(plumeVerdict(run { 60.0 }, PlumeParameter.TEMPERATURE, imperial, zone, now))
-        assertNull(
-            plumeVerdict(run(cycle, { 1.0 }) { 60.0 }, PlumeParameter.TEMPERATURE, imperial, zone, now + 60 * ENSEMBLE_HOUR)
-        )
-    }
-
-    @Test
-    fun headlineOnlySaysLikelyWhenTheLowEndIsWet() {
-        fun say(half: Double, total: Double) =
-            plumeHeadline(null, run(cycle, { half }) { it / 60.0 * total }, imperial, zone, now)
-                ?.let { it.first + it.second }.plain()
-        assertEquals("Rain likely: about 0.60 in by Thu 7 PM", say(.2, .6))
-        assertEquals("Rain possible: up to 0.40 in by Thu 7 PM", say(.2, .2))
-        assertEquals("Little or no rain or snow by Thu 7 PM", say(.0, .0))
-        assertNull(plumeHeadline(null, null, imperial, zone, now))
+    fun theChartsSayOnlyPeaks() {
+        val peak = run(half = { 7.0 }) { if (it == 9) 60.0 else 50.0 }
+        assertEquals("High 60° at 4 PM, low 50° at 1 PM.", plumePeaks(peak, PlumeParameter.TEMPERATURE, imperial, zone, now).plain())
+        assertNull(plumePeaks(peak, PlumeParameter.PRECIPITATION, imperial, zone, now))
     }
 
     @Test

@@ -58,6 +58,7 @@ internal class PageDay(
     override val title: String,
     override val facts: List<PageFact>,
     override val spoken: String,
+    val rain: DayRain? = null,
 ) : PageStop {
     override val date get() = null
     override val number get() = high

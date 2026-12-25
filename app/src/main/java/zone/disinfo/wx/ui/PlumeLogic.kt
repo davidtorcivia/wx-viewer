@@ -157,46 +157,7 @@ internal fun plumeHour(time: Long, now: Long, units: DisplayUnits, zone: String)
     return text.replace(' ', '\u00A0')
 }
 
-/**
- * How far the ensemble's likely range (10th to 90th percentile) spreads in the hours ahead, or
- * null without one. Agreement has to hold for every hour ahead; disagreement names its widest hour.
- */
-internal fun plumeVerdict(
-    data: EnsembleData,
-    p: PlumeParameter,
-    units: DisplayUnits,
-    zone: String,
-    now: Long = System.currentTimeMillis(),
-): String? {
-    val ahead = data.mean.filter { it.timeMillis >= now && it.p10 != null && it.p90 != null }
-    if (ahead.size < 2) return null
-    fun spread(at: EnsemblePoint) = at.p90!! - at.p10!!
-    fun hour(at: EnsemblePoint) = plumeHour(at.timeMillis, now, units, zone)
-    if (p == PlumeParameter.TEMPERATURE || p == PlumeParameter.WIND) {
-        val widest = ahead.maxBy(::spread)
-        val agree = spread(widest) <= 6
-        val at = if (agree) ahead.maxBy { it.value } else widest
-        val lead = if (agree) "Runs agree" else if (spread(widest) >= 12) "Wide spread" else "Some spread"
-        return "$lead: ${p.range(at.p10!!, at.p90!!, units)} at ${hour(at)}"
-    }
-    val at = if (p.total) ahead.last() else ahead.maxBy { it.p90!! }
-    val lo = at.p10!!
-    val hi = at.p90!!
-    val trace = if (p.snow) .1 else .01
-    val floor = if (p.snow) 1.0 else .1
-    if (hi < trace)
-        return "Runs agree: ${if (p.snow) "no snow" else "dry"} through ${hour(ahead.last())}"
-    val whenText = if (p.total) "by ${hour(at)}" else "over 3 hours, to ${hour(at)}"
-    val agree = hi - lo <= max(floor, at.value * .5)
-    return when {
-        agree && lo < trace -> "Runs agree: ${p.text(hi, units)} at most"
-        agree -> "Runs agree: ${p.range(lo, hi, units)}"
-        hi - lo > max(floor * 3, at.value * .75) -> "Wide spread: ${p.range(lo, hi, units)}"
-        else -> "Some spread: ${p.range(lo, hi, units)}"
-    } + " $whenText"
-}
-
-/** The best estimate's own extremes ahead. Totals only grow, so their verdict already says it. */
+/** The best estimate's own extremes ahead. Totals only grow, so their end already says it. */
 internal fun plumePeaks(
     data: EnsembleData,
     p: PlumeParameter,
@@ -214,65 +175,6 @@ internal fun plumePeaks(
         PlumeParameter.WIND -> "Strongest ${say(high)}."
         else -> if (high.value < .01) null else "Heaviest 3 hours: ${p.text(high.value, units)} to ${plumeHour(high.timeMillis, now, units, zone)}."
     }
-}
-
-internal fun plumeTrend(
-    bundle: PlumeBundle,
-    p: PlumeParameter,
-    units: DisplayUnits,
-    now: Long = System.currentTimeMillis(),
-): String {
-    val prev = bundle.previous.firstOrNull { it.rank == 0 } ?: return ""
-    val shared =
-        bundle.current.mean
-            .filter { it.timeMillis >= now }
-            .mapNotNull { at ->
-                ensembleInterpolate(prev.points, at.timeMillis)?.let { at.value - it }
-            }
-    if (shared.isEmpty()) return ""
-    val diff = if (p.total) shared.last() else shared.average()
-    val flat =
-        when (p) {
-            PlumeParameter.TEMPERATURE -> 2.0
-            PlumeParameter.WIND -> 2.0
-            PlumeParameter.SNOW -> .3
-            else -> .05
-        }
-    if (abs(diff) < flat) return "Little change from the ${prev.label} run"
-    val words =
-        when {
-            p == PlumeParameter.TEMPERATURE -> "Warmer" to "Cooler"
-            p == PlumeParameter.WIND -> "Windier" to "Calmer"
-            p.snow -> "Snowier" to "Less snowy"
-            else -> "Wetter" to "Drier"
-        }
-    val amount =
-        if (p == PlumeParameter.TEMPERATURE) "${units.tempDelta(abs(diff)).roundToInt()}°"
-        else p.text(abs(diff), units)
-    return "${if (diff > 0) words.first else words.second} than the ${prev.label} run by\u00A0$amount"
-}
-
-/** What falls by the end of the run, snow first: a lead phrase, then the amount. */
-internal fun plumeHeadline(
-    snow: EnsembleData?,
-    rain: EnsembleData?,
-    units: DisplayUnits,
-    zone: String,
-    now: Long = System.currentTimeMillis(),
-): Pair<String, String>? {
-    fun about(data: EnsembleData?, p: PlumeParameter, least: Double, trace: Double): Pair<String, String>? {
-        val stats = data?.statistics(false)?.takeIf { it.high > least } ?: return null
-        val by = plumeHour(data.mean.last().timeMillis, now, units, zone)
-        val name = if (p.snow) "Snow" else "Rain"
-        return if (stats.low >= trace)
-            "$name likely:" to " about ${p.text(stats.mean ?: stats.high, units)} by $by"
-        else "$name possible:" to " up to ${p.text(stats.high, units)} by $by"
-    }
-    return about(snow, PlumeParameter.SNOW, .5, .1)
-        ?: about(rain, PlumeParameter.PRECIPITATION, .1, .01)
-        ?: rain?.mean?.lastOrNull()?.let {
-            "Little or no rain or snow" to " by ${plumeHour(it.timeMillis, now, units, zone)}"
-        }
 }
 
 /** "Rain from Wed 1 AM, then snow from Wed 7 AM", from spells of at least two reports. */
