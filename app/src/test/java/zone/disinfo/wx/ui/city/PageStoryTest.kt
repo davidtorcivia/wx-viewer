@@ -103,6 +103,18 @@ class PageStoryTest {
         assertEquals(78, story.hours[0].number)
     }
 
+    /** A forecast that was saved hours ago holds a measurement of then: the page gives what was expected of this hour. */
+    @Test
+    fun anOldMeasurementIsNotNow() {
+        fun now(minutes: Long): PageHour {
+            val hours = BostonDays.FORECAST.hours.map { it.copy(tempF = 61.0) }
+            val forecast = BostonDays.FORECAST.copy(observation = Observation(BostonDays.NOW - minutes * 60_000, 68.0), hours = hours)
+            return pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, BostonDays.NOW).hours[0]
+        }
+        assertEquals(listOf(68, 68, 61, 61), listOf(3L, 89L, 90L, 183L).map { now(it).number })
+        assertTrue(now(183).spoken, now(183).spoken.startsWith("Now, 61 degrees."))
+    }
+
     @Test
     fun aTraceOfSnowMakesNoSnowDay() {
         fun day(high: Double, rain: Double, snow: Double, type: String? = "rain") = WeatherDay("", high, high - 10, 80.0, rain, snow, 8.0, 12.0, 100.0, type)

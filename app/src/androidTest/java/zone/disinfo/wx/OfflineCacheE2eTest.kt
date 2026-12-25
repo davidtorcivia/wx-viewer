@@ -147,7 +147,8 @@ class OfflineCacheE2eTest {
         val boston = Place("offline-strip-boston", "Boston", BOSTON_LAT, BOSTON_LON)
         val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
         val places = listOf(boston, denver)
-        // Old enough for the page of the city to say so.
+        // Old enough for the page of the city to say so, and to give what was expected of this hour instead of what was
+        // measured hours ago. The plain page goes on giving the measurement, and says when it was made.
         savePlaces(places, ageMillis = 3 * 3_600_000L)
         cityPageHasNodded(context)
         fun shows(page: WeatherPage, place: Place, degrees: Int) {
@@ -158,7 +159,7 @@ class OfflineCacheE2eTest {
         }
         repeat(2) { launch ->
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            shows(WeatherPage.City, boston, 68)
+            shows(WeatherPage.City, boston, 61)
             compose.waitUntil(5_000) {
                 compose.onAllNodes(hasText("Saved 3 h ago", substring = true), useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
@@ -167,7 +168,7 @@ class OfflineCacheE2eTest {
                 compose.onNodeWithText("Denver", useUnmergedTree = true).performClick()
                 shows(WeatherPage.Plain, denver, 55)
                 compose.onNodeWithText("Boston", useUnmergedTree = true).performClick()
-                shows(WeatherPage.City, boston, 68)
+                shows(WeatherPage.City, boston, 61)
             }
             scenario!!.close()
             scenario = null
@@ -238,15 +239,20 @@ class OfflineCacheE2eTest {
         compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
     }
 
-    /** The first of [places] has 68 degrees, the second 55. */
+    /**
+     * Each forecast is one of the moment at which it was saved, its measurement included. The first of [places] had 68
+     * degrees then and the second 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
+     */
     private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L) {
+        val savedAt = System.currentTimeMillis() - ageMillis
         runBlocking {
             places.forEachIndexed { index, saved ->
-                val forecast = forecastFixture(instrumentation.context)
+                val forecast = forecastFixture(instrumentation.context, savedAt)
                     .put("lat", saved.lat).put("lon", saved.lon)
                 forecast.getJSONObject("now").put("tmp", if (index == 0) 68.0 else 55.0)
-                put("forecast", forecastCacheKey(server, saved), forecast.toString(),
-                    System.currentTimeMillis() - ageMillis)
+                val expected = forecast.getJSONObject("hourly").getJSONArray("tmp")
+                for (hour in 0 until expected.length()) expected.put(hour, if (index == 0) 61.0 else 48.0)
+                put("forecast", forecastCacheKey(server, saved), forecast.toString(), savedAt)
             }
         }
         SettingsStore(context).save(AppSettings(serverUrl = server, places = places, paintedMap = true))
