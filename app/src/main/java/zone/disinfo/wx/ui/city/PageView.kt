@@ -170,7 +170,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
             if (view != null || lie.beside) Told(lie, story, reading, doors, motion, wordInk) { stop ->
                 numberPlace(lie, story.stops[stop], numeral, view?.placed)?.let { digits ->
-                    val ink = remember(inked, digits.left, digits.onPaper) { inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::words, if (lie.beside && !digits.onPaper) SUMI else NUMBER) }
+                    val ink = remember(inked, digits.left, digits.onPaper) { inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) }
                     // Not half behind the sheet of Details.
                     Number(lie, digits, story.stops[stop] is PageDay, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
                 }
@@ -217,14 +217,22 @@ private fun isLong(notice: PageNotice) = notice.actions.size > 1 || notice.says.
 
 /** The inks of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them. */
 private class PageInks(private val view: CityView?, private val seat: GlassSeat, private val page: CityPage) {
-    private val both by derivedStateOf { view?.run { light(seat.hour(), page.wish).let { Triple(words(it).colour, top(it).colour, Colour.rgb(it.tone.sky(0)).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } } ?: Triple(WordInk.Pale.colour, WordInk.Pale.colour, SUMI) }
+    private data class All(val words: Color, val number: Color, val top: Color, val sky: Color)
 
-    fun words() = both.first
+    private val all by derivedStateOf {
+        view?.run { light(seat.hour(), page.wish).let { All(words(it).colour, number(it).colour, top(it).colour, Colour.rgb(it.tone.sky(0)).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } }
+            ?: All(WordInk.Pale.colour, WordInk.Pale.colour, WordInk.Pale.colour, SUMI)
+    }
 
-    fun top() = both.second
+    fun words() = all.words
+
+    /** The large number may stand on another ground than the words. */
+    fun number() = all.number
+
+    fun top() = all.top
 
     /** Of the highest sky. */
-    fun sky() = both.third
+    fun sky() = all.sky
 }
 
 /** What the page tells the press of itself. Two that say the same are one, so the picture is not laid again for nothing. */

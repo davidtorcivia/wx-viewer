@@ -241,9 +241,9 @@ private fun Boston(river: RiverSource, engine: SceneEngine, page: CityPage, swip
         ) {
             if (view != null && words != null) {
                 // Of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them.
-                val inks by remember(view) { derivedStateOf { view.light(swipe.hour, page.wish).let { view.words(it) to view.top(it) } } }
+                val inks by remember(view) { derivedStateOf { view.light(swipe.hour, page.wish).let { Triple(view.words(it), view.top(it), view.number(it)) } } }
                 Words(view, words, weather, shown, head, if (beside) SUMI else inks.first.colour, if (beside) SUMI else inks.second.colour, strength.value)
-                Number(view, words, weather, swipe.stop, numeral, head, panel, if (numberBeside) foot else 0f, if (numberBeside) SUMI else inks.first.colour)
+                Number(view, words, weather, swipe.stop, numeral, head, panel, if (numberBeside) foot else 0f, if (numberBeside) SUMI else inks.third.colour)
             }
         }
         Weathers(
