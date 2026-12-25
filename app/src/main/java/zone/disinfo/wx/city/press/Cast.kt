@@ -40,14 +40,17 @@ internal class CityCast(private val numbers: CityNumbers) {
     /** The weather and the clock by which people of a chosen weather come; null: those of the story do. */
     private fun byWeather(weather: Weather, wish: Wish?, company: Company): Weather? = if (wish != null) wish.weather else if (company == Company.Weather) weather else null
 
-    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?): Boolean {
+    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?, warmth: Double?): Boolean {
         if (weathers == null) return weather == null && hour >= from && hour <= to
-        if (weather == null || weather !in weathers) return false
+        if (weather == null || weather !in weathers || warm != null && warmth != null && !(warmth >= warm.start && warmth < warm.endInclusive)) return false
         val c = if (from <= to || clock >= from) clock else clock + 24
         return c >= from && c <= if (to < from) to + 24 else to
     }
 
-    fun at(hour: Double, clock: Double, air: Air, wish: Wish?, company: Company, step: Double, moving: Boolean, slide: Double): List<Actor> {
+    /** Who is there at [hour] while nothing moves. */
+    fun at(hours: Hours, hour: Double, company: Company): List<Actor> = at(hours, hour, hours.clock(hour), hours.air(hour), null, company, 0.0, false, 0.0)
+
+    fun at(hours: Hours, hour: Double, clock: Double, air: Air, wish: Wish?, company: Company, step: Double, moving: Boolean, slide: Double): List<Actor> {
         val out = ArrayList<Actor>()
         val lull = 1 - exp(-air.wind / 22)
         val lee = if (numbers.city.windFromRight) -1 else 1
@@ -58,10 +61,11 @@ internal class CityCast(private val numbers: CityNumbers) {
             val bend = p.sway * p.size * (.02 * (if (moving) gust else 0.0) + lee * .11 * lull * (1 + if (moving) .35 * gust else 0.0))
             out += Actor(i, p.x + numbers.flats[j].slide[0] * slide, p.y + numbers.flats[j].slide[1] * slide, 0, j + 1, p.flip, bend, soft = false, plant = true, moves = p.sway != 0.0)
         }
-        val weather = byWeather(air.weather, wish, company)
+        val weather = byWeather(weatherAt(hours.spells, hour), wish, company)
+        val warmth = warmth(hours, hour)
         for (p in numbers.story.people) {
             val i = figureOf[p.who] ?: continue
-            if (!p.isThere(hour, clock, weather)) continue
+            if (!p.isThere(hour, clock, weather, if (wish == null) warmth else null)) continue
             val f = numbers.figures[i]
             val j = flat(p.on)
             var x: Double
@@ -121,12 +125,12 @@ internal class CityCast(private val numbers: CityNumbers) {
             when {
                 p.weathers == null -> if (wish == null && company == Company.Story) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
                 wish != null -> {
-                    if (p.isThere(hour, wish.clock, wish.weather)) put(i, 0.0)
-                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather)) put(i, k / 4.0)
+                    if (p.isThere(hour, wish.clock, wish.weather, null)) put(i, 0.0)
+                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather, null)) put(i, k / 4.0)
                 }
                 company == Company.Weather -> for (k in 0..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) {
                     val h = hour + d
-                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), weatherAt(hours.spells, h))) put(i, k / 4.0)
+                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), weatherAt(hours.spells, h), warmth(hours, h))) put(i, k / 4.0)
                 }
             }
         }
@@ -134,10 +138,15 @@ internal class CityCast(private val numbers: CityNumbers) {
     }
 
     companion object {
-        /** The weather whose name an hour has; a change has it 54 minutes before it is done. */
+        private const val UNTOLD = 58.0
+
+        /** How warm it is to them: as at the nearest whole hour, like their weather. Where nobody tells it they are dressed for a mild day. */
+        private fun warmth(hours: Hours, hour: Double) = hours.temperature(floor(hour + .5)) ?: UNTOLD
+
+        /** The weather that people have at [hour]: that of the nearest whole one. The sky begins to change earlier, for clouds come before rain. */
         fun weatherAt(spells: List<Spell>, hour: Double): Weather {
             var i = 0
-            while (i < spells.size - 1 && hour + .9 >= spells[i + 1].from) i++
+            while (i < spells.size - 1 && hour + .5 >= spells[i + 1].from) i++
             return spells[min(i, spells.lastIndex)].weather
         }
     }

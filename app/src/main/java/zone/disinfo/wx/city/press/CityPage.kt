@@ -108,8 +108,9 @@ internal class CityView(
         fun y(v: Double) = ((v - look.y0) * look.scale).toFloat()
         val hours = forecast.hours
         val cast = CityCast(numbers)
-        val people = cast.at(day.hour.toDouble(), hours.clock(day.hour.toDouble()), hours.air(day.hour.toDouble()), null, forecast.company, 0.0, false, 0.0)
-            .filter { !it.plant && !it.soft }.map { a -> cast.box(a).let { floatArrayOf(x(it[0]), y(it[1]), x(it[2]), y(it[3])) } }.filter { it[2] > 0 && it[0] < width }
+        // A coat on its hook in the house may be cut; whoever is out there may not.
+        val people = cast.at(hours, day.hour.toDouble(), forecast.company)
+            .filter { !it.plant && !it.soft && !numbers.flats[it.flat - 1].indoor }.map { a -> cast.box(a).let { floatArrayOf(x(it[0]), y(it[1]), x(it[2]), y(it[3])) } }.filter { it[2] > 0 && it[0] < width }
         DayCut.of(i, aspect, width, height, y(numbers.city.horizon), people)
     }
 

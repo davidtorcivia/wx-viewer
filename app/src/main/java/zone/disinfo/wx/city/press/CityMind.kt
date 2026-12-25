@@ -36,6 +36,8 @@ internal class CityMind(
     private var laid: Light? = null
     private var laidTop = 0.0
     private var laidBeacon = 0.0
+    /** The leaves of that light; null: the city is printed as it is drawn. */
+    private var season: Season? = null
 
     /** The light last asked for: a step of the water needs no new one. */
     private var light: Light? = null
@@ -140,7 +142,7 @@ internal class CityMind(
 
         val foot = page.foot
         // A thing (soft) that stands on the floor before us, in the house we look out of, is shown whole or not at all, never half behind the hours.
-        val actors = cast.at(moment.hour, a.clock, w, moment.wish, company, step, moving, lay.slide.toDouble())
+        val actors = cast.at(hours, moment.hour, a.clock, w, moment.wish, company, step, moving, lay.slide.toDouble())
             .filterNot { it.soft && foot != null && numbers.flats[it.flat - 1].indoor && cast.box(it)[3] > foot[0] - 5 }
 
         val words = page.wordsBox?.takeIf { it[3] > it[1] }
@@ -176,7 +178,7 @@ internal class CityMind(
             figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat()) },
             sky = floats(facts.master[1], facts.master[3], horizon, w.ice),
             band = if (page.band != null) floats(page.band[0].toDouble(), page.band[1].toDouble(), w.bolt * (1 - w.fog), a.band) else floats(0.0, 1.0, w.bolt * (1 - w.fog), 0.0),
-            wx1 = floats(w.lid, w.fog, if (heavy > .02 && !moment.bare) heavy else 0.0, if (moment.bare) 0.0 else w.fall),
+            wx1 = floats(w.lid, w.fog, if (heavy > .02 && !moment.bare) heavy + POUR * soft(.88, .98, heavy) else 0.0, if (moment.bare) 0.0 else w.fall),
             wx2 = floats(max(w.lie, w.ice * .22), w.wet, w.wind, min(.55, w.wind * .013) * if (facts.windFromRight) 1 else -1),
             wx3 = floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)),
             sunp = sun, moonp = floats(moonX, moonY, if (a.moonUp > .01) moon.radius else 0.0, a.moonAge), moonk = soft(.05, .3, a.moonUp).toFloat(),
@@ -323,7 +325,12 @@ internal class CityMind(
         laidTop = skyTop
         laidBeacon = beacon
         paletteTurn++
-        numbers.inks.forEachIndexed { j, k -> ink(j + 1, k, woods[j], a, beacon) }
+        season = if (facts.leaves != null && hours.day != null) Season.of(facts.leaves, hours, a.hour) else null
+        val fallen = season?.let { it.fallen > .5 } ?: true
+        numbers.inks.forEachIndexed { j, k ->
+            val ground = if (fallen || k.lies == null) -1 else numbers.inks.indexOfFirst { it.key == k.lies && it.depth == k.depth }
+            if (ground < 0) ink(j + 1, k, woods[j], a, beacon) else ink(j + 1, numbers.inks[ground], woods[ground], a, beacon)
+        }
         val w = a.air
         val top = facts.master[1]
         val bottom = facts.master[3]
@@ -339,7 +346,7 @@ internal class CityMind(
             val depth = if (f == 0) .7 else flat?.depth ?: 1.0
             setInk(200 + f, 4, a.on(BARE, a.said("key"), depth, line = true), 1.0)
             val bare = a.on(BARE, a.said("bare"), depth)
-            val cold = if (flat?.winter != null) soft(.2, .6, max(w.lie, w.ice)) else 0.0
+            val cold = if (flat?.winter != null) max(soft(.2, .6, max(w.lie, w.ice)), season?.bare ?: 0.0) else 0.0
             setInk(230 + f, 4, if (cold > 0) Colour.mix(bare, a.on(flat!!.winter!!, a.said("bare"), depth), cold) else bare, 1.0)
         }
         // The wipes belong to the city, not to the hour.
@@ -357,8 +364,10 @@ internal class CityMind(
     private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double) {
         val w = a.air
         val own = a.said(k.key)
-        var c = a.on(k.colour, own, k.depth, wood.key, wood.people)
+        val s = season
+        var c = a.on(if (s != null && k.summer != null) Colour.mix(k.summer, k.colour, s.turned) else k.colour, own, k.depth, wood.key, wood.people)
         var load = k.load
+        if (s != null && k.loose) load *= s.fallen
         var kind = 0
         var takes = 0.0
         var darkens = 0.0
@@ -386,8 +395,12 @@ internal class CityMind(
             }
             Manner.Ice -> kind = 6
             Manner.Snow -> kind = 3
-            Manner.Dry -> kind = 5
-            Manner.Bare -> kind = 8
+            Manner.Dry -> {
+                kind = 5
+                if (s != null && !k.loose) load *= 1 - s.bare
+            }
+            // Twigs come out under the snow, which takes the leaves, and in winter without it.
+            Manner.Bare -> if (s != null && s.bare > .5) load *= s.bare else kind = 8
             Manner.Beacon -> if (beacon > 0) {
                 c = Colour.mix(c, Colour.lab(a.beacon.colour), beacon)
                 kind = 4
@@ -475,6 +488,8 @@ internal class CityMind(
 
         private fun sheetBox(box: DoubleArray, w: Int, h: Int, dots: Double) = floats(box[0], box[1], box[0] + w / dots, box[1] + h / dots)
 
+        /** What a downpour has over a steady rain: strokes stand in nearly every column then. */
+        private const val POUR = .6
         /** Loads of grain, by kind of wood: s p h k, a q f m, g d b qz of the kit. */
         private val GRAIN: Map<String, DoubleArray> = mapOf(
             "plain" to doubleArrayOf(0.0, 1.0, 0.0, .016, 0.0, .016, .028, .05, 0.0, 0.0, 0.0, 1.0),

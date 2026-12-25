@@ -10,6 +10,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -101,7 +102,9 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
         put(WATER_TOP, water)
         put(WATER_FOOT, Colour.mix(water, line, .55))
         put(GLOW, Colour.mix(Colour.mix(foot, PALE, .45), WARM, l.lamp * .85))
-        put(FALLS, Colour.mix(Colour.mix(foot, PALE, .8), RAIN_BY_DAY, l.day * .9))
+        // Rain is told in green wherever it is a mark: dark on a light sky, light on a dark one, and stronger of both where the sky is neither.
+        val ground = t.sky((Tone.ROWS * .6).toInt())[0]
+        put(FALLS, if (ground > .72) RAIN_ON_LIGHT else if (ground > .56) RAIN_ON_PALE else if (ground > .42) RAIN_ON_DIM else RAIN_ON_DARK)
 
         val sky = DoubleArray(3)
         for (row in 0 until ROWS) {
@@ -112,7 +115,7 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
             for (k in 0..2) out[at + SKY + row * 3 + k] = c[k].toFloat()
         }
         if (land == null) return
-        val s = Season(land.leaves, hours.day?.let { it + (hours.start + hour) / 24 })
+        val s = Season.of(land.leaves, hours, hour)
         land.layers.forEachIndexed { j, layer -> inks(land, l, layer.depth, sunny, s, out, at + INKS + j * land.inks.size * 4) }
     }
 
@@ -127,16 +130,23 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
         out[at + i * 4 + 3] = (ink.load * if (ink.dry) 1 - s.bare else if (ink.beam) l.lamp else 1.0).toFloat()
     }
 
-    /** How far the leaves have [turned], and how far the trees are [bare]. Nobody has told the [day]: summer. */
-    private class Season(leaves: DoubleArray?, day: Double?) {
-        val turned: Double
-        val bare: Double
-
-        init {
-            val d = day?.let { (it - 1).mod(365.25) + 1 }
-            turned = if (leaves == null || d == null) 0.0 else soft(leaves[1] - 14, leaves[1] + 10, d) + 1 - soft(leaves[0] - 9, leaves[0] - 8, d)
-            bare = if (leaves == null || d == null) 0.0 else soft(leaves[2] - 9, leaves[2] + 7, d) + 1 - soft(leaves[0] - 8, leaves[0] + 8, d)
+    /**
+     * Where lightning stands: once in every storm, somewhere in its middle, and in a long one a second time near by. So it tells that there is a storm, and is no pattern.
+     */
+    private val bolts: List<Float> by lazy {
+        val out = ArrayList<Float>()
+        val last = min(if (hours.until.isInfinite()) 240.0 else hours.until, 400.0).toInt()
+        val storms = ArrayList<IntRange>()
+        for (h in 0..last) if (lights.at(hours, h.toDouble()).air.bolt >= .35) if (storms.lastOrNull()?.last == h - 1) storms[storms.lastIndex] = storms.last().first..h else storms += h..h
+        for (s in storms) {
+            val from = StripAxis.x(s.first.toFloat())
+            val broad = StripAxis.x(s.last + 1f) - from
+            val c = Dice((from + first).roundToInt(), 87)
+            val x = from + broad * (.25f + .4f * c.next())
+            out += x
+            if (broad > 56 && c.next() < .75f) out += x + min(TWIN - 2, broad * .3f) * (.7f + .3f * c.next())
         }
+        out
     }
 
     /** Something round that hangs in the sky. */
@@ -177,7 +187,9 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
             val from = max(night.from, if (day.seen) day.sunset + .8 else 12.0)
             val to = min(night.to, if (next.seen) next.sunrise + 23.2 else 36.0)
             if (to - from < 1 || night.age < .04 || night.age > .96) continue
-            val hour = listOf(.5, .35, .65, .2, .8).map { midnight + mix(from, to, it) }.filter { it > .35 && it < last - .5 }.maxByOrNull { seen(it) } ?: continue
+            // Not under the name of the day that begins at midnight, which the first days have.
+            val name = StripAxis.x((midnight + 24).toFloat()).let { if (midnight + 24 in 0.0..NAMED) it - 9..it + 54 else 0f..0f }
+            val hour = listOf(.5, .35, .65, .2, .8, .1, .9).map { midnight + mix(from, to, it) }.filter { it > .35 && it < last - .5 && StripAxis.x(it.toFloat()) !in name }.maxByOrNull { seen(it) } ?: continue
             val strength = seen(hour)
             val up = sin(PI * clamp((hour - midnight - night.from) / (night.to - night.from)))
             val x = StripAxis.x(hour.toFloat())
@@ -505,7 +517,7 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
                 val long = (5.5f + 8.5f * c.next()) * (.55f + .45f * min(1f, rain * 1.6f))
                 val y = lid(x) + c.next() * (WATER.toFloat() + 2 - lid(x)) - 2
                 val near = columnOf(x) * many + COLOURS + FALLS * 3
-                stroke(x, y, x + lean * -long * at(x, WIND), min(y + long, WATER.toFloat() + 4), if (c.next() < .75f) .27f else .38f, across[near], across[near + 1], across[near + 2], (.40f + .28f * c.next()) * min(1f, .45f + rain))
+                stroke(x, y, x + lean * -long * at(x, WIND), min(y + long, WATER.toFloat() + 4), if (c.next() < .7f) .30f else .44f, across[near], across[near + 1], across[near + 2], (.58f + .30f * c.next()) * min(1f, .55f + rain))
             }
             scatter(.3f, .3f, 71, reach = 3f) { x, c ->
                 val snow = at(x, SNOWS)
@@ -516,18 +528,22 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
                 val v = 214 + 38 * day
                 spot(x, y, .30f + .48f * c.next().pow(2.2f), v, v + 1, v + 3 * (1 - day), .72f + .22f * c.next())
             }
-            scatter(46f, 14f, 81, reach = 20f) { x, c ->
-                if (at(x, BOLT) < .35f || c.next() > .8f) return@scatter
+            for ((n, x) in bolts.withIndex()) {
+                if (x < left - 24 || x > left + w / dots + 24) continue
+                val c = Dice((x + first).roundToInt(), 81)
+                // The second of a storm is a small one behind it.
+                val big = if (n > 0 && x - bolts[n - 1] < TWIN) .55f + .2f * c.next() else .85f + .25f * c.next()
                 var px = x
-                var py = lid(x) - 1
-                val foot = WATER.toFloat() - 3
+                var py = lid(x) - 1 + 2 * c.next()
+                val foot = py + (WATER.toFloat() - 3 - py) * min(1f, big)
                 var i = 0
+                val fork = 1 + (3 * c.next()).toInt()
                 while (py < foot) {
-                    val nx = px + (if (i % 2 == 0) 1 else -1) * (1 + 2.4f * c.next()) - .4f
-                    val ny = min(foot, py + 2.6f + 3.2f * c.next())
-                    val wide = .95f - .55f * (py / foot)
+                    val nx = px + big * ((if (i % 2 == 0) 1 else -1) * (1 + 3.2f * c.next()) - .9f + 1.6f * c.next())
+                    val ny = min(foot, py + big * (2.4f + 4.2f * c.next()))
+                    val wide = big * (.95f - .55f * (py / foot))
                     stroke(px, py, nx, ny, wide, 255f, 244f, 206f, .95f)
-                    if (i == 2) stroke(nx, ny, nx + 3.6f, ny + 4.2f, .34f, 255f, 244f, 206f, .8f)
+                    if (i == fork) stroke(nx, ny, nx + (if (c.next() < .5f) -3.8f else 3.4f) * big, ny + 4.4f * big, .34f, 255f, 244f, 206f, .8f)
                     px = nx
                     py = ny
                     i++
@@ -631,6 +647,10 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
         /** How far an hour reaches over into its neighbours, dp to both sides. */
         private const val SOFT = 6
         private val SHARES = FloatArray(2 * SOFT + 1) { kotlin.math.exp(-((it - SOFT) / 3.2f).let { d -> d * d }) }.let { all -> val sum = all.sum(); FloatArray(all.size) { all[it] / sum } }
+        /** Two bolts of one storm stand closer than so many dp. */
+        private const val TWIN = 30f
+        /** The last midnight that has a name over it. */
+        private const val NAMED = 60.0
         /** Suns stand at least so far from each other. */
         private const val APART = 32f
 
@@ -667,7 +687,10 @@ internal class StripPainter(numbers: CityNumbers, private val hours: Hours, priv
         private val PALE = Colour.lab("#eee5cb")
         private val WARM = Colour.lab("#f6be68")
         private val WATER_INK = Colour.lab("#7b8278")
-        private val RAIN_BY_DAY = Colour.lab("#3a434b")
+        private val RAIN_ON_LIGHT = Colour.lab("#154727")
+        private val RAIN_ON_PALE = Colour.lab("#0c3018")
+        private val RAIN_ON_DIM = Colour.lab("#bae2c5")
+        private val RAIN_ON_DARK = Colour.lab("#98c8a6")
         private val HIGH_SUN = Colour.lab("#face62")
         private val MORNING_SUN = Colour.lab("#f4b046")
         private val EVENING_SUN = Colour.lab("#ec783e")

@@ -113,7 +113,7 @@ internal class StripLand(
             }
             return StripLand(
                 dots, long,
-                all.numbersOr("leaves", 3)?.also { if (!(it[0] < it[1] && it[1] < it[2]) || it[0] < 1 || it[2] > 366) all.wrong("leaves") },
+                all.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) all.wrong("leaves") },
                 inks,
                 all.list("layers", 1..6).map { l -> Layer(l.real("depth", 0.0..1.0), l.flag("mirror"), wood(l.word("name"), l).also { if (it.width != long * dots) l.wrong("w") }) },
                 all.oneOr(AFLOAT)?.let { a ->

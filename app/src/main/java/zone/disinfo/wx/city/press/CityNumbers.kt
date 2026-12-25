@@ -93,6 +93,7 @@ internal class CityNumbers(
                 pan = o.realOr("pan") ?: .2, lintel = o.realOr("lintel"), least = o.realOr("least", .01..10.0), wide = o.realOr("wide", 1.0..10000.0), widePan = o.realOr("widePan"),
                 boxes = if (o.has("boxes")) o.list("boxes", 0..200).map { b -> CameraBox(b.wordOr("n").orEmpty(), b.word("kind"), b.wordOr("flat").orEmpty(), b.box("box"), b.realOr("gap") ?: 0.0, b.realOr("cost")) } else emptyList(),
                 air = o.numbersOr("air", 4), temperatures = if (o.has("temp")) o.rows("temp", 2..200).map { it.numbers(2).let { t -> t[0] to t[1] } }.also { t -> if (t.zipWithNext().any { (a, b) -> a.first >= b.first }) o.wrong("temp") } else emptyList(),
+                leaves = o.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) o.wrong("leaves") },
             )
         }
 
@@ -118,9 +119,10 @@ internal class CityNumbers(
             val to = p.real("to")
             val weathers = p.wordsOr("wx")?.map { n -> Weather.entries.find { it.name.lowercase() == n } ?: p.wrong("wx") }
             if (weathers == null && from >= to) p.wrong("to")
+            val warm = p.numbersOr("warm", 2)?.let { if (it[0] >= it[1]) p.wrong("warm") else it[0]..it[1] }
             return Person(
                 p.word("who"), p.wordOr("on").orEmpty(), from, to, walk, at, poses, p.wholeOr("pose", 0..1000) ?: 0, p.realOr("beat", .01..10000.0) ?: 5.0, p.flag("flip"),
-                weathers, p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
+                weathers, warm, p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
             )
         }
 
@@ -154,6 +156,7 @@ internal class CityNumbers(
                 key, o.real("depth", 0.0..1.0), Colour.lab(o.colour("c")), manner, o.realOr("load", 0.0..4.0) ?: 1.0, o.realOr("takes", 0.0..1.0), o.wordOr("side"),
                 mirror, o.realOr("ripple", 0.0..4.0) ?: .4, clamp(o.realOr("own") ?: 0.0, 0.0, .9), grade, if (o.has("lit")) Colour.lab(o.colour("lit")) else null,
                 win?.toDoubleArray(), o.flag("house"), o.flag("veil"), o.flag("pure"), o.flag("wet"), o.flag("fig"), o.wordOr("grain"),
+                if (o.has("summer")) Colour.lab(o.colour("summer")) else null, o.flag("loose"), o.wordOr("lies"),
             )
         }
 
@@ -212,6 +215,8 @@ internal class CityFacts(
     val air: DoubleArray?,
     /** Of the example: hour and degrees Fahrenheit. */
     val temperatures: List<Pair<Double, Double>>,
+    /** Days of the year on which the leaves are out, turn, and have fallen; null: as they are drawn, always. */
+    val leaves: DoubleArray?,
 )
 
 internal class SunFacts(val from: Double, val to: Double, val top: Double, val radius: Double)
@@ -228,7 +233,7 @@ internal class Story(val weather: List<Spell>, val people: List<Person>, /** On,
 /** Somebody who comes: [from] and [to] are hours of the example, or hours of the clock if they belong to [weathers]. */
 internal class Person(
     val who: String, val on: String, val from: Double, val to: Double, val walk: List<DoubleArray>?, val at: DoubleArray?, val poses: List<Int>?, val pose: Int, val beat: Double, val flip: Boolean,
-    val weathers: List<Weather>?, val soft: Boolean, val glide: Double, val laneFrom: Double, val laneTo: Double,
+    val weathers: List<Weather>?, /** The degrees Fahrenheit in which they are out like this; null: in all. */ val warm: ClosedFloatingPointRange<Double>?, val soft: Boolean, val glide: Double, val laneFrom: Double, val laneTo: Double,
 )
 
 internal class HourWords(val headline: List<String>?, val line: String?)
@@ -242,6 +247,8 @@ internal class InkFacts(
     /** Of a window: how dark it must be, lit until, lit again from. */
     val window: DoubleArray?,
     val house: Boolean, val veil: Boolean, val pure: Boolean, val wet: Boolean, val figure: Boolean, val grain: String?,
+    /** Its colour while the leaves are green, and whether it is of fallen leaves, which lie and fly only in autumn: what they lie on is printed in their place. See [Season]. */
+    val summer: DoubleArray? = null, val loose: Boolean = false, val lies: String? = null,
 )
 
 internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double)

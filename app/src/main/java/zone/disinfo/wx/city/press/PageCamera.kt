@@ -24,7 +24,7 @@ internal class CameraScene(
             val lives = LinkedHashMap<Int, DoubleArray>()
             var h = 0.0
             while (h <= last + .001) {
-                for (a in cast.at(h, hours.clock(h), hours.air(h), null, company, 0.0, false, 0.0)) {
+                for (a in cast.at(hours, h, company)) {
                     if (a.plant || a.soft) continue
                     val b = cast.box(a)
                     if (b[2] < 4 || b[0] > OLD_WIDTH - 4) continue

@@ -31,38 +31,50 @@ internal class CityDay(val day: Long, val hour: Int, val look: DayLook)
 internal class DayPrint(val picture: Bitmap, val share: Float, val look: DayLook, /** From the press, with people. Else a small finished picture out of the pack. */ val printed: Boolean)
 
 internal object CityDays {
-    /** Hours from noon, the nearest first: the light of a day, not of its ends. */
-    private val BESIDE = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4)
+    /** Hours from noon, the nearest first: as far as a day of June goes. */
+    private val BESIDE = IntArray(18) { if (it % 2 == 0) -it / 2 else it / 2 + 1 }
+
+    /** The parts of a day: early, before noon, after it, and late, each with a light of its own. */
+    private fun part(hour: Double, sun: DayLight): Int = if (hour < sun.sunrise + 2) 0 else if (hour > sun.sunset - 1.6) 3 else if (hour < 12.5) 1 else 2
 
     /**
-     * For each of the days, in their order, the hour at which it is printed: near noon, in the very weather of its noon and in the sun. Three sunny days would be one picture three
-     * times, so the hour is one at which other people are there than the day before.
+     * For each of the days, in their order, the hour at which it is printed: while the sun is up, in the very weather of its noon, and near noon where nothing speaks against it. Three
+     * sunny days would be one picture three times, so a day like the one before is printed in another part of the day, early or late, and with other people.
      */
     fun hours(numbers: CityNumbers, hours: Hours, company: Company, noons: List<Int>): List<Int> {
         val cast = CityCast(numbers)
         val chances = noons.map { noon ->
             val weather = hours.air(noon.toDouble()).weather
             BESIDE.map { noon + it }.filter { h ->
-                h >= 0 && (h == noon || hours.light(h.toDouble()).let { it.seen && hours.clock(h.toDouble()) > it.sunrise + 1 && hours.clock(h.toDouble()) < it.sunset - 1 } &&
+                h >= 0 && (h == noon || hours.light(h.toDouble()).let { it.seen && hours.clock(h.toDouble()) > it.sunrise + .5 && hours.clock(h.toDouble()) < it.sunset - .3 } &&
                     hours.air(h.toDouble()).run { this.weather == weather && done >= 1 })
             }.ifEmpty { listOf(noon) }
         }
         val there = chances.flatten().distinct().associateWith { folk(cast, hours, company, it).toSet() }
         val seen = ArrayList<Set<Int>>()
+        /** The parts of the day in which each weather was printed last; a little cloud makes no other light. */
+        val parts = HashMap<Weather, List<Int>>()
         return noons.indices.map { i ->
             // Who is there at each of these hours, a boat on the river or a coat on its hook, makes none of them another picture.
             val always = chances[i].map(there::getValue).reduce(Set<Int>::intersect)
+            val weather = hours.air(noons[i].toDouble()).weather.let { if (it == Weather.Few) Weather.Clear else it }
+            val before = parts[weather].orEmpty()
+            fun part(h: Int) = part(hours.clock(h.toDouble()), hours.light(h.toDouble()))
             chances[i].minBy { h ->
                 val who = there.getValue(h) - always
                 fun like(other: Set<Int>?) = if (other == null) 0.0 else if (who.isEmpty()) if (other == there.getValue(h)) 1.0 else 0.0 else who.intersect(other).size.toDouble() / who.size
-                abs(h - noons[i]) * .4 + 4 * like(seen.lastOrNull()) + 3 * like(seen.getOrNull(seen.size - 2)) + seen.dropLast(2).sumOf { like(it) } * .7
-            }.also { seen += there.getValue(it) }
+                val again = part(h).let { p -> (if (p == before.getOrNull(0)) 5 else 0) + if (p == before.getOrNull(1)) 2.5 else if (p == before.getOrNull(2)) 1.8 else 0.0 }
+                abs(h - noons[i]) * .2 + again + 4 * like(seen.lastOrNull()) + 3 * like(seen.getOrNull(seen.size - 2)) + seen.dropLast(2).sumOf { like(it) } * 1.5
+            }.also {
+                seen += there.getValue(it)
+                parts[weather] = listOf(part(it)) + before.take(2)
+            }
         }
     }
 
     /** Who is there, without boats and birds that are always about. */
     private fun folk(cast: CityCast, hours: Hours, company: Company, hour: Int): List<Int> =
-        cast.at(hour.toDouble(), hours.clock(hour.toDouble()), hours.air(hour.toDouble()), null, company, 0.0, false, 0.0).filter { !it.plant && !it.soft }.map { it.figure }
+        cast.at(hours, hour.toDouble(), company).filter { !it.plant && !it.soft }.map { it.figure }
 
     fun look(numbers: CityNumbers, hours: Hours, company: Company, hour: Int, lay: PressLay): DayLook {
         val h = hour.toDouble()
@@ -130,9 +142,10 @@ internal object DayCut {
 
     /**
      * The piece of a page of [width] x [height] dp for the print [i] whose width is [aspect] times its height. [horizon]: its height on the page; [people]: whom the picture shows
-     * (left, top, right, bottom).
+     * (left, top, right, bottom). Two or three of ten prints go close to somebody.
      */
     fun of(i: Int, aspect: Float, width: Float, height: Float, horizon: Float, people: List<FloatArray>): Cut {
+        if (i % 4 == NEAR) near(aspect, width, height, people)?.let { return it }
         var best: Cut? = null
         var least = Double.MAX_VALUE
         val n = i % WIDE.size
@@ -174,6 +187,28 @@ internal object DayCut {
         }
         return best ?: Cut(0f, 0f, width, min(height, width / aspect))
     }
+
+    /** Close to the tallest of [people], who stands to one side with the ground under the feet and room before the eyes. Null where that would cut somebody else, or show next to all. */
+    private fun near(aspect: Float, width: Float, height: Float, people: List<FloatArray>): Cut? {
+        val who = people.filter { it[3] - it[1] > SMALL && it[0] >= AIR && it[2] <= width - AIR && it[3] <= height - AIR }.maxByOrNull { it[3] - it[1] } ?: return null
+        val tall = who[3] - who[1]
+        val broad = who[2] - who[0]
+        val h = max(max(tall * 1.35f, (broad + 4 * AIR) / aspect), width * CLOSEST / aspect)
+        val w = h * aspect
+        if (w > width * .7f || h > height) return null
+        val middle = (who[0] + who[2]) / 2
+        val top = (who[3] + h * .1f - h).coerceIn(0f, height - h)
+        return listOf(.38f, .62f, .5f, .3f, .7f).map { Cut((middle - w * it).coerceIn(0f, width - w), top, w, h) }.firstOrNull { c ->
+            people.all { p ->
+                val isOut = p[2] <= c.left || p[0] >= c.left + w || p[3] <= top || p[1] >= top + h
+                isOut || p[0] >= c.left && p[2] <= c.left + w && p[1] >= top && p[3] <= top + h || p[3] - p[1] <= SMALL
+            }
+        }
+    }
+
+    /** Which of four prints goes near, and how much of the width of the page it shows at least: closer, the dots of the print would be seen. */
+    private const val NEAR = 2
+    private const val CLOSEST = .4f
 
     private const val AIR = 4f
     /** Up to this height, in dp, somebody is a boat on the far side. */
