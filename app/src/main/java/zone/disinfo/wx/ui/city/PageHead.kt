@@ -147,20 +147,20 @@ private fun Sign(name: String, broad: Float, after: Float, onClick: () -> Unit, 
  * [flies]: nobody could read them.
  */
 @Composable
-internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, moving: Boolean, inked: Modifier) {
+internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, moving: Boolean, inked: (Float) -> Modifier) {
     val density = LocalDensity.current
     val seen = remember { Animatable(1f) }
     LaunchedEffect(flies) { if (flies) seen.snapTo(0f) else if (moving) seen.animateTo(1f, tween(160)) else seen.snapTo(1f) }
-    Column(Modifier.offset(y = lie.date.dp).width(lie.room.dp).padding(horizontal = lie.left.dp).then(inked).clearAndSetSemantics {}) {
-        Box(Modifier.height((lie.headline - lie.date).dp)) {
+    Column(Modifier.offset(y = lie.date.dp).width(lie.room.dp).padding(horizontal = lie.left.dp).clearAndSetSemantics {}) {
+        Box(Modifier.fillMaxWidth().height((lie.headline - lie.date).dp).then(inked(lie.date + 8.5f * lie.letters))) {
             stop.date?.let { BasicText(it, Modifier.lines(17 * lie.letters, PageLie.WORDS_SEAT * Face.DATE.size * lie.letters), lie.style(density, Face.DATE, 17 * lie.letters), softWrap = false) }
         }
         Column(Modifier.graphicsLayer { alpha = seen.value }) {
             // Room for two lines, also where one is enough.
-            Box(Modifier.fillMaxWidth().heightIn(min = (2 * lie.leadLine).dp)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = (2 * lie.leadLine).dp).then(inked(lie.headline + lie.leadLine))) {
                 BasicText(stop.headline.joinToString("\n", transform = PageLie::glued), Modifier.lines(lie.leadLine, PageLie.WORDS_SEAT * lie.leadSize), lie.leadStyle(density))
             }
-            if (lie.hasLine && line != null) BasicText(PageLie.glued(line), Modifier.padding(top = lie.lineAir.dp).widthIn(max = lie.lineRoom.dp).lines(20 * lie.letters, PageLie.WORDS_SEAT * Face.LINE.size * lie.letters), lie.style(density, Face.LINE, 20 * lie.letters))
+            if (lie.hasLine && line != null) BasicText(PageLie.glued(line), Modifier.padding(top = lie.lineAir.dp).then(inked(lie.headline + 2 * lie.leadLine + lie.lineAir + 10 * lie.letters)).widthIn(max = lie.lineRoom.dp).lines(20 * lie.letters, PageLie.WORDS_SEAT * Face.LINE.size * lie.letters), lie.style(density, Face.LINE, 20 * lie.letters))
         }
     }
 }
@@ -170,7 +170,7 @@ internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, 
  * in place of the small line. Never cut: rather without the word of its [link], which it then is itself, and a little smaller.
  */
 @Composable
-internal fun Says(lie: PageLie, top: Float, says: String, link: String?, label: String, inked: Modifier, onClick: (() -> Unit)?) {
+internal fun Says(lie: PageLie, top: Float, says: String, link: String?, label: String, inked: (Float) -> Modifier, onClick: (() -> Unit)?) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
     val line = 17 * lie.letters
@@ -182,7 +182,7 @@ internal fun Says(lie: PageLie, top: Float, says: String, link: String?, label: 
         if (both >= .9f) full * min(1f, both) to true else full * fits(says).coerceIn(.6f, 1f) to false
     }
     Row(
-        Modifier.offset(y = (top + line / 2 - high / 2).dp).height(high.dp).then(inked).semantics { liveRegion = LiveRegionMode.Polite }
+        Modifier.offset(y = (top + line / 2 - high / 2).dp).height(high.dp).then(inked(top + line / 2)).semantics { liveRegion = LiveRegionMode.Polite }
             .then(if (onClick == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = label, role = Role.Button, onClick = onClick)).padding(horizontal = lie.left.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

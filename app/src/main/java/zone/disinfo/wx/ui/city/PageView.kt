@@ -69,6 +69,7 @@ import zone.disinfo.wx.city.press.PageLayout
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.sheet.PageScene
+import zone.disinfo.wx.sheet.SceneInks
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.land.stepsTo
 
@@ -142,10 +143,14 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val low = if (onPicture) PAPER else SUMI
         /** Letters that begin [left] dp from the edge of the page: in the ink of the picture, and on paper in one of their own. */
         val inked = remember(inks, lie, fibres) {
-            { left: Float, ink: () -> Color, onPaper: Color -> Modifier.inked(ink, onPaper, left * density.density, lie.width * density.density) { if (lie.beside && left < lie.panel) 0f else turn.wall(broad) * density.density } }
+            { left: Float, ink: () -> Color, onPaper: Color, parted: () -> Parted? ->
+                Modifier.inked(ink, onPaper, left * density.density, lie.width * density.density, parted) { if (lie.beside && left < lie.panel) 0f else turn.wall(broad) * density.density }
+            }
         }
-        val wordInk = remember(inked, onPicture) { inked(0f, if (onPicture) inks::words else ({ SUMI }), SUMI) }
-        val nameInk = remember(inked, onPicture) { inked(0f, if (onPicture) inks::top else ({ SUMI }), SUMI) }
+        // A line has the ink of that side of a storm's edge on which its middle lies.
+        val middle = lie.left + (lie.room - 2 * lie.left) * .4f
+        val wordInk = remember(inked, onPicture) { { y: Float -> inked(0f, if (onPicture) ({ inks.words(middle, y) }) else ({ SUMI }), SUMI) { null } } }
+        val nameInk = remember(inked, onPicture) { inked(0f, if (onPicture) ({ inks.top(lie.width / 2, lie.names + 11 * lie.letters) }) else ({ SUMI }), SUMI) { null } }
         val links = remember(turn, doors) { PageLinks({ turn.travel(scope, 0) }, doors.onPage, { details(!pull.open) }, { sheet = PageSheet.TenDays; pull.go(scope, false) }) }
         val touches by rememberUpdatedState(
             PageTouches(
@@ -184,7 +189,11 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
             if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
                 numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
-                    val ink = remember(inked, digits.left, digits.onPaper) { inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) }
+                    val ink = remember(inked, digits.left, digits.onPaper) { 
+                        inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) {
+                            if (digits.onPaper || seat.at != null) null else inks.parted(digits.left - lie.panel, digits.top, density.density)
+                        }
+                    }
                     // Not half behind the sheet of Details.
                     Number(lie, digits, story.stops[stop] is PageDay, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
                 }
@@ -214,7 +223,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
 
 /** The words of the hour, and [number]; at Now with what is in force, or wrong. All that is composed while the hours turn, and only when another hour is read. */
 @Composable
-private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: Modifier, number: @Composable (Int) -> Unit) {
+private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: (Float) -> Modifier, number: @Composable (Int) -> Unit) {
     val words = reading.words.coerceIn(story.stops.indices)
     val lines = if (words == 0) PageLines(story.warning, doors) else null
     Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, reading.flies && !lie.beside, motion, ink)
@@ -245,12 +254,21 @@ private class PageInks(private val view: PageScene?, private val seat: GlassSeat
             ?: All(WordInk.Pale.colour, WordInk.Pale.colour, WordInk.Pale.colour, SUMI)
     }
 
-    fun words() = all.words
+    /** Null as long as no edge of a storm stands over the page. */
+    private val front by derivedStateOf { view?.front(seat.hour(), page.wish) }
+
+    /** What lies behind that edge at this place, in dp of the picture's window; null before it. */
+    private fun behind(x: Float, y: Float): SceneInks? = front?.run { if ((x < edge(y)) == isLeft) behind else null }
+
+    fun words(x: Float, y: Float) = behind(x, y)?.let { Color(it.words) } ?: all.words
 
     /** The large number may stand on another ground than the words. */
     fun number() = all.number
 
-    fun top() = all.top
+    /** That edge as it goes through something that stands [left], [top] dp from the corner of the picture's window. */
+    fun parted(left: Float, top: Float, dots: Float): Parted? = front?.run { Parted(Color(behind.number), isLeft) { y -> (edge(top + y / dots) - left) * dots } }
+
+    fun top(x: Float, y: Float) = behind(x, y)?.let { Color(it.top) } ?: all.top
 
     /** Of the highest sky. */
     fun sky() = all.sky
