@@ -150,7 +150,8 @@ internal object DayCut {
                 val top = (height - h) * b / DOWN
                 var cost = abs((left + w / 2) / width - ASIDE[n]) * 6 + abs((top + h / 2 - horizon) / h - UNDER[n]) * 9 + abs(z - WIDE[n]) * 5
                 // The line of the horizon lies inside, with some sky over it.
-                if (horizon < top + h * .12f || horizon > top + h * .8f) cost += 12
+                val isBare = horizon < top + h * .12f || horizon > top + h * .8f
+                if (isBare) cost += 12
                 var there = 0
                 for (p in people) {
                     val inside = max(0f, min(p[2], left + w) - max(p[0], left)) * max(0f, min(p[3], top + h) - max(p[1], top)) / max(1f, (p[2] - p[0]) * (p[3] - p[1]))
@@ -162,7 +163,8 @@ internal object DayCut {
                         if (p[0] < left + AIR || p[1] < top + AIR || p[2] > left + w - AIR || p[3] > top + h - AIR) cost += 4
                     }
                 }
-                if (people.isNotEmpty() && there == 0) cost += 7
+                // Sky or planks alone are no picture: where a low frame cannot have both, it shows somebody and no skyline.
+                if (people.isNotEmpty() && there == 0) cost += if (isBare) 60 else 7
                 if (cost < least) {
                     least = cost
                     best = Cut(left, top, w, h)
