@@ -145,12 +145,20 @@ class CurrentPlaceIntegrationTest {
         // The old place's failure says nothing about the new one.
         assertFalse(model.state.withoutWeather().warningsUnavailable)
         onMain {
+            // The old place has a forecast, so its failure never reads like that of a place without one.
+            assertNotNull(model.state.forecast)
+            val ofAPlaceWithoutForecast =
+                setOf("Offline · no saved forecast", "Couldn't reach the weather server")
+            assertFalse(model.state.error in ofAPlaceWithoutForecast)
             model.selectPlace("a")
             assertEquals("a", model.state.place!!.id)
-            // Without a connection the new place can fail on its own before this call returns.
+            assertNull(model.state.forecast)
+            // Without a connection, or without the server, the new place can fail on its own
+            // before this call returns.
             if (model.state.warningsUnavailable) {
                 assertFalse("A failure was carried over from the old place", model.state.loading)
-                assertEquals("Offline · no saved forecast", model.state.error)
+                assertTrue("Not the new place's own failure: ${model.state.error}",
+                    model.state.error in ofAPlaceWithoutForecast)
             }
         }
     }

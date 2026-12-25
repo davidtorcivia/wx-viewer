@@ -41,8 +41,10 @@ internal class PaintStage(
     private val main = Handler(context.mainLooper)
     private val thread = HandlerThread("paint", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
-    private val density = context.resources.displayMetrics.density
-    private val steps = PaintSteps()
+    private val steps = PaintSteps(PaintSteps.MANY)
+    /** With which cameras the map stood on the screen when it showed itself, see [PaintWay]. Only the last one counts. */
+    private val alone = PaintSteps(1)
+    private val flight = PaintFlight()
     private var libre: MapLibreMap? = null
     private var closed = false
 
@@ -60,6 +62,11 @@ internal class PaintStage(
             }
         },
         steps = steps,
+        alone = alone,
+        shown = {
+            if (captures) flight.shown(it, System.nanoTime())
+            watch?.invoke(it)
+        },
         tell = { main.post { if (!closed) tell(it) } },
     )
     private lateinit var frames: Choreographer
@@ -93,13 +100,19 @@ internal class PaintStage(
             beat.wake()
         }
 
+    /** For tests on a phone: hears on the paint's thread for which camera the picture was laid that has just gone to the glass. */
+    @VisibleForTesting
+    @Volatile
+    var watch: ((PaintCamera) -> Unit)? = null
+
     /** Goes under the map, in the same place and size. */
     val view = SurfaceView(context).apply { holder.addCallback(this@PaintStage) }
 
     init {
         handler.post { frames = Choreographer.getInstance() }
         app.registerComponentCallbacks(this)
-        // Both are called while the camera changes; MapLibreMap's own listeners come a turn of the main thread later.
+        // Both are called while the camera changes; MapLibreMap's own listeners come a turn of the main thread later. A finger that drags is only
+        // told by the second.
         map.addOnCameraIsChangingListener(::note)
         map.addOnCameraDidChangeListener { note() }
         map.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> note() }
@@ -111,26 +124,57 @@ internal class PaintStage(
         note()
     }
 
+    private val notes = PaintNotes(steps, map::queueEvent, { main.postAtFrontOfQueue(it) })
+
     /** The map's thread notes the camera in the order in which it draws. */
     private fun note() {
         val camera = camera() ?: return
-        map.queueEvent { steps.put(camera, System.nanoTime()) }
-        if (!captures) {
-            steps.put(camera, System.nanoTime())
+        flight.left(camera, System.nanoTime())
+        notes.note(camera)
+        // Until the map has shown itself for the first time.
+        if (!captures && alone.last() == null) {
+            alone.put(camera, System.nanoTime())
             beat.wake()
         }
     }
 
-    /** Where the map is now, null until it is ready and has a size. */
+    /**
+     * Where the map is now, null until it is ready and has a size. Asked of the map itself: what MapLibreMap remembers is made anew only when
+     * the camera is moved by the app or comes to rest, so under a finger it is the camera of a picture before.
+     */
     fun camera(): PaintCamera? {
-        val c = libre?.cameraPosition ?: return null
-        val at = c.target ?: return null
-        if (map.width == 0 || map.height == 0) return null
-        val pad = c.padding ?: NONE
-        return PaintCamera.padded(
-            at.latitude, at.longitude, c.zoom, map.width / density, map.height / density, c.bearing,
-            pad[0] / density, pad[1] / density, pad[2] / density, pad[3] / density,
-        )
+        val at = libre ?: return null
+        if (closed || map.width == 0 || map.height == 0) return null
+        val dots = map.pixelRatio.toDouble()
+        return PaintCamera.live((map.width / dots).toFloat(), (map.height / dots).toFloat(), at.zoom) { spots, places ->
+            for (i in spots.indices) spots[i] *= dots
+            at.projection.fromScreenLocations(spots, places)
+        }
+    }
+
+    /**
+     * Which camera land and paint will have on the glass together with what the screen draws in its picture of [nanos]. Null until the map is
+     * there. While [behind], one more picture is needed: the ground is still on its way.
+     */
+    fun glass(nanos: Long): PaintCamera? {
+        val picture = (1e9f / (map.display?.refreshRate ?: 60f).coerceIn(30f, 240f)).toLong()
+        // What is drawn now is taken to the glass with the next beat. A map that shows itself comes there with this very picture.
+        val at = flight.at(nanos + if (captures) picture else picture / 2)
+        return if (flight.behind) at else camera()
+    }
+
+    val behind get() = flight.behind
+
+    /** The map's own view has taken a picture, and Android will show it with this picture of the screen: at once the paint goes there too. */
+    private val taken = Runnable {
+        val glass = given
+        if (closed || captures || glass == null || glass.isReleased) return@Runnable
+        val camera = (if (glass.timestamp == 0L) steps.last() else steps.at(glass.timestamp)) ?: return@Runnable
+        if (camera === alone.last()) return@Runnable
+        val now = System.nanoTime()
+        alone.put(camera, now)
+        flight.shown(camera, now)
+        handler.post(::turn)
     }
 
     /** On what the map draws now, or shall draw as soon as it has let go of the one before. */
@@ -167,7 +211,11 @@ internal class PaintStage(
             override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = listener.onSurfaceTextureAvailable(surface, width, height)
             override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = listener.onSurfaceTextureSizeChanged(surface, width, height)
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = listener.onSurfaceTextureUpdated(surface)
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                listener.onSurfaceTextureUpdated(surface)
+                // Which picture it is can be told when this turn of the main thread is over: only then Android has taken it.
+                if (!captures) main.postAtFrontOfQueue(taken)
+            }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                 listener.onSurfaceTextureDestroyed(surface)
@@ -257,8 +305,9 @@ internal class PaintStage(
     }
 
     /**
-     * The second best: the map shows itself, clear, above the paint, which follows its camera, one picture apart at worst. It
-     * gets a glass of its own again, for ours goes with the chip that made it. If that shows nothing either: today's radar.
+     * The second best: the map shows itself, clear, above the paint, which is laid for each of its pictures as Android
+     * takes it: two pictures on two glasses, one apart at worst. It gets a glass of its own again, for ours goes with the chip that made
+     * it. If that shows nothing either: today's radar.
      */
     private fun turnTo(why: String) {
         android.util.Log.w("paint", "${way.way}: $why")
@@ -358,8 +407,6 @@ internal class PaintStage(
         /** For tests on a phone: no picture on our glass counts, so that the second way is really gone. */
         @VisibleForTesting
         var forced = false
-
-        private val NONE = DoubleArray(4)
 
         /** How the map must be made, or its ink has no clear ground. */
         fun options(context: Context): MapLibreMapOptions =

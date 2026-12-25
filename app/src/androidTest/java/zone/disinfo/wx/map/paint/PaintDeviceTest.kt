@@ -9,7 +9,10 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.Surface
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
@@ -20,6 +23,12 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -136,7 +145,6 @@ class PaintDeviceTest {
         @Volatile var apart = false
         val map: MapView
         val stage: PaintStage
-
         init {
             MapLibre.getInstance(activity)
             map = MapView(activity, PaintStage.options(activity)).apply { onCreate(Bundle()) }
@@ -147,6 +155,8 @@ class PaintDeviceTest {
             })
             stage.scene = scene
             map.getMapAsync {
+                // The painted map never tilts.
+                it.uiSettings.isTiltGesturesEnabled = false
                 it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(33.9, -84.4), 9.0))
                 it.setStyle(Style.Builder().fromJson(land))
                 stage.ready(it)
@@ -263,5 +273,196 @@ class PaintDeviceTest {
             assertTrue("the land is not on its glass: lightness $bar, opacity $solid, ${ink.width} x ${ink.height}; ${whereTheMapStands(page)}", bar < 60 && solid > 200)
             onMain { page.close() }
         }
+    }
+
+    // Under the finger
+
+    /** Black squares on the land, [STEP] degrees apart to the east and as far to the south, each [SIDE] degrees wide. */
+    private val squares: String by lazy {
+        fun lat(j: Double) = PaintCamera.lat(PaintCamera.at(33.9, 0.0, 0.0, 1f, 1f).y + j / 360)
+        val all = (-30..30).flatMap { i ->
+            (-30..30).map { j ->
+                val (w, e) = listOf(-SIDE / 2, SIDE / 2).map { -84.4 + i * STEP + it }
+                val (n, s) = listOf(-SIDE / 2, SIDE / 2).map { lat(j * STEP + it) }
+                "[[[$w,$s],[$e,$s],[$e,$n],[$w,$n],[$w,$s]]]"
+            }
+        }
+        """{"version":8,"sources":{"squares":{"type":"geojson","data":{"type":"MultiPolygon","coordinates":$all}}},"layers":[{"id":"squares","type":"fill","source":"squares","paint":{"fill-color":"#000000"}}]}"""
+    }
+
+    /**
+     * The live projection of the picture of the land itself: for each square that is whole on [b], how many of its dots it lies away from where
+     * [c] puts it.
+     */
+    private fun astray(b: Bitmap, c: PaintCamera): List<Double> {
+        val dots = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        val home = PaintCamera.at(33.9, -84.4, c.zoom, c.width, c.height)
+        val across = b.width / c.width
+        val down = b.height / c.height
+        val a = Math.toRadians(c.bearing)
+        val pitch = STEP / 360 * c.scale
+        // As far round each as leaves out its neighbours.
+        val reach = (min(across, down) * min(pitch * (.5 - SIDE / STEP), 100.0)).toInt()
+        val area = (SIDE / 360 * c.scale).let { it * it } * across * down
+        val out = ArrayList<Double>()
+        for (i in -30..30) for (j in -30..30) {
+            val east = (home.x - c.x) * c.scale + i * pitch
+            val south = (home.y - c.y) * c.scale + j * pitch
+            val x = b.width / 2 + (east * cos(a) + south * sin(a)) * across
+            val y = b.height / 2 + (south * cos(a) - east * sin(a)) * down
+            if (x < reach || y < reach || x > b.width - reach - 1 || y > b.height - reach - 1) continue
+            var n = 0
+            var sx = 0.0
+            var sy = 0.0
+            for (v in floor(y).toInt() - reach..floor(y).toInt() + reach) for (u in floor(x).toInt() - reach..floor(x).toInt() + reach) {
+                if (android.graphics.Color.green(dots[v.coerceIn(0, b.height - 1) * b.width + u.coerceIn(0, b.width - 1)]) > 110) continue
+                n++
+                sx += u + .5
+                sy += v + .5
+            }
+            // A square that is cut, or whose tile is still to come, has no middle.
+            if (n > area * .85 && n < area * 1.15) out += hypot(sx / n - x, sy / n - y)
+        }
+        return out
+    }
+
+    /** One move of fingers over the glass. The events go the way of real ones: through the system, the window and MapLibre's own gestures. */
+    private class Fingers(private val left: Int, private val top: Int) {
+        private var down = 0L
+        private var last = emptyList<Pair<Double, Double>>()
+
+        private fun send(action: Int, at: List<Pair<Double, Double>>) {
+            val who = Array(at.size) { n -> MotionEvent.PointerProperties().apply { id = n; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+            val where = Array(at.size) { n -> MotionEvent.PointerCoords().apply { x = left + at[n].first.toFloat(); y = top + at[n].second.toFloat(); pressure = 1f; size = 1f } }
+            val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, at.size, who, where, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            // Not waited for: a finger does not wait for the picture either.
+            assertTrue("the finger does not reach the glass", InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(e, false))
+            e.recycle()
+        }
+
+        /** [way]: where the fingers are after so many seconds; a hundred and twenty times a second, until [enough]. */
+        fun go(way: (Double) -> List<Pair<Double, Double>>, enough: (Double) -> Boolean) {
+            down = SystemClock.uptimeMillis()
+            last = way(0.0)
+            send(MotionEvent.ACTION_DOWN, last.take(1))
+            if (last.size > 1) send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), last)
+            while (true) {
+                Thread.sleep(8)
+                val t = (SystemClock.uptimeMillis() - down) / 1000.0
+                if (enough(t)) break
+                last = way(t)
+                send(MotionEvent.ACTION_MOVE, last)
+            }
+            if (last.size > 1) send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), last)
+            send(MotionEvent.ACTION_UP, last.take(1))
+        }
+    }
+
+    /**
+     * A finger drags the map fast, throws it, and two fingers zoom and turn it. After each picture has gone to the glass the paint's thread stands still
+     * until it is copied, so the copy and the camera for which the paint was laid belong together; the copy tells where the land really is. The
+     * camera that MapLibreMap remembers is that of the step before: with it this fails by the way of the finger in one picture, a hundred dots and more.
+     */
+    @Test
+    fun underAFastFingerAThrowAndAPinchThePaintStaysOnItsLand() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var page: Page
+            scenario.onActivity { page = Page(it, PaintScene.Paper, squares) }
+            await("never live, ${page.state}") { page.state == PaintLoop.State.Live }
+            assertTrue("this phone parts map and paint", !page.apart)
+            var rest = emptyList<Double>()
+            await("the land never came") {
+                val c = onMain { page.stage.camera() }
+                rest = if (c == null) emptyList() else astray(copy(page), c)
+                rest.size > 2
+            }
+            assertTrue("at rest land and paint are ${rest.max()} dots apart", rest.max() < NEAR)
+
+            val copies = HandlerThread("copies").apply { start() }
+            val copier = Handler(copies.looper)
+            val view = page.stage.view
+            val surface: Surface = view.holder.surface
+            val b = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val wrong = AtomicReference<String>()
+            val lock = Any()
+            var name = ""
+            var before: PaintCamera? = null
+            var fastest = 0.0
+            var least = 99.0
+            var most = 0.0
+            val found = LinkedHashMap<String, MutableList<Double>>()
+            page.stage.watch = watch@{ c ->
+                val old = before
+                before = c
+                // Only pictures of a map that moves.
+                if (old == null || old == c || wrong.get() != null) return@watch
+                val done = CountDownLatch(1)
+                var result = -1
+                PixelCopy.request(surface, b, { result = it; done.countDown() }, copier)
+                if (!done.await(10, TimeUnit.SECONDS) || result != PixelCopy.SUCCESS) {
+                    wrong.set("no copy of the glass: $result")
+                    return@watch
+                }
+                val off = astray(b, c)
+                synchronized(lock) {
+                    if (name == "pinch") {
+                        least = min(least, c.zoom)
+                        most = maxOf(most, c.zoom)
+                    }
+                    if (off.isNotEmpty()) found.getOrPut(name) { ArrayList() } += off.max()
+                    fastest = maxOf(fastest, hypot(c.x - old.x, c.y - old.y) * c.scale)
+                    if (off.any { it >= NEAR } && wrong.get() == null) {
+                        wrong.set("$name: the land is ${off.max()} dots away from its paint, after ${found[name]}")
+                        save(b, "astray")
+                    }
+                }
+            }
+            val corner = IntArray(2)
+            onMain { view.getLocationOnScreen(corner) }
+            val fingers = Fingers(corner[0], corner[1])
+            val w = view.width.toDouble()
+            val h = view.height.toDouble()
+            fun many(n: Int) = synchronized(lock) { wrong.get() != null || (found[name]?.size ?: 0) >= n }
+
+            synchronized(lock) { name = "drag" }
+            // To and fro twice a second, up to five thousand dots a second.
+            fingers.go({ t -> listOf(w / 2 + w * .36 * sin(4 * PI * t) to h / 2 + h * .15 * sin(2.6 * PI * t)) }) { t -> t > 2 && many(12) || t > 30 }
+            Thread.sleep(1_000)
+            synchronized(lock) { name = "throw" }
+            val end = SystemClock.uptimeMillis() + 40_000
+            var turn = 0
+            while (!many(12) && SystemClock.uptimeMillis() < end) {
+                val side = if (turn++ % 2 == 0) 1 else -1
+                fingers.go({ t -> listOf(w / 2 + side * w * (.35 - t * 5) to h / 2) }) { t -> t > .13 }
+                // It glides on by itself.
+                Thread.sleep(1_200)
+            }
+            synchronized(lock) { name = "pinch" }
+            fingers.go({ t ->
+                val far = w * (.26 - .14 * cos(2.4 * PI * t))
+                val a = .5 * sin(1.7 * PI * t)
+                listOf(w / 2 - far * cos(a) to h / 2 - far * sin(a), w / 2 + far * cos(a) to h / 2 + far * sin(a))
+            }) { t -> t > 2 && many(12) || t > 30 }
+            Thread.sleep(1_000)
+            page.stage.watch = null
+            synchronized(lock) {
+                for ((move, off) in found) Log.i("PaintDeviceTest", "$move: ${off.size} pictures, land and paint at most ${off.max()} dots apart")
+                Log.i("PaintDeviceTest", "the map went up to $fastest dp from one picture to the next, zoom $least to $most")
+                wrong.get()?.let { throw AssertionError(it) }
+                for (move in listOf("drag", "throw", "pinch")) assertTrue("$move: only ${found[move]?.size} moving pictures", (found[move]?.size ?: 0) >= 5)
+                assertTrue("the map hardly moved: $fastest dp", fastest > 4)
+                assertTrue("the pinch does not zoom: $least to $most", most - least > .2)
+            }
+            copies.quitSafely()
+            onMain { page.close() }
+        }
+    }
+
+    private companion object {
+        /** Degrees. */
+        const val STEP = .2
+        const val SIDE = .02
+        /** Dots that land and paint may be apart: one, and what the rim of a square leaves open. */
+        const val NEAR = 1.5
     }
 }

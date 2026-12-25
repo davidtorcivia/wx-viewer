@@ -34,6 +34,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipPaintsWetWhereTheReaderSaysWet',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#landAndPaintComeInOnePictureAndComeBackFromTheBackground',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#aGlassThatStaysEmptyIsPartedAndTheMapIsStillThere',
+    'zone.disinfo.wx.map.paint.PaintDeviceTest#underAFastFingerAThrowAndAPinchThePaintStaysOnItsLand',
     # The page of the painted map itself. It paints, so it belongs here and not to the debug lane.
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#landAndPaintAreOnTheGlassAndATouchTellsTheRain',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#playingMovesTheScaleAndTheStorm',

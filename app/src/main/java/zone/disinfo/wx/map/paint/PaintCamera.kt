@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asinh
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.cosh
@@ -23,6 +24,10 @@ data class PaintCamera(val x: Double, val y: Double, val zoom: Double, val width
     /** dp to one whole width of the world. */
     val scale: Double get() = TILE * 2.0.pow(zoom)
 
+    /** The same ground to the eye, also on another size of the glass. */
+    fun stands(o: PaintCamera) =
+        abs(x - o.x) * scale < .5 && abs(y - o.y) * scale < .5 && abs(zoom - o.zoom) < 1e-3 && abs(Math.IEEEremainder(bearing - o.bearing, 360.0)) < .1
+
     companion object {
         const val TILE = 512.0
 
@@ -37,6 +42,31 @@ data class PaintCamera(val x: Double, val y: Double, val zoom: Double, val width
             val a = Math.toRadians(bearing)
             return c.copy(x = c.x + (dx * cos(a) - dy * sin(a)) / c.scale, y = c.y + (dx * sin(a) + dy * cos(a)) / c.scale)
         }
+
+        /**
+         * The camera of the map as it stands this very moment. MapLibreMap.getCameraPosition only remembers one, and under a finger that is the camera
+         * of the picture before; what [zoom] and [places] come from must be asked of the map itself. [width] and [height]: the view in dp. [places]:
+         * of spots of the glass (x and y in turn, dp from its corner) it writes the latitudes and longitudes.
+         *
+         * MapLibre reckons with whole dp, rounded up, and draws them over the whole view; so does this camera. Padding needs no word: the middle of the
+         * glass is asked, not the target.
+         */
+        fun live(width: Float, height: Float, zoom: Double, places: (DoubleArray, DoubleArray) -> Unit): PaintCamera {
+            val w = ceil(width)
+            val h = ceil(height)
+            val arm = min(w, h) / 2.0
+            val found = DoubleArray(4)
+            places(doubleArrayOf(w / 2.0, h / 2.0, w / 2.0 + arm, h / 2.0), found)
+            val c = at(found[0], found[1], zoom, w, h)
+            val beside = at(found[2], found[3], zoom, w, h)
+            // Between the two the world may begin anew.
+            val east = (beside.x - c.x).let { it - Math.rint(it) }
+            val turn = Math.toDegrees(atan2(beside.y - c.y, east))
+            return if (abs(turn) < STRAIGHT) c else c.copy(bearing = turn)
+        }
+
+        /** Degrees; less is only the end of the numbers, a hundred thousandth of a dp at the rim. */
+        private const val STRAIGHT = 1e-6
 
         fun lat(y: Double) = Math.toDegrees(atan(sinh(PI * (1 - 2 * y))))
     }

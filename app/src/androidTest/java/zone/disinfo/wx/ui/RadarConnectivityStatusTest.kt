@@ -128,11 +128,8 @@ class RadarConnectivityStatusTest {
                 shell("cmd connectivity airplane-mode enable")
                 shell("svc wifi disable")
                 shell("svc data disable")
-                awaitUi(20_000, "OS offline") {
-                    NetworkConnectivity.status(context) == NetworkAvailability.OFFLINE
-                }
-                val offlineAt = SystemClock.elapsedRealtime()
-                awaitOfflineCaption()
+                val offlineAt = awaitSettledOffline()
+                awaitOfflineCaption(since = offlineAt)
                 val labelDelay = SystemClock.elapsedRealtime() - offlineAt
                 compose.onNodeWithText("OFFLINE").assertIsDisplayed()
                 assertOfflineControls()
@@ -269,8 +266,26 @@ class RadarConnectivityStatusTest {
         .fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)
         ?.joinToString("") { it.text }
 
-    private fun awaitOfflineCaption() {
-        awaitUi(5_000, "explicit offline caption") { statusText() == offlineCaption }
+    /**
+     * The radios go one after another, and between them the system can name a network again.
+     * Waits until none was named for a whole second, and tells when that second began.
+     */
+    private fun awaitSettledOffline(): Long {
+        var since = 0L
+        awaitUi(20_000, "OS offline") {
+            val now = SystemClock.elapsedRealtime()
+            if (NetworkConnectivity.status(context) != NetworkAvailability.OFFLINE) since = 0L
+            else if (since == 0L) since = now
+            since != 0L && now - since >= 1_000
+        }
+        return since
+    }
+
+    /** The caption has five seconds from [since], however much of them has gone by. */
+    private fun awaitOfflineCaption(since: Long = SystemClock.elapsedRealtime()) {
+        awaitUi(since + 5_000 - SystemClock.elapsedRealtime(), "explicit offline caption") {
+            statusText() == offlineCaption
+        }
         compose.onNodeWithTag("radar_saved_timestamp").assertIsDisplayed().assertTextEquals(offlineCaption)
     }
 
