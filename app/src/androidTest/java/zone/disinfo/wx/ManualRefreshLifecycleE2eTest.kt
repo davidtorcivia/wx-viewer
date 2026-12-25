@@ -248,7 +248,7 @@ class ManualRefreshLifecycleE2eTest {
             assertEquals(boston.id, model.state.selectedPlaceId)
             assertFalse(model.state.refreshing)
             assertEquals(55.0, model.state.forecast!!.observation!!.tempF!!, .001)
-            assertNull(model.state.history)
+            assertHistoryOnlyFrom("FIRST-BOS")
             model.refreshFromGesture()
             placeRequest = captureRequest()
             assertTrue(model.state.refreshing)
@@ -259,7 +259,7 @@ class ManualRefreshLifecycleE2eTest {
             assertEquals(boston.id, model.state.selectedPlaceId)
             assertFalse(model.state.refreshing)
             assertEquals(32.0, model.state.forecast!!.observation!!.tempF!!, .001)
-            assertNull(model.state.history)
+            assertHistoryOnlyFrom("SECOND-BOS")
             model.refreshFromGesture()
             captureRequest()
         }
@@ -427,6 +427,15 @@ class ManualRefreshLifecycleE2eTest {
             }
         }
         return requireNotNull(result).getOrThrow()
+    }
+
+    /**
+     * Right after a change nothing of the former place or server may remain. The new target's own
+     * saved history may already be there: a quick read finishes within the same UI turn.
+     */
+    private fun assertHistoryOnlyFrom(station: String) {
+        val shown = model.state.history ?: return
+        assertEquals(station, shown.stationId)
     }
 
     private fun awaitManualCompletion(request: Request) {

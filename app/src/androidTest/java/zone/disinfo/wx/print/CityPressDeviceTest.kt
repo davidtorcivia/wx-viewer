@@ -5,9 +5,11 @@ import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.opengl.GLES30
+import android.util.Base64
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
@@ -69,7 +71,8 @@ class CityPressDeviceTest {
 
         /** The loop knows hours, this test chosen weathers too. */
         val press = object : ScenePress by hand {
-            override fun print(hour: Float, step: Int, width: Int, height: Int) = hand.print(if (step < 0) moment else PressMoment(moment.hour, step.toDouble(), true, moment.wish), page)
+            override fun print(hour: Float, step: Int, width: Int, height: Int) = printBetween(hour, step.toDouble(), width, height)
+            override fun printBetween(hour: Float, step: Double, width: Int, height: Int) = hand.print(if (step < 0) moment else PressMoment(moment.hour, step, true, moment.wish), page)
         }
 
         fun turnTo(moment: PressMoment) {
@@ -122,7 +125,10 @@ class CityPressDeviceTest {
                         val want = instrumentation.context.assets.open("press/boston-$name.webp").use(BitmapFactory::decodeStream)
                         val (mean, worst) = difference(printed, want)
                         say("$name: mean %.3f, worst square %.2f of 255".format(mean, worst))
-                        if (mean > MEAN || worst > SQUARE) far += "$name: mean $mean, worst square $worst"
+                        if (mean > MEAN || worst > SQUARE) {
+                            far += "$name: mean $mean, worst square $worst"
+                            tell(name, printed)
+                        }
                     }
                     say("textures: ${boston.hand.chip.bytes} bytes, at most ${boston.hand.chip.most}")
                     assertTrue("$far", far.isEmpty())
@@ -191,6 +197,15 @@ class CityPressDeviceTest {
     }
 
     private fun say(what: String) = Log.i("CityPressDeviceTest", what)
+
+    /** The picture in half its size, in lines of the log: whoever reads of a difference wants to see it. */
+    private fun tell(name: String, picture: Bitmap) {
+        val bytes = ByteArrayOutputStream()
+        @Suppress("DEPRECATION")
+        Bitmap.createScaledBitmap(picture, picture.width / 2, picture.height / 2, true).compress(Bitmap.CompressFormat.WEBP, 80, bytes)
+        val lines = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP).chunked(3000)
+        lines.forEachIndexed { i, line -> say("PICTURE $name ${i + 1}/${lines.size} $line") }
+    }
 
     /** The last picture that came. */
     private fun picture(reader: ImageReader): Bitmap? {
