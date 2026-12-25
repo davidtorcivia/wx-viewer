@@ -396,10 +396,15 @@ class PaintDeviceTest {
                 before = c
                 // Only pictures of a map that moves.
                 if (old == null || old == c || wrong.get() != null) return@watch
-                val done = CountDownLatch(1)
-                var result = -1
-                PixelCopy.request(surface, b, { result = it; done.countDown() }, copier)
-                if (!done.await(10, TimeUnit.SECONDS) || result != PixelCopy.SUCCESS) {
+                // The picture stands on the glass until this returns. A busy emulator lets the system's copy run out of time now and then; then the same picture is copied again.
+                var result = PixelCopy.ERROR_TIMEOUT
+                for (tries in 1..3) if (result == PixelCopy.ERROR_TIMEOUT) {
+                    val done = CountDownLatch(1)
+                    val said = AtomicReference<Int>()
+                    PixelCopy.request(surface, b, { said.set(it); done.countDown() }, copier)
+                    result = if (done.await(10, TimeUnit.SECONDS)) said.get() else -1
+                }
+                if (result != PixelCopy.SUCCESS) {
                     wrong.set("no copy of the glass: $result")
                     return@watch
                 }
