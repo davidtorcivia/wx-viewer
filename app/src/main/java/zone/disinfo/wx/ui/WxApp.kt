@@ -193,8 +193,9 @@ fun WxApp(
         page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
             radarLayer == null && radarTime == null && paintedMapWanted(state.settings)
     // The weather of a place with a city: the same switch, and a page that has its own names, signs and row of pages.
-    val hasCity = hasCityPage(state.place)
-    val cityPage = page == "Weather" && !showSettings && state.place != null && hasCity != false && paintedMapWanted(state.settings)
+    var noPicture by remember(state.place?.id) { mutableStateOf(false) }
+    val hasCity = paintedMapWanted(state.settings) && !noPicture && state.place?.let { hasCityPage(it) } == true
+    val cityPage = page == "Weather" && !showSettings && hasCity
     var cityTop by remember { mutableStateOf(true) }
     // A sheet of paper has no night.
     WxTheme(
@@ -389,7 +390,7 @@ fun WxApp(
                                 onLocate = locate,
                                 onOpenWarnings = {
                                     showWarnings = true
-                                    if (!paintedMapWanted(state.settings) || hasCity != true) page = "Weather"
+                                    if (!hasCity) page = "Weather"
                                 },
                             )
                             if (showWarnings) WarningTexts(state) { showWarnings = false }
@@ -455,8 +456,6 @@ fun WxApp(
                                 forecastStation = state.forecast?.station,
                                 timeZone = state.forecast?.timeZone,
                             )
-                        // The bare page for the moment in which nobody knows whether there is a city.
-                        cityPage && hasCity == null -> Unit
                         cityPage ->
                             CityWeatherScreen(
                                 state,
@@ -475,9 +474,11 @@ fun WxApp(
                                         plainRadar = false
                                         page = it
                                     },
-                                    notice = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true }?.let { PageNotice(it.says, it.actions) },
+                                    notice = locationNotice(state, hideLocationProblem, onLocate) { hideLocationProblem = true },
                                     onRefresh = model::refreshFromGesture,
+                                    onLocate = locate,
                                 ),
+                                onNoPicture = { noPicture = true },
                                 onTop = { cityTop = it },
                             )
                         else ->
@@ -554,12 +555,29 @@ private class LocationConsent(context: Context) {
 }
 
 /** A phone that has moved since may no longer be where this weather is. */
-internal fun hereLabel(measuredAt: Long, now: Long): String {
-    val hours = (now - measuredAt) / WX_HOUR
+internal fun hereLabel(measuredAt: Long, now: Long): String = listOfNotNull("Here", hoursAgo(measuredAt, now)).joinToString(", ")
+
+private fun hoursAgo(time: Long, now: Long): String? {
+    val hours = (now - time) / WX_HOUR
     return when {
-        measuredAt <= 0 || hours < 1 -> "Here"
-        hours < 48 -> "Here, $hours h ago"
-        else -> "Here, ${hours / 24} days ago"
+        time <= 0 || hours < 1 -> null
+        hours < 48 -> "$hours h ago"
+        else -> "${hours / 24} days ago"
+    }
+}
+
+/** How long ago the phone was at [place], if that is where it was and more than an hour has gone. */
+internal fun positionAge(place: Place, now: Long): String? = if (place.isCurrent) hoursAgo(place.updatedAt, now) else null
+
+/** [locationState] in the few words that the page of a city has room for. */
+@Composable
+private fun locationNotice(state: WxState, hidden: Boolean, onLocate: () -> Unit, onHide: () -> Unit): PageNotice? {
+    val context = LocalContext.current
+    return when {
+        state.locating -> PageNotice("Finding your position")
+        state.locationError == null || hidden -> null
+        state.locationNeedsSettings -> PageNotice("Location is off", "Settings" to { onHide(); LocationAccess.openAppSettings(context) })
+        else -> PageNotice("Position not found", "Try again" to onLocate)
     }
 }
 
