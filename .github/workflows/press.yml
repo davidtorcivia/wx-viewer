@@ -18,6 +18,9 @@ on:
       - 'app/src/debug/assets/press/**'
       - 'app/src/debug/assets/river/**'
       - 'app/src/androidTest/assets/press/**'
+      # The weather page of a place with a city, which is opened in the app itself.
+      - 'app/src/**/ui/city/**'
+      - 'app/src/main/assets/page/**'
       # The screen that is tested is dragged with this, and its numbers are baked by those.
       - 'app/src/main/java/zone/disinfo/wx/ui/land/**'
       - 'scripts/river/**'

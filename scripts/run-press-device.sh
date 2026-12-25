@@ -10,13 +10,13 @@ adb install -r "$debug_apk"
 adb install -r -t "$tests_apk"
 adb logcat -c || true
 set +e
-timeout 1800 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest,zone.disinfo.wx.print.CityPressDeviceTest,zone.disinfo.wx.print.CityScreenDeviceTest,zone.disinfo.wx.map.paint.PaintDeviceTest,zone.disinfo.wx.map.screen.PaintedMapDeviceTest \
+timeout 2100 adb shell am instrument -w -r -e press true -e class zone.disinfo.wx.print.PressParityTest,zone.disinfo.wx.print.LiveRiverDeviceTest,zone.disinfo.wx.print.LivingPlaceDeviceTest,zone.disinfo.wx.print.CityPressDeviceTest,zone.disinfo.wx.print.CityScreenDeviceTest,zone.disinfo.wx.map.paint.PaintDeviceTest,zone.disinfo.wx.map.screen.PaintedMapDeviceTest,zone.disinfo.wx.ui.city.CityWeatherDeviceTest \
   -e additionalTestOutputDir "$remote" \
   zone.disinfo.wx.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$output/instrumentation.log"
 result=${PIPESTATUS[0]}
 set -e
 # The times are worth having whether or not the pictures agree.
-adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I CityPress:I CityPressDeviceTest:I City:I CityScreenDeviceTest:I PaintDeviceTest:I PaintedMapDeviceTest:I paint:W AndroidRuntime:E > "$output/times.txt" || true
+adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I CityPress:I CityPressDeviceTest:I City:I CityScreenDeviceTest:I PaintDeviceTest:I PaintedMapDeviceTest:I CityWeatherDeviceTest:I paint:W AndroidRuntime:E > "$output/times.txt" || true
 cat "$output/times.txt"
 if [ "$result" != 0 ]; then
   # What the map, the chip and Android's drawing said: a failure here is seldom seen twice.
