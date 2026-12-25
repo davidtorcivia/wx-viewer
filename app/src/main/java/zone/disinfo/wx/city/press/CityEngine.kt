@@ -42,16 +42,13 @@ internal class CitySource(
     private val page: CityPage,
     root: File?,
     private val stock: PressStock,
-    forecast: (CityNumbers) -> CityForecast,
+    private val forecast: (CityNumbers) -> CityForecast,
     private val pictures: PictureCase,
     workers: () -> ExecutorService,
 ) : SceneSource {
     private val begun = System.nanoTime()
-    private val forecast = forecast(numbers)
-    private val hours = this.forecast.hours
-    private val scene = CameraScene.of(numbers, hours, this.forecast.company)
     private val shelf = PlaneShelf(pack, numbers, root?.let { File(it, "planes") })
-    private val strip = StripPainter(numbers, hours) { StripLand.of(pack, shelf::strip) }
+    private val land: StripLand? by lazy { StripLand.of(pack, shelf::strip) }
     private val last = root?.let { LastPrint(File(it, "last")) }
     private val pool = workers()
 
@@ -61,22 +58,68 @@ internal class CitySource(
 
     /* ---------------------------------------------------------------- the lie of the page */
 
-    private var measured: CityPage.Measure? = null
-    private var placed: Placed? = null
+    /** One forecast on one page. */
+    private class Lie(val forecast: CityForecast, val measure: CityPage.Measure, val scene: CameraScene, val strip: StripPainter, val placed: Placed, val days: List<CityDay>) {
+        val hours get() = forecast.hours
+    }
+
+    @Volatile private var lie: Lie? = null
+    private val opened by lazy { forecast(numbers) }
 
     /** Null as long as the page has no size. It measures words, so not for the main thread. */
     @Synchronized
-    private fun placed(): Placed? {
+    private fun lie(): Lie? {
         val measure = page.measure ?: return null
         if (closed) return null
-        if (measure !== measured) {
-            val made = PageLayout.place(measure.window(numbers, forecast), scene)
-            val view = CityView(numbers, forecast, made, CityMind(numbers, hours, forecast.company), strip)
-            placed = made
-            measured = measure
-            synchronized(door) { if (!closed) page.view = view }
+        val told = page.forecast ?: opened
+        val before = lie
+        if (before != null && measure === before.measure && told === before.forecast) return before
+        val same = before?.takeIf { it.forecast === told }
+        val scene = same?.scene ?: CameraScene.of(numbers, told.hours, told.company)
+        val strip = same?.strip ?: StripPainter(numbers, told.hours) { land }
+        val placed = PageLayout.place(measure.window(numbers, told), scene)
+        val days = days(told, placed.page.lay)
+        val made = Lie(told, measure, scene, strip, placed, days)
+        lie = made
+        val view = CityView(numbers, told, placed, CityMind(numbers, told.hours, told.company), strip, days)
+        synchronized(door) { if (!closed) page.view = view }
+        aside { finishedDays(made) }
+        return made
+    }
+
+    private fun placed(): Placed? = lie()?.placed
+
+    private fun days(told: CityForecast, lay: PressLay): List<CityDay> {
+        val (eve, whole) = told.days.partition { it.day == DayAt.EVE }
+        val hours = eve.map { it.noon } + CityDays.hours(numbers, told.hours, told.company, whole.map { it.noon })
+        return (eve + whole).mapIndexed { i, d -> CityDay(d.day, hours[i], CityDays.look(numbers, told.hours, told.company, hours[i], lay)) }
+    }
+
+    /** Before the press has time, small finished pictures hang there. */
+    private fun finishedDays(lie: Lie) {
+        for (day in lie.days) {
+            if (this.lie !== lie) return
+            // One of the press that is no longer quite right is still better, with its people, until the press comes.
+            if (page.prints[day.day] != null) continue
+            val picture = filled(finished?.at(lights.at(lie.hours, day.hour.toDouble())) ?: return, lie.placed)
+            hang(day, picture, lie, printed = false)
         }
-        return placed
+    }
+
+    /** How much of the height of the window a print of [day] shows: down to the strip of hours; all of it where the strip is elsewhere, and of the last hour, whose floor is seen under the strip. */
+    private fun share(day: CityDay, lie: Lie): Float = lie.placed.page.run { if (day.day == DayAt.EVE || foot == null) 1f else ((foot[0] - lay.y0) * lay.dots / lay.height).coerceIn(.2f, 1f) }
+
+    private fun hang(day: CityDay, whole: Pixels, lie: Lie, printed: Boolean) = hang(day, pictures.bitmap(CityDays.upper(whole, share(day, lie))), share(day, lie), printed)
+
+    private fun hang(day: CityDay, picture: Bitmap, share: Float, printed: Boolean) {
+        val print = DayPrint(picture, share, day.look, printed)
+        synchronized(door) { if (!closed) page.prints[day.day] = print }
+    }
+
+    private fun filled(picture: Pixels, placed: Placed): Pixels {
+        val look = placed.look
+        val window = placed.page.lay.let { it.width / (it.dots / look.scale) to it.height / (it.dots / look.scale) }
+        return FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers.city, look))
     }
 
     /** The same place, for a glass of other dots. */
@@ -88,7 +131,7 @@ internal class CitySource(
     /* ---------------------------------------------------------------- finished pictures */
 
     /** A chosen [weather] has a [clock] of its own; the hours have theirs. */
-    private data class Look(val measure: CityPage.Measure?, /** Quarters of an hour. */ val hour: Int, val weather: Weather?, val clock: Int, val amount: Double)
+    private data class Look(val measure: CityPage.Measure?, val forecast: CityForecast?, /** Quarters of an hour. */ val hour: Int, val weather: Weather?, val clock: Int, val amount: Double)
 
     private val looks = ArrayDeque<Look>()
     /** How many looks came before the first of [looks]. */
@@ -96,7 +139,7 @@ internal class CitySource(
 
     override val fills get() = true
 
-    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, if (it == null) whole(hour * 4.0).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock * 4).toInt(), it?.amount ?: 0.0) }.let { look ->
+    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, page.forecast, if (it == null) whole(hour * 4.0).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock * 4).toInt(), it?.amount ?: 0.0) }.let { look ->
         synchronized(looks) {
             // Only the newest is ever asked for; the older ones keep their numbers.
             val i = looks.lastIndexOf(look).takeIf { it >= 0 } ?: looks.size.also { looks += look }
@@ -106,14 +149,12 @@ internal class CitySource(
 
     override fun still(number: Int): Bitmap? {
         val look = synchronized(looks) { looks.getOrNull(number - gone) } ?: return null
-        val placed = placed() ?: return null
-        val lately = if (look.hour == 0 && look.weather == null) last?.take(of(placed)) else null
+        val lie = lie() ?: return null
+        val lately = if (look.hour == 0 && look.weather == null) last?.take(of(lie)) else null
         lately?.let(pictures::bitmap)?.let { return it.also { told("the last print") } }
-        val light = if (look.weather == null) lights.at(hours, look.hour / 4.0) else lights.at(hours, 0.0, Wish(look.weather, look.clock / 4.0, look.amount))
+        val light = if (look.weather == null) lights.at(lie.hours, look.hour / 4.0) else lights.at(lie.hours, 0.0, Wish(look.weather, look.clock / 4.0, look.amount))
         val picture = finished?.at(light) ?: return null
-        val lie = placed.look
-        val window = placed.page.lay.let { it.width / (it.dots / lie.scale) to it.height / (it.dots / lie.scale) }
-        return pictures.bitmap(FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers.city, lie))).also { told("a finished picture") }
+        return pictures.bitmap(filled(picture, lie.placed)).also { told("a finished picture") }
     }
 
     private val lights = CityLight(numbers)
@@ -127,19 +168,9 @@ internal class CitySource(
         Log.i(PressHand.TAG, "$what of ${numbers.city.name} after ${(System.nanoTime() - begun) / 1_000_000} ms")
     }
 
-    private fun of(placed: Placed) = LastPrint.Of(pack.city, pack.sha256, placed.page.lay, hours.air(0.0).weather)
+    private fun of(lie: Lie) = LastPrint.Of(pack.city, pack.sha256, lie.placed.page.lay, lie.hours.air(0.0).weather)
 
-    override fun strokes(hour: Float): Strokes? {
-        val air = numbers.city.air ?: return null
-        val view = page.view?.takeIf { it.numbers === numbers } ?: return null
-        val light = view.light(hour, page.wish)
-        if (!light.air.falls) return null
-        val look = view.placed.look
-        return Strokes(
-            minOf(1.0, maxOf(light.air.rain, light.air.drizzle * .55)), minOf(.55, light.air.wind * .013), air, look.x0, look.y0, look.scale,
-            if (light.day > .5) Strokes.BY_DAY else Strokes.BY_NIGHT,
-        )
-    }
+    override fun strokes(hour: Float): Strokes? = page.view?.takeIf { it.numbers === numbers }?.strokes(hour, page.wish)
 
     /* ---------------------------------------------------------------- the press */
 
@@ -152,9 +183,12 @@ internal class CitySource(
                 throw ChipRefused("${numbers.city.name} was let go")
             }
         }
-        val hand = PressHand(CityMind(numbers, hours, forecast.company, weights = shelf.weights), shelf, stock, { w, h -> lay(placed() ?: throw ChipRefused("${numbers.city.name} was let go"), w, h) }, mine, wake = wake)
-        return Press(hand, wake)
+        val told = page.forecast ?: opened
+        val hand = PressHand(mind(told), shelf, stock, { w, h -> lay(placed() ?: throw ChipRefused("${numbers.city.name} was let go"), w, h) }, mine, wake = wake)
+        return Press(hand, told, wake)
     }
+
+    private fun mind(told: CityForecast) = CityMind(numbers, told.hours, told.company, weights = shelf.weights)
 
     /** Something for later that no picture waits for. It may fail: then it is as if it had not been begun. */
     private fun aside(what: () -> Unit) {
@@ -173,7 +207,7 @@ internal class CitySource(
         }
     }
 
-    private inner class Press(private val hand: PressHand, private val wake: () -> Unit) : ScenePress {
+    private inner class Press(private val hand: PressHand, /** What the hand thinks of. */ private var told: CityForecast, private val wake: () -> Unit) : ScenePress {
         private var seen: CityPage.Measure? = null
         private var wish: Wish? = null
         /** Everything has been unpacked, so there is time to keep the picture of the present hour, once. */
@@ -182,6 +216,12 @@ internal class CitySource(
         /** The picture to be kept, on its way back from the chip. */
         private var reading: PressChip.Reading? = null
         private var hour = Float.NaN
+        /** Days that are hung, or cannot be; and the one that is on its way back from the chip. */
+        private var hung: Lie? = null
+        private val done = HashSet<Long>()
+        private var coming: Pair<CityDay, PressChip.Reading>? = null
+        private var asideAt = 0L
+        private var triedAt = 0L
         private var turned = System.nanoTime() - REST
 
         override fun open() {
@@ -193,30 +233,40 @@ internal class CitySource(
                     page.listen(wake)
                 }
             }
+            page.printed = Float.NaN
             hand.open()
         }
 
         override fun work(): Boolean {
-            val another = page.measure !== seen || page.wish !== wish
+            val another = page.measure !== seen || page.wish !== wish || page.forecast != null && page.forecast !== told
             seen = page.measure
             wish = page.wish
             // A picture in which nothing moves is not printed again by itself.
             val filled = isFilled
             if (filled) isFilled = false
             read()
+            days()
             return hand.work() or another or filled
         }
 
         override fun print(hour: Float, step: Int, width: Int, height: Int) = printBetween(hour, step.toDouble(), width, height)
 
         override fun printBetween(hour: Float, step: Double, width: Int, height: Int): Boolean {
-            val placed = placed() ?: return false
+            val lie = ready() ?: return false
+            val placed = lie.placed
+            if (lie.forecast !== told) {
+                told = lie.forecast
+                hand.think(mind(told))
+            }
             val first = !hand.hasPrinted
+            glass = width to height
             if (!hand.print(PressMoment(hour.toDouble(), maxOf(step, 0.0), step >= 0, wish), lay(placed, width, height))) return false
+            if (page.printed != hour) page.printed = hour
             if (hour != this.hour) {
                 if (!this.hour.isNaN()) turned = System.nanoTime()
                 this.hour = hour
             }
+            if (first) wake()
             if (first) aside {
                 // For a quicker next time, when nobody waits any more.
                 shelf.fill { !closed }
@@ -227,12 +277,75 @@ internal class CitySource(
             // Of the present hour, with everybody in it, and not while a finger is on the page: it takes the chip some time.
             if (mayKeep && last != null && hour == 0f && wish == null && hand.isWhole && System.nanoTime() - turned >= REST) {
                 mayKeep = false
-                of = of(placed)
+                of = of(lie)
                 reading = hand.chip.read(width, height)
                 wake()
             }
             return true
         }
+
+        /** In a quiet moment: one of the days that hang on the walls of the page, printed aside and asked back. */
+        private fun days() {
+            coming?.let { (day, asked) ->
+                if (!hand.chip.isThere(asked)) return wake()
+                coming = null
+                val lie = hung ?: return
+                val bytes = hand.chip.taken(asked) ?: return
+                val share = share(day, lie)
+                aside { hang(day, pictures.bitmap(CityDays.smaller(bytes, asked.width, asked.height, share, if (day.day == DayAt.EVE) CityDays.WHOLE else CityDays.DAY)), share, printed = true) }
+                return wake()
+            }
+            val lie = lie ?: return
+            if (lie !== hung) {
+                hung = lie
+                done.clear()
+                triedAt = 0
+            }
+            if (done.size >= lie.days.size || wish != null || hand.isTight) return
+            if (!hand.hasTime || lie.forecast !== told) return wake()
+            val now = System.nanoTime()
+            // The hand comes first, and between two of them the glass has its turn.
+            if (now - turned < REST / 2 || now - asideAt < BETWEEN) return wake()
+            val day = lie.days.firstOrNull { it.day !in done && page.prints[it.day]?.run { printed && look == it.look } != true } ?: return hand.asideDone().also { done += lie.days.map { it.day } }
+            val whole = placedFor(lie)
+            val asked = hand.aside(PressMoment(day.hour.toDouble(), 0.0, bare = true), if (day.day == DayAt.EVE) whole else PressPage(whole.lay, null, null, null, null))
+            if (asked != null) {
+                coming = day to asked
+                asideAt = now
+                triedAt = 0
+                done += day.day
+            } else {
+                // Somebody is on his way. If he never comes, the day keeps the picture it has.
+                if (triedAt == 0L) triedAt = now
+                if (now - triedAt > PATIENCE) {
+                    done += day.day
+                    triedAt = 0
+                }
+            }
+            wake()
+        }
+
+        private var asked: CityForecast? = null
+
+        /** A new forecast on the same page is thought over by somebody else; until then the old one is printed. */
+        private fun ready(): Lie? {
+            val now = lie
+            val told = page.forecast
+            if (now == null || told == null || now.forecast === told || now.measure !== page.measure) return lie()
+            if (asked !== told) {
+                asked = told
+                aside {
+                    lie()
+                    wake()
+                }
+            }
+            return now
+        }
+
+        private var glass = 0 to 0
+
+        /** The page as it lies on the glass, whose dots may be fewer than were asked for. */
+        private fun placedFor(lie: Lie) = lay(lie.placed, glass.first, glass.second)
 
         private var of: LastPrint.Of? = null
 
@@ -262,6 +375,7 @@ internal class CitySource(
             if (closed) return
             closed = true
             wakes.forEach(page::leave)
+            page.printed = Float.NaN
             if (page.view?.numbers === numbers) page.view = null
         }
         pool.shutdown()
@@ -272,5 +386,8 @@ internal class CitySource(
         const val LOOKS = 8
         /** Nanoseconds since the hour was last turned. */
         const val REST = 1_000_000_000L
+        /** Nanoseconds from one print aside to the next at least, and as long as one waits for its people. */
+        const val BETWEEN = 90_000_000L
+        const val PATIENCE = 6_000_000_000L
     }
 }

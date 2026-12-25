@@ -1,0 +1,177 @@
+package zone.disinfo.wx.city.press
+
+import android.graphics.Bitmap
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/*
+ * The whole days of a page as prints of their own. There is one press, and it stands behind the glass; so in a quiet moment it prints the days aside, one after
+ * another, and they hang as pictures on the walls of the page. Only the day that somebody looks at is printed living.
+ */
+
+/** A day that the page shows: [day] is its name (of the epoch), [noon] its place on the axis of the hours. The one with [day] [EVE] is no day but the last hour before the days. */
+internal class DayAt(val day: Long, val noon: Int) {
+    companion object {
+        /** The whole picture of the hour [noon] with its quiet ground behind the words, for the moment in which the days come in over it. */
+        const val EVE = Long.MIN_VALUE
+    }
+}
+
+/** What makes two prints of a day the same picture. */
+internal data class DayLook(val weather: Weather, val amount: Double, val wind: Double, val clock: Double, val rise: Double, val set: Double, val folk: List<Int>, val lay: List<Float>)
+
+/** A day and the [hour] of the axis at which it is printed. */
+internal class CityDay(val day: Long, val hour: Int, val look: DayLook)
+
+/** [picture] shows the page from its upper left corner, all of its width and [share] of its height. Nothing falls in it: that is laid over it, so that it never stands. */
+internal class DayPrint(val picture: Bitmap, val share: Float, val look: DayLook, /** From the press, with people. Else a small finished picture out of the pack. */ val printed: Boolean)
+
+internal object CityDays {
+    /** Hours from noon, the nearest first: the light of a day, not of its ends. */
+    private val BESIDE = intArrayOf(0, 1, -1, 2, -2, 3, -3, 4)
+
+    /**
+     * For each of the days, in their order, the hour at which it is printed: near noon, in the very weather of its noon and in the sun. Three sunny days would be one picture three
+     * times, so the hour is one at which other people are there than the day before.
+     */
+    fun hours(numbers: CityNumbers, hours: Hours, company: Company, noons: List<Int>): List<Int> {
+        val cast = CityCast(numbers)
+        fun folk(h: Int) = folk(cast, hours, company, h).toSet()
+        val seen = ArrayList<Set<Int>>()
+        return noons.map { noon ->
+            val weather = hours.air(noon.toDouble()).weather
+            BESIDE.map { noon + it }.filter { h ->
+                h >= 0 && (h == noon || hours.light(h.toDouble()).let { it.seen && hours.clock(h.toDouble()) > it.sunrise + 1 && hours.clock(h.toDouble()) < it.sunset - 1 } &&
+                    hours.air(h.toDouble()).run { this.weather == weather && done >= 1 })
+            }.ifEmpty { listOf(noon) }.minBy { h ->
+                val who = folk(h)
+                fun like(other: Set<Int>?) = if (other == null || who.isEmpty() && other.isEmpty()) 0.0 else who.intersect(other).size.toDouble() / max(1, who.union(other).size)
+                abs(h - noon) * .4 + 4 * like(seen.lastOrNull()) + 2 * like(seen.getOrNull(seen.size - 2)) + seen.dropLast(2).sumOf { like(it) } * .5 + if (who.isEmpty()) 2.0 else 0.0
+            }.also { seen += folk(it) }
+        }
+    }
+
+    /** Who is there, without boats and birds that are always about. */
+    private fun folk(cast: CityCast, hours: Hours, company: Company, hour: Int): List<Int> =
+        cast.at(hour.toDouble(), hours.clock(hour.toDouble()), hours.air(hour.toDouble()), null, company, 0.0, false, 0.0).filter { !it.plant && !it.soft }.map { it.figure }
+
+    fun look(numbers: CityNumbers, hours: Hours, company: Company, hour: Int, lay: PressLay): DayLook {
+        val h = hour.toDouble()
+        val air = hours.air(h)
+        val sun = hours.light(h)
+        return DayLook(
+            air.weather, listOf(air.few, air.lid, air.fog, air.rain, air.drizzle, air.fall, air.lie, air.wet).fold(0.0) { a, b -> a * 7 + (b * 100).roundToInt() }, air.wind, hours.clock(h), sun.sunrise, sun.sunset,
+            folk(CityCast(numbers), hours, company, hour), listOf(lay.width.toFloat(), lay.height.toFloat(), lay.x0, lay.y0, lay.dots),
+        )
+    }
+
+    /** Dots of a print of a day, and of the last hour, which is seen as large as the page. */
+    const val DAY = 620_000
+    const val WHOLE = 1_300_000
+
+    /**
+     * What a chip gives (four bytes a dot, red first, from the lowest row up): the upper [share] of it, made smaller to at most [most] dots. Every dot is the mean of those it covers.
+     */
+    fun smaller(bytes: ByteBuffer, width: Int, height: Int, share: Float, most: Int): Pixels {
+        val rows = max(1, (height * share).roundToInt())
+        val by = min(1.0, sqrt(most / (width.toDouble() * rows)))
+        val w = max(1, (width * by).roundToInt())
+        val h = max(1, (rows * by).roundToInt())
+        val sums = Array(3) { FloatArray(w) }
+        val out = IntArray(w * h)
+        val row = ByteArray(width * 4)
+        // Where each column of the source goes, and how much of it goes to the next one.
+        val to = IntArray(width) { ((it + .5) * w / width - 1e-9).toInt().coerceIn(0, w - 1) }
+        val count = IntArray(w)
+        for (c in to) count[c]++
+        var y = 0
+        for (line in 0 until h) {
+            val end = if (line == h - 1) rows else ((line + 1L) * rows / h).toInt()
+            sums.forEach { it.fill(0f) }
+            val from = y
+            while (y < end) {
+                bytes.position((height - 1 - y) * width * 4)
+                bytes.get(row)
+                for (x in 0 until width) for (j in 0..2) sums[j][to[x]] += (row[x * 4 + j].toInt() and 255).toFloat()
+                y++
+            }
+            for (x in 0 until w) {
+                val n = max(1, count[x] * (y - from))
+                var c = 255 shl 24
+                for (j in 0..2) c = c or ((sums[j][x] / n + .5f).toInt().coerceIn(0, 255) shl (16 - 8 * j))
+                out[line * w + x] = c
+            }
+        }
+        return Pixels(w, h, out)
+    }
+
+    /** The same of a finished picture that fills the window. */
+    fun upper(picture: Pixels, share: Float): Pixels = max(1, (picture.height * share).roundToInt()).let { h -> if (h >= picture.height) picture else Pixels(picture.width, h, picture.dots.copyOf(picture.width * h)) }
+}
+
+/** A piece of the page, in dp: left, top, width, height. */
+internal class Cut(val left: Float, val top: Float, val width: Float, val height: Float)
+
+/** How a small print is cut out of a picture: whole people, some skyline, and never twice the same piece beside each other. */
+internal object DayCut {
+    private val WIDE = doubleArrayOf(1.0, .8, .84, .9, .74, .8, .88, .78, 1.0, .82)
+    /** The middle of the piece, in the width of the page, and how far it lies under the horizon, in its own height. */
+    private val ASIDE = doubleArrayOf(.5, .4, .62, .5, .34, .66, .5, .6, .42, .6)
+    private val UNDER = doubleArrayOf(.12, .26, .14, .22, .24, .1, .2, .24, .12, .2)
+
+    /**
+     * The piece of a page of [width] x [height] dp for the print [i] whose width is [aspect] times its height. [horizon]: its height on the page; [people]: whom the picture shows
+     * (left, top, right, bottom).
+     */
+    fun of(i: Int, aspect: Float, width: Float, height: Float, horizon: Float, people: List<FloatArray>): Cut {
+        var best: Cut? = null
+        var least = Double.MAX_VALUE
+        val n = i % WIDE.size
+        for (step in 0..6) {
+            val z = WIDE[n] - .12 + step * .06
+            if (z > 1.0001 || z < .6) continue
+            var w = (z * width).toFloat()
+            var h = w / aspect
+            if (h > height) {
+                h = height
+                w = h * aspect
+            }
+            for (a in 0..ACROSS) for (b in 0..DOWN) {
+                val left = (width - w) * a / ACROSS
+                val top = (height - h) * b / DOWN
+                var cost = abs((left + w / 2) / width - ASIDE[n]) * 6 + abs((top + h / 2 - horizon) / h - UNDER[n]) * 9 + abs(z - WIDE[n]) * 5
+                // The line of the horizon lies inside, with some sky over it.
+                if (horizon < top + h * .12f || horizon > top + h * .8f) cost += 12
+                var there = 0
+                for (p in people) {
+                    val inside = max(0f, min(p[2], left + w) - max(p[0], left)) * max(0f, min(p[3], top + h) - max(p[1], top)) / max(1f, (p[2] - p[0]) * (p[3] - p[1]))
+                    if (inside <= 0) continue
+                    // Rather no skyline than half a head. And a little air round them: a nose at the very edge is not well either.
+                    if (inside < .999f) cost += (if (p[3] - p[1] > SMALL) 30 else 6) + 10 * min(inside, 1 - inside)
+                    else {
+                        there++
+                        if (p[0] < left + AIR || p[1] < top + AIR || p[2] > left + w - AIR || p[3] > top + h - AIR) cost += 4
+                    }
+                }
+                if (people.isNotEmpty() && there == 0) cost += 7
+                if (cost < least) {
+                    least = cost
+                    best = Cut(left, top, w, h)
+                }
+            }
+            if (h >= height) break
+        }
+        return best ?: Cut(0f, 0f, width, min(height, width / aspect))
+    }
+
+    private const val AIR = 4f
+    /** Up to this height, in dp, somebody is a boat on the far side. */
+    private const val SMALL = 36f
+    /** Places that are tried. Downwards many: between a head and the skyline there is often little room. */
+    private const val ACROSS = 12
+    private const val DOWN = 32
+}

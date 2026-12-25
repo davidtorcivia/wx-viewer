@@ -212,7 +212,11 @@ internal class Wish(val weather: Weather, val clock: Double, val amount: Double 
  * Which picture is wanted. [hour] counts from the first hour of the forecast and may lie between two. [step] counts what moves by itself:
  * it grows by 7 a second, may be a fraction, and starts again at [STEPS]. Without [moving] everything stands, and [step] is to be 0.
  */
-internal class PressMoment(val hour: Double, val step: Double = 0.0, val moving: Boolean = false, val wish: Wish? = null) {
+internal class PressMoment(
+    val hour: Double, val step: Double = 0.0, val moving: Boolean = false, val wish: Wish? = null,
+    /** Without rain, snow and lightning in the air: a picture that stands, over which somebody else lets them fall. */
+    val bare: Boolean = false,
+) {
     companion object {
         const val STEPS = 16_384
     }

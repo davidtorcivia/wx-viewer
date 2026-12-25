@@ -155,7 +155,7 @@ internal class CityMind(
 
         val clouds = clouds(a, step, moving)
         val lamps = if (max(a.house, seen) > .02) numbers.lamps else emptyList()
-        val bolt = bolt(a, step, moving, page)
+        val bolt = if (moment.bare) FloatArray(0) else bolt(a, step, moving, page)
         val heavy = max(w.rain, w.drizzle * .55)
         val pen = pen(a)
         val ink = pen.ink
@@ -176,7 +176,7 @@ internal class CityMind(
             figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat()) },
             sky = floats(facts.master[1], facts.master[3], horizon, w.ice),
             band = if (page.band != null) floats(page.band[0].toDouble(), page.band[1].toDouble(), w.bolt * (1 - w.fog), a.band) else floats(0.0, 1.0, w.bolt * (1 - w.fog), 0.0),
-            wx1 = floats(w.lid, w.fog, if (heavy > .02) heavy else 0.0, w.fall),
+            wx1 = floats(w.lid, w.fog, if (heavy > .02 && !moment.bare) heavy else 0.0, if (moment.bare) 0.0 else w.fall),
             wx2 = floats(max(w.lie, w.ice * .22), w.wet, w.wind, min(.55, w.wind * .013) * if (facts.windFromRight) 1 else -1),
             wx3 = floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)),
             sunp = sun, moonp = floats(moonX, moonY, if (a.moonUp > .01) moon.radius else 0.0, a.moonAge), moonk = soft(.05, .3, a.moonUp).toFloat(),
