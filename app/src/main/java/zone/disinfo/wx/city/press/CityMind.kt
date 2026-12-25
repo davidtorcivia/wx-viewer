@@ -30,7 +30,7 @@ internal class CityMind(
         numbers.figures.map { f -> PressFigure(f.name, sheetBox(f.box, f.width, f.height, f.dots), f.columns, f.rows, f.poses, f.inks) },
         facts.master[0].toFloat(), facts.master[1].toFloat(), (facts.master[2] - facts.master[0]).toFloat(), (facts.master[3] - facts.master[1]).toFloat(),
         numbers.panes.map { p -> numbers.flats[p.flat - 1].slide.let { PressPane(p.flat, p.box, it[0], it[1]) } },
-        numbers.skies.map { PressCloud(it.name, it.u, it.v, it.width, it.height) }, numbers.skyWidth, numbers.skyHeight, numbers.story.fronts.isNotEmpty(),
+        numbers.skies.map { PressCloud(it.name, it.u, it.v, it.width, it.height) }, numbers.skyWidth, numbers.skyHeight, numbers.story.fronts.isNotEmpty(), numbers.inks.any { it.manner == Manner.Cast },
     )
 
     private val palette = FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4)
@@ -38,6 +38,7 @@ internal class CityMind(
     /** What the palette holds now. */
     private var laid: Light? = null
     private var laidTop = 0.0
+    private var laidSlide = 1.0
     private var laidBeacon = 0.0
     private var laidBeaconBehind = 0.0
     /** The leaves of that light; null: the city is printed as it is drawn. */
@@ -50,7 +51,7 @@ internal class CityMind(
         numbers.flats.forEachIndexed { i, f ->
             v[i * 4 + 4] = f.depth.toFloat()
             v[i * 4 + 5] = if (f.indoor) 1f else 0f
-            v[i * 4 + 7] = if (f.inks.any { it > 0 && numbers.inks[it - 1].run { mirror != null && manner == Manner.Water } }) 1f else 0f
+            v[i * 4 + 7] = if (f.inks.any { it > 0 && numbers.inks[it - 1].run { mirror != null && manner == Manner.Water } }) 1f else floatArrayOf(0f, -1f, -1.2f, -1.4f)[f.plain] - if (f.isUnlit) 2f else 0f
         }
     }
     private val hasWater = numbers.inks.any { it.mirror != null }
@@ -58,22 +59,22 @@ internal class CityMind(
     private val kMoon = Colour.density(MOON)
     private val kWarm = Colour.density(Colour.lab("#f0b95e"))
 
-    private val skies = CitySkies(numbers)
     private val windows = CityWindows(numbers)
+    private val skies = CitySkies(numbers, windows)
     /** Only such a city has anything in these rows of the palette; the others are not asked for it. */
     private val hasSkies = numbers.story.fronts.isNotEmpty() || numbers.story.clouds.isNotEmpty()
     /** What the light behind a front of light makes of the inks, by the place of the front. */
     private val behindOf = numbers.story.fronts.map { f -> f.light?.let(lights::alone) }
 
-    private class Overhead(val light: Light, val step: Double, val clouds: List<CloudNow>, val fronts: List<FrontNow>)
+    private class Overhead(val light: Light, val step: Double, val slide: Double, val clouds: List<CloudNow>, val fronts: List<FrontNow>)
 
     private var overhead: Overhead? = null
 
     /** Clouds and fronts belong to the light; only what drifts needs new numbers for a step. */
-    private fun overhead(a: Light, step: Double): Overhead {
-        val now = overhead
+    private fun overhead(a: Light, step: Double, slide: Double): Overhead {
+        val now = overhead?.takeIf { it.slide == slide }
         if (now != null && now.light === a && (now.step == step || now.clouds.none { numbers.story.clouds[it.place].drift != 0.0 })) return now
-        return Overhead(a, step, skies.clouds(a, step), if (now?.light === a) now.fronts else skies.fronts(a)).also { overhead = it }
+        return Overhead(a, step, slide, skies.clouds(a, step, slide), if (now?.light === a) now.fronts else skies.fronts(a, slide)).also { overhead = it }
     }
 
     private class Burning(val light: Light, val step: Double, val panes: List<PaneNow?>)
@@ -84,10 +85,8 @@ internal class CityMind(
     private fun burning(a: Light, step: Double): Burning {
         val now = burning
         if (now != null && now.light === a && (now.step == step || now.panes.none { it?.how == Lit.Television && it.on > 0 })) return now
-        return Burning(a, step, numbers.panes.map { pane(it.id, a, step) }).also { burning = it }
+        return Burning(a, step, numbers.panes.map { windows.of(it.id, a, step) }).also { burning = it }
     }
-
-    private fun pane(id: String, a: Light, step: Double = 0.0): PaneNow? = windows.at(id, a.hour, a.clock, a.story != null, step) { (a.sides.firstOrNull() ?: a).air.lid }
 
     /** What of an ink does not change with the hour. */
     private class Wood(val takes: Double, val darkens: Double, val people: Boolean, val key: Boolean)
@@ -157,14 +156,25 @@ internal class CityMind(
         return numbers.wordInks[name].takeIf { a.wish != null || company == Company.Story } ?: CityLight.words(a.tone).let { WordInks(it, it) }
     }
 
-    fun topWords(a: Light, words: WordInk = words(a)): WordInk = facts.topInk ?: if (a.band > .5) WordInk.Pale else words
+    fun topWords(a: Light, words: WordInk = words(a)): WordInk = facts.topInk ?: onBeam(a) ?: if (a.band > .5) WordInk.Pale else words
+
+    /** Whichever letters read better on the ink that the names of places stand on, in this light. Null: the city names none. */
+    private fun onBeam(a: Light): WordInk? {
+        val key = facts.topOn ?: return null
+        val j = numbers.inks.indexOfFirst { it.key == key }
+        val colour = if (j >= 0) numbers.inks[j].let { a.on(it.colour, a.said(key), it.depth, woods[j].key, woods[j].people) } else a.said(key)?.part ?: return null
+        val ground = Colour.brightness(Colour.rgb(colour)) + .05
+        fun WordInk.bright() = Colour.brightness(doubleArrayOf(red.toDouble(), green.toDouble(), blue.toDouble())) + .05
+        return if (WordInk.Pale.bright() / ground > ground / WordInk.Dark.bright()) WordInk.Pale else WordInk.Dark
+    }
 
     private var needed: PressNeeds? = null
 
     override fun needs(moment: PressMoment): PressNeeds {
         val near = cast.near(hours, moment.hour, moment.wish, company, REACH, last)
         val now = near.filterValues { it == 0.0 }.keys.sorted()
-        var room = NEXT_BYTES
+        // A city whose people are near and heavy says how much of them all may lie on the chip.
+        var room = facts.hold?.let { min(NEXT_BYTES, (it * 1_000_000).toInt() - now.sumOf { i -> weights[i] }) } ?: NEXT_BYTES
         val next = near.entries.filter { it.value > 0 }.sortedWith(compareBy({ it.value }, { it.key })).map { it.key }.filter { i -> (weights[i] <= room).also { if (it) room -= weights[i] } }
         needed?.let { if (it.now == now && it.next == next) return it }
         return PressNeeds(now, next).also { needed = it }
@@ -179,18 +189,21 @@ internal class CityMind(
         val lay = page.lay
         val step = if (moment.moving) moment.step else 0.0
         val moving = moment.moving
-        val horizon = facts.horizon
+        val slide = lay.slide.toDouble()
+        // Where the land goes with the page, its horizon does.
+        val risen = off(numbers.flats.first(), slide)
+        val horizon = facts.horizon + risen
         val seen = beaconOn(a, step, moving)
-        palette(a, min(0.0, lay.y0.toDouble()), step, moving)
+        palette(a, min(0.0, lay.y0.toDouble()), step, moving, slide)
 
         val foot = page.foot
         // A thing (soft) that stands on the floor before us, in the house we look out of, is shown whole or not at all, never half behind the hours.
         val actors = cast.at(hours, moment.hour, a.clock, w, moment.wish, company, step, moving, lay.slide.toDouble())
-            .filterNot { it.soft && foot != null && numbers.flats[it.flat - 1].indoor && cast.box(it)[3] > foot[0] - 5 }
+            .filterNot { !it.isShown(page.wide) || it.soft && foot != null && numbers.flats[it.flat - 1].indoor && cast.box(it)[3] > foot[0] - 5 }
 
         val words = page.wordsBox?.takeIf { it[3] > it[1] }
         val number = page.numberBox
-        val sun = sun(a, before.air, words, number)
+        val sun = sun(a, before.air, words, number, risen)
         val moon = facts.moon
         val way = a.moonWay
         val told = moonAt(way)
@@ -200,11 +213,11 @@ internal class CityMind(
         if (number != null && moonY < number[3] + moon.radius + 6 && moonX > number[0] - moon.radius - 10 && moonX < number[2] + moon.radius) moonX = number[0] - moon.radius - 10
 
         val falls = w.falls || a.sides.any { it.air.falls }
-        val clouds = clouds(a, step, moving)
+        val clouds = clouds(a, step, moving, risen)
         val lamps = if (max(a.house, seen) > .02) numbers.lamps else emptyList()
-        val bolt = if (moment.bare) FloatArray(0) else bolt(a, step, moving, page)
-        val over = overhead(a, step)
-        if (behind != null) behind(a, behind, step, sun(a, behind.air, words, number)[3], moment.bare)
+        val bolt = if (moment.bare) FloatArray(0) else bolt(a, step, moving, page, horizon)
+        val over = overhead(a, step, slide)
+        if (behind != null) behind(a, behind, step, sun(a, behind.air, words, number, risen)[3], moment.bare)
         val heavy = max(w.rain, w.drizzle * .55)
         val pen = pen(a)
         val ink = pen.ink
@@ -216,7 +229,7 @@ internal class CityMind(
         val quiet = page.wordsBox != null || page.numberBox != null
         return PressFrame(
             palette = palette, paletteTurn = paletteTurn,
-            figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat(), it.size.toFloat()) },
+            figures = actors.map { FigureAt(it.figure, it.x.toFloat(), it.y.toFloat(), it.pose, it.flat, it.flip, it.bend.toFloat(), it.size.toFloat(), it.person?.inside?.toFloat() ?: 0f, it.person?.throwsX?.toFloat() ?: 0f, it.person?.throwsY?.toFloat() ?: 0f) },
             sky = floats(facts.master[1], facts.master[3], horizon, w.ice),
             band = if (page.band != null) floats(page.band[0].toDouble(), page.band[1].toDouble(), head(before), a.band) else floats(0.0, 1.0, head(before), 0.0),
             wx1 = wx1(before, moment.bare), wx2 = wx2(before, w.wind), wx3 = wx3(before, step),
@@ -229,8 +242,8 @@ internal class CityMind(
             nc = clouds.size, cw = clouds.flat(4) { it.place }, ci = clouds.flat(4) { it.cut },
             fd = depths.also { d -> numbers.flats.forEachIndexed { i, f -> d[i * 4 + 6] = (f.slide[1] * lay.slide).toFloat() } },
             nl = lamps.size,
-            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house * twinkle(l, step, moving)) },
-            lq = lamps.flat(4) { l -> floats(l.pool[0], l.pool[1], l.pool[2], if (l.beacon) 0.0 else max(w.wet, w.rain)) },
+            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house * (l.hours?.let { CityLight.lampsBy(it, a.skyClock) } ?: 1.0) * twinkle(l, step, moving)) },
+            lq = lamps.flat(4) { l -> floats(if (l.soft) -l.pool[0] else l.pool[0], if (l.strong) -l.pool[1] else l.pool[1], l.pool[2], if (l.beacon) 0.0 else max(w.wet, w.rain)) },
             lc = lamps.flat(3) { l -> if (l.beacon) Colour.density(Colour.lab(a.beacon.colour)) else kWarm },
             nz = bolt.size / 3, bz = bolt,
             paper = paper, kBand = a.bandColour?.let { Colour.density(it) } ?: FloatArray(3),
@@ -243,7 +256,7 @@ internal class CityMind(
             words = ink, number = pen.number, top = topWords(a, ink), falls = falls,
             moves = moving && (hasWater || falls || w.bolt > .45 || w.fog > 0 || w.lid > .02 || clouds.isNotEmpty() && w.wind > 0 || a.beacon.flash && numbers.lamps.any { it.beacon } || actors.any { it.moves } ||
                 over.clouds.any { numbers.story.clouds[it.place].drift != 0.0 } || facts.twinkle > 0 && lamps.any { !it.beacon } || burning?.panes?.any { it?.how == Lit.Television && it.on > 0 } == true),
-            skies = over.clouds.size, skiesOverLand = over.clouds.any { it.over > 0 }, fronts = over.fronts.size, frontOfWeather = behind != null,
+            skies = over.clouds.size, skiesOverLand = over.clouds.any { it.over > 0 }, fronts = over.fronts.size, frontOfWeather = behind != null, casts = over.fronts.any { it.facts.cast != null },
         )
     }
 
@@ -271,11 +284,11 @@ internal class CityMind(
 
     private fun wx1(a: Light, bare: Boolean) = a.air.let { w ->
         val heavy = max(w.rain, w.drizzle * .55)
-        floats(if (facts.hasDeck) w.lid else 0.0, w.fog, if (heavy > .02 && !bare) heavy + POUR * soft(.88, .98, heavy) else 0.0, if (bare) 0.0 else w.fall)
+        floats(if (facts.hasDeck) w.lid else 0.0, w.fog, if (heavy > .02 && !bare) heavy + if (saysItsRain) 0.0 else POUR * soft(.88, .98, heavy) else 0.0, if (bare) 0.0 else w.fall)
     }
 
     /** The [wind] and the slant of what falls belong to the whole sheet. */
-    private fun wx2(a: Light, wind: Double) = a.air.let { w -> floats(maxOf(w.lie, w.up, w.ice * .22), w.wet, wind, min(.55, wind * .013) * if (facts.windFromRight) 1 else -1) }
+    private fun wx2(a: Light, wind: Double) = a.air.let { w -> floats(maxOf(w.lie, w.up, w.ice * .22), w.wet, wind, min(facts.slant, wind * .013) * if (facts.windFromRight) 1 else -1) }
 
     private fun wx3(a: Light, step: Double) = a.air.let { w -> floats(step, clamp(1 - a.day * 3) * (1 - w.lid) * (1 - w.fog) * (1 - w.smoke) * (1 - .45 * a.moonUp), w.heat, soft(.15, .6, a.day)) }
 
@@ -309,18 +322,19 @@ internal class CityMind(
     }
 
     /** x, y, radius and strength in this [air]. Beside the number the sun steps aside, it is never half there; under letters it goes out. */
-    private fun sun(a: Light, air: Air, words: FloatArray?, number: FloatArray?): FloatArray {
+    private fun sun(a: Light, air: Air, words: FloatArray?, number: FloatArray?, risen: Double): FloatArray {
         val s = a.sun ?: return FloatArray(4)
         val r = facts.sun.radius
         var x = s.x
-        if (number != null && s.y > number[1] - r - 6 && s.y < number[3] + r + 6 && x > number[0] - r) {
+        val y = s.y + risen
+        if (number != null && y > number[1] - r - 6 && y < number[3] + r + 6 && x > number[0] - r) {
             val right = number[2] + r + 9
-            if (x < right && !(x < (number[0] + number[2]) / 2 && s.y > number[3] - 20)) x = right
+            if (x < right && !(x < (number[0] + number[2]) / 2 && y > number[3] - 20)) x = right
         }
         var strength = clamp(1 - air.lid * 1.15) * (1 - air.fog * .55)
-        if (words != null) strength *= soft(words[3] - 6.0, words[3] + r + 10, s.y)
-        if (number != null) strength *= soft(r * .4, r + 10, hypot(max(max(number[0] - x, x - number[2]), 0.0), max(max(number[1] - s.y, s.y - number[3]), 0.0)))
-        return floats(x, s.y, r * (1 + .12 * s.low), strength)
+        if (words != null) strength *= soft(words[3] - 6.0, words[3] + r + 10, y)
+        if (number != null) strength *= soft(r * .4, r + 10, hypot(max(max(number[0] - x, x - number[2]), 0.0), max(max(number[1] - y, y - number[3]), 0.0)))
+        return floats(x, y, r * (1 + .12 * s.low), strength)
     }
 
     /** How brightly the tower burns. A flash goes up and down once in eight seconds; without motion it stands. */
@@ -329,7 +343,7 @@ internal class CityMind(
 
     private class Cloud(val place: FloatArray, val cut: FloatArray)
 
-    private fun clouds(a: Light, step: Double, moving: Boolean): List<Cloud> {
+    private fun clouds(a: Light, step: Double, moving: Boolean, risen: Double): List<Cloud> {
         val w = a.air
         val drift = (if (a.wish != null) a.clock else a.hour) * 26 + if (moving) step * .02 * w.wind * .1 else 0.0
         val left = facts.master[0]
@@ -341,20 +355,20 @@ internal class CityMind(
             val c = CLOUDS[kind.toInt()]
             val wide = c[1] * size
             val at = left - wide + ((x - left + wide + drift * .5) % (span + wide) + span + wide) % (span + wide)
-            out += Cloud(floats(at, y, size, strength), floats(c[0], c[1], c[2], 0.0))
+            out += Cloud(floats(at, if (facts.cloudsTold) y else y + risen, size, strength), floats(c[0], c[1], c[2], 0.0))
         }
         return out
     }
 
     /**
-     * One strike: born high in the cloud, uneven, with two branches that die in the air. Three numbers a point: x, y, half its width; below nought a
-     * new branch begins. It is there for 3 steps of every 46, another one each time, and always where nothing moves.
+     * One strike, as lightning goes: a few long runs that are almost straight, between them a short sharp jog, no two alike, and fewer when the way is short. It is thick at its head and a
+     * hair at its foot; one branch or two go on where the stem turns off, and die in the air. Three numbers a point: x, y, half its width; below nought a new branch begins. It is there
+     * for 3 steps of every 46, another one each time, and always where nothing moves. Line by line that of the kit: the order in which chance is asked counts.
      */
-    private fun bolt(a: Light, step: Double, moving: Boolean, page: PressPage): FloatArray {
+    private fun bolt(a: Light, step: Double, moving: Boolean, page: PressPage, horizon: Double): FloatArray {
         if (a.air.bolt <= .45 || moving && step % 46 >= 3) return FloatArray(0)
         val r = Chance(7 + whole(if (a.wish != null) a.clock else a.hour) * 3 + if (moving) floor(step / 46).toLong() else 0)
         val number = page.numberBox
-        val horizon = facts.horizon
         val own = facts.bolt
         var x0 = (own?.get(0)?.get(0) ?: (horizon * .3 + 90)) + (r.next() - .5) * 16
         var y0 = own?.get(0)?.get(1) ?: (horizon - 190)
@@ -363,44 +377,85 @@ internal class CityMind(
         page.wordsBox?.let { if (it[3] > it[1]) y0 = max(y0, it[3] + 8.0) }
         var side = 0
         if (number != null && number[3] > y0) {
-            if (own != null) {
+            val left = page.lay.x0
+            val atRight = number[0] + number[2] > 2 * left + page.lay.width / page.lay.dots
+            if (own != null && !atRight) {
                 if (number[0] < 200) x0 = max(x0, number[2] + 22.0)
-            } else {
+            } else if (own == null || max(x0, x1) + 17 > number[0] && min(x0, x1) < number[2]) {
                 // The whole strike stands beside the number, on the left if there is room, and its branches grow away from it.
-                val room = number[0] - page.lay.x0 > 90
-                val aside = if (room) min(0.0, number[0] - 40 - max(x0, x1)) else max(0.0, number[2] + 40 - min(x0, x1))
+                val room = number[0] - left > 90
+                val aside = if (room) min(0.0, number[0] - facts.boltGap - max(x0, x1)) else max(0.0, number[2] + 40 - min(x0, x1))
                 x0 += aside
                 x1 += aside
                 side = if (room) -1 else 1
             }
         }
-        val out = FloatArray(PressFrame.BOLT * 3)
-        var n = 0
-        fun put(line: List<DoubleArray>) = line.forEachIndexed { i, p ->
-            if (n + 3 > out.size) return@forEachIndexed
-            out[n++] = p[0].toFloat()
-            out[n++] = p[1].toFloat()
-            out[n++] = (if (i > 0) p[2] else -p[2]).toFloat()
-        }
-        // Its head grows out of the cloud: it has no end there.
-        val trunk = List(TRUNK) { i ->
-            val t = i / (TRUNK - 1.0)
-            val inside = i in 1 until TRUNK - 1
-            val aside = if (inside) (if (i % 2 != 0) 1 else -1) * (4 + r.next() * 11) * (1 - .35 * t) else 0.0
-            doubleArrayOf(mix(x0, x1, t) + aside, mix(y0, y1, t.pow(.94)) + if (inside) (r.next() - .5) * 8 else 0.0, mix(1.9, .55, t) * min(1.0, .10 + i * .40))
-        }
-        put(trunk)
-        for ((from, way) in listOf(4 to if (side != 0) side else 1, 7 to if (side != 0) side else -1)) {
-            var (x, y, wide) = trunk[from]
-            val branch = arrayListOf(doubleArrayOf(x, y, wide * .55))
-            for (i in 0 until 6) {
-                x += way * (5 + r.next() * 13)
-                y += 5 + r.next() * 13
-                branch += doubleArrayOf(x, y, mix(wide * .5, .22, i / 5.0))
+        class Run(val long: Double, val jog: Double, val leans: Double, val back: Double)
+        class Corner(val at: Int, val way: Int)
+
+        val high = max(20.0, hypot(x1 - x0, y1 - y0))
+        val n = clamp(whole(high / 46).toDouble(), 2.0, 5.0).toInt()
+        val scale = clamp(high / 170, .55, 1.0)
+        val first = if (n > 3) 1 else 0
+        var way = if (r.next() < .5) -1 else 1
+        var all = 0.0
+        val runs = List(n) { i ->
+            // A branch goes on in the way of its run, so that it never crosses the stem.
+            if (side != 0 && i == first) way = side
+            val long = (if (i > 0) .55 else .40) + (if (i > 0) 1.5 else .75) * r.next()
+            val jog = if (i < n - 1) .09 + .13 * r.next() else 0.0
+            Run(long, jog, way * (1.5 + 4.5 * r.next()) * scale, -way * (6 + 8.5 * r.next()) * scale).also {
+                all += long + jog
+                if (r.next() < .78) way = -way
             }
-            put(branch)
         }
-        return out.copyOf(n)
+        val stem = ArrayList<DoubleArray>()
+        val turns = ArrayList<Corner>()
+        var aside = 0.0
+        var t = 0.0
+        // Its head grows out of the cloud: it has no end there.
+        fun wide(t: Double) = mix(1.9, .26, t.pow(.8)) * mix(.72, 1.0, scale) * min(1.0, .10 + t * 4.6)
+        fun go(t: Double, aside: Double) = stem.add(doubleArrayOf(mix(x0, x1, t) + aside, mix(y0, y1, t), wide(t)))
+        go(0.0, 0.0)
+        runs.forEachIndexed { i, run ->
+            val end = t + run.long / all
+            // The hand is never quite straight.
+            go(mix(t, end, .42 + .2 * r.next()), mix(aside, aside + run.leans, .5) + (r.next() - .5) * 2.6 * scale)
+            aside = clamp(aside + run.leans, -15.0, 15.0)
+            if (i == n - 1) aside *= .4
+            go(end, aside)
+            if (run.jog != 0.0) {
+                turns += Corner(stem.lastIndex, if (run.back > 0) -1 else 1)
+                aside = clamp(aside + run.back, -15.0, 15.0)
+                t = end + run.jog / all
+                go(t, aside)
+            }
+        }
+        val out = ArrayList<Float>()
+        fun put(line: List<DoubleArray>) = line.forEachIndexed { i, p ->
+            out += p[0].toFloat()
+            out += p[1].toFloat()
+            out += (if (i > 0) p[2] else -p[2]).toFloat()
+        }
+        put(stem)
+        val branches = arrayListOf(first to .27 + .13 * r.next())
+        if (turns.size > first + 1 && r.next() < .6) branches += first + 1 to .15 + .10 * r.next()
+        for ((k, share) in branches) {
+            val d = turns[k].way
+            val (x, y, w) = stem[turns[k].at]
+            val long = high * share
+            val steep = .5 + .4 * r.next()
+            val bend = .42 + .3 * r.next()
+            val jog = .05 + .12 * r.next()
+            val bx = x + d * long * steep * bend
+            val by = y + long * bend
+            if (side != 0 && d != side) continue
+            put(listOf(
+                doubleArrayOf(x, y, w * .6), doubleArrayOf(bx, by, w * .42), doubleArrayOf(bx + d * long * jog, by + long * .05, w * .36),
+                doubleArrayOf(bx + d * long * (jog + steep * (1 - bend) * .6), by + long * (1 - bend), .16),
+            ))
+        }
+        return FloatArray(min(out.size, PressFrame.BOLT * 3)) { out[it] }
     }
 
     private fun set(x: Int, y: Int, a: Double, b: Double, c: Double, d: Double) {
@@ -417,12 +472,13 @@ internal class CityMind(
         palette[i + 3] = last.toFloat()
     }
 
-    private fun palette(a: Light, skyTop: Double, step: Double, moving: Boolean) {
+    private fun palette(a: Light, skyTop: Double, step: Double, moving: Boolean, slide: Double) {
         val before = a.sides.getOrNull(0) ?: a
         val behind = a.sides.getOrNull(1)
         val beacon = beaconOn(before, step, moving)
         val beaconBehind = if (behind == null) 0.0 else beaconOn(behind, step, moving)
-        val isNew = a !== laid || skyTop != laidTop || beacon != laidBeacon || beaconBehind != laidBeaconBehind
+        val slides = facts.moves && slide != laidSlide
+        val isNew = a !== laid || slides || skyTop != laidTop || beacon != laidBeacon || beaconBehind != laidBeaconBehind
         if (isNew) {
             val first = laid == null
             laid = a
@@ -431,16 +487,18 @@ internal class CityMind(
             laidBeaconBehind = beaconBehind
             paletteTurn++
             season = if (facts.leaves != null && hours.day != null) Season.of(facts.leaves, hours, a.hour) else null
-            if (first) grades()
+            laidSlide = slide
+            if (first || slides) grades(slide)
             if (hasSkies) {
                 clear(PaletteDots.ROW, 0, PaletteDots.LINES)
                 for (y in PaletteDots.INKS_BEHIND..PaletteDots.SKY_BEHIND) clear(y, 0, PressFrame.PALETTE_WIDTH)
             }
-            light(before, skyTop, beacon, isBehind = false)
-            if (behind != null) light(behind, skyTop, beaconBehind, isBehind = true)
+            light(before, skyTop, beacon, isBehind = false, slide)
+            if (behind != null) light(behind, skyTop, beaconBehind, isBehind = true, slide)
         }
+        if (hand(step, a, slide) && !isNew) paletteTurn++
         if (hasSkies) {
-            val over = overhead(a, step)
+            val over = overhead(a, step, slide)
             var turned = false
             over.clouds.forEachIndexed { i, c -> for (k in 0 until PaletteDots.CLOUD) if (put(PaletteDots.CLOUDS + i * PaletteDots.CLOUD + k, PaletteDots.ROW, c.dots, k * 4, 4)) turned = true }
             if (isNew) {
@@ -465,6 +523,80 @@ internal class CityMind(
             }
             if (turned && !isNew) paletteTurn++
         }
+    }
+
+    /** How far a flat has gone on a page of this [slide]: only where the whole land goes with the page. Elsewhere all is told as it stands there. */
+    private fun off(flat: FlatFacts?, slide: Double) = if (facts.moves && flat != null) flat.slide[1] * slide else 0.0
+    private fun off(flat: String?, slide: Double) = if (!facts.moves) 0.0 else off(numbers.flats.find { it.name == flat }, slide)
+
+    /** The height in the sky of the city that is seen at [y], where the horizon has [risen]: only its lower part gives way, what stands behind the words stays. */
+    private fun rest(y: Double, risen: Double): Double {
+        if (risen == 0.0) return y
+        val foot = facts.horizon + risen
+        val from = foot * .75
+        val u = clamp((y - from) / (foot * 1.04 - from))
+        return y - risen * u * u * u
+    }
+
+    /** It says how thick its rain falls, so the rule of this app has nothing to add. */
+    private val saysItsRain = facts.strokes != null || numbers.story.shafts != null
+    /** `rain` in a light is the ink of the strokes, unless a cloak or a coat is printed in an ink of that name. */
+    private val rainIsAnInk = numbers.inks.any { it.key.substringAfterLast('.') == "rain" }
+
+    /** What falls, low sun, steam, stars and seams: dots of row 4 that every city has, `lines` of the kit. True if any of it is new. */
+    private fun hand(step: Double, a: Light, slide: Double): Boolean {
+        var isNew = false
+        fun lay(x: Int, v: FloatArray) { if (put(x, PaletteDots.ROW, v)) isNew = true }
+        fun lay(x: Int, a: Double, b: Double, c: Double, d: Double) = lay(x, floats(a, b, c, d))
+        val air = a.air
+        val story = numbers.story
+        val told = a.story != null
+
+        val rain = FloatArray(4)
+        val inks = if (rainIsAnInk) emptyList() else a.own.mapNotNull { s -> s.own.ink("rain")?.let { Colour.density(it) to s.share } }
+        val much = inks.sumOf { it.second }
+        for ((ink, share) in inks) for (k in 0..2) rain[k] += (ink[k] * share / much).toFloat()
+        rain[3] = min(1.0, much).toFloat()
+        lay(PaletteDots.RAIN, rain)
+        val strokes = facts.strokes
+        if (strokes == null) lay(PaletteDots.STROKES, 1.0, 1.0, 1.0, 1.0) else lay(PaletteDots.STROKES, strokes[0], strokes[1], strokes[2], strokes[3])
+
+        val low = story.low?.takeIf { told && a.hour > it.at.first()[0] && a.hour < it.at.last()[0] }
+        val sun = low?.let { softWayAt(it.at, a.hour) }
+        lay(PaletteDots.LOW_SUN, sun?.get(0) ?: 0.0, sun?.get(1) ?: 0.0, low?.lean ?: 0.0, 0.0)
+        if (low != null) lay(PaletteDots.LOW_SUN + 1, Colour.density(low.colour))
+
+        val shafts = story.shafts?.takeIf { air.rain > .01 || air.drizzle > .01 }
+        val at = shafts?.let { if (told) softWayAt(it.at, a.hour) else it.forecast } ?: DoubleArray(5)
+        val drizzles = shafts != null && !told && air.drizzle > air.rain
+        lay(PaletteDots.SHAFTS, at[0], at[1], at[2], at[3])
+        lay(PaletteDots.SHAFTS + 1, if (shafts != null) 1.0 else 0.0, if (drizzles) .85 else story.shafts?.rest ?: .12, at[4], if (drizzles) 1.0 else 0.0)
+
+        // The clock of what falls is that of the sheet; where nothing falls nobody asks for it.
+        lay(PaletteDots.FALL_CLOCK, if (air.falls || a.sides.any { it.air.falls }) step else 0.0, 0.0, 0.0, 0.0)
+
+        val steam = story.steam
+        val rises = if (steam == null) 0.0 else if (told) steam.hours.maxOfOrNull { (from, to) -> soft(from - .25, from + .25, a.hour) * (1 - soft(to - .25, to + .25, a.hour)) } ?: 0.0
+        else steam.weathers.maxOfOrNull { (air.has[it] ?: 0.0) * (1 - soft(9.5, 11.0, a.clock)) * soft(4.0, 5.0, a.clock) } ?: 0.0
+        lay(PaletteDots.HAND, (if (facts.wipesItself) 1.0 else 0.0) + if (facts.snowIsCut) 2.0 else 0.0, if (facts.fogTakesLines) 1.0 else 0.0, rises, if (steam != null) floor(step / 4) * .37 else 0.0)
+        if (steam != null) {
+            lay(PaletteDots.HAND + 1, steam.at[0], steam.at[1] + off(steam.on, slide), if (air.wind < 7) .34 else if (air.wind < 20) 1.1 else 2.6, numbers.flats.indexOfFirst { it.name == steam.on }.let { if (it < 0) 99.0 else it + 1.0 })
+            lay(PaletteDots.HAND + 2, Colour.density(steam.colour) + steam.length.toFloat())
+        }
+        for (i in 0 until PressFrame.STARS) story.stars.getOrNull(i).let { s -> if (s == null) lay(PaletteDots.STARS + i, 0.0, 0.0, 0.0, 0.0) else lay(PaletteDots.STARS + i, s[0], s[1], s[2], s[3]) }
+        lay(PaletteDots.SEAMS, if (facts.hasSeams) 1.0 else 0.0, if (facts.isRimless) 1.0 else 0.0, strokes?.get(4) ?: 0.0, 0.0)
+        return isNew
+    }
+
+    /** As [wayAt], but softly from one to the next, and holding at both ends. */
+    private fun softWayAt(way: List<DoubleArray>, v: Double): DoubleArray {
+        val h = clamp(v, way.first()[0], way.last()[0])
+        var i = 0
+        while (i < way.size - 2 && h > way[i + 1][0]) i++
+        val a = way[i]
+        val b = way.getOrElse(i + 1) { a }
+        val t = if (b[0] > a[0]) soft(a[0], b[0], h) else 0.0
+        return DoubleArray(a.size - 1) { mix(a[it + 1], b[it + 1], t) }
     }
 
     private fun clear(y: Int, from: Int, to: Int) = palette.fill(0f, (y * PressFrame.PALETTE_WIDTH + from) * 4, (y * PressFrame.PALETTE_WIDTH + to) * 4)
@@ -506,8 +638,8 @@ internal class CityMind(
     }
 
     /** All inks, the sky, lines and bare paper in one light: rows 0 to 4, or their places for what is behind a change of weather. */
-    private fun light(a: Light, skyTop: Double, beacon: Double, isBehind: Boolean) {
-        for (j in numbers.inks.indices) shown(j).let { ink(j + 1, numbers.inks[it], woods[it], a, beacon, isBehind) }
+    private fun light(a: Light, skyTop: Double, beacon: Double, isBehind: Boolean, slide: Double) {
+        for (j in numbers.inks.indices) shown(j).let { ink(j + 1, numbers.inks[it], woods[it], a, beacon, isBehind, slide) }
         val w = a.air
         val top = facts.master[1]
         val bottom = facts.master[3]
@@ -518,7 +650,7 @@ internal class CityMind(
         // A sky over snow or ice may be colder than the paper.
         val lightest = if (w.lie > .1 || w.ice > .1) Colour.PURE else Colour.INK
         for (i in 0 until PressFrame.PALETTE_WIDTH) {
-            a.tone.skyAt((mix(top, bottom, i / 254.0) - skyTop) / (facts.horizon - skyTop), colour)
+            a.tone.skyAt((rest(mix(top, bottom, i / 254.0), off(numbers.flats.first(), slide)) - skyTop) / (facts.horizon - skyTop), colour)
             setInk(i, sky, colour, 0.0, lightest)
         }
         for (f in 0..MAX_FLATS) {
@@ -534,12 +666,13 @@ internal class CityMind(
     }
 
     /** The wipes belong to the city, not to the hour. */
-    private fun grades() {
+    private fun grades(slide: Double) {
         val top = facts.master[1]
         val bottom = facts.master[3]
         numbers.grades.forEachIndexed { j, g ->
+            val gone = off(numbers.inks.firstOrNull { it.grade == j + 1 }?.flat, slide)
             for (i in 0 until PressFrame.PALETTE_WIDTH) {
-                val y = mix(top, bottom, i / 254.0)
+                val y = mix(top, bottom, i / 254.0) - gone
                 var n = 0
                 while (n < g.size - 2 && y >= g[n + 1].first) n++
                 val t = clamp((y - g[n].first) / (g[n + 1].first - g[n].first).let { if (it == 0.0) 1.0 else it })
@@ -548,7 +681,7 @@ internal class CityMind(
         }
     }
 
-    private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double, isBehind: Boolean) {
+    private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double, isBehind: Boolean, slide: Double) {
         val w = a.air
         val own = a.said(k.key)
         val s = season
@@ -575,10 +708,14 @@ internal class CityMind(
                 kind = 1
                 takes = wood.takes
             }
-            Manner.Wet -> kind = 2
+            // A puddle brighter than its road says how much of that it takes away.
+            Manner.Wet -> {
+                kind = 2
+                takes = k.takes ?: 0.0
+            }
             Manner.WetLamp -> {
                 kind = 7
-                if (k.pane != null) pane(k.pane, a).let { p ->
+                if (k.pane != null) windows.of(k.pane, a).let { p ->
                     // The light of that window in the wet street.
                     load *= p?.on ?: 0.0
                     p?.colour?.let { c = it }
@@ -586,6 +723,8 @@ internal class CityMind(
             }
             Manner.Ice -> kind = 6
             Manner.Snow -> kind = 3
+            // Not printed: where it is drawn the lamp of a room falls.
+            Manner.Cast -> kind = PaletteDots.CAST_KIND
             Manner.Dry -> {
                 kind = 5
                 if (s != null && !k.loose) load *= 1 - s.bare
@@ -633,15 +772,15 @@ internal class CityMind(
             }
         }
         if (k.veil) {
-            kind = 9
+            kind = if (k.lit != null) PaletteDots.OWN_VEIL_KIND else 9
             load = burns
-            c = LIT
+            c = k.lit ?: LIT
         }
         if (k.panes) kind = PaletteDots.PANE_KIND
         val row = if (isBehind) PaletteDots.INKS_BEHIND else 0
         if (k.pure) setInk(x, row, k.colour, load, Colour.PURE) else setInk(x, row, c, load)
-        set(x, row + 1, kind.toDouble(), takes, darkens, if (isBehind) 1.0 else k.grade.toDouble())
-        if (!isBehind) k.mirror?.let { set(x, 2, it[0], it[1], k.ripple, 1 + k.own) }
+        set(x, row + 1, kind.toDouble(), takes, darkens, if (isBehind) 1.0 else k.grade + if (k.isGround) .3 else if (k.isMatt) .15 else 0.0)
+        if (!isBehind) k.mirror?.let { set(x, 2, it[0] + off(k.flat, slide), it[1], k.ripple, 1 + k.own) }
     }
 
     companion object {
@@ -651,7 +790,6 @@ internal class CityMind(
 
         private const val MAX_FLATS = CityNumbers.MAX_FLATS
         private const val MAX_CLOUDS = 6
-        private const val TRUNK = 13
 
         private val MOON = Colour.lab("#f3e9cb")
         private val SUN = Colour.lab("#fff3d2")
@@ -705,6 +843,11 @@ internal class CityMind(
             "water" to doubleArrayOf(.034, .85, .044, .05, -1.0, .012, .024, .08, 0.0, .6, 0.0, 1.0),
             "straw" to doubleArrayOf(0.0, .5, 0.0, .046, 78.0, .022, .036, .13, .02, 0.0, 0.0, .8),
             "soot" to doubleArrayOf(0.0, .5, 0.0, .034, 87.0, .012, .044, .05, .018, 0.0, 0.0, 1.0),
+            // Upright wood, long level strokes, a brick wall printed level, light ground: only by name.
+            "stave" to doubleArrayOf(0.0, 1.0, 0.0, .07, 88.0, .02, .03, .09, 0.0, 0.0, 0.0, 1.0),
+            "board" to doubleArrayOf(.036, .7, .04, .036, 2.0, .012, .034, .08, 0.0, .34, 0.0, .6),
+            "course" to doubleArrayOf(.024, 1.5, .036, .03, 3.0, .012, .034, .05, .02, .08, 0.0, 1.0),
+            "paving" to doubleArrayOf(.018, 1.2, .026, .022, 88.0, .016, .026, .05, 0.0, .06, 0.0, .5),
             "field" to doubleArrayOf(0.0, .5, 0.0, .03, 84.0, .008, .032, .09, 0.0, 0.0, .018, .6),
         )
 

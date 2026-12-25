@@ -36,8 +36,8 @@ internal class CameraScene(
             fun tenth(v: Double) = BigDecimal(v).setScale(1, RoundingMode.HALF_UP).toDouble()
             val f = numbers.city
             return CameraScene(
-                f.master, f.page[2], f.pan, f.wide, f.widePan, f.lintel, f.least, f.number, listOf(1.0), numbers.flats.associate { it.name to it.slide },
-                f.boxes + lives.map { (i, b) ->
+                f.master, f.page[2], f.pan, f.wide, f.widePan, f.lintel, f.least, f.number, f.slides, numbers.flats.associate { it.name to it.slide },
+                f.boxes + lives.filterKeys { i -> f.boxes.none { it.name == "people on ${numbers.flats[i].name}" } }.map { (i, b) ->
                     val name = numbers.flats[i].name
                     CameraBox("people on $name", "life", name, doubleArrayOf(tenth(max(0.0, b[0])), tenth(b[1]), tenth(min(OLD_WIDTH, b[2])), tenth(b[3])))
                 },
@@ -231,7 +231,7 @@ internal object PageLayout {
                 if (over) box(x0 - 60, y0 - 60, x0 + w.width / s + 60, w.words / s + y0) else null,
                 if (over && n != null) box(n.left / s + x0 - 6, n.top / s + y0 - 6, (n.left + nw) / s + x0 + 6, (n.top + nh) / s + y0 + 6) else null,
                 if (over) floatArrayOf((w.foot / s + y0).toFloat(), ((w.foot + 46) / s + y0).toFloat()) else null,
-                floatArrayOf((names - 12).toFloat(), (names + if (scene.lintel != null) 40 else 30).toFloat()),
+                floatArrayOf((names - 12).toFloat(), (names + if (scene.lintel != null) 40 else 30).toFloat()), w.width,
             ),
             look, n?.left, n?.let { if (it.left < 27) null else it.left + nw }, n?.top, n?.let { nh },
             scene.boxes.filter { it.kind == "life" || it.kind == "hero" }.minOfOrNull { b -> (b.box[1] + (scene.flats[b.flat]?.get(1) ?: 0.0) * look.slide - y0) * s }?.coerceIn(0.0, max(0.0, w.foot)) ?: max(0.0, w.foot),

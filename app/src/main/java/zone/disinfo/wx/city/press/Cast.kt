@@ -20,7 +20,10 @@ internal enum class Company {
 }
 
 /** Somebody at one moment, [CAST.at] of the kit. */
-internal class Actor(val figure: Int, val x: Double, val y: Double, val pose: Int, /** From 1, the farthest. */ val flat: Int, val flip: Boolean, val bend: Double, val soft: Boolean, val plant: Boolean, val moves: Boolean, /** 1 as they are drawn. */ val size: Double = 1.0)
+internal class Actor(val figure: Int, val x: Double, val y: Double, val pose: Int, /** From 1, the farthest. */ val flat: Int, val flip: Boolean, val bend: Double, val soft: Boolean, val plant: Boolean, val moves: Boolean, /** 1 as they are drawn. */ val size: Double = 1.0, /** See [Person]; null for a plant. */ val person: Person? = null) {
+    /** On a page of so many dp. */
+    fun isShown(wide: Double) = person == null || wide >= person.wide
+}
 
 /**
  * Who is there. Whoever walks goes on in whole steps of the pose, so feet do not slip. Trees sway with two slow waves; a boat glides on while the
@@ -42,14 +45,19 @@ internal class CityCast(private val numbers: CityNumbers) {
     /** The weather and the clock by which people of a chosen weather come; null: those of the story do. */
     private fun byWeather(weather: Weather, wish: Wish?, company: Company): Weather? = if (wish != null) wish.weather else if (company == Company.Weather) weather else null
 
-    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?, warmth: Double?, lid: () -> Double): Boolean {
+    /** [warmth] is null where nobody tells it, neither the hours nor the [Wish]. */
+    private fun Person.isThere(hour: Double, clock: Double, weather: Weather?, warmth: Double?, wish: Wish?, lid: () -> Double): Boolean {
         // Somebody at home is there while that window is lit, and gone with its light.
         if (window != null) return (weather != null || hour >= from && hour <= to) && (windows.at(window, hour, clock, weather == null, lid = lid)?.on ?: 0.0) > 0
         if (weathers == null) return weather == null && hour >= from && hour <= to
-        if (weather == null || weather !in weathers || warm != null && warmth != null && !(warmth >= warm.start && warmth < warm.endInclusive)) return false
+        if (weather == null || weather !in weathers) return false
+        // A weather that is only looked at is as warm as anybody likes, but for those who are dressed by the kit's own rule.
+        if (warm != null && (wish == null || warmth != null) && !warm.holds(warmth ?: UNTOLD) || temp != null && !temp.holds(warmth ?: MILD)) return false
         val c = if (from <= to || clock >= from) clock else clock + 24
         return c >= from && c <= if (to < from) to + 24 else to
     }
+
+    private fun ClosedFloatingPointRange<Double>.holds(warmth: Double) = warmth >= start && warmth < endInclusive
 
     /** Who is there at [hour] while nothing moves. */
     fun at(hours: Hours, hour: Double, company: Company): List<Actor> = at(hours, hour, hours.clock(hour), hours.air(hour), null, company, 0.0, false, 0.0)
@@ -66,10 +74,10 @@ internal class CityCast(private val numbers: CityNumbers) {
             out += Actor(i, p.x + numbers.flats[j].slide[0] * slide, p.y + numbers.flats[j].slide[1] * slide, 0, j + 1, p.flip, bend, soft = false, plant = true, moves = p.sway != 0.0)
         }
         val weather = byWeather(weatherAt(hours, hour), wish, company)
-        val warmth = warmth(hours, hour)
+        val warmth = if (wish == null) warmth(hours, hour) else wish.temperature
         for (p in numbers.story.people) {
             val i = figureOf[p.who] ?: continue
-            if (!p.isThere(hour, clock, weather, if (wish == null) warmth else null) { air.lid }) continue
+            if (!p.isThere(hour, clock, weather, warmth, wish) { air.lid }) continue
             val f = numbers.figures[i]
             val j = flat(p.on)
             var x: Double
@@ -108,7 +116,7 @@ internal class CityCast(private val numbers: CityNumbers) {
                 val lane = p.laneTo - p.laneFrom
                 x = ((x - p.laneFrom + p.glide * step) % lane + lane) % lane + p.laneFrom
             }
-            out += Actor(i, x + numbers.flats[j].slide[0] * slide, y + numbers.flats[j].slide[1] * slide, pose % f.poses, j + 1, flip, 0.0, p.soft || p.window != null, plant = false, moves = p.glide != 0.0 || (p.poses?.distinct()?.size ?: 1) > 1, size = size)
+            out += Actor(i, x + numbers.flats[j].slide[0] * slide + (p.tall?.get(0) ?: 0.0) * (1 - slide), y + numbers.flats[j].slide[1] * slide + (p.tall?.get(1) ?: 0.0) * (1 - slide), pose % f.poses, j + 1, flip, 0.0, p.soft || p.window != null, plant = false, moves = p.glide != 0.0 || (p.poses?.distinct()?.size ?: 1) > 1, size = size, person = p)
         }
         out.sortWith { a, b -> if (a.flat != b.flat) a.flat - b.flat else a.y.compareTo(b.y) }
         return out
@@ -165,13 +173,13 @@ internal class CityCast(private val numbers: CityNumbers) {
                 p.window == null && p.weathers == null -> if (told) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
                 wish != null -> {
                     val lid = { Air.of(wish.weather, wish.amount, wish.wind).lid }
-                    if (p.isThere(hour, wish.clock, wish.weather, null, lid)) put(i, 0.0)
-                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather, null, lid)) put(i, k / 4.0)
+                    if (p.isThere(hour, wish.clock, wish.weather, wish.temperature, wish, lid)) put(i, 0.0)
+                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather, wish.temperature, wish, lid)) put(i, k / 4.0)
                 }
                 told && p.weathers != null && p.window == null -> Unit
                 else -> for (k in 0..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) {
                     val h = hour + d
-                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), if (told) null else weatherAt(hours, h), warmth(hours, h)) { hours.air(h).lid }) put(i, k / 4.0)
+                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), if (told) null else weatherAt(hours, h), warmth(hours, h), null) { hours.air(h).lid }) put(i, k / 4.0)
                 }
             }
         }
@@ -180,11 +188,13 @@ internal class CityCast(private val numbers: CityNumbers) {
 
     companion object {
         private const val UNTOLD = 58.0
+        /** The same for [Person.temp], as the kit has it. */
+        const val MILD = 60.0
         /** People come and go at the half hour. */
         private const val HALF = .5
 
         /** How warm it is to them: as at the nearest whole hour, like their weather. Where nobody tells it they are dressed for a mild day. */
-        private fun warmth(hours: Hours, hour: Double) = hours.temperature(floor(hour + HALF)) ?: UNTOLD
+        private fun warmth(hours: Hours, hour: Double) = hours.temperature(floor(hour + HALF))
 
         /** The weather that people have at [hour]. */
         fun weatherAt(hours: Hours, hour: Double): Weather = weatherAt(hours.spells, hour, hours.story?.fronts.orEmpty())

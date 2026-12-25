@@ -121,6 +121,8 @@ internal class PressHand(
     private var turn = Int.MIN_VALUE
     /** Who stands in the laid sheets now. */
     private var standing: List<FigureAt>? = null
+    /** And whether they stood in the light of a lamp. */
+    private var standsInLight = false
     /** There has been a picture since this press was opened. */
     var hasPrinted = false
         private set
@@ -187,9 +189,9 @@ internal class PressHand(
         yield(Pace.More)
         paper = chip.program("PAPER", PressPrograms.WHOLE, PressPrograms.PAPER)
         yield(Pace.More)
-        figure = chip.program("FIGURE", PressPrograms.FOLK, PressPrograms.FIGURE)
+        figure = if (city.hasCasts) chip.program("FIGURE", PressPrograms.FOLK_CASTS, PressPrograms.FIGURE_CASTS) else chip.program("FIGURE", PressPrograms.FOLK, PressPrograms.FIGURE)
         yield(Pace.More)
-        frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.frame(more = false, panes = city.panes.isNotEmpty()))
+        frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.frame(more = false, panes = city.panes.isNotEmpty(), casts = city.hasCasts))
         yield(Pace.More)
         over = chip.program("OVER", PressPrograms.WHOLE, PressPrograms.OVER)
         nothing = chip.grey(1, 1, ByteArray(1), false)
@@ -205,7 +207,7 @@ internal class PressHand(
     private fun makingMore() = iterator<Pace> {
         val begun = nanos()
         val cuts = if (city.clouds.isEmpty()) null else Ask { cloudSheet(city, planes) }
-        val program = chip.program("MORE", PressPrograms.WHOLE, PressPrograms.frame(more = true, panes = city.panes.isNotEmpty()))
+        val program = chip.program("MORE", PressPrograms.WHOLE, PressPrograms.frame(more = true, panes = city.panes.isNotEmpty(), casts = city.hasCasts))
         yield(Pace.More)
         chip.finish(program)
         yield(Pace.More)
@@ -556,7 +558,7 @@ internal class PressHand(
             chip.refill(palette, inks)
             turn = p.paletteTurn
         }
-        stand(on, if (hidden.isEmpty()) p.figures else p.figures.filter { it.figure !in hidden })
+        stand(on, if (hidden.isEmpty()) p.figures else p.figures.filter { it.figure !in hidden }, p.casts)
         if (into != null) chip.aim(into) else chip.aim(target, on.lay.width, on.lay.height)
         frame(on, p)
         val f = fade ?: return
@@ -605,8 +607,8 @@ internal class PressHand(
     }
 
     /** Prints everybody into two sheets of their own, if somebody has moved. */
-    private fun stand(on: Laid, who: List<FigureAt>) {
-        if (standing?.let { same(it, who) } == true) return
+    private fun stand(on: Laid, who: List<FigureAt>, inLight: Boolean) {
+        if (standsInLight == inLight && standing?.let { same(it, who) } == true) return
         chip.aim(on.folk); chip.empty()
         chip.aim(on.folkInks); chip.empty()
         val p = figure
@@ -614,29 +616,36 @@ internal class PressHand(
         p.four("cam", on.at); p.two("size", on.lay.width.toFloat(), on.lay.height.toFloat())
         chip.bind(p, "J2", on.j)
         // The names of the inks: first the soft rims of all, then all bodies, so that a rim never renames the tree behind it.
-        for (mode in 0..2) {
+        // In the light of a lamp their shadows lie down before any body has a name (3), and the rim of a body leaves them alone.
+        for (mode in if (inLight) LIT else UNLIT) {
             if (mode == 0) chip.aim(on.folk) else chip.aim(on.folkInks)
+            if (city.hasCasts) chip.mask(mode != 3, mode != 1)
             chip.blend(mode == 0)
             p.one("mode", mode)
             for (it in who) {
+                if (mode == 3 && it.throwsX == 0f && it.throwsY == 0f) continue
                 val wood = folk[it.figure] ?: continue
                 val f = city.figures[it.figure]
                 p.four("at", it.x, it.y, it.size, 0f); p.four("box", f.box)
                 p.four("cel", (it.pose % f.columns).toFloat(), (it.pose / f.columns).toFloat(), 1f / f.columns, 1f / f.rows)
                 p.one("bend", it.bend); p.one("flip", if (it.flip) 1f else 0f); p.one("flat_", it.flat)
+                if (city.hasCasts) { p.two("thr", if (mode == 3) it.throwsX else 0f, if (mode == 3) it.throwsY else 0f); p.one("ins", it.inside) }
                 p.numbers("lut", f.inks); p.two("sheet", wood.width, wood.height)
                 cutsOf(p, "cut", FIGURE) { name -> wood.cuts[name] }
                 chip.draw(34)
             }
         }
         chip.blend(false)
+        if (city.hasCasts) chip.mask(colour = true, alpha = true)
         standing = who.toList()
+        standsInLight = inLight
     }
 
     private fun same(a: List<FigureAt>, b: List<FigureAt>) = a.size == b.size && a.indices.all { k ->
         val x = a[k]
         val y = b[k]
-        x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend && x.size == y.size
+        x.figure == y.figure && x.x == y.x && x.y == y.y && x.pose == y.pose && x.flat == y.flat && x.flip == y.flip && x.bend == y.bend && x.size == y.size &&
+            x.inside == y.inside && x.throwsX == y.throwsX && x.throwsY == y.throwsY
     }
 
     private fun frame(on: Laid, f: PressFrame) {
@@ -688,6 +697,8 @@ internal class PressHand(
         private const val AHEAD = 2
         private const val PROGRAMS = 6
         private const val FLECK = "tK"
+        private val UNLIT = intArrayOf(0, 1, 2)
+        private val LIT = intArrayOf(3, 0, 1, 2)
         /** Nanoseconds: so long the last weather stays for sheets that are still on their way; so long it goes over; and so long somebody who is late comes in. */
         private const val HOLD = 300_000_000L
         private const val CHANGE = 280_000_000L

@@ -37,6 +37,22 @@ internal class CityNumbers(
     /** The two days that the city was drawn with, as an example. The press does not know them unless it is told. */
     fun example(): Hours = Hours(city.start, story.weather, listOf(DayLight(city.sunrise, city.sunset)), temperatures = city.temperatures, story = story)
 
+    /**
+     * Where strokes fall over a finished picture: what the city says, or else the whole sheet; and where somebody looks out of a house, what its floor, its beam and its posts leave free of that.
+     * Small things of the house are passed over, a chair and a leaf alike.
+     */
+    val air: DoubleArray by lazy {
+        city.air ?: city.master.copyOf().also { air ->
+            val (left, top, right, bottom) = city.master
+            for (f in flats) if (f.indoor) {
+                val (x0, y0, x1, y1) = doubleArrayOf(f.box[0], f.box[1], f.box[0] + f.width / f.dots, f.box[1] + f.height / f.dots)
+                if (x1 - x0 > .9 * (right - left)) { if (y0 + y1 > top + bottom) air[3] = minOf(air[3], y0) else air[1] = maxOf(air[1], y1) }
+                else if (y1 - y0 > .6 * (bottom - top)) { if (x0 + x1 > left + right) air[2] = minOf(air[2], x0) else air[0] = maxOf(air[0], x1) }
+            }
+            if (air[0] >= air[2] || air[1] >= air[3]) city.master.copyInto(air)
+        }
+    }
+
     companion object {
         const val PART = "numbers"
         const val KIND = "kit"
@@ -53,6 +69,7 @@ internal class CityNumbers(
         private const val MAX_KEYS = 64
         private const val MAX_SPANS = 64
         private const val MAX_OF_ONE = 62
+        private val PAGE_WORDS = setOf("days", "ten", "wx")
         private const val MAX_FIGURES = 1000
         private const val MAX_PEOPLE = 4000
         /** Where windows are asked one by one, a picture of two dots a unit is made of the whole sheet: so wide it may be. */
@@ -94,7 +111,8 @@ internal class CityNumbers(
                 lights?.names().orEmpty().mapNotNull { n -> LightName.of(n)?.let { it to own(lights!!.one(n), city) } }.toMap(),
                 lights?.names().orEmpty().filter { it != "words" && LightName.of(it) == null }.associateWith { n -> lights!!.one(n).let { NamedLight(it.wordOr("like")?.let(LightName::of) ?: LightName.Noon, own(it, city)) } },
                 lights?.oneOr("words")?.let { w -> w.names().associateWith { w.wordInks(it) } }.orEmpty(),
-                all.oneOr("words")?.let { w -> w.names().associate { n -> (n.toIntOrNull() ?: w.wrong(n)) to w.one(n).let { HourWords(it.wordsOr("l"), it.wordOr("s")) } } }.orEmpty(),
+                // Only hours count here: its sentences for other days and weathers belong to the example page.
+                all.oneOr("words")?.let { w -> w.names().filterNot { it in PAGE_WORDS }.associate { n -> (n.toIntOrNull() ?: w.wrong(n)) to w.one(n).let { HourWords(it.wordsOr("l"), it.wordOr("s")) } } }.orEmpty(),
                 inks, grades, all.list("lamps", 0..MAX_LAMPS).map(::lamp), flats,
                 all.list("figs", 0..MAX_FIGURES).map { figure(it, inks.size) },
                 skies, sheet[0], sheet[1], panes,
@@ -102,42 +120,27 @@ internal class CityNumbers(
         }
 
         /**
-         * What the kit has learned after this press, still under engine 2. An unknown field is passed over, but each of these changes the picture: without them the city would be
-         * printed otherwise than it was drawn, and nobody would hear of it. So such a pack is refused by name. Whoever teaches the press one of them takes it out here.
+         * What the kit says and this press does not print yet. Each of these words changes the picture: without it the city would be printed otherwise than it was drawn, and nobody
+         * would hear of it. So such a pack is refused by name. Whoever teaches the press one of them takes it out here, with a test against the web press.
          */
         private fun refuseLater(all: Told) {
             fun Told.no(vararg names: String) = names.forEach { if (has(it)) later(it) }
-            fun Told.noFlag(vararg names: String) = names.forEach { if (!isNo(it)) later(it) }
             fun Told.each(name: String, of: Told.() -> Unit) = if (has(name)) list(name, 0..Int.MAX_VALUE).forEach(of) else Unit
             all.one("city").run {
-                no("strokes", "slant")
-                noFlag("wipe", "snowflat", "fogline")
-                oneOr("moon")?.no("fog")
-                // Several slides: the land goes with the page.
-                if (has("slides") && row("slides").size > 1) later("slides")
-            }
-            all.oneOr("light")?.let { l ->
-                for (name in l.names()) if (name != "words") l.one(name).run {
-                    no("rain")
-                    if (isNumber("band")) later("band")
-                }
+                no("hold")
+                if (wordOr("topInk").let { n -> n != null && WordInk.entries.none { it.name.lowercase() == n } }) later("topInk")
+                oneOr("snow")?.run { if (!isNo("light")) later("light") }
             }
             all.one("story").run {
-                no("low", "shafts", "steam", "stars")
-                each("clouds") { noFlag("plain"); no("tall") }
-                each("people") { no("tall") }
-                if (has("lights")) rows("lights", 0..Int.MAX_VALUE).forEach { if (it.has(3)) later("lights") }
-                oneOr("windows")?.let { w -> for (id in w.names()) w.row(id).run { for (i in 0 until size) if (isRow(i) && rowAt(i).wordOr(2) == "x") w.later(id) } }
+                each("people") { no("temp", "wide", "throws", "inside") }
+                each("fronts") { no("cast") }
             }
-            all.each("flats") { noFlag("plain", "unlit") }
-            all.each("lamps") { noFlag("soft"); no("hours") }
             all.each("inks") {
-                noFlag("ground", "matt")
+                if (wordOr("as") == "cast") later("as")
                 if (!isNo("veil")) no("lit")
                 if (wordOr("as") == "wet") no("takes")
-                // Water without a mirror. Up to now it was the same as .9.
-                if (isNumber("own") && real("own") >= 1) later("own")
             }
+            all.each("lamps") { if (!isNo("strong")) later("strong") }
         }
 
         private fun city(o: Told): CityFacts {
@@ -155,21 +158,26 @@ internal class CityNumbers(
             if (clouds.any { it[3] !in 0.0..4.0 || it[3] % 1 != 0.0 || it[2] <= 0 }) o.wrong("clouds")
             val master = o.box("master")
             if (horizon <= master[1]) o.wrong("horizon")
+            val snow = o.oneOr("snow")
+            val strokes = if (o.has("strokes")) o.row("strokes").all(3..5) else null
             return CityFacts(
-                id = o.word("id"), name = o.word("name"), places = o.wordsOr("places").orEmpty(), topInk = if (o.has("topInk")) o.wordInk("topInk") else null, band = o.flag("band", true),
+                id = o.word("id"), name = o.word("name"), places = o.wordsOr("places").orEmpty(), topInk = o.wordOr("topInk")?.let { n -> WordInk.entries.find { it.name.lowercase() == n } }, topOn = o.wordOr("topInk")?.takeIf { n -> WordInk.entries.none { it.name.lowercase() == n } }, band = o.flag("band", true),
                 master = master, page = o.box("page"), horizon = horizon, sunrise = sunrise, sunset = sunset,
                 start = o.oneOr("start")?.realOr("hour", 0.0..23.999) ?: 14.0, seed = (o.wholeOr("seed", 0..1_000_000) ?: 17),
                 sun = SunFacts(sun?.realOr("from") ?: 60.0, sun?.realOr("to") ?: 350.0, sun?.realOr("top") ?: -30.0, /* 0: it is never seen. */ sun?.realOr("r", 0.0..200.0) ?: 17.0),
                 moon = MoonFacts(MoonNight(moon?.realOr("age", 0.0..1.0) ?: .6, from[0], from[1]), moon?.realOr("r", 0.0..200.0) ?: 13.0, moon?.let(::moonPath) ?: listOf(doubleArrayOf(300.0, 330.0), doubleArrayOf(352.0, 120.0)),
-                    if (moon?.has("low") == true) moon.rowOf("low", 2..2).let { MoonLow(it.real(0), Colour.lab(it.colour(1))) } else null),
+                    if (moon?.has("low") == true) moon.rowOf("low", 2..2).let { MoonLow(it.real(0), Colour.lab(it.colour(1))) } else null, moon?.realOr("fog", 0.0..100.0) ?: .7),
                 clouds = clouds, windFromRight = o.wordOr("windFrom") == "right", bolt = if (o.has("bolt")) o.rows("bolt", 2..2).map { it.numbers(2) } else null,
                 number = NumberFacts(num.real("h", 1.0..1000.0), num.real("right"), num.real("bottom"), num.wordOr("side")),
                 pan = o.realOr("pan") ?: .2, lintel = o.realOr("lintel"), least = o.realOr("least", .01..10.0), wide = o.realOr("wide", 1.0..10000.0), widePan = o.realOr("widePan"),
                 boxes = if (o.has("boxes")) o.list("boxes", 0..200).map { b -> CameraBox(b.wordOr("n").orEmpty(), b.word("kind"), b.wordOr("flat").orEmpty(), b.box("box"), b.realOr("gap") ?: 0.0, b.realOr("cost")) } else emptyList(),
                 air = o.numbersOr("air", 4), temperatures = if (o.has("temp")) o.rows("temp", 2..200).map { it.numbers(2).let { t -> t[0] to t[1] } }.also { t -> if (t.zipWithNext().any { (a, b) -> a.first >= b.first }) o.wrong("temp") } else emptyList(),
                 leaves = o.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) o.wrong("leaves") },
-                fogIsLow = o.wordOr("fog") == "low", snowOn = o.oneOr("snow")?.let { it.wordsOr("on").orEmpty() }, hasDeck = o.flag("deck", true), hasHead = o.flag("head", true), twinkle = o.realOr("twinkle", 0.0..1.0) ?: 0.0,
-                sunriseKeys = o.oneOr("keys")?.let { clockKeys(it, "sunrise") }, sunsetKeys = o.oneOr("keys")?.let { clockKeys(it, "sunset") },
+                fogIsLow = o.wordOr("fog") == "low", snowOn = snow?.let { it.wordsOr("on").orEmpty() }, hasDeck = o.flag("deck", true), hasHead = o.flag("head", true), twinkle = o.realOr("twinkle", 0.0..1.0) ?: 0.0,
+                sunriseKeys = o.oneOr("keys")?.let { clockKeys(it, "sunrise") }, sunsetKeys = o.oneOr("keys")?.let { clockKeys(it, "sunset") }, hold = o.realOr("hold", 1.0..64.0), boltGap = o.realOr("boltgap") ?: 40.0,
+                cloudsTold = o.has("clouds"), slides = if (o.has("slides")) o.row("slides").all(1..32).also { s -> if (s.any { it !in 0.0..1.0 }) o.wrong("slides") } else listOf(1.0),
+                strokes = strokes?.let { s -> DoubleArray(5) { s.getOrNull(it) ?: if (it == 3) 1.0 else 0.0 } }, slant = o.realOr("slant", 0.0..10.0) ?: .55,
+                hasSnowLight = snow?.flag("light") == true, wipesItself = o.flag("wipe"), snowIsCut = o.flag("snowflat"), fogTakesLines = o.flag("fogline"), hasSeams = o.flag("seam"), isRimless = o.flag("rimless"),
             )
         }
 
@@ -222,13 +230,18 @@ internal class CityNumbers(
                 tear = if (!o.has("tear")) null else if (o.isNumber("tear")) listOf(doubleArrayOf(0.0, o.real("tear"))) else o.way("tear", 1..1),
                 over = o.wordOr("over"), prints = o.wordOr("print") == "over", strength = o.realOr("a", 0.0..4.0) ?: 1.0, dark = o.realOr("dark", 0.0..4.0), size = o.realOr("size", .01..100.0) ?: 1.0, drift = o.realOr("drift") ?: 0.0,
                 bank = front?.let { BankFacts(it.way("go", 1..1), it.wordOr("from") == "right", it.realOr("rise") ?: 95.0, it.realOr("soft", 0.0..10000.0) ?: 46.0) },
+                // 1: the ground of words and number leaves it alone; 2: only below the words.
+                plain = o.wholeOr("plain", 0..2) ?: 0, tall = o.numbersOr("tall", 2),
             )
         }
 
         private fun front(o: Told): FrontFacts {
             val wave = o.numbersOr("wave", 2)
             val shade = if (o.has("shade")) o.rowOf("shade", 1..2) else null
-            val line = o.way("line", 4..4)
+            val cast = o.wordOr("cast")
+            // The light of a lamp in a room has no line: an ink is drawn where it falls.
+            val line = if (cast != null) emptyList() else o.way("line", 4..4)
+            if (cast != null && o.has("at")) o.wrong("at")
             if (o.has("at") && line.first()[0] >= line.last()[0]) o.wrong("line")
             return FrontFacts(
                 at = o.realOr("at"), cue = cue(o), line = line,
@@ -237,6 +250,7 @@ internal class CityNumbers(
                 seed = o.wholeOr("seed", 0..1_000_000), land = o.realOr("land", 0.0..10000.0), rim = o.oneOr("rim")?.let { RimFacts(Colour.lab(it.colour("ink")), it.realOr("w", -1000.0..1000.0) ?: 5.0) },
                 on = o.wordsOr("on").orEmpty(), own = o.oneOr("is")?.let { c -> c.names().associateWith { Colour.lab(c.colour(it)) } }.orEmpty(),
                 shade = shade?.let { Colour.lab(it.colour(0)) to if (it.has(1)) it.real(1, 0.0..4.0) else .5 }, light = o.wordOr("light"), strength = o.realOr("a", 0.0..4.0) ?: 1.0, sky = o.flag("sky", true),
+                cast = cast, hours = if (cast != null && o.has("hours")) o.way("hours", 1..1) else null, pane = if (o.has("pane")) o.name("pane") else null,
             )
         }
 
@@ -245,7 +259,7 @@ internal class CityNumbers(
             val words = (1 until r.size).filterNot(r::isRow)
             return WindowFacts(
                 Oil.entries.find { it.name == r.word(0) } ?: Oil.B, words.firstOrNull()?.let(r::word) ?: "parlor",
-                r.rowsFrom(1, 0..MAX_SPANS).map { s -> LitSpan(s.real(0), s.real(1), if (!s.has(2)) Lit.Plain else when (s.word(2)) { "s" -> Lit.Blind; "t" -> Lit.Television; else -> Lit.Plain }).also { if (it.from > it.to) s.wrong("1") } },
+                r.rowsFrom(1, 0..MAX_SPANS).map { s -> LitSpan(s.real(0), s.real(1), if (!s.has(2)) Lit.Plain else when (s.word(2)) { "s" -> Lit.Blind; "t" -> Lit.Television; "x" -> Lit.Shut; else -> Lit.Plain }).also { if (it.from > it.to) s.wrong("1") } },
             )
         }
 
@@ -264,7 +278,16 @@ internal class CityNumbers(
                 weather, people, lamps,
                 if (o.has("clouds")) o.list("clouds", 0..MAX_WAYS).map { cloud(it, skies) } else emptyList(), if (o.has("fronts")) o.list("fronts", 0..MAX_WAYS).map(::front) else emptyList(),
                 windows, o.oneOr("rooms")?.let { r -> r.names().associateWith { n -> r.rows(n, 0..24).map { it.numbers(2) } } }.orEmpty(), lies,
-                if (o.has("lights")) o.rows("lights", 0..MAX_WAYS).map { r -> LightSpan(r.real(0), r.real(1), r.word(2)).also { if (it.from > it.to) r.wrong("1") } } else emptyList(),
+                if (o.has("lights")) o.rows("lights", 0..MAX_WAYS).map { r -> LightSpan(r.real(0), r.real(1), r.word(2), if (r.has(3)) r.real(3, .01..48.0) else .9).also { if (it.from > it.to) r.wrong("1") } } else emptyList(),
+                o.oneOr("low")?.let { l -> LowSun(l.way("at", 2..2), l.realOr("lean") ?: .24, if (l.has("ink")) Colour.lab(l.colour("ink")) else Colour.lab("#ffb867")) },
+                o.oneOr("shafts")?.let { f -> ShaftFacts(f.way("at", 4..5).map { it.copyOf(6) }, f.realOr("rest", 0.0..1.0) ?: .12, if (f.has("wx")) f.row("wx").all(4..5).toDoubleArray().copyOf(5) else doubleArrayOf(150.0, 50.0, 330.0, 40.0, 0.0)) },
+                o.oneOr("steam")?.let { m ->
+                    SteamFacts(
+                        m.numbers("at", 2), m.wordOr("on").orEmpty(), if (m.has("hours")) m.rows("hours", 0..MAX_WAYS).map { it.numbers(2) } else emptyList(),
+                        m.wordsOr("wx").orEmpty().map { n -> Weather.entries.find { it.name.lowercase() == n } ?: m.wrong("wx") }, m.realOr("len", .1..1000.0) ?: 58.0, if (m.has("ink")) Colour.lab(m.colour("ink")) else Colour.lab("#efe6d0"),
+                    )
+                },
+                if (o.has("stars")) o.rows("stars", 0..Int.MAX_VALUE).take(PressFrame.STARS).map { r -> r.all(3..4).let { if (it.size == 4) it else it + 1.0 } } else emptyList(),
             )
         }
 
@@ -282,11 +305,13 @@ internal class CityNumbers(
             val sizes = if (p.has("sizes")) p.row("sizes").all(1..200).toDoubleArray().also { s -> if (s.size != (walk?.size ?: s.size) || s.any { it !in .01..100.0 }) p.wrong("sizes") } else null
             val weathers = p.wordsOr("wx")?.map { n -> Weather.entries.find { it.name.lowercase() == n } ?: p.wrong("wx") }
             if (weathers == null && window == null && from >= to) p.wrong("to")
-            val warm = p.numbersOr("warm", 2)?.let { if (it[0] >= it[1]) p.wrong("warm") else it[0]..it[1] }
+            fun degrees(name: String) = p.numbersOr(name, 2)?.let { if (it[0] >= it[1]) p.wrong(name) else it[0]..it[1] }
+            val throws = p.numbersOr("throws", 2) ?: DoubleArray(2)
             return Person(
                 p.word("who"), p.wordOr("on").orEmpty(), from, to, walk, at, poses, p.wholeOr("pose", 0..1000) ?: 0, p.realOr("beat", .01..10000.0) ?: 5.0, p.flag("flip"),
-                weathers, warm, p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
+                weathers, degrees("warm"), p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
                 window, p.realOr("size", .01..100.0) ?: 1.0, sizes,
+                degrees("temp"), p.realOr("wide", 0.0..10000.0) ?: 0.0, p.realOr("inside", 0.0..1.0) ?: 0.0, throws[0], throws[1], p.numbersOr("tall", 2),
             )
         }
 
@@ -298,7 +323,10 @@ internal class CityNumbers(
             }
             val parts = HashMap<Tone.Part, DoubleArray>()
             val inks = HashMap<String, DoubleArray>()
-            for (name in o.names() - setOf("sky", "words", "like")) {
+            // `band: 0` is no colour: in this light the city has no dark band.
+            val noBand = o.isNumber("band")
+            if (noBand && o.real("band") != 0.0) o.wrong("band")
+            for (name in o.names() - setOf("sky", "words", "like", if (noBand) "band" else "")) {
                 val part = Tone.Part.entries.find { it.name == name }
                 if (part != null && !part.colour) {
                     parts[part] = doubleArrayOf(o.real(name))
@@ -309,7 +337,7 @@ internal class CityNumbers(
                 if (part != null) parts[part] = colour
                 inks[name] = colour
             }
-            return OwnLight(sky, parts, inks, inks["band"], if (o.has("words")) o.wordInks("words") else null)
+            return OwnLight(sky, parts, inks, inks["band"], if (o.has("words")) o.wordInks("words") else null, !noBand)
         }
 
         private fun ink(o: Told): InkFacts {
@@ -322,11 +350,12 @@ internal class CityNumbers(
             val grade = if (o.has("grade")) o.wholeOr("gr", 1..MAX_GRADES) ?: o.missing("gr") else 0
             return InkFacts(
                 key, o.real("depth", 0.0..1.0), Colour.lab(o.colour("c")), manner, o.realOr("load", 0.0..4.0) ?: 1.0, o.realOr("takes", 0.0..1.0), o.wordOr("side"),
-                mirror, o.realOr("ripple", 0.0..4.0) ?: .4, clamp(o.realOr("own") ?: 0.0, 0.0, .9), grade, if (o.has("lit")) Colour.lab(o.colour("lit")) else null,
+                mirror, o.realOr("ripple", 0.0..4.0) ?: .4, (o.realOr("own") ?: 0.0).let { /* A water of its own has no mirror at all. */ if (it >= 1) 1.0 else clamp(it, 0.0, .9) }, grade, if (o.has("lit")) Colour.lab(o.colour("lit")) else null,
                 win?.toDoubleArray(), o.flag("house"), o.flag("veil"), o.flag("pure"), o.flag("wet"), o.flag("fig"), o.wordOr("grain"),
                 summer = if (o.has("summer")) Colour.lab(o.colour("summer")) else null, loose = o.flag("loose"), lies = o.wordOr("lies"),
                 flat = o.wordOr("flat"), panes = panes, pane = if (o.has("pane")) o.name("pane") else null, snows = o.flag("sn"),
                 fronts = if (o.has("fr")) o.row("fr").all(0..MAX_WAYS).map { v -> v.toInt().also { if (it.toDouble() != v) o.wrong("fr") } } else emptyList(),
+                isGround = o.flag("ground"), isMatt = o.flag("matt"),
             )
         }
 
@@ -340,7 +369,7 @@ internal class CityNumbers(
             val d = o.real("d", .1..16.0)
             return FlatFacts(
                 o.word("name"), box, o.whole("w", 1..4096), o.whole("h", 1..4096), d, o.real("depth", 0.0..1.0), o.flag("indoor"), o.numbersOr("slide", 2) ?: DoubleArray(2),
-                if (o.has("winter")) Colour.lab(o.colour("winter")) else null, numbersOfInks(o, inks), if (o.has("key")) Colour.lab(o.colour("key")) else null,
+                if (o.has("winter")) Colour.lab(o.colour("winter")) else null, numbersOfInks(o, inks), if (o.has("key")) Colour.lab(o.colour("key")) else null, o.wholeOr("plain", 0..3) ?: 0, o.flag("unlit"),
             )
         }
 
@@ -362,7 +391,9 @@ internal class CityNumbers(
         private fun lamp(o: Told): LampFacts {
             val pool = o.numbers("pool", 3)
             if (pool[0] <= 0 || pool[1] <= 0) o.wrong("pool")
-            return LampFacts(o.real("x"), o.real("y"), o.real("r", .01..1000.0), pool, o.realOr("kind") == 1.0, o.realOr("dx") ?: 0.0, o.realOr("dy") ?: 0.0)
+            return LampFacts(o.real("x"), o.real("y"), o.real("r", .01..1000.0), pool, o.realOr("kind") == 1.0, o.realOr("dx") ?: 0.0, o.realOr("dy") ?: 0.0, o.flag("soft"), o.flag("strong"),
+                if (o.has("hours")) o.row("hours").all(2..32).also { h -> if (h.size % 2 != 0 || h.any { it !in 0.0..48.0 }) o.wrong("hours") } else null,
+            )
         }
 
         private fun Row.pairs(many: IntRange): List<Pair<Double, Double>> = rows(many).map { it.numbers(2).let { p -> p[0] to p[1] } }.also { g -> if (g.zipWithNext().any { (a, b) -> a.first > b.first }) wrong("heights") }
@@ -370,7 +401,7 @@ internal class CityNumbers(
 }
 
 internal class CityFacts(
-    val id: String, val name: String, val places: List<String>, val topInk: WordInk?, val band: Boolean,
+    val id: String, val name: String, val places: List<String>, val topInk: WordInk?, /** The key of the ink on which the names of places stand, where those are pale or dark by its light. */ val topOn: String?, val band: Boolean,
     /** The whole sheet, and the page of the old size, in units: left, top, right, bottom. */
     val master: DoubleArray, val page: DoubleArray,
     val horizon: Double, val sunrise: Double, val sunset: Double,
@@ -399,7 +430,26 @@ internal class CityFacts(
     /** Which light holds how many hours from sunrise and from sunset; null: the four and four of every city. */
     val sunriseKeys: List<ClockKey>? = null,
     val sunsetKeys: List<ClockKey>? = null,
-)
+    /** So many MB of people may lie on the chip; null: as many as for every city. */
+    val hold: Double? = null,
+    /** How far lightning stands from a number at its right, in units. */
+    val boltGap: Double = 40.0,
+    /** The fair [clouds] stand where the city says, and do not go with a land that slides. */
+    val cloudsTold: Boolean = true,
+    /** The slides that the camera may choose from. With any but 1 the whole land goes with the page: see [moves]. */
+    val slides: List<Double> = listOf(1.0),
+    /** How close the strokes of rain stand, far, middle and near, how broad the near ones are, and how much nearer than the far flats the far ones still fall; null: the rule. */
+    val strokes: DoubleArray? = null,
+    /** The most that rain leans in the wind. */
+    val slant: Double = .55,
+    /** Where snow lies on some flats alone, a snowfall has the light of snow all the same. */
+    val hasSnowLight: Boolean = false,
+    /** Its sky tells the dark band itself; snow lies as whole flats; fog takes a drawn line before the colour; dots at a seam of two flats are whole, and so are those at the rim of a body. */
+    val wipesItself: Boolean = false, val snowIsCut: Boolean = false, val fogTakesLines: Boolean = false, val hasSeams: Boolean = false, val isRimless: Boolean = false,
+) {
+    /** Horizon, mirrors, wipes, fronts and steam are told for the slide 0 and go with their flats. */
+    val moves = slides.any { it != 1.0 }
+}
 
 /** [light] is one of ours or one of the city's own. */
 internal class ClockKey(val from: Double, val light: String)
@@ -411,6 +461,8 @@ internal class MoonFacts(
     /** x and y. Two points: where it rises, and the top of its curve. With a third number, the share of its time: straight from point to point. */
     val path: List<DoubleArray>,
     val low: MoonLow? = null,
+    /** How much of it a fog takes away. */
+    val fog: Double = .7,
 )
 
 /** Its [colour] on the way down, below the height [y]. OKLab. */
@@ -432,13 +484,27 @@ internal class Story(
     val rooms: Map<String, List<DoubleArray>> = emptyMap(),
     val lies: LiesFacts? = null,
     val lights: List<LightSpan> = emptyList(),
+    val low: LowSun? = null,
+    val shafts: ShaftFacts? = null,
+    val steam: SteamFacts? = null,
+    /** Stars that the city has cut itself: x, y, radius, how bright. None: they are strewn. */
+    val stars: List<List<Double>> = emptyList(),
 )
+
+/** The low sun in a wet street: hour, x at the horizon and how much; its lean and its colour. */
+internal class LowSun(val at: List<DoubleArray>, val lean: Double, val colour: DoubleArray)
+
+/** Rain that stands in two shafts under its cloud: hour, x, breadth, x, breadth, how far the other shore goes under. [rest] falls between them, [forecast] is where they stand in any weather that is no story. */
+internal class ShaftFacts(val at: List<DoubleArray>, val rest: Double, val forecast: DoubleArray)
+
+/** Steam from a chimney or a cover: in these [hours] of the story, else on mornings of these [weathers]. */
+internal class SteamFacts(val at: DoubleArray, val on: String, val hours: List<DoubleArray>, val weathers: List<Weather>, val length: Double, val colour: DoubleArray)
 
 /** Snow that lies on the flats [on] in the story: hour and how much. */
 internal class LiesFacts(val on: List<String>, val at: List<DoubleArray>)
 
 /** From hour [from] to hour [to] of the story this [light] holds, one of ours or one of the city's own. */
-internal class LightSpan(val from: Double, val to: Double, val light: String)
+internal class LightSpan(val from: Double, val to: Double, val light: String, /** So many hours outside of them it comes and goes. */ val soft: Double = .9)
 
 /** What a cloud or a front goes by, `when` of the kit: see [Way]. */
 internal class Cue(
@@ -494,6 +560,7 @@ internal class CloudFacts(
     /** A transparent ink over the others. */
     val prints: Boolean,
     val strength: Double, /** Times this at night. */ val dark: Double?, val size: Double, /** Units a step. */ val drift: Double, val bank: BankFacts?,
+    val plain: Int = 0, /** How far from there it stands on a page that shows the whole land, slide 0. */ val tall: DoubleArray? = null,
 )
 
 /** A line that goes over the sheet, with something else behind it: a change of weather ([at], the hour it belongs to) or of light. */
@@ -505,6 +572,8 @@ internal class FrontFacts(
     /** What is behind a front of light: colours by ink or `flat.ink`, or a shade with its load, or the light of this name. */
     val own: Map<String, DoubleArray>, val shade: Pair<DoubleArray, Double>?, val light: String?,
     val strength: Double, /** It needs an open sky. */ val sky: Boolean,
+    /** The light of a lamp in a room: the last word of the ink that is drawn where it falls. It burns in these [hours] of the story, or as the window [pane] does, or with the lamps of the house. */
+    val cast: String? = null, val hours: List<DoubleArray>? = null, val pane: String? = null,
 ) {
     val begins get() = line.first()[0]
     val ends get() = line.last()[0]
@@ -519,8 +588,8 @@ internal class RimFacts(val colour: DoubleArray, val width: Double)
 /** The lamp behind a window, for good: by the glass, bulb, amber, under a shade, a pale kitchen. */
 internal enum class Oil { A, B, C, D, E }
 
-/** How a window is lit: plainly, with the blind drawn, by a television. */
-internal enum class Lit { Plain, Blind, Television }
+/** How a window is lit: plainly, with the blind drawn, by a television; or it is a shop, and shut: dark behind its glass. */
+internal enum class Lit { Plain, Blind, Television, Shut }
 
 internal class LitSpan(val from: Double, val to: Double, val how: Lit)
 
@@ -542,12 +611,22 @@ internal class Person(
     val size: Double = 1.0,
     /** The size at each corner of the [walk]. */
     val sizes: DoubleArray? = null,
+    /** The kit's word for [warm]. Where nobody tells how warm it is, it is [CityCast.MILD] to them. */
+    val temp: ClosedFloatingPointRange<Double>? = null,
+    /** Only on a page of so many dp. */
+    val wide: Double = 0.0,
+    /** How much of the lamp in a room falls on them, and how their shadow lies in it: sideways and down for each unit of height. */
+    val inside: Double = 0.0,
+    val throwsX: Double = 0.0,
+    val throwsY: Double = 0.0,
+    /** As [CloudFacts.tall]. */
+    val tall: DoubleArray? = null,
 )
 
 internal class HourWords(val headline: List<String>?, val line: String?)
 
 /** `as` of the kit: when an ink is there and what it does. */
-internal enum class Manner { Plain, Shade, Damp, Lamp, Glass, Water, Wet, Snow, Ice, Dry, Bare, Beacon, WetLamp }
+internal enum class Manner { Plain, Shade, Damp, Lamp, Glass, Water, Wet, Snow, Ice, Dry, Bare, Beacon, WetLamp, Cast }
 
 internal class InkFacts(
     val key: String, val depth: Double, /** As it is printed at noon, OKLab. */ val colour: DoubleArray, val manner: Manner, val load: Double, val takes: Double?, val side: String?,
@@ -567,11 +646,13 @@ internal class InkFacts(
     val snows: Boolean = false,
     /** The fronts that change it, places in [Story.fronts]. */
     val fronts: List<Int> = emptyList(),
+    /** Open ground, which shines when it is wet; and what takes no light of a lamp. */
+    val isGround: Boolean = false, val isMatt: Boolean = false,
 )
 
-internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double)
+internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double, /** One wipe of light with the grain, and a stronger one. */ val soft: Boolean = false, val strong: Boolean = false, /** On and off by the clock; null: with all others. */ val hours: List<Double>? = null)
 
-internal class FlatFacts(val name: String, val box: DoubleArray, val width: Int, val height: Int, val dots: Double, val depth: Double, val indoor: Boolean, val slide: DoubleArray, val winter: DoubleArray?, val inks: IntArray, /** Its own drawing line. */ val key: DoubleArray? = null)
+internal class FlatFacts(val name: String, val box: DoubleArray, val width: Int, val height: Int, val dots: Double, val depth: Double, val indoor: Boolean, val slide: DoubleArray, val winter: DoubleArray?, val inks: IntArray, /** Its own drawing line. */ val key: DoubleArray? = null, /** 1: it keeps its own light and dark behind the words; 2, 3: only below them, only below the number. */ val plain: Int = 0, /** No lamp lights it. */ val isUnlit: Boolean = false)
 
 internal class FigureFacts(
     val name: String, val box: DoubleArray, val width: Int, val height: Int, val dots: Double, val poses: Int, val columns: Int, val rows: Int,

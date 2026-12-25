@@ -83,6 +83,9 @@ internal interface SceneSource : AutoCloseable {
     /** What falls over the finished picture of [hour] until the press prints; null if nothing does. Quick, and for the main thread. */
     fun strokes(hour: Float): Strokes? = null
 
+    /** The chip prints nothing here, or does again: [isAlone] says that the finished pictures are all that there will be. For the main thread. */
+    fun alone(isAlone: Boolean) = Unit
+
     /** Lets go of whatever it holds. A press that still waits for a piece then refuses. */
     override fun close() = Unit
 }

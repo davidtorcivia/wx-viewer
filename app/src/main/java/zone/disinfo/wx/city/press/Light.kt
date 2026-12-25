@@ -144,7 +144,7 @@ internal class Sun(
 internal class Share(val own: OwnLight, val share: Double)
 
 /** A colour that the city says itself, already weighed; [rest] is the share of the lights that say nothing. */
-internal class Said(private val part: DoubleArray, val rest: Double) {
+internal class Said(val part: DoubleArray, val rest: Double) {
     fun over(rule: DoubleArray): DoubleArray = DoubleArray(3) { part[it] + rule[it] * rest }
 }
 
@@ -276,7 +276,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         val up = if (c >= night.from) c else c + 24
         // The moon's light comes and goes in a third of an hour outside its hours.
         val back = if (c >= night.from - .3 && c < night.from) c else up
-        val moonUp = soft(-.3, 0.0, back - night.from) * soft(-.3, 0.0, night.to - back) * (1 - air.lid) * (1 - air.fog * .7) * (1 - air.smoke) * (1 - d)
+        val moonUp = soft(-.3, 0.0, back - night.from) * soft(-.3, 0.0, night.to - back) * (1 - air.lid) * maxOf(0.0, 1 - air.fog * city.moon.fog) * (1 - air.smoke) * (1 - d)
         // A city's own colours turn softly: every light has a share, and between two lights it goes over in the middle of the way.
         val shares = DoubleArray(named.size)
         var (tone, name) = byClock(c, sunlight, moonUp, shares)
@@ -296,7 +296,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         }
         grey(LightName.Grey, LightName.GreyNight, air.lid * .92 * (1 - .25 * low) + air.fog * .55 * (1 - air.lid))
         grey(LightName.Rain, LightName.RainNight, wet * .85)
-        grey(LightName.Snow, LightName.SnowNight, maxOf(air.fall * .9, air.lie * .42 * (1 - air.lid * .4) * mix(1.0, .35, turn(d))))
+        grey(LightName.Snow, LightName.SnowNight, maxOf(air.fall * .9, air.far * .95, air.lie * .42 * (1 - air.lid * .4) * mix(1.0, .35, turn(d))))
         grey(LightName.Storm, LightName.RainNight, air.bolt * .8 * d)
         grey(LightName.Winter, LightName.WinterNight, air.lie * (1 - air.fall) * (1 - air.lid) * .95 * (1 - .62 * low))
         grey(LightName.Ice, LightName.GreyNight, air.ice * .85)
@@ -306,9 +306,9 @@ internal class CityLight(private val numbers: CityNumbers) {
             share(turn(air.heat * d), LightName.Heat.ordinal)
         }
         grey(LightName.Smoke, LightName.SmokeNight, air.smoke * .9)
-        // Hours of the story that have a light of their own. It comes and goes in the 54 minutes outside of them.
+        // Hours of the story that have a light of their own. It comes and goes outside of them.
         if (story != null) for ((span, light) in hoursOfStory) {
-            val t = soft(span.from - .9, span.from, hour) * (1 - soft(span.to, span.to + .9, hour))
+            val t = soft(span.from - span.soft, span.from, hour) * (1 - soft(span.to, span.to + span.soft, hour))
             if (t <= 0) continue
             tone = Tone.mix(tone, named[light].like.tone, t)
             share(t, light)
@@ -326,7 +326,7 @@ internal class CityLight(private val numbers: CityNumbers) {
             moonUp, clamp((up - night.from) / (night.to - night.from)), night.age,
             wish?.let { Beacon.of(it.weather) } ?: Beacon.ahead(hours.spells, hour),
             // It is wiped from the edge down: the place names stand on it in pale letters. In fog there is none.
-            if (city.band) 1 - soft(.35, .8, air.fog) else 0.0,
+            if (city.band) (1 - soft(.35, .8, air.fog)) * (1 - mine.sumOf { if (it.own.hasBand) 0.0 else it.share }) else 0.0,
             if (!city.band) null else doubleArrayOf(minOf(.43, top[0] * mix(.86, .68, d)), top[1] * mix(.9, .55, d), top[2] * mix(.95, 1.1, d)).let { rule -> Light.said(mine) { it.band }?.over(rule) ?: rule },
             mine, named[name].own, wish, sides, c, sunlight, story,
         )
@@ -437,6 +437,8 @@ internal class OwnLight(
     private val inks: Map<String, DoubleArray>,
     val band: DoubleArray?,
     val words: WordInks?,
+    /** The dark band at the top is there in this light. */
+    val hasBand: Boolean = true,
 ) {
     fun ink(key: String): DoubleArray? = inks[key] ?: inks[key.substringAfterLast('.')]
 

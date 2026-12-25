@@ -2,6 +2,9 @@ package zone.disinfo.wx.city.press
 
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -116,22 +119,22 @@ internal class CitySource(
         synchronized(door) { if (!closed) page.prints[day.day] = print }
     }
 
-    private fun filled(picture: Pixels, placed: Placed): Pixels {
+    private fun filled(picture: Pixels, placed: Placed, isSoft: Boolean = false): Pixels {
         val look = placed.look
         val window = placed.page.lay.let { it.width / (it.dots / look.scale) to it.height / (it.dots / look.scale) }
-        return FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers.city, look))
+        return FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers, look), isSoft)
     }
 
     /** The same place, for a glass of other dots. */
     private fun lay(placed: Placed, width: Int, height: Int): PressPage = placed.page.run {
         if (lay.width == width && lay.height == height) this
-        else PressPage(PressLay(width, height, lay.x0, lay.y0, lay.dots * width / lay.width, lay.slide), wordsBox, numberBox, foot, band)
+        else PressPage(PressLay(width, height, lay.x0, lay.y0, lay.dots * width / lay.width, lay.slide), wordsBox, numberBox, foot, band, wide)
     }
 
     /* ---------------------------------------------------------------- finished pictures */
 
     /** A chosen [weather] has a [clock] of its own; the hours have theirs. */
-    private data class Look(val measure: CityPage.Measure?, val forecast: CityForecast?, /** Quarters of an hour. */ val hour: Int, val weather: Weather?, val clock: Int, val amount: Double)
+    private data class Look(val measure: CityPage.Measure?, val forecast: CityForecast?, /** Quarters of an hour. */ val hour: Int, val weather: Weather?, val clock: Int, val amount: Double, val isAlone: Boolean)
 
     private val looks = ArrayDeque<Look>()
     /** How many looks came before the first of [looks]. */
@@ -139,7 +142,7 @@ internal class CitySource(
 
     override val fills get() = true
 
-    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, page.forecast, if (it == null) whole(hour * 4.0).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock * 4).toInt(), it?.amount ?: 0.0) }.let { look ->
+    override fun still(hour: Float): Int = page.wish.let { Look(page.measure, page.forecast, if (it == null) whole(hour * 4.0).toInt() else 0, it?.weather, if (it == null) 0 else whole(it.clock * 4).toInt(), it?.amount ?: 0.0, isAlone) }.let { look ->
         synchronized(looks) {
             // Only the newest is ever asked for; the older ones keep their numbers.
             val i = looks.lastIndexOf(look).takeIf { it >= 0 } ?: looks.size.also { looks += look }
@@ -154,7 +157,15 @@ internal class CitySource(
         lately?.let(pictures::bitmap)?.let { return it.also { told("the last print") } }
         val light = if (look.weather == null) lights.at(lie.hours, look.hour / 4.0) else lights.at(lie.hours, 0.0, Wish(look.weather, look.clock / 4.0, look.amount))
         val picture = finished?.at(light) ?: return null
-        return pictures.bitmap(filled(picture, lie.placed)).also { told("a finished picture") }
+        // Of a land that goes with a tall page the finished pictures have all but the things that stand still. Before the press prints them somewhere else only their colours are laid.
+        val isSoft = numbers.city.moves && lie.placed.look.slide < .5 && !look.isAlone
+        return pictures.bitmap(filled(picture, lie.placed, isSoft)).also { told("a finished picture") }
+    }
+
+    private var isAlone by mutableStateOf(false)
+
+    override fun alone(isAlone: Boolean) {
+        this.isAlone = isAlone
     }
 
     private val lights = CityLight(numbers)
@@ -308,7 +319,7 @@ internal class CitySource(
             if (now - turned < REST / 2 || now - asideAt < BETWEEN) return wake()
             val day = lie.days.firstOrNull { it.day !in done && page.prints[it.day]?.run { printed && look == it.look } != true } ?: return hand.asideDone().also { done += lie.days.map { it.day } }
             val whole = placedFor(lie)
-            val asked = hand.aside(PressMoment(day.hour.toDouble(), 0.0, bare = true), if (day.day == DayAt.EVE) whole else PressPage(whole.lay, null, null, null, null))
+            val asked = hand.aside(PressMoment(day.hour.toDouble(), 0.0, bare = true), if (day.day == DayAt.EVE) whole else PressPage(whole.lay, null, null, null, null, whole.wide))
             if (asked != null) {
                 coming = day to asked
                 asideAt = now
