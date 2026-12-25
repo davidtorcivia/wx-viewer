@@ -59,6 +59,17 @@ class CityDaysTest {
     }
 
     @Test
+    fun aLowFrameShowsSomebodyOrTheSkyline() {
+        // A small phone and a tablet, with somebody who kneels in front.
+        val pages = listOf(floatArrayOf(360f, 520f, 385f, 104f, 430f, 235f, 510f), floatArrayOf(820f, 1046f, 745f, 260f, 790f, 520f, 1010f))
+        for ((wide, high, horizon, x0, y0, x1, y1) in pages) for (aspect in listOf(1.9f, 2.2f, 2.5f)) for (i in 0 until 10) {
+            val c = DayCut.of(i, aspect, wide, high, horizon, listOf(floatArrayOf(x0, y0, x1, y1)))
+            val isSomebody = x0 >= c.left && x1 <= c.left + c.width && y0 >= c.top && y1 <= c.top + c.height
+            assertTrue("$i, $aspect: ${c.left} ${c.top} ${c.width} ${c.height}", isSomebody || horizon > c.top + c.height * .12f && horizon < c.top + c.height * .8f)
+        }
+    }
+
+    @Test
     fun aCutLiesOnThePageAndLeavesPeopleWhole() {
         val people = listOf(floatArrayOf(40f, 520f, 110f, 700f), floatArrayOf(300f, 500f, 352f, 690f))
         val cuts = List(10) { i -> DayCut.of(i, if (i % 3 == 0) 1.4f else .95f, 412f, 772f, 430f, people) }
@@ -76,3 +87,6 @@ class CityDaysTest {
         assertEquals(100f, DayCut.of(0, 4f, 800f, 100f, 50f, emptyList()).height, .01f)
     }
 }
+
+private operator fun FloatArray.component6() = this[5]
+private operator fun FloatArray.component7() = this[6]
