@@ -24,6 +24,12 @@ internal interface PageScene {
     /** In which inks the letters stand at this moment. Quick: it is asked with every picture while the hours turn. */
     fun inks(hour: Float, wish: Wish?): SceneInks
 
+    /**
+     * The edge of a storm that stands over the page at this moment, null if none does. Then every line has the inks of the side on which its middle lies, and the number is printed twice, parted by
+     * the edge; [inks] are those before the edge. As quick as [inks].
+     */
+    fun front(hour: Float, wish: Wish?): SceneFront? = null
+
     /** Whether the names at the top, and the signs of the system over them, are pale. */
     fun isTopPale(hour: Float, wish: Wish?): Boolean
 
@@ -45,6 +51,9 @@ internal class NumberSeat(val left: Double?, val right: Double?, val top: Double
 
 /** Inks as whole numbers, ARGB: of headline and date, of the large number, of the names at the top, and the colour of the highest sky. */
 internal data class SceneInks(val words: Int, val number: Int, val top: Int, val sky: Int)
+
+/** The edge of a storm: what lies behind it, to its left if [isLeft], has the inks [behind]. */
+internal class SceneFront(val behind: SceneInks, val isLeft: Boolean, /** Where the edge crosses the height y; both in dp of the picture's window. It is torn, so each row has its own. */ val edge: (Float) -> Float)
 
 /** Prints the strip of hours piece by piece; several workers may ask at once, and the pieces fit. */
 internal interface StripPrint {

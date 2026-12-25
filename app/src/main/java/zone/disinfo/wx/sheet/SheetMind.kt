@@ -1,39 +1,41 @@
 package zone.disinfo.wx.sheet
 
-import zone.disinfo.wx.city.press.Air
-import zone.disinfo.wx.city.press.DayLight
-import zone.disinfo.wx.city.press.MoonNight
-
 /**
- * What the press must know and cannot find in a pack: what an hour looks like, and where the land lies on the glass. The side of the page answers, the press asks, on the thread of the
+ * What the press must know and cannot find in a pack: what an hour is like, and where the land lies on the glass. The side of the page answers, the press asks, on the thread of the
  * glass and with every picture; so both answers are quick and read nothing.
  */
 internal interface SheetMind {
     /**
-     * Any hour, not only whole ones: all in it goes softly with [hour], so the finger moves light, sky and weather without a step. Nothing in the picture goes over by a clock of its own.
-     * The press may ask for hours near by, to have their lights ready.
+     * Of any hour, not only a whole one: all in it goes evenly from one whole hour to the next, so the finger moves light, sky and weather without a step, and what stands still under the
+     * finger stands still in the picture. The press may ask for hours near by, to have their lights ready.
      */
-    fun look(hour: Float): SheetLook
+    fun state(hour: Float): SheetState
 
-    /** Where the land lies in a window of so many dots; null as long as the page has no size. All lights of a land share one place, unless a pack draws them otherwise. */
-    fun place(light: SheetName, width: Int, height: Int): SheetPlace?
+    /** Where the land lies in a window of so many dots; null as long as the page has no size. It is the same at every hour. */
+    fun place(width: Int, height: Int): SheetPlace?
 }
 
-/** How much of a [light] there is, over 0 to 1. */
-internal data class LightShare(val light: SheetName, val share: Float)
-
 /**
- * One moment of the land. [lights]: one to three that the pack has, the strongest first; their shares make 1. [dark] 0..1: how far it is printed through the inks of the night, with lamps
- * and windows kept warm; 0 where a light is a night itself. [air] is that of the cities: rain, falling and lying snow, fog, cover, wet and wind, each by its amount. By [clock], [sun] and [moon]
- * the press hangs sun, moon and stars and knows, with the weather, who is about.
+ * The hour as the press is told it, "The hour" in FORMAT.md; all that has no other measure goes from 0 to 1. Two that say the same are one.
+ *
+ * [sun]: its height in degrees; [isMorning]: it rises. [day]: how far it is on its way from rise to set, null by night. [cloud]: how closed the sky is; [storm]: thunder or heavy rain, 0 with light
+ * rain; [rain], [snow], [hail]: how much falls; [white]: snow that lies; [wind]: how strong the gusts are. [month] 1 to 12, [clock] 0 to 24, [degrees] Fahrenheit.
+ * [wet]: how wet the ground still is; [since]: hours since a storm has turned the page, null without one; [tide]: 0 to 100, null where nobody knows of one.
+ * [stormGoes], [whiteGoes]: it is less in the next whole hour than in the last, so a front moves out and not in.
  */
-internal class SheetLook(val lights: List<LightShare>, val dark: Float, val air: Air, val clock: Double, val sun: DayLight, val moon: MoonNight?)
+internal data class SheetState(
+    val sun: Float, val isMorning: Boolean, val day: Float?, val moon: MoonAt?, val cloud: Float, val storm: Float, val rain: Float, val snow: Float, val hail: Float, val white: Float, val fog: Float,
+    val wind: Float, val month: Int, val clock: Float, val degrees: Float, val stormGoes: Boolean, val whiteGoes: Boolean, val wet: Float, val since: Float?, val tide: Float? = null,
+)
 
-/** A box in units of the sheet. */
+/** The moon while it is up: how far on its [way] from rise to set, and how much of it is [lit]. */
+internal data class MoonAt(val way: Float, val lit: Float)
+
+/** A box in units of the land. */
 internal class SheetBox(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
 /**
- * The window shows of [sheet] what begins at [left], [top] and is [width] x [height] units. It may reach over an edge; there the sheet goes on, turned over.
- * [words]: three boxes, words, number and small lines, round which what falls grows thin; an empty one lies outside. [foot]: the height of the sheet that touches the strip of hours.
+ * The window shows of the land what begins at [left], [top] and is [width] x [height] units. It may reach over the upper edge; there the land goes on, turned over.
+ * [words]: three boxes, words, number and small lines, round which what falls grows thin; an empty one lies outside. [foot]: the height of the land that touches the strip of hours.
  */
-internal class SheetPlace(val sheet: Sheet, val left: Float, val top: Float, val width: Float, val height: Float, val words: List<SheetBox>, val foot: Float)
+internal class SheetPlace(val left: Float, val top: Float, val width: Float, val height: Float, val words: List<SheetBox>, val foot: Float)
