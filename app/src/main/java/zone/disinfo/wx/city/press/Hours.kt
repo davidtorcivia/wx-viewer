@@ -138,10 +138,10 @@ internal class Air(
             return Air(v, now.weather, done, before?.weather, has, passes)
         }
 
-        /** The place of the spell whose name [hour] has: a change has it as soon as it begins. */
-        fun spellAt(spells: List<Spell>, hour: Double, fronts: List<FrontFacts> = emptyList()): Int {
+        /** The place of the spell whose name [hour] has: a change has it as soon as it begins, [ahead] of its hour or with its front. */
+        fun spellAt(spells: List<Spell>, hour: Double, fronts: List<FrontFacts> = emptyList(), ahead: Double = .9): Int {
             var i = 0
-            while (i < spells.size - 1 && hour >= (frontOf(spells[i + 1], fronts)?.begins ?: (spells[i + 1].from - .9)) - 1e-9) i++
+            while (i < spells.size - 1 && hour >= (frontOf(spells[i + 1], fronts)?.begins ?: (spells[i + 1].from - ahead)) - 1e-9) i++
             return i
         }
 

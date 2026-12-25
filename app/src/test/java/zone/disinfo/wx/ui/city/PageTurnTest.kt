@@ -18,7 +18,7 @@ class PageTurnTest {
     private val stops: List<PageStop> = List(48) { hour(it) } + List(5) { day(70 + it * 24) }
     private val turn = PageTurn(stops)
 
-    private fun hour(at: Int) = PageHour(at, at * 3_600_000L, "", null, null, emptyList(), null, null, "", emptyList(), "")
+    private fun hour(at: Int) = PageHour(at, at * 3_600_000L, "", at % 24, null, null, emptyList(), null, null, "", emptyList(), "")
     private fun day(at: Int) = PageDay(at, LocalDate.of(2026, 10, 3), "", "", null, null, null, emptyList(), null, "", emptyList(), "")
 
     /** Lets [millis] pass, a picture every 10 ms. */

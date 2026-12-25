@@ -67,13 +67,16 @@ internal class DayRows(val rows: List<Int>, private val each: Int?, val least: F
     fun of(print: Int) = rows.indices.first { print < first[it + 1] }
 
     companion object {
+        /** A lower print is a slit that shows either heads or feet: then the wall goes on under the edge and is pulled. */
+        private const val LEAST = 100f
+
         fun of(lie: PageLie, days: Int): DayRows {
             fun even(each: Int, least: Float, most: Float) = DayRows(List((days + each - 1) / each) { min(each, days - it * each) }, each, least, most)
             return when {
-                lie.beside -> even(if (lie.letters > 1.4f) 3 else 5, 84f, max(84f, min(150f, lie.height * .38f)))
+                lie.beside -> even(if (lie.letters > 1.4f) 3 else 5, LEAST, max(LEAST, min(150f, lie.height * .38f)))
                 lie.letters > 1.4f && lie.width < 600 -> even(1, 170f, 170f)
-                lie.width / lie.letters < 340 -> even(2, 84f, 190f)
-                else -> DayRows(upright(days), null, (84 - (740 - lie.height) * .4f).coerceIn(64f, 84f), 260f)
+                lie.width / lie.letters < 340 -> even(2, LEAST, 190f)
+                else -> DayRows(upright(days), null, LEAST, 260f)
             }
         }
 
@@ -133,7 +136,7 @@ private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Bool
         days.forEachIndexed { i, day ->
             val rise = Modifier.graphicsLayer { risen(i).let { alpha = it; translationY = (1 - it) * 10 * this.density } }
             Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0) })
-            CardWords(lie, day, day.day == days.first().day.plusDays(7) && days.first().name == TODAY, rise.clearAndSetSemantics {})
+            CardWords(lie, day, rise.clearAndSetSemantics {})
             Box(Modifier.clickable(role = Role.Button) { onDay(day) }.semantics {
                 contentDescription = PageSpoken.of(day.name, day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
             })
@@ -182,11 +185,10 @@ private fun DrawScope.card(lie: PageLie, page: CityPage, i: Int, day: Long, stro
 
 /** "Thu 58° 45°", the day in stronger letters, and what the day will be. */
 @Composable
-private fun CardWords(lie: PageLie, day: PageDay, isWeekOn: Boolean, modifier: Modifier) {
+private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
     val line = 18.4f * lie.letters
     val size = Face.CARD.size * lie.letters
-    // The seventh day bears the name of today, which hangs there as "Today": it needs no "Next".
-    val name = if (day.name.startsWith("Next ") && !isWeekOn) "Next\u00a0${day.short}" else day.short
+    val name = if (day.name.startsWith("Next ")) "Next\u00a0${day.short}" else day.short
     val says = buildAnnotatedString {
         withStyle(SpanStyle(fontWeight = FontWeight(Face.LINK.weight), fontFamily = webFont(size, Face.LINK.weight))) { append(name) }
         listOfNotNull(day.high, day.low).takeIf { it.isNotEmpty() }?.let { append(it.joinToString("\u00a0", "  ") { t -> "$t°" }) }
@@ -199,4 +201,3 @@ private fun CardWords(lie: PageLie, day: PageDay, isWeekOn: Boolean, modifier: M
 private const val RISE = 300f
 private const val AFTER = 18f
 private const val COMING = RISE + 10 * AFTER
-private const val TODAY = "Today"

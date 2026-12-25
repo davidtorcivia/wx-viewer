@@ -54,7 +54,7 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
             Weather.Snow -> if (wet - (d.snowIn ?: 0.0) / 10 >= .1 && (d.highF ?: 0.0) > 36) "Snow and rain" else if ((d.snowIn ?: 0.0) >= 6) "Heavy snow" else "Snow"
             Weather.Ice -> "Freezing rain"
             Weather.Thunder -> "Thunderstorms"
-            Weather.Rain -> if (SkyRule.windy(d.windMph, d.gustMph)) "Rain and wind" else if (d.precipIn != null && wet < .1) "A little rain" else "Rain"
+            Weather.Rain -> if (SkyRule.windy(d.windMph, d.gustMph)) "Rain and wind" else if (SkyRule.flakes(d)) "Rain and some snow" else if (d.precipIn != null && wet < .1) "A little rain" else "Rain"
             else -> null
         }
         if (falls != null) return Sums(falls, chance)
@@ -62,14 +62,15 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
         val night = next?.nightPop?.roundToInt() ?: 0
         if (night >= 50) return Sums(if (SkyRule.snow(next!!) && next.precipType != "rain") "Snow at night" else "Rain at night", night)
         val cloud = d.cloud
+        val breezy = (d.windMph ?: 0.0) >= 13
         return Sums(
             when (sky.weather) {
                 Weather.Wind -> "Strong wind"
                 Weather.Heat -> "Very hot"
                 else -> when {
                     cloud == null -> null
-                    sky.weather == Weather.Clear -> "Sun all day"
-                    cloud < 45 -> "Sun and some cloud"
+                    sky.weather == Weather.Clear -> if (breezy) "Sun and a breeze" else "Sun all day"
+                    cloud < 45 -> if (breezy) "Breezy, some cloud" else if (cloud < 20) "Mostly sunny" else "Sun and some cloud"
                     cloud < SkyRule.CLOSED -> "More cloud than sun"
                     cloud < 80 -> "Mostly gray"
                     else -> "Gray all day"
@@ -158,13 +159,20 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
         if (kinds.size == 2) return "${kinds[0]}, then ${kinds[1].lowercase()}"
         if (kinds.size > 2) return kinds.distinct().run { dropLast(1).joinToString(", ") + " and " + last() }.lowercase().replaceFirstChar(Char::uppercase)
         return when {
-            run.first == first && run.last + 1 == end -> "${kinds[0]} all day"
+            run.first == first && run.last + 1 == end -> "${kinds[0]} ${ofToday(hours[first].time)}"
             // A fog of the morning: when it goes is what one wants to know.
             run.first == first || kinds[0] == "Fog" && hours[run.first].night && !hours[minOf(run.last + 1, hours.lastIndex)].night -> "${kinds[0]} until $b"
             run.last + 1 == end -> "${kinds[0]} from $a"
             run.first == run.last && kinds[0] == "Rain" -> "A shower at $a"
             else -> "${kinds[0]} $a to $b"
         }
+    }
+
+    /** What goes on from this hour to midnight, by how much of the day is left. */
+    private fun ofToday(time: Long) = when (Instant.ofEpochMilli(time).atZone(zone).hour) {
+        in 0..9 -> "all day"
+        in 10..16 -> "into the night"
+        else -> "tonight"
     }
 
     /** The cover of clouds that most of these hours have. */

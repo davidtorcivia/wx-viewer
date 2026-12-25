@@ -167,6 +167,7 @@ internal class CityNumbers(
                 pan = o.realOr("pan") ?: .2, lintel = o.realOr("lintel"), least = o.realOr("least", .01..10.0), wide = o.realOr("wide", 1.0..10000.0), widePan = o.realOr("widePan"),
                 boxes = if (o.has("boxes")) o.list("boxes", 0..200).map { b -> CameraBox(b.wordOr("n").orEmpty(), b.word("kind"), b.wordOr("flat").orEmpty(), b.box("box"), b.realOr("gap") ?: 0.0, b.realOr("cost")) } else emptyList(),
                 air = o.numbersOr("air", 4), temperatures = if (o.has("temp")) o.rows("temp", 2..200).map { it.numbers(2).let { t -> t[0] to t[1] } }.also { t -> if (t.zipWithNext().any { (a, b) -> a.first >= b.first }) o.wrong("temp") } else emptyList(),
+                leaves = o.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) o.wrong("leaves") },
                 fogIsLow = o.wordOr("fog") == "low", snowOn = o.oneOr("snow")?.let { it.wordsOr("on").orEmpty() }, hasDeck = o.flag("deck", true), hasHead = o.flag("head", true), twinkle = o.realOr("twinkle", 0.0..1.0) ?: 0.0,
                 sunriseKeys = o.oneOr("keys")?.let { clockKeys(it, "sunrise") }, sunsetKeys = o.oneOr("keys")?.let { clockKeys(it, "sunset") },
             )
@@ -281,9 +282,10 @@ internal class CityNumbers(
             val sizes = if (p.has("sizes")) p.row("sizes").all(1..200).toDoubleArray().also { s -> if (s.size != (walk?.size ?: s.size) || s.any { it !in .01..100.0 }) p.wrong("sizes") } else null
             val weathers = p.wordsOr("wx")?.map { n -> Weather.entries.find { it.name.lowercase() == n } ?: p.wrong("wx") }
             if (weathers == null && window == null && from >= to) p.wrong("to")
+            val warm = p.numbersOr("warm", 2)?.let { if (it[0] >= it[1]) p.wrong("warm") else it[0]..it[1] }
             return Person(
                 p.word("who"), p.wordOr("on").orEmpty(), from, to, walk, at, poses, p.wholeOr("pose", 0..1000) ?: 0, p.realOr("beat", .01..10000.0) ?: 5.0, p.flag("flip"),
-                weathers, p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
+                weathers, warm, p.flag("soft"), p.realOr("glide") ?: 0.0, lane[0], lane[1],
                 window, p.realOr("size", .01..100.0) ?: 1.0, sizes,
             )
         }
@@ -322,8 +324,9 @@ internal class CityNumbers(
                 key, o.real("depth", 0.0..1.0), Colour.lab(o.colour("c")), manner, o.realOr("load", 0.0..4.0) ?: 1.0, o.realOr("takes", 0.0..1.0), o.wordOr("side"),
                 mirror, o.realOr("ripple", 0.0..4.0) ?: .4, clamp(o.realOr("own") ?: 0.0, 0.0, .9), grade, if (o.has("lit")) Colour.lab(o.colour("lit")) else null,
                 win?.toDoubleArray(), o.flag("house"), o.flag("veil"), o.flag("pure"), o.flag("wet"), o.flag("fig"), o.wordOr("grain"),
-                o.wordOr("flat"), panes, if (o.has("pane")) o.name("pane") else null, o.flag("sn"),
-                if (o.has("fr")) o.row("fr").all(0..MAX_WAYS).map { v -> v.toInt().also { if (it.toDouble() != v) o.wrong("fr") } } else emptyList(),
+                summer = if (o.has("summer")) Colour.lab(o.colour("summer")) else null, loose = o.flag("loose"), lies = o.wordOr("lies"),
+                flat = o.wordOr("flat"), panes = panes, pane = if (o.has("pane")) o.name("pane") else null, snows = o.flag("sn"),
+                fronts = if (o.has("fr")) o.row("fr").all(0..MAX_WAYS).map { v -> v.toInt().also { if (it.toDouble() != v) o.wrong("fr") } } else emptyList(),
             )
         }
 
@@ -382,6 +385,8 @@ internal class CityFacts(
     val air: DoubleArray?,
     /** Of the example: hour and degrees Fahrenheit. */
     val temperatures: List<Pair<Double, Double>>,
+    /** Days of the year on which the leaves are out, turn, and have fallen; null: as they are drawn, always. */
+    val leaves: DoubleArray? = null,
     /** `fog: "low"`: fog lies in the land as clouds of the city's own; sky and light stay clear. */
     val fogIsLow: Boolean = false,
     /** Flats on which snow lies, while it rains on all others; null where it lies everywhere. */
@@ -531,7 +536,7 @@ internal class WordInks(val head: WordInk, val number: WordInk)
 /** Somebody who comes: [from] and [to] are hours of the example, or hours of the clock if they belong to [weathers]. */
 internal class Person(
     val who: String, val on: String, val from: Double, val to: Double, val walk: List<DoubleArray>?, val at: DoubleArray?, val poses: List<Int>?, val pose: Int, val beat: Double, val flip: Boolean,
-    val weathers: List<Weather>?, val soft: Boolean, val glide: Double, val laneFrom: Double, val laneTo: Double,
+    val weathers: List<Weather>?, /** The degrees Fahrenheit in which they are out like this; null: in all. */ val warm: ClosedFloatingPointRange<Double>?, val soft: Boolean, val glide: Double, val laneFrom: Double, val laneTo: Double,
     /** Somebody at home: there while this window is lit; in the story only from [from] to [to], where those are told. */
     val window: String? = null,
     val size: Double = 1.0,
@@ -550,6 +555,8 @@ internal class InkFacts(
     /** Of a window: how dark it must be, lit until, lit again from. */
     val window: DoubleArray?,
     val house: Boolean, val veil: Boolean, val pure: Boolean, val wet: Boolean, val figure: Boolean, val grain: String?,
+    /** Its colour while the leaves are green, and whether it is of fallen leaves, which lie and fly only in autumn: what they lie on is printed in their place. See [Season]. */
+    val summer: DoubleArray? = null, val loose: Boolean = false, val lies: String? = null,
     /** The flat it belongs to, where the pack says it: a light may name `flat.ink`. */
     val flat: String? = null,
     /** Windows one by one: each dot of it asks which window it is. */

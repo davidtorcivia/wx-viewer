@@ -35,7 +35,7 @@ internal class Face(val size: Float, val weight: Int, val tracking: Float = 0f) 
     }
 }
 
-/** How the links of the foot stand: in one row; the page's own two over the pages of the app; or, for very large letters, in one row that can be pulled and with no hours over it. */
+/** How the links of the foot stand: in one row; the page's own two over the pages of the app; or, for very large letters, in two rows of three with no hours over them. */
 internal enum class FootRows { One, Two, Fold }
 
 /**
@@ -49,6 +49,8 @@ internal data class PageLie(
     /** Where there is little room the headline gives way first, then, beside the picture, all letters. */
     val lead: Float = 1f, val less: Float = 1f,
     val rows: FootRows = FootRows.One,
+    /** The small line is needed even on a low page. */
+    val must: Boolean = false,
     /** The lower edge of the words, at the stop that has most of them: so the picture never jumps while the hours turn. */
     val words: Float = 0f,
 ) {
@@ -81,8 +83,11 @@ internal data class PageLie(
     val low = !beside && height < 680
     val leadSize = 31 * (.484f * letters + .516f * min(1f, .4f + .6f * grow)) * lead * if (low) .9f else 1f
     val leadLine = leadSize * 1.129f
+    val hasLine = !low || must
     val headline = date + 17 * letters + if (beside) 2 else 0
     val lineAir = if (beside) 5f else 6 * grow
+    /** How broad the small line may run. Very large letters would reach what stands at the edge of the picture. */
+    val lineRoom = if (!beside && type > LARGE) min(room - 2 * left, room * .76f - left) else room - 2 * left
 
     /** Under the lowest words: clear of the bar of the system, whose thin line needs less than its three buttons. */
     private val under = if (bottom > 32) bottom + 2 else max(11f, bottom - 6)
@@ -100,11 +105,14 @@ internal data class PageLie(
     }
     val linkLine = if (rows == FootRows.Fold) linkSize * 1.3f else if (rows == FootRows.Two) 18 * letters else 20 * letters
     val footSide = if (rows != FootRows.One || beside) SIDE else if (narrow) 18f else 24f
+    /** How high each of the two rows of very large letters is. */
+    val fold = max(48f, linkLine)
     /** From the strip to the words of the first row, and from there to those of the second, all in the height of the foot. */
-    val links = if (rows == FootRows.Fold) 12f else 9f
+    val links = if (rows == FootRows.Fold) 2f else 9f
     val pages = if (rows == FootRows.Two) links + linkLine + if (beside) 4 else 10 else links
     /** The upper edge of the foot. */
-    val foot: Float = height - reel - pages - (if (rows == FootRows.Two) 20 * letters else linkLine) - if (rows == FootRows.Fold) max(14f, under) else under
+    val foot: Float = if (rows == FootRows.Fold) height - reel - links - 2 * fold - (if (bottom > 32) bottom else max(4f, under - 9))
+    else height - reel - pages - (if (rows == FootRows.Two) 20 * letters else linkLine) - under
 
     /** The number beside the picture: between the words and the foot. Null: too little room, or it stands over the picture anyway. */
     val numberBeside: Float? = (foot - 22 - words).takeIf { beside && !broad && it >= if (rows == FootRows.One) 46 else 66 }?.coerceAtMost(100f)
@@ -125,6 +133,8 @@ internal data class PageLie(
 
     companion object {
         const val SIDE = 26f
+        /** Letters over so many times the plain size are very large. */
+        private const val LARGE = 1.4f
         /** Letters of all sizes that stand in one row share a baseline: so many em under the middle of the line. */
         const val SEAT = .35f
         /** And those of the words over the picture. */
@@ -149,7 +159,7 @@ internal data class PageLie(
         }
 
         /** The page on which every one of [stops] has room for its words, laid as the web page lays it. */
-        fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, stops: List<PageStop>, ruler: Ruler): PageLie {
+        fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, stops: List<PageStop>, ruler: Ruler, must: Boolean = false): PageLie {
             val leads = stops.map { s -> s.headline.map(::glued) }.distinct()
             val lines = stops.mapNotNull { s -> s.line?.let(::glued) }.distinct()
             /** Whether the pages of the app fit into a row of their own, and Now, Details and Ten days into the one over it. */
@@ -161,17 +171,17 @@ internal data class PageLie(
             fun laid(lie: PageLie): PageLie {
                 val six = links(false).sumOf { ruler.width(it, lie.copy(rows = FootRows.One).linkSize, Face(15f, weight(it))).toDouble() }
                 val rows = when {
-                    !lie.beside && lie.type > 1.4f -> FootRows.Fold
+                    !lie.beside && lie.type > LARGE -> FootRows.Fold
                     lie.copy(rows = FootRows.One).run { room - 2 * footSide } - six >= 5 * LEAST_GAP -> FootRows.One
                     lie.beside || four(lie) -> FootRows.Two
                     else -> FootRows.Fold
                 }
                 val broad = lie.room - 2 * lie.left
                 val lead = max(2, leads.maxOfOrNull { l -> l.sumOf { rowsOf(it, broad) { t -> ruler.width(t, lie.leadSize, Face.LEAD) } } } ?: 0)
-                val line = max(1, lines.maxOfOrNull { rowsOf(it, broad) { t -> ruler.width(t, Face.LINE.size * lie.letters, Face.LINE) } } ?: 0)
-                return lie.copy(rows = rows, words = lie.headline + lead * lie.leadLine + if (lie.low) 0f else lie.lineAir + line * 20 * lie.letters)
+                val line = max(1, lines.maxOfOrNull { rowsOf(it, lie.lineRoom) { t -> ruler.width(t, Face.LINE.size * lie.letters, Face.LINE) } } ?: 0)
+                return lie.copy(rows = rows, words = lie.headline + lead * lie.leadLine + if (!lie.hasLine) 0f else lie.lineAir + (if (lie.low) 1 else line) * 20 * lie.letters)
             }
-            var lie = laid(PageLie(width, height, top, bottom, type, beam))
+            var lie = laid(PageLie(width, height, top, bottom, type, beam, must = must))
             if (lie.beside) while ((lie.less * type > 1 || lie.lead > .72f) && (lie.words + 6 > lie.foot || lie.rows == FootRows.Two && !four(lie))) {
                 lie = laid(if ((lie.lead > .8f || lie.less * type <= 1) && lie.words + 6 > lie.foot) lie.copy(lead = lie.lead - .05f) else lie.copy(less = lie.less - .0625f / type))
             }

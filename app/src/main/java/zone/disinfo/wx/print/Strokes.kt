@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 /**
  * The thin strokes that fall over a finished picture until the press prints, and where it cannot. Places are in units of the drawing: [air] is the
- * box of the open air, left, top, right, bottom, and a point x, y is seen at (x - [x0]) * [scale] dp. [amount] 0..1; [slant] units to the left for each unit down.
+ * box of the open air, left, top, right, bottom, and a point x, y is seen at (x - [x0]) * [scale] dp. [amount] 0..1: more of it falls in more, longer and thicker strokes; [slant] units to the left for each unit down.
  */
 internal class Strokes(val amount: Double, val slant: Double, val air: DoubleArray, val x0: Double, val y0: Double, val scale: Double, val colour: Int, /** Flakes. */ val snows: Boolean = false) {
     class Line(val x: Double, val y: Double, val toX: Double, val toY: Double, val width: Double, val alpha: Float)
@@ -38,7 +38,8 @@ internal class Strokes(val amount: Double, val slant: Double, val air: DoubleArr
         val way = i * .6180 + seconds * SPEED[near] / high
         val y = air[1] - 60 + part(way) * high
         val x = air[0] - 20 + part(i * .7549 + floor(way) * .379) * wide
-        return Line(x, y, x - LENGTH[near] * slant, y + LENGTH[near], WIDTH[near], ALPHA[near])
+        val long = LENGTH[near] * (1 + .5 * amount)
+        return Line(x, y, x - long * slant, y + long, WIDTH[near] * (1 + .8 * amount), ALPHA[near] + .26f * amount.toFloat())
     }
 
     /** Flake [i]: a line without length. It comes down slowly and sways. */

@@ -10,6 +10,7 @@ import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.data.Lightning
 import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNowcast
+import zone.disinfo.wx.data.Units
 
 /** The words of the page, held against the weather that is printed under them. */
 class PageWordsTest {
@@ -67,7 +68,7 @@ class PageWordsTest {
                 val here = sky(i)
                 val first = h.headline[0].lowercase()
                 val dry = here !in falls
-                check(of, h, dry == !Regex("rain|snow|drizzle|storm|sleet|ice").containsMatchIn(first.replace("on new snow", "")), "$here is printed")
+                check(of, h, dry == !Regex("rain|shower|snow|drizzle|storm|sleet|ice").containsMatchIn(first.replace("on new snow", "")), "$here is printed")
                 if ("sun" in first || first.startsWith("clear")) check(of, h, here in setOf(Weather.Clear, Weather.Snowy), "$here is printed")
                 if ("gray" in first) check(of, h, here == Weather.Overcast, "$here is printed")
                 if ("fog" in first) check(of, h, here == Weather.Fog, "$here is printed")
@@ -79,10 +80,10 @@ class PageWordsTest {
                         check(of, h, if (dry) sky(j) == here || sky(j) in listOf(Weather.Clear, Weather.Few, Weather.Overcast) && here !in listOf(Weather.Fog, Weather.Wind, Weather.Heat) else sky(j) in falls, "${sky(j)} at $j")
                     if (dry || "on and off" !in text) check(of, h, sky(end!!) != here || !dry || ':' in m.groupValues[1] || here in falls, "it goes on at $end")
                 }
-                Regex("(rain|snow|drizzle|storms|ice|sleet|fog|sun|clear|gray|cloud|clearer|brighter|windy|very hot|heavy|shower|storm) (?:from|at) (\\d[\\d:]*(?: [AP]M)?|noon|midnight)$").find(text)?.let { m ->
+                Regex("(rain|snow|drizzle|storms|ice|sleet|fog|sun|clear|gray|cloud|clearer|brighter|wind|very hot|heavy|shower|storm) (?:from|at) (\\d[\\d:]*(?: [AP]M)?|noon|midnight)$").find(text)?.let { m ->
                     val (what, clock) = m.destructured
                     // A short one of this very hour, seen by the radar alone.
-                    if (i == 0 && (what == "shower" || what == "snow") && " at " in text && ':' in clock) return@let
+                    if (i == 0 && of.nowcast != null && " at " in text && ':' in clock) return@let
                     val sunrise = what == "sun" && ':' in clock && !clock.endsWith(":00") || what == "sun" && h.facts.any { it.name == "Sunrise" && it.says == clock }
                     val j = find(i, clock)
                     check(of, h, j != null, "no such hour")
@@ -95,7 +96,7 @@ class PageWordsTest {
                         "snow" -> Weather.Snow in near
                         "ice", "sleet" -> Weather.Ice in near
                         "fog" -> near[0] == Weather.Fog
-                        "windy" -> near[0] == Weather.Wind
+                        "wind" -> near[0] == Weather.Wind
                         "very hot" -> near[0] == Weather.Heat
                         "gray" -> near[0] == Weather.Overcast
                         "clear" -> near[0] == Weather.Clear || near[0] == Weather.Snowy
@@ -104,6 +105,18 @@ class PageWordsTest {
                     }
                     check(of, h, ok, "$near at $j")
                     if (dry && !sunrise && ':' !in clock) check(of, h, (i + 1 until j).none { sky(it) in falls }, "it falls before")
+                }
+                // An hour of another day is found with its day.
+                Regex("until (\\d[\\d:]*(?: [AP]M)?|noon) (?![AP]M)(\\p{L}+)$").find(text)?.let { m ->
+                    val end = (i + 1 until hours.size).firstOrNull { j -> hours[j].date!!.startsWith(m.groupValues[2]) && hours[j].label == if (m.groupValues[1] == "noon") "12 PM" else m.groupValues[1] }
+                    check(of, h, end != null && end > i + 14, "no such hour")
+                    for (j in i until end!!) check(of, h, if (dry) sky(j) !in falls else sky(j) in falls, "${sky(j)} at $j")
+                }
+                // What the small line warns of comes when it says.
+                h.line?.let { Regex("^(Ice|Sleet|Storms|Heavy snow|Strong wind) from (.+)\\.$").find(it) }?.let { m ->
+                    val j = find(i, m.groupValues[2])
+                    val means = mapOf("Ice" to Weather.Ice, "Sleet" to Weather.Ice, "Storms" to Weather.Thunder, "Heavy snow" to Weather.Snow, "Strong wind" to Weather.Wind).getValue(m.groupValues[1])
+                    check(of, h, j != null && (sky(j) == means || ':' in m.groupValues[2]), "it does not come at $j")
                 }
                 if ("but dry" in text) for (j in i until hours.size) if (hours[j].headline.isEmpty() || hours[j].facts.last().name != h.facts.last().name) break else check(of, h, sky(j) !in falls, "it falls at $j")
                 // The number of the small line is the number that stands at that hour.
@@ -152,6 +165,42 @@ class PageWordsTest {
         assertEquals("Next Wednesday", composed[0].story.days[7].name)
     }
 
+    /** A line that stands the whole day is not read; no word is said twice beside each other, but for the heavy snow that comes behind another. */
+    @Test
+    fun theyDoNotRepeatThemselves() {
+        for (of in composed + thrown) {
+            for ((line, all) in of.story.hours.drop(1).filter { it.line != null }.groupBy { it.line!! }) if (listOf("Ice", "Sleet", "Storms", "Heavy", "Strong").none(line::startsWith)) assertTrue("${of.name}: $line, ${all.size} times", all.size <= 14)
+            for (h in of.story.hours) {
+                val words = Regex("rain|snow|drizzle|storm|fog|cloud|gray").findAll((h.headline + listOfNotNull(h.line?.takeUnless { it.startsWith("Heavy snow") })).joinToString(" ").lowercase()).map { it.value }.toList()
+                assertTrue("${of.name}: ${h.headline} ${h.line}", words.size == words.distinct().size)
+            }
+        }
+    }
+
+    /** What is left of today is not "all day". */
+    @Test
+    fun aRainOfTheEveningIsNotOneOfTheWholeDay() {
+        fun today(hour: Int): String? {
+            val now = BostonDays.NOW + (hour - 14) * 3_600_000L
+            val rain = BostonDays.FORECAST.hours[0].copy(precipIn = .1, cloud = 100.0, reflectivityDbz = 30.0)
+            val forecast = BostonDays.FORECAST.copy(observation = null, hours = List(48) { rain.copy(timeMillis = now + it * 3_600_000L) })
+            return pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, now).days[0].says
+        }
+        assertEquals(listOf("Rain all day", "Rain into the night", "Rain tonight"), listOf(7, 15, 22).map(::today))
+    }
+
+    /** "Until Friday" is until its midnight for one reader and until its evening for another. */
+    @Test
+    fun anHourOfAnotherDayHasItsClock() {
+        fun until(hours: Int): String {
+            val rain = BostonDays.FORECAST.hours[0].copy(precipIn = .1, cloud = 100.0, reflectivityDbz = 30.0)
+            val dry = rain.copy(precipIn = 0.0, reflectivityDbz = 0.0)
+            val forecast = BostonDays.FORECAST.copy(observation = null, hours = List(48) { (if (it < hours) rain else dry).copy(timeMillis = BostonDays.NOW + it * 3_600_000L) })
+            return pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, BostonDays.NOW).hours[0].headline[1]
+        }
+        assertEquals(listOf("until midnight", "until early Friday", "until 11 AM Friday", "until 5 PM Thursday", "until 11 AM Thu"), listOf(10, 37, 45, 27, 21).map(::until))
+    }
+
     /** Rain that the radar sees is there at its minute, in the words as in the picture, and lightning beside it makes a storm of it. */
     @Test
     fun theRadarGoesBeforeTheForecast() {
@@ -163,6 +212,7 @@ class PageWordsTest {
             assertEquals(listOf("Some cloud,", "a shower at 3:20 PM"), it.hours[0].headline)
             assertEquals(listOf(Weather.Few, Weather.Rain), listOf(it.sky(0), it.sky(1)))
         }
+        assertEquals("one that goes on is no shower", listOf("Some cloud,", "rain at 2:55 PM"), story(WordDays.radar(dry.now, 10..110)).hours[0].headline)
         val raining = WordDays.radar(dry.now, 0..30)
         story(raining).let { assertEquals(Weather.Rain, it.sky(0)); assertEquals("until 3:15 PM", it.hours[0].headline[1]) }
         fun struck(km: Double) = raining.copy(lightning = Lightning(dry.now - 120_000, km, null, true, false, 0.0, 0.0))

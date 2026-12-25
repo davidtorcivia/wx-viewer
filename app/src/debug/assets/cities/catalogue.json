@@ -1,8 +1,8 @@
 {"format": 1, "cities": [
-  {"city": "atl", "name": "Atlanta", "version": 2, "engine": 1, "format": 1, "bytes": 998495, "sha256": "24054438b84d4934a89b305bddfdfbe4b14d8168d79036b1ccc69f35c551569e", "lat": 33.749, "lon": -84.388, "km": 60},
-  {"city": "aug", "name": "Augusta", "version": 2, "engine": 1, "format": 1, "bytes": 837914, "sha256": "985df0d89c43be4d8e0d5ac637db4cb6435c04d648ffeabb7292f73ebfdfe35d", "lat": 33.474, "lon": -81.975, "km": 40},
-  {"city": "door", "name": "Boston", "version": 9, "engine": 1, "format": 1, "bytes": 714632, "sha256": "586d86d277aebd7605f5a07700b93dad3eb52fc8862d8a94a6d3698e9044f2ef", "lat": 42.355, "lon": -71.07, "km": 40},
-  {"city": "la", "name": "Los Angeles", "version": 2, "engine": 1, "format": 1, "bytes": 990219, "sha256": "d8885b99091da36cac3b9c42cb149ff67ed4b8888cdf8ea4ccb33a6aad04c35c", "lat": 34.052, "lon": -118.244, "km": 80},
-  {"city": "ny", "name": "New York", "version": 2, "engine": 1, "format": 1, "bytes": 942437, "sha256": "e5e3f233c7d698c6c4e7b231ccebb201f90cc0984253cc38c8fae44eea2c7954", "lat": 40.713, "lon": -74.006, "km": 60},
-  {"city": "river", "name": "The river", "version": 2, "engine": 1, "format": 1, "bytes": 893471, "sha256": "b01476d4e3778fd4e256762c494abee182507e5e2eb6004d3ed292101fd712fd"}
+  {"city": "atl", "name": "Atlanta", "kind": "porch", "version": 2, "engine": 1, "format": 1, "bytes": 998495, "sha256": "24054438b84d4934a89b305bddfdfbe4b14d8168d79036b1ccc69f35c551569e", "lat": 33.749, "lon": -84.388, "km": 60},
+  {"city": "aug", "name": "Augusta", "kind": "canal", "version": 2, "engine": 1, "format": 1, "bytes": 837914, "sha256": "985df0d89c43be4d8e0d5ac637db4cb6435c04d648ffeabb7292f73ebfdfe35d", "lat": 33.474, "lon": -81.975, "km": 40},
+  {"city": "door", "name": "Boston", "kind": "kit", "version": 15, "engine": 1, "format": 1, "bytes": 715957, "sha256": "521d63f25f853691a0d2b61f638938bc444bf550bbc8c53ed87b04de67f86183", "lat": 42.355, "lon": -71.07, "km": 40},
+  {"city": "la", "name": "Los Angeles", "kind": "hill", "version": 2, "engine": 1, "format": 1, "bytes": 990219, "sha256": "d8885b99091da36cac3b9c42cb149ff67ed4b8888cdf8ea4ccb33a6aad04c35c", "lat": 34.052, "lon": -118.244, "km": 80},
+  {"city": "ny", "name": "New York", "kind": "city", "version": 2, "engine": 1, "format": 1, "bytes": 942437, "sha256": "e5e3f233c7d698c6c4e7b231ccebb201f90cc0984253cc38c8fae44eea2c7954", "lat": 40.713, "lon": -74.006, "km": 60},
+  {"city": "river", "name": "The river", "kind": "river", "version": 2, "engine": 1, "format": 1, "bytes": 893471, "sha256": "b01476d4e3778fd4e256762c494abee182507e5e2eb6004d3ed292101fd712fd"}
 ]}

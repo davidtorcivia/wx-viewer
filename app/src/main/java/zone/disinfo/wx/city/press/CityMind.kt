@@ -40,6 +40,8 @@ internal class CityMind(
     private var laidTop = 0.0
     private var laidBeacon = 0.0
     private var laidBeaconBehind = 0.0
+    /** The leaves of that light; null: the city is printed as it is drawn. */
+    private var season: Season? = null
 
     /** The light last asked for: a step of the water needs no new one. */
     private var light: Light? = null
@@ -183,7 +185,7 @@ internal class CityMind(
 
         val foot = page.foot
         // A thing (soft) that stands on the floor before us, in the house we look out of, is shown whole or not at all, never half behind the hours.
-        val actors = cast.at(moment.hour, a.clock, w, moment.wish, company, step, moving, lay.slide.toDouble())
+        val actors = cast.at(hours, moment.hour, a.clock, w, moment.wish, company, step, moving, lay.slide.toDouble())
             .filterNot { it.soft && foot != null && numbers.flats[it.flat - 1].indoor && cast.box(it)[3] > foot[0] - 5 }
 
         val words = page.wordsBox?.takeIf { it[3] > it[1] }
@@ -269,7 +271,7 @@ internal class CityMind(
 
     private fun wx1(a: Light, bare: Boolean) = a.air.let { w ->
         val heavy = max(w.rain, w.drizzle * .55)
-        floats(if (facts.hasDeck) w.lid else 0.0, w.fog, if (heavy > .02 && !bare) heavy else 0.0, if (bare) 0.0 else w.fall)
+        floats(if (facts.hasDeck) w.lid else 0.0, w.fog, if (heavy > .02 && !bare) heavy + POUR * soft(.88, .98, heavy) else 0.0, if (bare) 0.0 else w.fall)
     }
 
     /** The [wind] and the slant of what falls belong to the whole sheet. */
@@ -428,6 +430,7 @@ internal class CityMind(
             laidBeacon = beacon
             laidBeaconBehind = beaconBehind
             paletteTurn++
+            season = if (facts.leaves != null && hours.day != null) Season.of(facts.leaves, hours, a.hour) else null
             if (first) grades()
             if (hasSkies) {
                 clear(PaletteDots.ROW, 0, PaletteDots.LINES)
@@ -466,11 +469,23 @@ internal class CityMind(
 
     private fun clear(y: Int, from: Int, to: Int) = palette.fill(0f, (y * PressFrame.PALETTE_WIDTH + from) * 4, (y * PressFrame.PALETTE_WIDTH + to) * 4)
 
+    /** The place of the ink that ink [j] is printed with: while no fallen leaves lie, theirs is that of the ground. */
+    private fun shown(j: Int): Int {
+        val k = numbers.inks[j]
+        if (k.lies == null || (season?.fallen ?: 1.0) > .5) return j
+        return numbers.inks.indexOfFirst { it.key == k.lies && it.depth == k.depth }.takeIf { it >= 0 } ?: j
+    }
+
+    /** An ink at noon, with its leaves as green as the season has them. */
+    private fun colour(k: InkFacts): DoubleArray = season?.let { s -> k.summer?.let { Colour.mix(it, k.colour, s.turned) } } ?: k.colour
+
     /** Behind a front of light the inks that it names are others; the fourth number of their manner says which front it is. */
     private fun lightBehind(a: Light, f: FrontNow, place: Int) {
         val shade = f.facts.shade?.let { Colour.density(it.first) }
-        numbers.inks.forEachIndexed { j, k ->
-            if (f.place !in k.fronts) return@forEachIndexed
+        for (j in numbers.inks.indices) {
+            val shown = shown(j)
+            val k = numbers.inks[shown]
+            if (f.place !in k.fronts) continue
             val from = (j + 1) * 4
             val to = (PaletteDots.INKS_BEHIND * PressFrame.PALETTE_WIDTH + j + 1) * 4
             val name = k.key.substringAfterLast('.')
@@ -479,8 +494,8 @@ internal class CityMind(
             when {
                 named != null -> Colour.density(named, palette, to)
                 shade != null -> for (c in 0..2) palette[to + c] = palette[from + c] + shade[c] * f.facts.shade.second.toFloat()
-                other != null -> Colour.density(a.on(k.colour, Light.said(other.own) { it.ink(k.key) }, k.depth, woods[j].key, woods[j].people, other.tone), palette, to)
-                else -> Colour.density(a.on(k.colour, a.said(k.key), k.depth, woods[j].key, woods[j].people), palette, to)
+                other != null -> Colour.density(a.on(colour(k), Light.said(other.own) { it.ink(k.key) }, k.depth, woods[shown].key, woods[shown].people, other.tone), palette, to)
+                else -> Colour.density(a.on(colour(k), a.said(k.key), k.depth, woods[shown].key, woods[shown].people), palette, to)
             }
             palette[to + 3] = palette[from + 3]
             val manner = (PressFrame.PALETTE_WIDTH + j + 1) * 4
@@ -492,7 +507,7 @@ internal class CityMind(
 
     /** All inks, the sky, lines and bare paper in one light: rows 0 to 4, or their places for what is behind a change of weather. */
     private fun light(a: Light, skyTop: Double, beacon: Double, isBehind: Boolean) {
-        numbers.inks.forEachIndexed { j, k -> ink(j + 1, k, woods[j], a, beacon, isBehind) }
+        for (j in numbers.inks.indices) shown(j).let { ink(j + 1, numbers.inks[it], woods[it], a, beacon, isBehind) }
         val w = a.air
         val top = facts.master[1]
         val bottom = facts.master[3]
@@ -513,7 +528,7 @@ internal class CityMind(
             val line = flat?.key?.let { a.on(it, a.said("fline"), depth) } ?: a.on(BARE, a.said("key"), depth, line = true)
             setInk(lines + f, PaletteDots.ROW, flat?.let { a.said("${it.name}.key") }?.over(line) ?: line, 1.0)
             val bare = a.on(BARE, a.said("bare"), depth)
-            val cold = if (flat?.winter != null) soft(.2, .6, max(w.lie, w.ice)) else 0.0
+            val cold = if (flat?.winter != null) max(soft(.2, .6, max(w.lie, w.ice)), season?.bare ?: 0.0) else 0.0
             setInk(bares + f, PaletteDots.ROW, if (cold > 0) Colour.mix(bare, a.on(flat!!.winter!!, a.said("bare"), depth), cold) else bare, 1.0)
         }
     }
@@ -536,8 +551,10 @@ internal class CityMind(
     private fun ink(x: Int, k: InkFacts, wood: Wood, a: Light, beacon: Double, isBehind: Boolean) {
         val w = a.air
         val own = a.said(k.key)
-        var c = a.on(k.colour, own, k.depth, wood.key, wood.people)
+        val s = season
+        var c = a.on(colour(k), own, k.depth, wood.key, wood.people)
         var load = k.load
+        if (s != null && k.loose) load *= s.fallen
         var kind = 0
         var takes = 0.0
         var darkens = 0.0
@@ -569,8 +586,12 @@ internal class CityMind(
             }
             Manner.Ice -> kind = 6
             Manner.Snow -> kind = 3
-            Manner.Dry -> kind = 5
-            Manner.Bare -> kind = 8
+            Manner.Dry -> {
+                kind = 5
+                if (s != null && !k.loose) load *= 1 - s.bare
+            }
+            // Twigs come out under the snow, which takes the leaves, and in winter without it.
+            Manner.Bare -> if (s != null && s.bare > .5) load *= s.bare else kind = 8
             Manner.Beacon -> if (beacon > 0) {
                 c = Colour.mix(c, Colour.lab(a.beacon.colour), beacon)
                 kind = 4
@@ -669,6 +690,9 @@ internal class CityMind(
         private inline fun <T> List<T>.flat(many: Int, of: (T) -> FloatArray) = FloatArray(size * many).also { v -> forEachIndexed { i, t -> of(t).copyInto(v, i * many) } }
 
         private fun sheetBox(box: DoubleArray, w: Int, h: Int, dots: Double) = floats(box[0], box[1], box[0] + w / dots, box[1] + h / dots)
+
+        /** What a downpour has over a steady rain: strokes stand in nearly every column then. */
+        private const val POUR = .6
 
         /** Loads of grain, by kind of wood: s p h k, a q f m, g d b qz of the kit. */
         private val GRAIN: Map<String, DoubleArray> = mapOf(

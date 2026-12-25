@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,9 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -55,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A finger's breadth. */
@@ -132,11 +130,11 @@ private fun Sign(name: String, broad: Float, after: Float, onClick: () -> Unit, 
 }
 
 /**
- * Date, headline and small line of [stop], and in place of the date what must be said just now. They say nothing to screen readers: the page says it all as one sentence.
+ * Date and headline of [stop] and its small [line], and in place of the date what must be said just now. They say nothing to screen readers: the page says it all as one sentence.
  * [flies]: nobody could read them.
  */
 @Composable
-internal fun Words(lie: PageLie, stop: PageStop, flies: Boolean, moving: Boolean, inked: Modifier) {
+internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, moving: Boolean, inked: Modifier) {
     val density = LocalDensity.current
     val seen = remember { Animatable(1f) }
     LaunchedEffect(flies) { if (flies) seen.snapTo(0f) else if (moving) seen.animateTo(1f, tween(160)) else seen.snapTo(1f) }
@@ -149,50 +147,38 @@ internal fun Words(lie: PageLie, stop: PageStop, flies: Boolean, moving: Boolean
             Box(Modifier.fillMaxWidth().heightIn(min = (2 * lie.leadLine).dp)) {
                 BasicText(stop.headline.joinToString("\n", transform = PageLie::glued), Modifier.lines(lie.leadLine, PageLie.WORDS_SEAT * lie.leadSize), lie.leadStyle(density))
             }
-            val line = stop.line
-            if (!lie.low && line != null) BasicText(PageLie.glued(line), Modifier.padding(top = lie.lineAir.dp).lines(20 * lie.letters, PageLie.WORDS_SEAT * Face.LINE.size * lie.letters), lie.style(density, Face.LINE, 20 * lie.letters))
+            if (lie.hasLine && line != null) BasicText(PageLie.glued(line), Modifier.padding(top = lie.lineAir.dp).widthIn(max = lie.lineRoom.dp).lines(20 * lie.letters, PageLie.WORDS_SEAT * Face.LINE.size * lie.letters), lie.style(density, Face.LINE, 20 * lie.letters))
         }
     }
 }
 
-/** In place of the date, which Now does not need: the warning that is in force, or what is wrong with the forecast. Never cut: rather a little smaller. */
+/**
+ * One line whose upper edge is at [top]: in place of the date, which Now does not need, the warning that is in force or what is wrong with the forecast; and where there are both, the second
+ * in place of the small line. Never cut: rather without the word of its [link], which it then is itself, and a little smaller.
+ */
 @Composable
-internal fun Says(lie: PageLie, says: String, link: String?, label: String, inked: Modifier, onClick: () -> Unit) {
+internal fun Says(lie: PageLie, top: Float, says: String, link: String?, label: String, inked: Modifier, onClick: (() -> Unit)?) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
     val line = 17 * lie.letters
     val high = max(FINGER, line)
-    val size = remember(lie, says, link, density) {
+    val (size, isWhole) = remember(lie, says, link, density) {
         val full = Face.DATE.size * lie.letters
-        val broad = listOfNotNull(says, link).sumOf { measurer.measure(it, lie.style(density, Face.DATE, line, full), softWrap = false, maxLines = 1).size.width } / density.density
-        full * ((lie.room - 2 * lie.left - if (link == null) 0f else LINK_GAP) / broad).coerceIn(.6f, 1f)
+        fun fits(vararg all: String) = (lie.room - 2 * lie.left - (all.size - 1) * LINK_GAP) / (all.sumOf { measurer.measure(it, lie.style(density, Face.DATE, line, full), softWrap = false, maxLines = 1).size.width } / density.density)
+        val both = if (link == null) 0f else fits(says, link)
+        if (both >= .9f) full * min(1f, both) to true else full * fits(says).coerceIn(.6f, 1f) to false
     }
     Row(
-        Modifier.offset(y = (lie.date + line / 2 - high / 2).dp).height(high.dp).then(inked)
-            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = label, role = Role.Button, onClick = onClick).padding(horizontal = lie.left.dp),
+        Modifier.offset(y = (top + line / 2 - high / 2).dp).height(high.dp).then(inked).semantics { liveRegion = LiveRegionMode.Polite }
+            .then(if (onClick == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = label, role = Role.Button, onClick = onClick)).padding(horizontal = lie.left.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val style = lie.style(density, Face.DATE, line, size)
         val seat = PageLie.WORDS_SEAT * size
-        BasicText(says, Modifier.weight(1f, fill = false).lines(line, seat), style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (link != null) BasicText(link, Modifier.padding(start = LINK_GAP.dp).lines(line, seat), style.copy(textDecoration = TextDecoration.Underline), softWrap = false)
+        val under = style.copy(textDecoration = TextDecoration.Underline)
+        BasicText(says, Modifier.weight(1f, fill = false).lines(line, seat), if (link != null && !isWhole) under else style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (link != null && isWhole) BasicText(link, Modifier.padding(start = LINK_GAP.dp).lines(line, seat), under, softWrap = false)
     }
 }
 
 private const val LINK_GAP = 14f
-
-/** Something that needs more than a word: a slip of paper over the foot, as a printer lays one beside his print, with what can be done about it. */
-@Composable
-internal fun Slip(lie: PageLie, notice: PageNotice, fibres: Brush?) {
-    val density = LocalDensity.current
-    Box(Modifier.width(lie.room.dp).height((lie.foot - 10).dp).padding(horizontal = 16.dp), Alignment.BottomStart) {
-        Column(Modifier.drawBehind { paper(MARGIN, fibres); drawRect(EDGE, style = Stroke(.9f * this.density)) }.padding(start = 12.dp, end = 12.dp, top = 9.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-            BasicText(notice.says, style = lie.style(density, Face.FACT, 20 * lie.letters).copy(SUMI))
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                for ((name, act) in notice.actions) Box(Modifier.heightIn(min = FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = act), Alignment.CenterStart) {
-                    BasicText(name, style = lie.style(density, Face.DATE, 20 * lie.letters).copy(SUMI))
-                }
-            }
-        }
-    }
-}

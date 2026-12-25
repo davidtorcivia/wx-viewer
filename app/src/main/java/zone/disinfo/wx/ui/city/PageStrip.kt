@@ -57,22 +57,20 @@ internal object StripHours {
     /** Dp that stay free between two names, and after "Now". */
     private const val GAP = 5f
     private const val AFTER_NOW = 7f
+    private val STEPS = intArrayOf(3, 6, 12, 24)
 
-    /** The hour of the clock at every one of [hours], reckoned from the midnights among them; if there is none, from the first hour. */
-    fun clocks(hours: List<PageHour>): List<Int> {
-        val midnights = hours.filter { it.begins != null }.map { it.at }
-        return hours.map { h -> midnights.lastOrNull { it <= h.at }?.let { (h.at - it) % 24 } ?: midnights.firstOrNull()?.let { Math.floorMod(h.at - it, 24) } ?: (h.at % 24) }
-    }
-
-    /** The numbers of the hours that are named: now, and every third of the clock, or every sixth, twelfth or only midnight, whatever leaves room between names that are so [broad]. */
+    /**
+     * The numbers of the hours that are named: now, and every third of the clock, or every sixth, twelfth or only midnight, whatever leaves room between names
+     * that are so [broad]. Where the clocks change two of them come closer than that: there one name is missing, and never that of a midnight.
+     */
     fun named(hours: List<PageHour>, broad: (Int) -> Float): List<Int> {
-        val clocks = clocks(hours)
         fun x(i: Int) = StripAxis.x(hours[i].at.toFloat())
-        val now = x(0) + broad(0)
-        lateinit var all: List<Int>
-        for (step in intArrayOf(3, 6, 12, 24)) {
-            all = listOf(0) + (1 until hours.size).filter { clocks[it] % step == 0 && x(it) > now + AFTER_NOW }
-            if (all.zipWithNext().all { (a, b) -> x(b) >= x(a) + broad(a) + GAP }) break
+        fun of(step: Int) = (1 until hours.size).filter { hours[it].clock % step == 0 && x(it) > x(0) + broad(0) + AFTER_NOW }
+        val step = STEPS.firstOrNull { s -> of(s).all { broad(it) + GAP <= s * StripAxis.HOUR } } ?: STEPS.last()
+        val all = arrayListOf(0)
+        for (i in of(step)) {
+            if (x(i) < x(all.last()) + broad(all.last()) + GAP) if (hours[i].clock == 0) all.removeAt(all.lastIndex) else continue
+            all += i
         }
         return all
     }
@@ -114,13 +112,13 @@ private fun letters(lie: PageLie, story: PageStory, measurer: TextMeasurer, dens
 internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: StripPainter?, ink: Color, now: Color, moving: Boolean) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val measurer = rememberTextMeasurer(0)
-    val isTold = story.stops.size > 1
-    val letters = remember(lie, story, density) { if (isTold) letters(lie, story, measurer, density) else StripLetters(emptyList(), emptyList()) }
+    val measurer = rememberTextMeasurer(160)
+    // Where nobody has forecast an hour there is no strip of them, and no empty one.
+    if (story.stops.size < 2) return
+    val letters = remember(lie, story, density) { letters(lie, story, measurer, density) }
     var printed by remember { mutableStateOf(emptyList<ImageBitmap?>()) }
-    LaunchedEffect(painter, isTold, density.density) {
-        // Nobody has forecast a sky: bare paper.
-        if (!isTold || painter == null) return@LaunchedEffect
+    LaunchedEffect(painter, density.density) {
+        if (painter == null) return@LaunchedEffect
         val pieces = arrayOfNulls<ImageBitmap>((painter.wide + PIECE - 1) / PIECE)
         val isFirst = printed.isEmpty()
         val seen = StripAxis.x(turn.hour) + lie.room / 2
@@ -170,18 +168,19 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
             val left = from()
             // The strip lies on the page: its cut edge.
             for ((colour, y, high) in EDGES) drawRect(colour, Offset(0f, y * dp), Size(size.width, high * dp), alpha = .92f)
-            if (!isTold) return@Canvas
             /** Letters of [size] in a line that begins at [top] dp, on the baseline of all others. */
             fun seated(text: TextLayoutResult, size: Float, top: Float, high: Float) = (top + (high / 2 + PageLie.SEAT * size) * lie.letters) * dp - text.firstBaseline
             val line = 18 * lie.letters * dp
             if (lie.rows != FootRows.Fold) {
                 for (d in letters.days) {
                     val x = (left + d.x) * dp
-                    if (x > size.width || x + d.name.size.width + 13 * dp < 0) continue
+                    // At its midnight it begins at the pin; an hour later it has gone, before anybody sees it cut.
+                    val a = ((left + d.x - StripAxis.PIN) / (.8f * StripAxis.HOUR) + 1).coerceIn(0f, 1f)
+                    if (x > size.width || a <= 0f) continue
                     val y = (if (lie.beside) 5 else 3) * dp
-                    drawRect(NIGHT, Offset(x, y), Size(d.name.size.width + 13.2f * dp, line))
-                    drawRect(DAY_NAME, Offset(x, y), Size(1.2f * dp, line), alpha = .75f)
-                    drawText(d.name, DAY_NAME, Offset(x + 7.2f * dp, seated(d.name, Face.NOW.size, y / dp, 18f)))
+                    drawRect(NIGHT, Offset(x, y), Size(d.name.size.width + 13.2f * dp, line), alpha = a)
+                    drawRect(DAY_NAME, Offset(x, y), Size(1.2f * dp, line), alpha = .75f * a)
+                    drawText(d.name, DAY_NAME, Offset(x + 7.2f * dp, seated(d.name, Face.NOW.size, y / dp, 18f)), a)
                 }
                 val y = lie.strip - 1
                 for (l in letters.labels) {

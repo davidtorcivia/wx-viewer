@@ -12,6 +12,13 @@ class StrokesTest {
     fun asManyAsTheWebPageHas() = assertEquals(listOf(14, 37, 60), listOf(0.0, .5, 1.0).map { Strokes(it, 0.0, s.air, 0.0, 0.0, 1.0, 0).count })
 
     @Test
+    fun moreRainFallsInLongerAndThickerStrokes() {
+        fun line(amount: Double) = Strokes(amount, .1, s.air, 0.0, 0.0, 1.0, Strokes.BY_DAY).line(2, 1.0)
+        val (little, much) = line(.2) to line(.9)
+        assertTrue(much.toY - much.y > little.toY - little.y && much.width > little.width && much.alpha > little.alpha && line(1.0).alpha <= 1)
+    }
+
+    @Test
     fun theyFallAtThreePacesAndComeBackElsewhere() {
         for (i in 0 until s.count) {
             val a = s.line(i, 1.0)

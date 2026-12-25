@@ -51,6 +51,10 @@ internal class PageTurn(private val stops: List<PageStop>, first: Int = 0) {
     /** Whether it moves by itself. */
     val runs: Boolean get() = running?.isActive == true
 
+    /** Nobody holds it, and it does not move. */
+    var rests by mutableStateOf(true)
+        private set
+
     /** On the axis of the story; between two stops it runs evenly. */
     val hour: Float
         get() {
@@ -103,6 +107,7 @@ internal class PageTurn(private val stops: List<PageStop>, first: Int = 0) {
     fun hold() {
         running?.cancel()
         running = null
+        rests = false
     }
 
     fun drag(by: Float) = put(at(way(free) + by))
@@ -111,6 +116,7 @@ internal class PageTurn(private val stops: List<PageStop>, first: Int = 0) {
     fun show(place: Float) {
         hold()
         put(place)
+        rests = true
     }
 
     /**
@@ -197,7 +203,10 @@ internal class PageTurn(private val stops: List<PageStop>, first: Int = 0) {
 
     private fun run(scope: CoroutineScope, move: suspend () -> Unit) {
         hold()
-        running = scope.launch { move() }
+        running = scope.launch {
+            move()
+            rests = true
+        }
     }
 
     private suspend fun glide(stop: Int, long: Float, ease: (Float) -> Float) {

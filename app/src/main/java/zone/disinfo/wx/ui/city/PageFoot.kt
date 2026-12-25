@@ -2,19 +2,16 @@ package zone.disinfo.wx.ui.city
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,25 +47,15 @@ internal fun ruler(measurer: TextMeasurer, density: Density, lie: PageLie) = Pag
 
 /**
  * The pages of the app, and the two that this page has itself. [away] from the present hour, the first word leads back to it; while Details is [open] its word shuts it.
- * No word moves when another one changes.
+ * No word moves when another one changes. As long as no forecast is [told] the two that would open it are not there.
  */
 @Composable
-internal fun PagesRow(lie: PageLie, away: Boolean, open: Boolean, ink: Color, links: PageLinks) {
+internal fun PagesRow(lie: PageLie, told: Boolean, away: Boolean, open: Boolean, ink: Color, links: PageLinks) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
-    if (lie.rows == FootRows.Fold) {
-        // Very large letters: one row that can be pulled. The hours go on by swiping the picture.
-        val high = max(FINGER, lie.linkLine)
-        val scroll = rememberScrollState()
-        Pulled { Row(
-            Modifier.offset(y = (lie.foot + lie.reel + lie.links + lie.linkLine / 2 - high / 2).dp).width(lie.room.dp).height(high.dp)
-                .fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density).horizontalScroll(scroll).padding(horizontal = (lie.footSide - 11).dp),
-        ) {
-            for (link in PageLie.links(away)) Link(lie, link, open, ink, links, Modifier.fillMaxHeight().padding(horizontal = 11.dp), sign = false)
-        } }
-        return
+    val spots = remember(lie, away, told, density) {
+        linkSpots(lie, away) { text, size, weight -> ruler(measurer, density, lie).width(text, size, Face(size, weight)) }.filter { told || it.link != PageLie.DETAILS && it.link != PageLie.TEN_DAYS }
     }
-    val spots = remember(lie, away, density) { linkSpots(lie, away) { text, size, weight -> ruler(measurer, density, lie).width(text, size, Face(size, weight)) } }
     for (spot in spots) {
         val finger = Modifier.offset(spot.from.dp, (lie.foot + spot.top).dp).width((spot.to - spot.from).dp).height(spot.high.dp)
         Box(finger) { Link(lie, spot.link, open, ink, links, Modifier.fillMaxSize().padding(start = (spot.x - spot.from).dp).offset(y = (spot.middle - spot.top - spot.high / 2).dp), spot.sign, spot.size) }
@@ -81,7 +68,7 @@ internal fun PagesRow(lie: PageLie, away: Boolean, open: Boolean, ink: Color, li
  */
 internal class LinkSpot(val link: String, val x: Float, val middle: Float, val from: Float, val to: Float, val top: Float, val high: Float, val size: Float, val sign: Boolean)
 
-/** One row of six words, each a finger high; or two rows, where the page's own words stand over those of the app. */
+/** One row of six words, each a finger high; or two rows, where the page's own words stand over those of the app; or, in very large letters, two rows of three under one another. */
 internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: Float, weight: Int) -> Float): List<LinkSpot> {
     fun row(links: List<String>, size: Float, middle: Float, top: Float, high: Float): List<LinkSpot> {
         val broads = links.map { broad(it, size, PageLie.weight(it)) }
@@ -91,6 +78,18 @@ internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: 
             // Of the row that never changes Weather keeps the place, whatever word stands there.
             val now = if (away && lie.rows == FootRows.One && link == PageLie.WEATHER) PageLie.NOW else link
             LinkSpot(now, x, middle, max(0f, x - gap / 2), min(lie.room, x + broads[i] + gap / 2), top, high, size, now == PageLie.NOW).also { x += broads[i] + gap }
+        }
+    }
+    if (lie.rows == FootRows.Fold) {
+        val rows = listOf(listOf(if (away) PageLie.NOW else PageLie.WEATHER, PageLie.DETAILS, PageLie.TEN_DAYS), PageDoors.PAGES)
+        val broads = (0..2).map { i -> max(broad(listOf(PageLie.WEATHER, PageLie.DETAILS, PageLie.TEN_DAYS)[i], lie.linkSize, 620), broad(PageDoors.PAGES[i], lie.linkSize, 620)) }
+        val gap = (lie.room - 2 * lie.footSide - broads.sum()) / 2
+        return rows.flatMapIndexed { row, links ->
+            val top = lie.reel + lie.links + row * lie.fold
+            links.mapIndexed { i, link ->
+                val x = lie.footSide + broads.take(i).sum() + i * gap
+                LinkSpot(link, x, top + lie.fold / 2, max(0f, x - gap / 2), min(lie.room, x + broads[i] + gap / 2), top, lie.fold, lie.linkSize, false)
+            }
         }
     }
     val first = lie.reel + lie.links + lie.linkLine / 2

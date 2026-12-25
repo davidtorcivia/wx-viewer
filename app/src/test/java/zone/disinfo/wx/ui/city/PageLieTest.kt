@@ -12,7 +12,7 @@ class PageLieTest {
     private val glasses = listOf(360 to 640, 412 to 725, 412 to 892, 412 to 915, 600 to 960, 820 to 1180, 640 to 360, 892 to 412, 915 to 412, 1180 to 820, 1280 to 800)
     private val types = listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)
 
-    private fun hour(headline: List<String>, line: String?) = PageHour(0, 0, "Now", null, null, headline, line, 59, "", emptyList(), "")
+    private fun hour(headline: List<String>, line: String?) = PageHour(0, 0, "Now", 14, null, null, headline, line, 59, "", emptyList(), "")
     private val plain = listOf(hour(listOf("Some cloud,", "rain from 8 PM"), "Down to 45° by 3 AM."))
     private val long = plain + PageDay(70, LocalDate.of(2026, 10, 3), "", "", 61, 50, null, listOf("Thunderstorms and strong wind", "Next Wednesday"), "Low 51°. 80% chance.", "", emptyList(), "")
 
@@ -48,7 +48,6 @@ class PageLieTest {
     fun aFingerFindsEveryWordOfTheFootAndNoTwoAtOnce() {
         for (glass in glasses) for (type in types) for (away in listOf(false, true)) {
             val lie = fit(glass, type)
-            if (lie.rows == FootRows.Fold) continue
             val spots = linkSpots(lie, away) { text, size, _ -> text.length * size * .5f }
             val name = "$glass $type"
             assertEquals(name, (if (away && lie.rows == FootRows.Two) 1 else 0) + 6, spots.size)

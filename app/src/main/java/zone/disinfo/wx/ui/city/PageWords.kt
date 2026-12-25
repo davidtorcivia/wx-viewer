@@ -32,9 +32,14 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
     fun hour(i: Int): Said {
         val h = hours[i]
         if (h.told == null) return NOTHING
-        val headline = (if (h.sky.weather in SkyRule.FALLS) wet(i) else dry(i)).filter { it.isNotEmpty() }
-        return Said(headline, line(i, headline.joinToString(" ")))
+        val headline = headline(i)
+        return Said(headline, lines[i])
     }
+
+    /** Whether the headline of this hour may speak of rain or snow that comes, and Details of the hour when. */
+    fun fallsSoon(i: Int) = (i..minOf(i + AHEAD, known(i) - 1)).any { hours[it].sky.weather in SkyRule.FALLS }
+
+    private fun headline(i: Int) = (if (hours[i].sky.weather in SkyRule.FALLS) wet(i) else dry(i)).filter { it.isNotEmpty() }
 
     // Something falls.
 
@@ -42,8 +47,11 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         val end = endOf(i) { it.sky.weather in SkyRule.FALLS }
         val run = i until (end ?: known(i))
         val here = fall(i)
+        // What was "a shower at 3 PM" in the hours before is one now.
+        val isShower = i > 0 && end == i + 1 && hours[i - 1].run { told != null && sky.weather !in SkyRule.FALLS } && !here.frozen && (here.strength == PLAIN || here.strength == HEAVY)
+        if (isShower) return listOf(if (here.strength == HEAVY) "A heavy shower" else "A shower", "until ${clock(end!!)}")
         // Something stronger, or of another kind, is on its way.
-        run.firstOrNull { j -> j > i && j <= i + AHEAD && fall(j).let { it.strength > here.strength || it.frozen != here.frozen } }?.let { j ->
+        run.firstOrNull { j -> j > i && j <= i + AHEAD && fall(j).let { it.strength > here.strength || here.strength != ICE && it.frozen != here.frozen } }?.let { j ->
             return listOf("${here.name},", if (fall(j).run { frozen == here.frozen && strength == HEAVY }) "heavy from ${clock(j)}" else "${coming(j)} from ${clock(j)}")
         }
         val weaker = run.firstOrNull { fall(it).strength < here.strength }
@@ -100,7 +108,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         // Rain and fog before all else; wind only if neither comes, and heat only when it is near.
         fun first(near: Int, of: (Weather) -> Boolean) = (i + 1..minOf(i + near, known(i) - 1)).firstOrNull { hours[it].sky.weather.let { w -> w != weather && of(w) } }
         val next = first(AHEAD) { it in SkyRule.FALLS || it == Weather.Fog } ?: first(AHEAD) { it == Weather.Wind } ?: first(SOON) { it == Weather.Heat }
-        if (i == 0 && shower != null) return listOf("$what,", "${if (shower.snow) "snow" else "a shower"} at ${clock(shower.from)}")
+        if (i == 0 && shower != null) return listOf("$what,", "${if (shower.snow) "snow" else if (hours.getOrNull(1)?.run { told != null && sky.weather in SkyRule.FALLS } == true) coming(1) else "a shower"} at ${clock(shower.from)}")
         if (weather in STRONG) return when {
             turn == null -> listOf(what, asLong(i))
             next == turn && hours[turn].sky.weather in SkyRule.FALLS -> listOf("$what,", begins(turn))
@@ -108,8 +116,9 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
             weather == Weather.Heat && hours[turn].night -> listOf(what, "until dark")
             else -> listOf(what, "until ${far(i, turn)}")
         }
-        if (next != null) return listOf("$what,", begins(next))
-        val sun = suns.firstOrNull { it.time > moment(i) }
+        // "Sun on new snow, snow from 2 PM" says one word twice.
+        if (next != null) return begins(next).let { listOf(if (what == NEW_SNOW && "snow" in it) "Sunny," else "$what,", it) }
+        val sun = nextSun(i)
         val before = sun?.let { s -> (i until hours.size).takeWhile { hours[it].time < s.time } }.orEmpty()
         val told = sun != null && before.isNotEmpty() && before.all { hours[it].told != null } && before.last() + 1 < hours.size
         if (turn != null && turn <= i + SOON) return listOf("$what,", clouds(turn, weather))
@@ -125,9 +134,9 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         // The forecast ends before the sun turns: how it is, and no word about how long.
         val air = air(i until known(i)) ?: return listOf(what, asLong(i))
         return when (weather) {
-            Weather.Few -> listOf(air.replaceFirstChar(Char::uppercase), "with some cloud")
+            Weather.Few -> if (dark(i)) listOf("A $air night,", "some cloud") else listOf(air.replaceFirstChar(Char::uppercase), "with some cloud")
             Weather.Overcast -> listOf("Gray", "and $air")
-            Weather.Snowy -> if (h.night) listOf("Clear", "and $air") else listOf(what)
+            Weather.Snowy -> if (dark(i)) listOf("Clear", "and $air") else listOf(what)
             else -> listOf(what, "and $air")
         }
     }
@@ -160,11 +169,11 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         val h = hours[i]
         val t = h.told
         return when (h.sky.weather) {
-            Weather.Clear -> if (h.night) "Clear" else "Sunny"
+            Weather.Clear -> if (dark(i)) "Clear" else "Sunny"
             Weather.Few -> "Some cloud"
             Weather.Overcast -> if (windy(i)) "Gray and windy" else "Gray sky"
-            Weather.Snowy -> if (h.night) "Clear" else NEW_SNOW
-            Weather.Wind -> if ((t?.windMph ?: 0.0) >= 30 || (t?.gustMph ?: 0.0) >= 45) "Strong wind" else "Windy"
+            Weather.Snowy -> if (dark(i)) "Clear" else NEW_SNOW
+            Weather.Wind -> if (strong(i)) "Strong wind" else "Windy"
             Weather.Heat -> if ((t?.dewpointF ?: 0.0) >= 68) "Hot and humid" else "Very hot"
             else -> h.sky.weather.name
         }
@@ -172,7 +181,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
 
     private fun begins(j: Int): String = when (hours[j].sky.weather) {
         Weather.Fog -> "fog from ${clock(j)}"
-        Weather.Wind -> "windy from ${clock(j)}"
+        Weather.Wind -> "wind from ${clock(j)}"
         Weather.Heat -> "very hot from ${clock(j)}"
         else -> {
             val what = coming(j)
@@ -197,10 +206,44 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
 
     // The small line.
 
-    private fun line(i: Int, headline: String): String? {
-        val h = hours[i]
-        val falls = h.sky.weather in SkyRule.FALLS
-        return (if (falls) snow(i, headline) else null) ?: gusts(i) ?: (if (falls) rest(i, headline) else null) ?: feels(i) ?: (if (falls) null else later(i, headline)) ?: turn(i, if (i == 0) 3 else 2) ?: sun(i, headline) ?: turn(i, 1)
+    /**
+     * The first of the facts that is worth a word at each hour. A danger is told as long as it is ahead; anything else for the last hours before it comes,
+     * and before those the next fact has its turn, for a line that stands the whole day is not read.
+     */
+    private val lines: List<String?> by lazy {
+        val told = HashMap<String, Int>()
+        hours.indices.reversed().map { i ->
+            if (hours[i].told == null) return@map null
+            val headline = headline(i).joinToString(" ")
+            danger(i, headline) ?: facts(i, headline).filterNotNull().firstOrNull { i == 0 || (told[it] ?: 0) < STANDS }?.also { told[it] = (told[it] ?: 0) + 1 }
+        }.reversed()
+    }
+
+    private fun facts(i: Int, headline: String): Sequence<String?> = sequence {
+        val falls = hours[i].sky.weather in SkyRule.FALLS
+        if (falls) yield(snow(i, headline))
+        yield(gusts(i))
+        if (falls) yield(rest(i, headline))
+        yield(feels(i))
+        if (!falls) yield(later(i, headline))
+        yield(turn(i, if (i == 0) 3 else 2))
+        yield(sun(i, headline))
+        yield(turn(i, 1))
+    }
+
+    /** Ice, storms, heavy snow and strong wind on their way, where the headline speaks of something else that comes before. */
+    private fun danger(i: Int, headline: String): String? {
+        val near = i + 1..minOf(i + AHEAD, known(i) - 1)
+        val here = if (kind(i) in SkyRule.FALLS) fall(i).strength else 0
+        fun first(of: (Int) -> Boolean) = near.firstOrNull(of)
+        val (what, j) = listOfNotNull(
+            first { kind(it) == Weather.Ice }?.takeIf { here != ICE }?.let { (if (fall(it).name == "Sleet") "Sleet" else "Ice") to it },
+            first { kind(it) == Weather.Thunder }?.takeIf { here != STORM }?.let { "Storms" to it },
+            first { kind(it) == Weather.Snow && fall(it).strength == HEAVY }?.takeIf { here != HEAVY }?.let { "Heavy snow" to it },
+            first { kind(it) == Weather.Wind && strong(it) }?.takeIf { kind(i) != Weather.Wind }?.let { "Strong wind" to it },
+        ).minByOrNull { it.second } ?: return null
+        val at = clock(j)
+        return if (what.lowercase().split(' ').last().removeSuffix("s") in headline.lowercase() && (kind(i) !in SkyRule.FALLS || kind(j) != Weather.Snow) || at in headline) null else "$what from $at."
     }
 
     private fun gusts(i: Int): String? {
@@ -233,8 +276,15 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         if (change < 0) return null
         val tail = last.drop(change)
         // Of a rest that is again of several kinds nobody makes a short line.
-        return if (tail.any { it.frozen != tail[0].frozen }) null
-        else if (tail.maxOf { it.strength } <= last[0].strength) "${tail.maxByOrNull { it.strength }!!.name} $until." else "Over by ${far(i, end)}."
+        if (tail.any { it.frozen != tail[0].frozen }) return null
+        val most = tail.maxByOrNull { it.strength }!!
+        return when {
+            most.name == last[0].name -> null
+            most.strength > last[0].strength -> "Over by ${far(i, end)}."
+            most.name.substringAfterLast(' ').lowercase() !in headline.lowercase() -> "${most.name} $until."
+            last[0].strength == ICE -> "Still wet $until."
+            else -> "Lighter $until."
+        }
     }
 
     private fun feels(i: Int): String? {
@@ -248,7 +298,8 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
     private fun later(i: Int, headline: String): String? {
         val j = (i + 1 until known(i)).firstOrNull { hours[it].sky.weather in SkyRule.FALLS } ?: return null
         if (j <= i + AHEAD && hours[i].sky.weather !in STRONG) return null
-        val what = coming(j).replaceFirstChar(Char::uppercase)
+        // After "Sun on new snow" the next is "More Tuesday morning".
+        val what = coming(j).let { if (it in headline.lowercase()) "More" else it.replaceFirstChar(Char::uppercase) }
         if (j <= i + AHEAD) return "$what from ${clock(j)}.".takeUnless { clock(j) in headline }
         val at = Instant.ofEpochMilli(hours[j].time).atZone(zone)
         return when (at.hour) {
@@ -279,7 +330,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
     }
 
     private fun sun(i: Int, headline: String): String? {
-        val next = suns.firstOrNull { it.time > moment(i) }?.takeIf { it.time - moment(i) < 24 * HOUR } ?: return null
+        val next = nextSun(i)?.takeIf { it.time - moment(i) < 9 * HOUR } ?: return null
         val at = clock(next.time)
         return if (at in headline) null else "${if (next.rises) "Sunrise" else "Sunset"} at $at."
     }
@@ -288,15 +339,22 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
 
     private fun moment(i: Int) = if (i == 0) maxOf(now, hours[0].time) else hours[i].time
 
+    /** The next rise or set of the sun. One that is all but there is no news: the picture shows it. */
+    private fun nextSun(i: Int) = suns.firstOrNull { it.time > moment(i) + if (it.rises) DAWN else 0 }
+
+    /** Whether the words speak of the night. */
+    private fun dark(i: Int) = hours[i].night && suns.none { it.rises && it.time > moment(i) && it.time <= moment(i) + DAWN }
+
     private fun date(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
 
     /** When the weather of hour [i] begins. */
     private fun clock(i: Int) = clock(hours[i].turns ?: hours[i].time)
 
-    /** "8 PM", "midnight", "3:20 PM", "20:00": as it stands in a sentence. */
+    /** "8 PM", "midnight", "3:20 PM", "20:00": as it stands in a sentence; "1 AM again" when the clocks have gone back. */
     fun clock(time: Long): String {
         val at = Instant.ofEpochMilli(time).atZone(zone)
         return when {
+            at.withEarlierOffsetAtOverlap() != at -> "${label(time)} again"
             units.clockFormat == ClockFormat.H12 && at.minute == 0 && at.hour == 0 -> "midnight"
             units.clockFormat == ClockFormat.H12 && at.minute == 0 && at.hour == 12 -> "noon"
             else -> label(time)
@@ -315,7 +373,8 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
             0 -> "late ${name(at.toLocalDate().minusDays(1))}"
             // "until early Wednesday" is as wide as the narrowest phone.
             in 1..5 -> name(at.toLocalDate()).let { if (it.length > 8) it else "early $it" }
-            in 6..17 -> name(at.toLocalDate())
+            // The whole name where it has room on the narrowest phone.
+            in 6..17 -> "${clock(j)} ${name(at.toLocalDate())}".let { if (it.length > 13) it.dropLast(name(at.toLocalDate()).length - 3) else it }
             else -> "late ${name(at.toLocalDate())}"
         }
     }
@@ -346,11 +405,13 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         val same = (i until end).all { (kind(it) == kind(i)) || kind(i) in SkyRule.FALLS && kind(it) in SkyRule.FALLS }
         return when {
             same && sun != null && end > i + 3 && hours[end - 1].time + HOUR >= sun.time -> if (sun.rises) "all night" else if (sun.time - moment(i) > 4 * HOUR) "all day" else "into the night"
-            wind == null -> ""
-            wind <= 6 -> "and little wind"
+            // An ordinary wind is no news.
+            wind == null || wind < 20 -> ""
             else -> "and ${wind(wind)} wind"
         }
     }
+
+    private fun strong(i: Int) = hours[i].told.let { (it?.windMph ?: 0.0) >= 30 || (it?.gustMph ?: 0.0) >= 45 }
 
     private fun windy(i: Int) = hours[i].told.let { SkyRule.windy(it?.windMph, it?.gustMph) }
 
@@ -365,6 +426,9 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         /** Of rain and storms so many hours ahead the headline speaks, and of another sky so many. */
         private const val AHEAD = 14
         private const val SOON = 6
+        /** So many hours the small line may say the same. */
+        private const val STANDS = 9
+        private const val DAWN = HOUR / 2
         private const val DRIZZLE = 0
         private const val PLAIN = 1
         private const val HEAVY = 2
