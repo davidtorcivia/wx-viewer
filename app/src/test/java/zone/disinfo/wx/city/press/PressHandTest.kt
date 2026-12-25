@@ -46,6 +46,8 @@ class PressHandTest {
             return if (figure == missing) null else block("figure", PlaneName.A0, PlaneName.A1, PlaneName.I0, PlaneName.I2)
         }
 
+        override fun cloud(cloud: Int): PressBlock? = null.also { asked += "cloud $cloud" }
+
         override fun close() = Unit
     }
 
@@ -60,10 +62,14 @@ class PressHandTest {
     /** Under a chosen weather. */
     private val wished = PressNeeds(listOf(2), emptyList())
     private var turn = 0
-    private val mind = object : PressMind {
+    private val mind = Mind()
+
+    /** With [hasFronts] a city in which a front goes over the sheet from hour 2 on. */
+    private inner class Mind(private val hasFronts: Boolean = false) : PressMind {
         private fun box() = floatArrayOf(0f, 0f, 20f, 15f)
         override val city = PressCity(
             "test", 9, FloatArray(PressCity.GRAIN_ROWS * 4 * 4), FloatArray(3), List(4) { PressFlat(it + 1, "f$it", box(), 0f, 0f, IntArray(64)) }, List(3) { PressFigure("p$it", box(), 2, 1, 2, IntArray(64)) },
+            clouds = if (hasFronts) listOf(PressCloud("c", 0, 0, 8, 8)) else emptyList(), cloudWidth = 8, cloudHeight = 8, hasFronts = hasFronts,
         )
         private val palette = FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4)
         override fun needs(moment: PressMoment) = if (moment.wish != null) wished else needs
@@ -71,14 +77,14 @@ class PressHandTest {
             val v = FloatArray(4)
             return PressFrame(
                 palette, turn, needs(moment).now.map { FigureAt(it, moment.step.toFloat(), 0f, 1, 1, false, 0f) }, v, v, v, v, v, v, v, 1f, v, v, v, FloatArray(3), 0, v, v, FloatArray(68), 0, v, v, v, 0, v,
-                v, v, v, v, v, v, v, v, v, v, v, WordInk.Pale, WordInk.Pale, false, false,
+                v, v, v, v, v, v, v, v, v, v, v, WordInk.Pale, WordInk.Pale, false, false, fronts = if (hasFronts && moment.hour >= 2) 1 else 0,
             )
         }
     }
 
     private fun page(w: Int = 100, h: Int = 200) = PressPage(PressLay(w, h, 0f, 0f, 2f, 1f), null, null, null, null)
 
-    private fun hand(tick: Long = 0, worker: Executor = Executor { it.run() }) = PressHand(mind, planes, stock, { w, h -> page(w, h) }, worker, { now += tick; now }) { woken++ }
+    private fun hand(tick: Long = 0, mind: PressMind = this.mind, worker: Executor = Executor { it.run() }) = PressHand(mind, planes, stock, { w, h -> page(w, h) }, worker, { now += tick; now }) { woken++ }
 
     /** Works until the picture is there, as the loop does. */
     private fun PressHand.printed(w: Int = 100, h: Int = 200, step: Int = 0): Int {
@@ -138,6 +144,54 @@ class PressHandTest {
         assertEquals(7, paper.texts().count { "void main" in it && "gl_Position" !in it })
         assertTrue(paper.texts().none { "PANES" in it || "MORE" in it || "uniform sampler2D sk" in it || "uniform sampler2D pm" in it })
         assertTrue(listOf("pm", "sk", "nk", "nf", "skz", "corner").none(paper.said::containsKey))
+    }
+
+    private val longer = PressPrograms.frame(more = true, panes = false)
+
+    /** Most pictures of a city with fronts have none: they do not wait for the longer text, nor for the clouds. */
+    @Test
+    fun theFirstPictureWaitsForCloudsAndFrontsOnlyIfItHasAny() {
+        val hand = hand(tick = 5_000_000, mind = Mind(hasFronts = true))
+        hand.open()
+        while (!hand.go()) hand.work()
+        assertEquals(PressPrograms.FRAME, paper.printed)
+        assertFalse(longer in paper.texts())
+        assertFalse("cloud 0" in asked)
+        // It comes behind the first picture, and nobody has to ask for it.
+        assertTrue("nobody would go on", woken > 0)
+        var tries = 0
+        while (woken > 0) { woken = 0; hand.work(); check(++tries < 99) }
+        assertTrue(longer in paper.texts() && "cloud 0" in asked)
+        val pictures = paper.pictures
+        assertTrue("ready before it is needed", hand.go(2.0))
+        assertEquals(pictures + 1, paper.pictures)
+        assertEquals(longer, paper.printed)
+    }
+
+    @Test
+    fun aPictureWithAFrontWaitsForTheLongerText() {
+        // The first of all.
+        val hand = hand(tick = 5_000_000, mind = Mind(hasFronts = true))
+        hand.open()
+        while (!hand.go(2.0)) hand.work()
+        assertEquals(1, paper.pictures)
+        assertEquals(longer, paper.printed)
+    }
+
+    @Test
+    fun aFrontThatIsTurnedToBeforeItsTextIsThereLeavesTheGlassAsItIs() {
+        val hand = hand(tick = 5_000_000, mind = Mind(hasFronts = true))
+        hand.open()
+        while (!hand.go()) hand.work()
+        assertFalse(hand.go(2.0))
+        assertEquals("nothing is drawn", 1, paper.pictures)
+        assertTrue("another hour goes on", hand.go(1.0))
+        assertFalse(hand.go(2.0))
+        var shows = false
+        var tries = 0
+        while (!shows) { shows = hand.work(); check(++tries < 99) }
+        assertTrue("and is told when it can be printed", hand.go(2.0))
+        assertEquals(longer, paper.printed)
     }
 
     @Test

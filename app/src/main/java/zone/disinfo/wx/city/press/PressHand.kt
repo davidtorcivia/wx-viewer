@@ -83,15 +83,19 @@ internal class PressHand(
     private lateinit var paper: PressChip.Program
     private lateinit var figure: PressChip.Program
     private lateinit var frame: PressChip.Program
-    /** The last pass for a picture with a front or a cloud of the city's own. Only a city that has any has this program: Boston pays nothing for it. */
+    /**
+     * The last pass for a picture with a front or a cloud of the city's own. Only a city that has any has this program: Boston pays nothing for it. It is long, and its sheet of clouds must
+     * be read, so it is made ([moreMaking]) when a picture asks for it ([asksMore]), else behind the first picture. Null until it can print.
+     */
     private var more: PressChip.Program? = null
+    private var moreMaking: Iterator<Pace>? = null
+    private var asksMore = false
     private lateinit var over: PressChip.Program
     private lateinit var nothing: PressChip.Texture
     private lateinit var palette: PressChip.Texture
     private var sky: Ask<Map<String, Grey>>? = null
     private lateinit var clouds: Map<String, PressChip.Texture>
     /** The city's own clouds, and which window is where, for the slide of the camera [panesAt]. */
-    private var cuts: Ask<ByteBuffer>? = null
     private var cutClouds: PressChip.Texture? = null
     private var panes: PressChip.Texture? = null
     private var panesAt = Float.NaN
@@ -170,8 +174,8 @@ internal class PressHand(
         // The reading and the chip's own compilers may begin while the window is still coming.
         flatsAhead()
         sky = Ask { stock.clouds() }
-        if (city.clouds.isNotEmpty()) cuts = Ask { cloudSheet(city, planes) }
-        for (i in 0..if (city.hasMore) PROGRAMS + 1 else PROGRAMS) opening?.next()
+        if (city.hasMore) moreMaking = makingMore()
+        for (i in 0..PROGRAMS) opening?.next()
     }
 
     private fun opening() = iterator<Pace> {
@@ -187,21 +191,27 @@ internal class PressHand(
         yield(Pace.More)
         frame = chip.program("FRAME", PressPrograms.WHOLE, PressPrograms.frame(more = false, panes = city.panes.isNotEmpty()))
         yield(Pace.More)
-        if (city.hasMore) {
-            more = chip.program("MORE", PressPrograms.WHOLE, PressPrograms.frame(more = true, panes = city.panes.isNotEmpty()))
-            yield(Pace.More)
-        }
         over = chip.program("OVER", PressPrograms.WHOLE, PressPrograms.OVER)
         nothing = chip.grey(1, 1, ByteArray(1), false)
         palette = chip.numbers(PressFrame.PALETTE_WIDTH, PressFrame.PALETTE_HEIGHT, FloatArray(inks.capacity()))
         yield(Pace.More)
-        for (p in listOfNotNull(loads, numbers, grain, paper, figure, frame, more, over)) {
+        for (p in listOf(loads, numbers, grain, paper, figure, frame, over)) {
             chip.finish(p)
             yield(Pace.More)
         }
         told("programs")
-        cuts?.let { ask -> cutClouds = chip.colours(city.cloudWidth, city.cloudHeight, got(ask)) }
-        cuts = null
+    }
+
+    private fun makingMore() = iterator<Pace> {
+        val begun = nanos()
+        val cuts = if (city.clouds.isEmpty()) null else Ask { cloudSheet(city, planes) }
+        val program = chip.program("MORE", PressPrograms.WHOLE, PressPrograms.frame(more = true, panes = city.panes.isNotEmpty()))
+        yield(Pace.More)
+        chip.finish(program)
+        yield(Pace.More)
+        if (cuts != null) cutClouds = chip.colours(city.cloudWidth, city.cloudHeight, got(cuts))
+        more = program
+        told("clouds and fronts", begun)
     }
 
     private suspend fun <T> SequenceScope<Pace>.got(ask: Ask<T>): T {
@@ -384,11 +394,19 @@ internal class PressHand(
 
     /** One piece of the programs and the laying. False if there is nothing to do, or somebody is still reading. */
     private fun place(): Boolean {
-        val making = opening ?: laying ?: return false
+        val making = opening ?: moreMaking?.takeIf { asksMore } ?: laying ?: moreMaking?.takeIf { hasPrinted } ?: return false
         if (making.hasNext()) return making.next() == Pace.More
-        if (opening != null) opening = null else {
-            laying = null
-            isNew = true
+        when (making) {
+            opening -> opening = null
+            laying -> {
+                laying = null
+                isNew = true
+            }
+            else -> {
+                moreMaking = null
+                if (asksMore) isNew = true
+                asksMore = false
+            }
         }
         return true
     }
@@ -435,7 +453,8 @@ internal class PressHand(
         turnTo(if (old == null) needs else hold!!.needs(old, needs))
         if (!page.lay.same(wanted)) begin(page.lay)
         val on = laid
-        if (laying != null || opening != null || on == null) return false
+        asksMore = moreMaking != null && mind.frame(moment, page).hasMore
+        if (laying != null || opening != null || asksMore || on == null) return false
         fetch()
         // The first picture comes in over a finished one: nobody may be missing in it. Later ones do not wait.
         if (!hasPrinted && needs.now.any { !shows(it) }) return false
@@ -463,7 +482,10 @@ internal class PressHand(
         last = moment
         moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing
         sort = (if (p.wx1[2] > 0) 1 else 0) + (if (p.wx1[3] > 0) 2 else 0) + (if (p.wx1[1] > .02f) 4 else 0) + (if (p.nl > 0) 8 else 0) + (if (p.hasMore) 16 else 0)
-        if (!hasPrinted) told("the first picture")
+        if (!hasPrinted) {
+            told("the first picture")
+            if (moreMaking != null) wake()
+        }
         hasPrinted = true
         return true
     }
@@ -501,8 +523,10 @@ internal class PressHand(
         val needs = mind.needs(moment)
         invite(needs)
         if (needs.now.any { !shows(it) }) return null
+        val p = mind.frame(moment, page)
+        if (p.hasMore && more == null) return null
         val sheet = chip.sheet(on.lay.width, on.lay.height)
-        print(on, mind.frame(moment, page), emptySet(), 0, sheet)
+        print(on, p, emptySet(), 0, sheet)
         return chip.read(on.lay.width, on.lay.height).also { chip.free(sheet) }
     }
 
@@ -616,7 +640,7 @@ internal class PressHand(
     }
 
     private fun frame(on: Laid, f: PressFrame) {
-        val p = if (f.hasMore) checkNotNull(more) { "a cloud or a front in a city without any" } else frame
+        val p = if (f.hasMore) checkNotNull(more) { "a cloud or a front, and nothing to print it with" } else frame
         chip.use(p)
         chip.bind(p, "A2", on.a); chip.bind(p, "B2", on.b); chip.bind(p, "I2", on.i); chip.bind(p, "J2", on.j)
         chip.bind(p, "FA", on.folk); chip.bind(p, "FB", on.folkInks); chip.bind(p, "pap", on.paper); chip.bind(p, "pal", palette)
