@@ -84,6 +84,7 @@ import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageNotice
 import zone.disinfo.wx.ui.city.WarningTexts
 import zone.disinfo.wx.ui.city.hasCityPage
+import zone.disinfo.wx.ui.rooms.AlertsRoom
 import zone.disinfo.wx.ui.rooms.PlumesRoom
 
 @Composable
@@ -197,8 +198,8 @@ fun WxApp(
     var noPicture by remember(state.place?.id) { mutableStateOf(false) }
     val hasCity = paintedMapWanted(state.settings) && !noPicture && state.place?.let { hasCityPage(it) } == true
     val cityPage = page == "Weather" && !showSettings && hasCity
-    // Plumes in the hand of that page, by the same switch.
-    val room = paintedMapWanted(state.settings) && !showSettings && state.place != null && page == "Plumes"
+    // Plumes and Alerts in the hand of that page, by the same switch.
+    val room = paintedMapWanted(state.settings) && !showSettings && state.place != null && page in listOf("Plumes", "Alerts")
     val whole = painted || cityPage || room
     var cityTop by remember { mutableStateOf(true) }
     val doors: @Composable (Place) -> PageDoors = { here ->
@@ -407,6 +408,10 @@ fun WxApp(
                                 cannotPaint = cannotPaint,
                                 onPaint = { refusedIn = 0 },
                             )
+                        room && page == "Alerts" -> {
+                            AlertsRoom(state, model, doors(state.place!!), { cityTop = it }, onEnableNotifications, onEnableBackgroundLocation, locate) { showWarnings = true }
+                            if (showWarnings) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) { WarningTexts(state) { showWarnings = false } }
+                        }
                         page == "Alerts" -> {
                             AlertsScreen(
                                 state,

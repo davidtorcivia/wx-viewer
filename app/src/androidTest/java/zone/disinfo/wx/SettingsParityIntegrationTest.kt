@@ -130,6 +130,9 @@ class SettingsParityIntegrationTest {
     fun thresholdIsNamedAndShowsItsValueWhileDragging() {
         compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
         compose.onNodeWithTag("tab_alerts").performClick()
+        compose.onNodeWithTag("alert_page_hot").performScrollTo().performClick()
+        // The degrees in the sentence are the word that opens the slider.
+        compose.onNodeWithTag("alert_sentence").performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag == "95°" }
         val slider = compose.onNodeWithContentDescription("Heat: temperature reaches")
         slider.performScrollTo()
         fun value() = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]

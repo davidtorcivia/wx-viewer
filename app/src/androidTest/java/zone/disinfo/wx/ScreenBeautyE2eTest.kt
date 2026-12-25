@@ -188,12 +188,13 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
 
         compose.onNodeWithTag("tab_alerts").performClick()
-        minimumTarget("enable_alerts", width = false)
         screenshot("$prefix-alerts")
-        compose.onNodeWithTag("alerts_info").performClick()
+        minimumTarget("alerts_all", width = false)
+        compose.onNodeWithTag("alerts_all").performScrollTo().performClick()
+        minimumTarget("enable_alerts", width = false)
         compose.onNodeWithTag("alerts_info_details").assertExists()
-        screenshot("$prefix-alerts-info")
-        compose.onNodeWithTag("alerts_info").performClick()
+        screenshot("$prefix-alerts-all")
+        compose.onNodeWithTag("sheet_done").performClick()
 
         compose.onNodeWithTag("tab_plumes").performClick()
         compose.waitUntil(20_000) {
