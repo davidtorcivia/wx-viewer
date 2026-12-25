@@ -28,6 +28,7 @@ import java.io.File
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.time.Instant
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -69,8 +70,8 @@ class RadarPlaybackPreviewTest {
         val initial = awaitNativeCapture("temperature-start")
         play()
         assertAdvances("sustained-temperature-play", minimumChanges = 6, durationMs = 15_000)
+        requirePixelChange(initial, "temperature-play-pixels", whilePlaying = true)
         pause()
-        requirePixelChange(initial, "temperature-play-pixels")
 
         // Multiple pause/play cycles catch one-shot progress and stale animation effects.
         repeat(3) { round ->
@@ -415,17 +416,17 @@ class RadarPlaybackPreviewTest {
                             device.findObject(By.desc("Pause animation"))?.isEnabled == true)
                 }
                 awaitLive()
-                val restored = capture("online-$phase-restored")
-                if (whilePlaying) {
+                val restored = if (whilePlaying) {
                     // Recovery must restore user intent, rather than needing a second Play tap.
-                    await(By.desc("Pause animation"))
+                    capture("online-$phase-restored").also { await(By.desc("Pause animation")) }
                 } else {
+                    // Only after the selected frame is painted: its late arrival is not playback.
                     assertPaused("online-preserves-paused-intent")
-                    play()
+                    capture("online-$phase-restored").also { play() }
                 }
                 assertAdvances("offline-online-$phase-recovery", minimumChanges = 4, durationMs = 10_000)
+                requirePixelChange(restored, "online-$phase-recovered-native-pixels", whilePlaying = true)
                 pause()
-                requirePixelChange(restored, "online-$phase-recovered-native-pixels")
                 assertCameraResponds("online-$phase-recovered-native-pan")
                 assertPlaybackRound("online-$phase-playback-shape")
             } catch (error: Throwable) {
@@ -689,25 +690,35 @@ class RadarPlaybackPreviewTest {
         return colors.size
     }
 
-    private fun requirePixelChange(before: MapCapture, name: String) {
+    /**
+     * [whilePlaying]: the hours must go on while this waits. A paused map is one picture, however often it is
+     * looked at, and two hours of a calm night can be all but alike: that says nothing of whether the map draws.
+     */
+    private fun requirePixelChange(before: MapCapture, name: String, whilePlaying: Boolean = false) {
         val end = SystemClock.elapsedRealtime() + 30_000
         var difference = 0.0
+        val seen = mutableListOf<String>()
         do {
             SystemClock.sleep(900)
+            if (whilePlaying) await(By.desc("Pause animation"))
             val after = capture(name)
             check(before.region == after.region) { "Map crop moved, which would invalidate the pixel comparison" }
             difference = changedFraction(before.bitmap, after.bitmap)
             after.bitmap.recycle()
+            seen += "${runCatching(::stamp).getOrDefault("?")}=${"%.5f".format(Locale.US, difference)}"
             if (difference >= .003) {
+                emitDiagnostic("wxRadarPixels", "$name: ${seen.joinToString()}")
                 record(name, JSONObject().put("changedPixelFraction", difference)
                     .put("threshold", .003).put("before", before.name).put("after", after.name)
+                    .put("whilePlaying", whilePlaying).put("fractionsByStamp", JSONArray(seen))
                     .put("mapRegion", before.region.toShortString()))
                 before.bitmap.recycle()
                 return
             }
         } while (SystemClock.elapsedRealtime() < end)
         before.bitmap.recycle()
-        error("$name: native map froze; changed fraction $difference, required .003 (clock/controls excluded)")
+        error("$name: native map froze; changed fraction $difference, required .003 (clock/controls excluded); " +
+            "whilePlaying=$whilePlaying, ${seen.joinToString()}")
     }
 
     private fun changedFraction(a: Bitmap, b: Bitmap): Double {
