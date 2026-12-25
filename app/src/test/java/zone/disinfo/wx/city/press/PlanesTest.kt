@@ -126,6 +126,22 @@ class PlanesTest {
         }
     }
 
+    /** Memory that nobody needs any more looks taken until it is collected: that alone is no reason to refuse a picture. */
+    @Test
+    fun `a block is refused for want of room only after tidying up`() {
+        val b = pack()
+        val need = CityPack.open(b, PackKit.sha(b)).run { roomFor(listOf(parts.first { it.sheets.isNotEmpty() }.id)) }
+        for (after in listOf(need, need - 1)) {
+            var room = need - 1
+            var tidied = 0
+            val opened = CityPack.open(b, PackKit.sha(b))
+            PlaneShelf(opened, CityNumbers.of(opened), null, PlaneShelf.MAX_BYTES, { tidied++; room = after }) { room }.use { shelf ->
+                if (after == need) shelf.flat(1) else refused(Refusal.Big) { shelf.flat(1) }
+                assertEquals(1, tidied)
+            }
+        }
+    }
+
     /** With a right checksum, but nonsense behind it: nothing is believed. */
     @Test
     fun `numbers in the cache are measured before room is made`() {

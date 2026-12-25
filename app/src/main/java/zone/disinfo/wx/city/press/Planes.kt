@@ -28,7 +28,7 @@ import zone.disinfo.wx.city.Refusal
  *
  * Two or three threads may ask at once ([workers]). A part is only unpacked once, and two at the same time only if both have room. The shelf owns the [pack] and closes it.
  */
-internal class PlaneShelf(private val pack: CityPack, private val numbers: CityNumbers, root: File?, limit: Long = MAX_BYTES, private val room: () -> Long = ::spareRoom) : PressPlanes {
+internal class PlaneShelf(private val pack: CityPack, private val numbers: CityNumbers, root: File?, limit: Long = MAX_BYTES, private val tidy: () -> Unit = System::gc, private val room: () -> Long = ::spareRoom) : PressPlanes {
     private val cache = if (root != null && SHA.matches(pack.sha256)) PlaneCache(root, pack.city, pack.sha256, limit) else null
     private val kept = ConcurrentHashMap<String, ByteArray>()
     private val partOf = HashMap<String, CityPack.Part>()
@@ -140,7 +140,12 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
 
     private fun unpack(part: CityPack.Part, take: (PressBlock) -> Unit) {
         val need = pack.roomFor(listOf(part.id))
-        val all = room()
+        var all = room()
+        // What nobody needs any more counts as taken until it is collected. Only what is still short after that is refused.
+        if (need > all) {
+            tidy()
+            all = room()
+        }
         turn.withLock {
             // Two at once only if both fit; one alone is measured by the pack itself.
             while (unpacking > 0 && unpacking + need > all) less.await()
