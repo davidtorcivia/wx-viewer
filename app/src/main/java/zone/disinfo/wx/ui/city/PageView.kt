@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -73,13 +74,13 @@ import zone.disinfo.wx.ui.land.stepsTo
 internal enum class PageSheet { None, Details, TenDays }
 
 /**
- * The whole page, but not what prints: [picture] is the window of the city, told whether anybody sees it, and [page] what the two tell each other. So it can be drawn without a chip.
+ * The whole page, but not what prints: [picture] is the window of the city, told which hour belongs into it and whether anybody sees it, and [page] what the two tell each other. So it can be drawn without a chip.
  * It holds no forecast and starts nothing; all it knows is the [story].
  *
  * While the hours turn nothing here is composed but the words, when they change: whatever follows the finger reads [turn] where it is drawn.
  */
 @Composable
-internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, picture: @Composable BoxScope.(isSeen: Boolean) -> Unit) {
+internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val motion = rememberMotion()
@@ -91,6 +92,8 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     val pull = remember { PagePull(sheet == PageSheet.Details) }
     val reading = remember(turn) { PageReading(turn) }
     LaunchedEffect(reading) { reading.follow() }
+    val seat = remember(turn, page) { GlassSeat(turn, page) }
+    LaunchedEffect(seat) { seat.follow() }
     SideEffect {
         turn.still = !motion
         pull.still = !motion
@@ -100,6 +103,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         pull.go(scope, open)
     }
     LaunchedEffect(pull.open) { if (pull.open) sheet = PageSheet.Details else if (sheet == PageSheet.Details) sheet = PageSheet.None }
+    val days = remember(story) { story.stops.filterIsInstance<PageDay>().map { it.day.toEpochDay() } }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val insets = WindowInsets.safeDrawing
         val both = remember(maxWidth, maxHeight, insets.getTop(density), insets.getBottom(density), density, story) {
@@ -118,7 +122,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val lie = both.lie(city?.lintel != null)
         val broad = lie.width - lie.panel
         val onPicture = view != null && !lie.beside
-        val inks = remember(view, turn) { PageInks(view, turn, page) }
+        val inks = remember(view, turn) { PageInks(view, seat, page) }
         val away by remember(turn) { derivedStateOf { turn.stop > 0 } }
         val low = if (onPicture) PAPER else SUMI
         /** Letters that begin [left] dp from the edge of the page: in the ink of the picture, and on paper in one of their own. */
@@ -134,14 +138,26 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             )
         )
 
-        val days = remember { Animatable(if (sheet == PageSheet.TenDays) 1f else 0f) }
-        LaunchedEffect(sheet) { (if (sheet == PageSheet.TenDays) 1f else 0f).let { if (motion) days.animateTo(it, tween(260)) else days.snapTo(it) } }
-        val daysSeen by remember { derivedStateOf { days.value > 0 } }
-        val daysAlone by remember { derivedStateOf { days.value >= 1 } }
+        val wall = remember { Animatable(if (sheet == PageSheet.TenDays) 1f else 0f) }
+        LaunchedEffect(sheet) { (if (sheet == PageSheet.TenDays) 1f else 0f).let { if (motion) wall.animateTo(it, tween(260)) else wall.snapTo(it) } }
+        val daysSeen by remember { derivedStateOf { wall.value > 0 } }
+        val daysAlone by remember { derivedStateOf { wall.value >= 1 } }
 
         Box(Modifier.fillMaxSize().pageStrokes(turn, pull, scope) { touches }.then(if (sheet == PageSheet.TenDays) Modifier.clearAndSetSemantics {} else Modifier)) {
-            Box(Modifier.offset(x = lie.panel.dp).width(broad.dp).fillMaxHeight(), content = { picture(!daysAlone) })
-            DayWall(lie, turn, story.stops.size - story.hours.size, if (lie.beside) 0f else view?.placed?.run { numberTop?.plus(numberHeight ?: 0.0)?.toFloat() } ?: lie.words)
+            val frames = remember(lie, view) { DayFrames(lie, if (lie.beside) 0f else view?.placed?.run { numberTop?.plus(numberHeight ?: 0.0)?.toFloat() } ?: lie.words) }
+            Box(
+                Modifier.offset(x = lie.panel.dp).width(broad.dp).fillMaxHeight().graphicsLayer {
+                    val place = seat.at
+                    val hangs = place != null && frames.isThere
+                    val at = if (hangs) frames.corner(turn.day, turn.wall(broad)) else Offset.Zero
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = if (hangs) frames.scale else 1f
+                    scaleY = scaleX
+                    translationX = if (hangs) (at.x - lie.panel) * this.density else 0f
+                    translationY = at.y * this.density
+                },
+            ) { picture(seat::hour, !daysAlone) }
+            DayWall(lie, turn, days, frames, page, seat, motion)
             if (lie.beside || view == null) Canvas(Modifier.width((if (lie.beside) lie.panel + 8 else lie.width).dp).fillMaxHeight()) {
                 val wide = (if (lie.beside) lie.panel else lie.width) * this.density
                 paper(WALL, fibres, size = size.copy(width = wide))
@@ -167,13 +183,16 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                 Box(
                     Modifier.align(Alignment.BottomStart).heightIn(max = (if (lie.beside) lie.height - 20 else lie.foot - lie.namesFoot - 14).dp)
                         .onSizeChanged { pull.high = it.height / density.density }.offset { IntOffset(0, ceil((1 - pull.at) * 1.02f * pull.high * this.density).roundToInt()) },
-                ) { DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres) { details(false) } }
+                ) {
+                    val number = view?.placed?.run { numberTop?.plus(numberHeight ?: 0.0)?.toFloat() }?.takeIf { !lie.beside && lie.type <= 1.4f }
+                    DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4)
+                }
             }
         }
-        if (daysSeen) Box(Modifier.fillMaxSize().graphicsLayer { alpha = days.value }) {
-            TenDays(lie, story, { sheet = PageSheet.None }) { day ->
+        if (daysSeen) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wall.value }) {
+            TenDays(lie, story, page, fibres, motion, { sheet = PageSheet.None }) { day ->
                 sheet = PageSheet.None
-                turn.travel(scope, turn.stopAt(day.at.toFloat()))
+                turn.travel(scope, if (day === story.days.first()) 0 else turn.stopAt(day.at.toFloat()))
             }
         }
         BackHandler(sheet != PageSheet.None) { if (sheet == PageSheet.Details) details(false) else sheet = PageSheet.None }
@@ -196,12 +215,15 @@ private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: Pa
 private fun isLong(notice: PageNotice) = notice.actions.size > 1 || notice.says.length > 34
 
 /** The inks of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them. */
-private class PageInks(private val view: CityView?, private val turn: PageTurn, private val page: CityPage) {
-    private val both by derivedStateOf { view?.run { light(turn.hour, page.wish).let { words(it).colour to top(it).colour } } ?: (WordInk.Pale.colour to WordInk.Pale.colour) }
+private class PageInks(private val view: CityView?, private val seat: GlassSeat, private val page: CityPage) {
+    private val both by derivedStateOf { view?.run { light(seat.hour(), page.wish).let { Triple(words(it).colour, top(it).colour, it.tone.sky(0).let { (r, g, b) -> Color(r.toInt(), g.toInt(), b.toInt()) }) } } ?: Triple(WordInk.Pale.colour, WordInk.Pale.colour, SUMI) }
 
     fun words() = both.first
 
     fun top() = both.second
+
+    /** Of the highest sky. */
+    fun sky() = both.third
 }
 
 /** What the page tells the press of itself. Two that say the same are one, so the picture is not laid again for nothing. */

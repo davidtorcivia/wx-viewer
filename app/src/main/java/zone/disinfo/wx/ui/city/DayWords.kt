@@ -18,6 +18,27 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
     /** For Ten days. Null: nothing is told but the temperatures. */
     fun says(day: LocalDate, d: WeatherDay, next: WeatherDay?): String? = byHours(day) ?: sums(d, next).run { listOfNotNull(says, chance?.let { "$it%" }).joinToString(", ") }.ifEmpty { null }
 
+    /** What falls on this day, as [says] tells it. A rain that only runs out in its early hours belongs to the night before. */
+    fun falls(day: LocalDate, d: WeatherDay, next: WeatherDay?): DayFall {
+        val whole = wholeDay(day)
+        val chance = d.pop
+        val maybe = if (chance == null && d.precipIn == null && whole == null) DayFall.UNKNOWN else if ((chance ?: 0.0) >= 30) DayFall(if (SkyRule.snow(d)) "Snow" else "Rain", sure = false) else DayFall.DRY
+        if (whole != null) {
+            val all = runs(whole.first, whole.last + 1) { it in SkyRule.FALLS }
+            val run = all.firstOrNull { it.first > whole.first || whole.first == 0 || it.count() >= 8 || hours[whole.first - 1].sky.weather !in SkyRule.FALLS }
+            if (run == null) return if (all.isEmpty()) maybe else DayFall.DRY
+            return DayFall(kinds(run).first().let { if (it == "Drizzle") "Rain" else it }, sure = true, now = run.first == 0, night = day == date(hours[0]) && hours[run.first].night)
+        }
+        val kind = when (SkyRule.day(d).weather) {
+            Weather.Snow -> "Snow"
+            Weather.Ice -> "Ice"
+            Weather.Thunder -> "Storms"
+            Weather.Rain, Weather.Drizzle -> "Rain"
+            else -> return if (maybe === DayFall.DRY && (next?.nightPop ?: 0.0) >= 50) DayFall(if (SkyRule.snow(next!!) && next.precipType != "rain") "Snow" else "Rain", sure = true, night = true) else maybe
+        }
+        return DayFall(kind, sure = true)
+    }
+
     /** For the page of the day, whose number is the high. */
     fun page(name: String, d: WeatherDay, next: WeatherDay?): PageWords.Said {
         val sums = sums(d, next)
@@ -58,14 +79,20 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
         )
     }
 
-    private fun byHours(day: LocalDate): String? {
-        fun date(h: StoryHour) = Instant.ofEpochMilli(h.time).atZone(zone).toLocalDate()
+    private fun date(h: StoryHour) = Instant.ofEpochMilli(h.time).atZone(zone).toLocalDate()
+
+    /** The hours of a day of which every one is told, from midnight or from now, and to midnight. */
+    private fun wholeDay(day: LocalDate): IntRange? {
         val all = hours.indices.filter { date(hours[it]) == day }
         val first = all.firstOrNull() ?: return null
-        val end = all.last() + 1
-        // Whole: from midnight or from now, and to midnight.
         if (all.any { hours[it].told == null } || first > 0 && date(hours[first - 1]) == day) return null
-        if (Instant.ofEpochMilli(hours[end - 1].time + HOUR).atZone(zone).toLocalDate() == day) return null
+        return if (Instant.ofEpochMilli(hours[all.last()].time + HOUR).atZone(zone).toLocalDate() == day) null else first..all.last()
+    }
+
+    private fun byHours(day: LocalDate): String? {
+        val all = (wholeDay(day) ?: return null).toList()
+        val first = all.first()
+        val end = all.last() + 1
         val falls = runs(first, end) { it in SkyRule.FALLS }
         val fog = runs(first, end) { it == Weather.Fog }.firstOrNull { it.last > it.first }
         val light = all.filter { !hours[it].night }

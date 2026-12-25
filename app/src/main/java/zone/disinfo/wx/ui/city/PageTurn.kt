@@ -68,6 +68,15 @@ internal class PageTurn(private val stops: List<PageStop>, first: Int = 0) {
     val onWall: Boolean by derivedStateOf { end > last && place >= last + 1 }
     val nearWall: Boolean by derivedStateOf { place > last }
 
+    /** The number of the day that is nearest, once the first is wholly there. */
+    val day: Int get() = stop - last - 1
+
+    /** The last hour, or on the way from it to the first day. */
+    val isEve: Boolean by derivedStateOf { place >= last && place < last + 1 }
+
+    /** The hour that belongs under the page: while the wall comes in still the last one, and on it that at which the nearest day is printed. */
+    fun glass(isPrinted: (PageDay) -> Int?): Float = if (place <= last) hour else if (place < last + 1) stops[last].at.toFloat() else stops[stop].let { (it as? PageDay)?.let(isPrinted) ?: it.at }.toFloat()
+
     /** The picture is so many dp wide. */
     fun lies(width: Float) {
         broad = width

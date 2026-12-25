@@ -32,6 +32,7 @@ import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
+import zone.disinfo.wx.city.press.DayAt
 import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.data.OfficialAlert
@@ -69,14 +70,17 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onTop: (Boolean
     }
     val story = remember(place, state.forecast, state.rainNowcast, state.warnings, units, now) { pageStory(place, state.forecast, state.rainNowcast, state.warnings, units, now) }
     val page = remember(place.id) { CityPage() }
-    // Words may change under a picture; another sky is another print.
-    val engine = remember(page, key(story.sky)) { SceneEngine.here(context, page) { CityForecast(story.sky) } }
+    // Words may change under a picture; another sky goes into the city that is there.
+    val told = remember(page, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky, days = days(story)) }
+    val newest by rememberUpdatedState(told)
+    val engine = remember(page) { SceneEngine.here(context, page) { newest } }
+    LaunchedEffect(page, told) { page.forecast = told }
     // An hour that somebody looks at stays when the clock goes on; Now stays Now.
     var looked by rememberSaveable { mutableStateOf<String?>(null) }
     val turn = remember(story.hours.first().time, story.stops.map { it.at }) { PageTurn(story.stops, story.stops.indexOfFirst { it.key() == looked }.coerceAtLeast(0)) }
     LaunchedEffect(turn, story) { snapshotFlow { turn.stop }.collect { looked = if (it > 0) story.stops[it].key() else null } }
     val top by rememberUpdatedState(onTop)
-    LaunchedEffect(page, turn) { snapshotFlow { page.view?.run { top(light(turn.hour, page.wish)) } != WordInk.Dark }.distinctUntilChanged().collect { top(it) } }
+    LaunchedEffect(page, turn) { snapshotFlow { page.view?.run { top(light(turn.glass { day(it.day.toEpochDay())?.hour }, page.wish)) } != WordInk.Dark }.distinctUntilChanged().collect { top(it) } }
     val motion = rememberMotion()
     LaunchedEffect(turn, motion) {
         // The first time of all the page shows that it can be turned.
@@ -87,8 +91,11 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onTop: (Boolean
         seen.edit().putBoolean(NODDED, true).apply()
         if (turn.place == 0f && !turn.runs) turn.nod(this)
     }
-    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors.onRefresh)) else doors) { isSeen -> LivingPlace(NoScene, place, { turn.hour }, Modifier.fillMaxSize(), motion && isSeen, engine = engine) }
+    PageView(story, turn, page, if (doors.notice == null) doors.copy(notice = notice(state, now, doors.onRefresh)) else doors) { hour, isSeen -> LivingPlace(NoScene, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine) }
 }
+
+/** All of Ten days, and the last hour, over which the wall of the days comes in. */
+internal fun days(story: PageStory) = story.days.map { DayAt(it.day.toEpochDay(), it.at.coerceAtLeast(0)) } + if (story.stops.size > story.hours.size) listOf(DayAt(DayAt.EVE, story.hours.last().at)) else emptyList()
 
 /** What names a stop however far the clock has gone on. */
 private fun PageStop.key() = when (this) {

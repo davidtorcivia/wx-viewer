@@ -28,6 +28,7 @@ internal class Face(val size: Float, val weight: Int, val tracking: Float = 0f) 
         val LOW = Face(14f, 460, -.01f)
         /** Links over the row of pages, where the foot has two rows. */
         val LINK = Face(14.5f, 600)
+        val CARD = Face(14.5f, 460)
         val HEAD = Face(24f, 580, -.01f)
         val FACT = Face(15.5f, 460)
         val VALUE = Face(15.5f, 600)

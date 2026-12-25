@@ -120,6 +120,7 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             )
         },
         warning,
+        TenDaysHead.of(today, daily.mapIndexed { i, (day, d) -> day to dayWords.falls(day, d, daily.getOrNull(i + 1)?.takeIf { it.first == day.plusDays(1) }?.second) }),
     )
 }
 

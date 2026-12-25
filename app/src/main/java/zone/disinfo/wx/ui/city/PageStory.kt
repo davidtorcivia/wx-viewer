@@ -78,6 +78,8 @@ internal class PageStory(
     /** From today to the last day of the forecast, at most ten, for Ten days. */
     val days: List<PageDay>,
     val warning: PageWarning?,
+    /** Over Ten days, in one or two lines: "Rain tonight," "again on Sunday". */
+    val tenDays: List<String> = listOf(PageLie.TEN_DAYS),
 ) {
     /** Where the page rests: at every hour, then on every day whose noon lies behind the last hour. */
     val stops: List<PageStop> = hours + days.filter { it.at > hours.last().at }
