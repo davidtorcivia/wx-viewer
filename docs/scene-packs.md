@@ -56,9 +56,10 @@ room made. Each part has a checksum of its own, checked when it is read, so a br
 A pack that needs a later format, engine or an unknown part marked `must` is refused; unknown fields and other unknown parts are passed over.
 
 `CityPack.ENGINE` is 2. A pack asks for engine 2 if it has clouds of its own (`skies`, the parts `sky.<name>`), fronts, windows one by one (`panes`), lights by names
-of its own or snow on some flats only. Boston asks for 1. `CityNumbers` reads all of it and refuses what makes no sense; **the mind does not use it yet, so an engine 2
-pack would be printed without these things: none may go into the app before it does.** `ProvingTest` reads a small city that has each of them once, `proving.pack`:
-a test resource, and never part of the app.
+of its own or snow on some flats only. Boston asks for 1, and pays nothing for the rest: a picture without clouds of the city's own and without fronts is printed by the
+shorter text of the last pass. `ProvingTest` holds the mind against the web press in a small city that has each of these things once, `proving.pack`: 18 moments with all
+their numbers (`proving-values.json`), and 80 more with the city's numbers changed so that they ask what those do not (`proving-more.json.gz`). `CityPressDeviceTest`
+prints six of the moments on a chip. The pack lies with the device tests and is never part of the app.
 
 All JSON, the table of a pack as well as a catalogue, must be written exactly as RFC 8259 says: words in double quotes, no comments, nothing
 behind the end. `PlainJson` walks through it before the phone's own parser sees it, because that one takes much more and calls itself for
