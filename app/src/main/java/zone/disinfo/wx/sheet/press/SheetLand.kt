@@ -106,6 +106,9 @@ internal class SheetLand(
     /** 1: the wind comes from the left. */
     val dir: Double get() = if (fromLeft) 1.0 else -1.0
 
+    /** Fog is there as company. */
+    val hasBanks: Boolean = company.any { c -> c.sheet != null && c.whens.any { q -> q.amounts.any { (a, span) -> a == Amount.Fog && span.from > 0 } } }
+
     /**
      * The lights that count in a month, by kind. Weather does not keep to the months for which somebody has printed it: snow in October has the snow light of the month next to it. Only a light with cuts stays in its own,
      * for its tree hangs full of leaves.

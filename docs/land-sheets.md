@@ -21,8 +21,17 @@ The code is in `sheet/`, the press in `sheet/press/`. The word on the format is 
 - **The strip** is `StripPainter`, as for a city, but in the colours of the sheet's own light, on the ridge that the library drew for the land (`SheetSkyline`). Night is dark there also where a land has no night for its snow or fog.
 
 ## Limits
-4 MB a setting, 32 MB all of them ([app size](app-size.md)). On the chip 70 MB are aimed at and 120 MB is the most. `SheetPacksTest` counts it for every setting on a chip of paper with a window of 824 x 1784 dots: 56 to 58 MB, **and 73 to 75 with the canvas of the window, so the aim is missed by
-a little**, the limit kept. `SheetPressDeviceTest` is to measure it on a real chip.
+4 MB a setting, 32 MB all of them ([app size](app-size.md)). On the chip 70 MB are aimed at and 120 MB is the most. `SheetPacksTest` counts it for every setting on a chip of paper with a window of 824 x 1784 dots: 50 to 52 MB, and 73 to 75 with the
+mixed land and the three canvases that Android may keep of the window (69 with two). On the largest canvas the app asks for, 1275 x 2040, it is 80 and 81. **The aim is missed by a little**, the limit kept. Where many lights meet and there is no room, a light of a
+quarter or less is read at a quarter of its dots. `SheetPressDeviceTest` is to measure it on a real chip.
+
+## Weather for which a land has no light
+Snow outside the months of its light has the light of the nearest month (`SheetLand.lights`); a storm with cuts stays in its months, for its tree hangs full of leaves. Without any light a storm is grey, and so is fog, unless the land has banks of fog as company, as California does.
+What is missing is listed in `SheetPacksTest.theWeatherThatIsToldIsPrintedInEveryMonth`: no snow in California, Florida, the South and the Southwest, no storm on the plains from December to March.
+
+## Ahead of the library
+`CURES` in `scripts/sheets/proof.js` holds what is cured here and not yet in the library's `press.js`: the light that company takes from a front, shadows round noon, weather outside its months, stars behind a front of snow, the sky above the drawing.
+The proof puts it into its copy of the web press. When the library has it, the list can go.
 
 ## What nobody tells the app
 The height of a place, the tide, dust in the air. So the tide of Maine, of the marsh and of the northwest and the dust of the southwest are not shown. Snow that lies is known only while the forecast speaks of it. Lightning and drifting clouds, which the

@@ -52,6 +52,7 @@ const SHOTS = {
   'southwest-dust': { land: 'southwest', hour: 13.6 },
   'southwest-storm': { land: 'southwest', hour: 16.6 },
   'california-fog': { land: 'california', hour: 7 },
+  'california-noon-short': { land: 'california', hour: 14, P: 585 },
   'california-low': { land: 'california', hour: 20 },
   'florida-storm': { land: 'florida', hour: 15.7 },
   'florida-gale': { land: 'florida', day: 'florida_gale', hour: 1 },
@@ -72,7 +73,7 @@ const SHOTS = {
 };
 /* AHEAD OF THE LIBRARY. Five faults were found in the app and in the web press alike and cured here first. Until its press.js has the cures, the copy that is held against the app gets them at the start: each place is looked
    for by its text, and if it is neither as it was nor cured, nothing is proven. The same lines are what the library has to take over.
-   1. company and what falls take the light of a front that lies over them, not of the land under it; 2. shadows of morning and evening give way to each other round noon; 3. fog without a light closes the sky, and weather
+   1. company and what falls take the light of a front that lies over them, not of the land under it; 2. shadows of morning and evening give way to each other round noon; 3. fog without a light and without banks of its own closes the sky, and weather
    outside the months of its light has that of the nearest month; 4. a front of snow hides neither moon nor stars; 5. above the drawing the sky is turned over within 64 units. */
 const OPEN_FR = "(m.front&&m.front.l.kind==='snow'?[m.fr[0],m.fr[1],0,m.fr[3]]:m.fr)", FALLS = m => `${m}.lit(${m}.front?${m}.front.w:0)`;
 const CURES = [
@@ -86,7 +87,7 @@ const CURES = [
   ['if(this.shade)for(const c of this.T.shadows||[]){if(c.half&&c.half!==S.half&&!c.moon||', "const cast=[];if(this.shade)for(const c of this.T.shadows||[]){const half=c.half&&!c.moon?(c.half==='am'?1-m.pm:m.pm):1;if(half<=0||"],
   ['const w=clear*(c.moon?', 'const w=half*clear*(c.moon?'],
   ['if(w<.004)continue;const t=c.turn', 'if(w<=0)continue;const o=c.half&&!c.moon&&cast.find(([e])=>e.half&&e.half!==c.half&&!e.moon&&e.part===c.part&&String(e.at)===String(c.at)&&String(e.ink)===String(c.ink));if(o)o[1]=Math.min(1,o[1]+w);else cast.push([c,w])}for(const[c,w]of cast){if(w<.004)continue;const t=c.turn'],
-  ['(kinds[l.kind]??=[]).push(l)}', "(kinds[l.kind]??=[]).push(l)}for(const k of['snow','fog','dust','storm'])if(!kinds[k]){const a=T.lights.filter(l=>l.kind===k&&!l.cuts),far=l=>Math.min(...l.months.map(m=>{const d=Math.abs(m-S.month);return Math.min(d,12-d)})),n=Math.min(...a.map(far));if(a.length)kinds[k]=a.filter(l=>far(l)===n)}if(S.fog>0&&!kinds.fog)S.cloud=Math.max(S.cloud,Math.min(1,2*S.fog));"],
+  ['(kinds[l.kind]??=[]).push(l)}', "(kinds[l.kind]??=[]).push(l)}for(const k of['snow','fog','dust','storm'])if(!kinds[k]){const a=T.lights.filter(l=>l.kind===k&&!l.cuts),far=l=>Math.min(...l.months.map(m=>{const d=Math.abs(m-S.month);return Math.min(d,12-d)})),n=Math.min(...a.map(far));if(a.length)kinds[k]=a.filter(l=>far(l)===n)}if(S.fog>0&&!kinds.fog&&!(T.company||[]).some(c=>c.part!=null&&(c.when||[]).some(q=>Array.isArray(q.fog)&&q.fog[0]>0)))S.cloud=Math.max(S.cloud,Math.min(1,2*S.fog));"],
   ['g.uniform4fv(u.fr,m.fr);g.uniform4fv(u.body,b)', `g.uniform4fv(u.fr,${OPEN_FR});g.uniform4fv(u.body,b)`],
   ['ink:h.sunpath.ink,step:9},v,sh,m)', `ink:h.sunpath.ink,step:9},v,sh,{...m,fr:${OPEN_FR}})`], ['ink:h.path.ink,step:9},v,sh,m)', `ink:h.path.ink,step:9},v,sh,{...m,fr:${OPEN_FR}})`],
   ['void main(){vec2 q=p/sheet;float g=texture(glow,q).r', 'void main(){vec2 q=p/sheet;if(p.y<0.)q.y=(64.-abs(64.-mod(-p.y,128.)))/sheet.y;float g=texture(glow,q).r'],

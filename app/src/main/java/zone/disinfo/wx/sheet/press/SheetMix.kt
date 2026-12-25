@@ -56,8 +56,8 @@ internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val tol
 
     private val kinds = land.lights(told.month)
 
-    /** [told]; but fog for which the land has no light closes the sky, all of it from where the words say fog. */
-    val hour: SheetHour = if (told.fog > 0 && Kind.Fog !in kinds) told.copy(cloud = max(told.cloud, min(1.0, 2 * told.fog))) else told
+    /** [told]; but fog for which the land has neither a light nor banks that come with it, as California has under its clear sky, closes the sky: all of it from where the words say fog. */
+    val hour: SheetHour = if (told.fog > 0 && Kind.Fog !in kinds && !land.hasBanks) told.copy(cloud = max(told.cloud, min(1.0, 2 * told.fog))) else told
 
     /** At most four, together 1, the strongest first. */
     val weights: List<Weight>

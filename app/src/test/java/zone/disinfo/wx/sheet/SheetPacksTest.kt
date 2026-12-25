@@ -15,6 +15,7 @@ import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.MoonNight
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.sheet.press.Amount
 import zone.disinfo.wx.sheet.press.Dots
 import zone.disinfo.wx.sheet.press.Kind
 import zone.disinfo.wx.sheet.press.SheetFile
@@ -44,14 +45,20 @@ class SheetPacksTest {
     }
 
     @Test
-    fun everySettingIsPrintedThroughSummerAndWinterWithinTheMemoryOfAPhone() {
+    fun everySettingIsPrintedThroughSummerAndWinterWithinTheMemoryOfAPhone() = printed(PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 85.9), 824, 1784, 1.3f)
+
+    /** On the largest canvas that the app asks for. */
+    @Test
+    fun andOfATablet() = printed(PressWindow(800.0, 1280.0, 2.0, 200.0, 50.0, 1130.0, 1.612, 160.0), 1275, 2040, 3.1f)
+
+    private fun printed(window: PressWindow, width: Int, height: Int, every: Float) {
         val lands = checkNotNull(folder.list()).filter { it.endsWith(".sheets") }.sorted()
         assertTrue(lands.isNotEmpty())
         for (name in lands) SheetPaper().use { paper ->
             val bytes = File(folder, name).readBytes()
             SheetReader.open(bytes, name, Plain(bytes)).use { pack ->
                 for (light in pack.table.lights) for (tall in listOf(false, true)) light.cuts(tall)?.let(pack::cuts)
-                val seat = SheetCamera.place(PressWindow(412.0, 892.0, 2.0, 172.0, 46.0, 752.0, 1.612, 85.9), pack)
+                val seat = SheetCamera.place(window, pack)
                 var most = 0L
                 for (hours in listOf(JULY, JANUARY)) {
                     val told = SheetHours(hours, 40.0)
@@ -64,7 +71,7 @@ class SheetPacksTest {
                     var step = 0
                     while (hour < 47) {
                         var tries = 0
-                        while (!press.printBetween(hour, (step++).toDouble(), 824, 1784)) {
+                        while (!press.printBetween(hour, (step++).toDouble(), width, height)) {
                             press.work()
                             assertTrue("$name has no picture of $hour", tries++ < 2000)
                         }
@@ -72,12 +79,12 @@ class SheetPacksTest {
                         most = maxOf(most, press.bytes)
                         assertTrue("$name takes ${press.bytes} bytes at $hour", press.bytes < LIMIT)
                         pack.strip(told.state(hour))?.let { assertTrue(it.sky.isNotEmpty()) }
-                        hour += 1.3f
+                        hour += every
                     }
                     paper.lose()
                 }
                 // On the chip lies what the press says; the window's own canvas is not of the paper.
-                println("$name: at most ${paper.most / 1_000_000} MB on the chip, ${most / 1_000_000} with the canvas of the window")
+                println("$name $width x $height: at most ${paper.most / 1_000_000} MB on the chip, ${most / 1_000_000} with the canvas of the window")
                 assertTrue("$name: ${paper.most}", paper.most < LIMIT)
             }
         }
@@ -98,14 +105,16 @@ class SheetPacksTest {
                 val hours = Hours.of(12.0, List(8) { HourSky(weather, .8, 12.0, if (kind == Kind.Snow) 25.0 else 60.0) }, listOf(DayLight(6.5, 18.5)), day = month * 30 - 15)
                 val m = pack.mix(SheetHour.of(SheetHours(hours, 40.0).state(1f)), seat.place)
                 val kinds = m.weights.map { it.light.kind } + listOfNotNull(m.front?.light?.kind)
-                if (kind !in kinds) {
+                // Banks of fog that lie under a clear sky are fog as well.
+                val isBank = kind == Kind.Fog && m.wants().values.any { c -> c.sheet != null && c.whens.any { q -> q.amounts.any { (a, span) -> a == Amount.Fog && span.from > 0 } } }
+                if (kind !in kinds && !isBank) {
                     assertEquals("$land $month $weather", setOf(Kind.Grey), kinds.toSet())
                     assertEquals("$land $month $weather casts a shadow", 0.0, m.clear, 1e-9)
                     under += "$land ${kind.word}" + if (land == "plains") " $month" else ""
                 }
             }
         }
-        assertEquals(sortedSetOf("california fog", "california snow", "florida snow", "south snow", "southwest snow", "plains storm 1", "plains storm 2", "plains storm 3", "plains storm 12"), under)
+        assertEquals(sortedSetOf("california snow", "florida snow", "south snow", "southwest snow", "plains storm 1", "plains storm 2", "plains storm 3", "plains storm 12"), under)
     }
 
     /**
