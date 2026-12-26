@@ -37,7 +37,7 @@ internal data class MapFrame(
     val timeBase = line - 10
     val noticeSize = NOTICE * type
     /** The page words are in the middle of this band, where they are on every other page. */
-    val tabMiddle = floor - TAB_MIDDLE
+    val signMiddle = floor - SIGN_MIDDLE
 
     /** Top of all that stands at the foot while nothing is wrong. */
     val footTop = timeBase - timeSize * CAPITAL - 1.5f
@@ -97,9 +97,9 @@ internal data class MapFrame(
     companion object {
         /** Height of the page words' room for the finger, above the system's bar. */
         const val TABS = 48f
-        /** Material's navigation bar sets the middle of its words so far above its own foot. */
-        const val TAB_MIDDLE = 22f
-        const val TAB = 15f
+        /** The signs of the pages, without their words: these would cost the map more glass than it can give. Their middle stands so far above the foot's end. */
+        const val SIGN = 27f
+        const val SIGN_MIDDLE = 19f
         const val TIME = 15.5f
         const val NOTICE = 14.5f
         const val KNOB = 5f
@@ -109,7 +109,6 @@ internal data class MapFrame(
         const val INK = 14f
         /** From line to line, in parts of the type's size. */
         const val LINE = 1.2f
-        val TAB_WORDS = listOf("Weather", "Radar", "Plumes", "Alerts")
         const val OWNERS = 11.5f
         /** Width of the credit and of its longer half, in parts of its size: measured, and a little more. */
         const val OWNERS_WIDE = 27.2f
@@ -137,7 +136,7 @@ internal data class MapFrame(
             val rim = 2 * Halo.reach
             fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
             val wide = across.coerceAtMost(WIDEST)
-            val tabs = TAB_WORDS.sumOf { words(it.length, TAB * type).toDouble() }.toFloat()
+            val tabs = 5 * (SIGN + rim) * (SIGN + rim)
             val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
             return (tabs + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)
         }

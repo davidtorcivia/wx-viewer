@@ -1,11 +1,11 @@
 package zone.disinfo.wx.ui.city
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,25 +35,36 @@ internal fun ruler(measurer: TextMeasurer, density: Density, lie: PageLie) = Pag
     measurer.measure(text, lie.style(density, face, size * 1.2f, size), softWrap = false, maxLines = 1).size.width / density.density
 }
 
-/** The words of the foot. [away] from the present hour, the first word leads back to it. No word moves when another one changes. As long as no forecast is [told], Ten days is not there. */
+/**
+ * The foot of a page: five signs with their words, the one of [own], the page that is open, on its red seal. [away] from the present hour, the first word leads back to it. No
+ * sign moves when another one changes. As long as no forecast is [told], Ten days is not there. In very large letters the words stand alone, three over two.
+ */
 @Composable
-internal fun PagesRow(lie: PageLie, told: Boolean, away: Boolean, ink: Color, links: PageLinks) {
+internal fun PagesRow(lie: PageLie, own: String, told: Boolean, away: Boolean, ink: Color, go: (String) -> Unit) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
     val spots = remember(lie, away, told, density) {
         linkSpots(lie, away) { text, size, weight -> ruler(measurer, density, lie).width(text, size, Face(size, weight)) }.filter { told || it.link != PageLie.TEN_DAYS }
     }
-    for (spot in spots) Box(
-        Modifier.offset(spot.from.dp, (lie.foot + spot.top).dp).size((spot.to - spot.from).dp, spot.high.dp)
-            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { links.go(spot.link) }.testTag("tab_${spot.link.lowercase()}").padding(start = (spot.x - spot.from).dp),
-        Alignment.CenterStart,
-    ) { Seated(spot.link, lie, Face(spot.size, PageLie.weight(spot.link)), spot.size * 1.3f, size = spot.size, colour = ink) }
+    val signed = lie.rows == FootRows.One
+    for (spot in spots) {
+        val isOwn = spot.link == own || spot.link == PageLie.NOW && own == PageLie.WEATHER
+        Box(
+            Modifier.offset(spot.from.dp, (lie.foot + spot.top).dp).size((spot.to - spot.from).dp, spot.high.dp)
+                .selectable(isOwn, remember { MutableInteractionSource() }, null, role = Role.Tab) { go(spot.link) }.testTag("tab_${spot.link.lowercase()}")
+                .padding(start = if (signed) 0.dp else (spot.x - spot.from).dp),
+            if (signed) Alignment.Center else Alignment.CenterStart,
+        ) {
+            val word = @Composable { Seated(spot.link, lie, Face(spot.size, if (isOwn) 700 else 500), spot.size * 1.3f, size = spot.size, colour = ink) }
+            if (signed) SignedWord(spot.link, isOwn, ink, PageLie.SIGN) { word() } else word()
+        }
+    }
 }
 
 /** Where a word of the foot stands and where a finger finds it, in dp from the left end and from the upper edge of the foot: its letters begin at [x], and [from], [to], [top] and [high] tell the place that answers. */
 internal class LinkSpot(val link: String, val x: Float, val from: Float, val to: Float, val top: Float, val high: Float, val size: Float)
 
-/** One row of five words with equal air between them; or, in very large letters, three over two. */
+/** Five columns of one breadth, each word in the middle of its own; or, in very large letters, three over two. */
 internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: Float, weight: Int) -> Float): List<LinkSpot> {
     val size = lie.linkSize
     val top = lie.reel + lie.links
@@ -61,11 +72,9 @@ internal fun linkSpots(lie: PageLie, away: Boolean, broad: (text: String, size: 
     fun word(link: String) = if (away && link == PageLie.WEATHER) PageLie.NOW else link
     if (lie.rows == FootRows.One) {
         val links = PageLie.links(false)
-        val broads = links.map { broad(it, size, PageLie.weight(it)) }
-        val gap = max(0f, lie.room - 2 * lie.footSide - broads.sum()) / (links.size - 1)
-        var x = lie.footSide
         return links.mapIndexed { i, link ->
-            LinkSpot(word(link), x, max(0f, x - gap / 2), min(lie.room, x + broads[i] + gap / 2), top, PageLie.FOOT_ROW, size).also { x += broads[i] + gap }
+            val from = PageLie.FOOT_SIDE + i * lie.cell
+            LinkSpot(word(link), from + (lie.cell - broad(word(link), size, 700)) / 2, from, from + lie.cell, top, PageLie.FOOT_ROW, size)
         }
     }
     val broads = PageLie.PILLAR.map { all -> all.maxOf { broad(it, size, 620) } }

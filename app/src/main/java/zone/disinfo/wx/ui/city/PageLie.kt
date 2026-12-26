@@ -105,15 +105,17 @@ internal data class PageLie(
 
     /** The strip of hours: how much of its picture is seen, and with the labels under it. */
     val strip = if (rows == FootRows.Fold) 3f else if (beside && short == 0) 60f else 44f
-    val reel = if (rows == FootRows.Fold) strip else strip + (if (beside) 38 else 36) * letters
+    val reel = if (rows == FootRows.Fold) strip else strip + (if (beside) 38 else 40) * letters
 
     /** Beside a small picture the three pillars of links come nearer to the edges than all other words. */
     val footSide = if (beside && rows == FootRows.Fold) ((room - 160) / 2).coerceIn(12f, SIDE) else if (beside) 20f else 24f
     val linkSize: Float = when (rows) {
-        FootRows.One -> min(16f * letters, (room - 2 * footSide - 4 * AIR) / ROW)
+        FootRows.One -> min(13f * letters, cell / WORD)
         FootRows.Fold -> min(min(15.2f * letters, 28f), if (beside) (room - 2 * footSide - 2 * LEAST_GAP) / PILLARS else room * .066f)
     }
     val linkLine = linkSize * 1.3f
+    /** The five signs of the foot stand in columns of one breadth, [FOOT_SIDE] from the edges. */
+    val cell get() = (room - 2 * FOOT_SIDE) / 5
     /** How high each of the two rows of very large letters is. */
     val fold = max(48f, linkLine)
     /** From the strip to the words of the first row. */
@@ -142,10 +144,13 @@ internal data class PageLie(
     companion object {
         const val SIDE = 26f
         /** How high the row of words in the foot is, and all of it answers a finger. */
-        const val FOOT_ROW = 52f
+        const val FOOT_ROW = 62f
+        const val FOOT_SIDE = 8f
+        /** The square of a sign's seal. */
+        const val SIGN = 34f
         /** Its five words are so many em broad, and so many dp are between two of them at least where the letters give way. */
-        private const val ROW = 16.6f
-        private const val AIR = 9f
+        /** The widest word of the foot in em, with the air beside it. */
+        private const val WORD = 4.6f
         /** Letters over so many times the plain size are very large. */
         private const val LARGE = 1.4f
         /** However large the letters are, so much of a page on its side is the picture's. */
@@ -188,7 +193,7 @@ internal data class PageLie(
             fun isClear(lie: PageLie) = lie.words + (if (lie.beside) 6f else 10 * lie.letters + SMALL_NUMBER) <= lie.foot
             fun laid(lie: PageLie): PageLie {
                 val one = lie.copy(rows = FootRows.One)
-                val rows = if (!lie.beside && lie.type > LARGE || lie.short == 2 || one.linkSize < LEAST_LINK || links(false).sumOf { one.long(it, one.linkSize).toDouble() } + 4 * LEAST_GAP > one.room - 2 * one.footSide) FootRows.Fold else FootRows.One
+                val rows = if (!lie.beside && lie.type > LARGE || lie.short == 2 || one.linkSize < LEAST_LINK || links(false).any { one.long(it, one.linkSize) + LEAST_GAP > one.cell }) FootRows.Fold else FootRows.One
                 val broad = lie.room - 2 * lie.left
                 val lead = max(2, leads.maxOfOrNull { l -> l.sumOf { rowsOf(it, broad) { t -> ruler.width(t, lie.leadSize, Face.LEAD) } } } ?: 0)
                 val line = max(1, lines.maxOfOrNull { rowsOf(it, lie.lineRoom) { t -> ruler.width(t, Face.LINE.size * lie.letters, Face.LINE) } } ?: 0)
@@ -229,7 +234,7 @@ internal data class PageLie(
         private const val PILLARS = 12f
 
         /** In smaller letters the words of the foot do not stand in one row. */
-        private const val LEAST_LINK = 12f
+        private const val LEAST_LINK = 11f
 
         /** The words of the foot in very large letters, one pillar beside the other. */
         val PILLAR = listOf(listOf(WEATHER, "Plumes"), listOf(TEN_DAYS, "Alerts"), listOf("Radar"))

@@ -207,7 +207,10 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             }
             PlacesRow(lie, doors, nameInk)
             HourStrip(lie, story, turn, scene?.strip, low, if (onPicture) NOW_ON_DARK else NOW_ON_PAPER, motion)
-            PagesRow(lie, story.stops.size > 1, away, low, links)
+            if (lie.rows == FootRows.One && !lie.beside) Canvas(Modifier.offset(y = (lie.foot + lie.reel).dp).width(lie.width.dp).height(1.dp)) {
+                drawRect(low.copy(alpha = .22f), Offset(PageLie.SIDE * this.density, 0f), size.copy(width = size.width - 2 * PageLie.SIDE * this.density))
+            }
+            PagesRow(lie, PageLie.WEATHER, story.stops.size > 1, away, low, links::go)
             if (story.stops.size > 1 && !pull.open) DetailsDoor(lie, wordInk(lie.date + 8.5f * lie.letters)) { details(true) }
             if (pull.seen) Box(Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp).clipToBounds()) {
                 Box(

@@ -1,6 +1,9 @@
 package zone.disinfo.wx.ui.rooms
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -8,7 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -84,17 +90,20 @@ internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Uni
     OpenPage("Settings", "Close", onClose, "settings_screen", "settings_close") {
         Sentence(unitSentence(state.place, state.forecast, units, System.currentTimeMillis()).map(::piece), webTextStyle(31f, 580, 37f, -.012f).copy(color = ink), Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 34.dp).testTag("settings_sentence"))
         val style = webTextStyle(19f, 460, 30f).copy(color = ink)
-        val gap = Modifier.fillMaxWidth().padding(bottom = 18.dp)
-        Sentence(listOf(Piece("The page turns dark "), Piece(darkWord(settings.themeMode)) { open = Setting.Dark }, Piece(".")), style, gap.testTag("settings_dark"))
-        Sentence(listOf(Piece("Where I am is "), Piece(if (state.locating) "being looked for" else if (settings.locationEnabled) "shown" else "not shown") { open = Setting.Here }, Piece(".")), style, gap.testTag("settings_here"))
-        Sentence(listOf(Piece("The pages are "), Piece(if (cannotPaint) "painted, but not the radar" else "painted") { open = Setting.Pages }, Piece(".")), style, gap.testTag("settings_pages"))
-        Sentence(
-            listOf(
-                Piece("The weather comes from "), Piece(settings.serverUrl.substringAfter("://").trimEnd('/')) { open = Setting.Server }, Piece(". Up to "), Piece("96 MB") { open = Setting.Data },
-                Piece(" of it is kept on this phone. Read about "), Piece("privacy and credits") { open = Setting.Credits }, Piece("."),
-            ),
-            style, gap.testTag("settings_source"),
-        )
+        /** One choice in one sentence; not only its word but the whole line answers a finger. */
+        @Composable
+        fun line(tag: String, before: String, word: String, setting: Setting, after: String = ".") {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).pointerInput(setting) { detectTapGestures { open = setting } }.drawBehind { cut(ink, 0f) },
+                Alignment.CenterStart,
+            ) { Sentence(listOf(Piece(before), Piece(word) { open = setting }, Piece(after)), style, Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag(tag)) }
+        }
+        line("settings_dark", "The page turns dark ", darkWord(settings.themeMode), Setting.Dark)
+        line("settings_here", "Where I am is ", if (state.locating) "being looked for" else if (settings.locationEnabled) "shown" else "not shown", Setting.Here)
+        line("settings_pages", "The pages are ", if (cannotPaint) "painted, but not the radar" else "painted", Setting.Pages)
+        line("settings_source", "The weather comes from ", settings.serverUrl.substringAfter("://").trimEnd('/'), Setting.Server)
+        line("settings_kept", "Up to ", "96 MB", Setting.Data, " of it is kept on this phone.")
+        line("settings_credits", "Read about ", "privacy and credits", Setting.Credits)
         // What came of clearing is said where it was asked for, and here when the sheet is gone.
         state.cacheClearStatus?.let { Note(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }

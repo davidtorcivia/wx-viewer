@@ -22,12 +22,10 @@ class MapFrameTest {
     private val all = glasses.flatMap { f -> listOf(1f, 1.3f, 2f, 3f).flatMap { t -> listOf(1, 2).map { f.copy(largeType = t, noticeLines = it) } } }
 
     @Test
-    fun `the foot is low and the page words stand where the other pages have them`() {
+    fun `the foot is low and the signs of the pages stand clear of the scale`() {
         assertTrue("${phone.height - phone.bottom - phone.footTop}", phone.height - phone.bottom - phone.footTop <= 76)
-        // Material: 80 high, an icon of 32, 4 of air and the word, all of it in the middle.
-        for (word in listOf(16.2f, 26f)) assertEquals(80 - (80 - 36 - word) / 2 - word / 2, 80 - MapFrame.TAB_MIDDLE, .01f)
-        // The scale and the words of the other pages do not run into each other.
-        assertTrue(phone.line + MapFrame.KNOB + 8 < phone.tabMiddle - MapFrame.TAB * .6f)
+        // The scale and the signs of the pages do not run into each other.
+        assertTrue(phone.line + MapFrame.KNOB + 8 < phone.signMiddle - MapFrame.SIGN / 2)
     }
 
     @Test
@@ -52,7 +50,6 @@ class MapFrameTest {
             assertTrue("${f.type} of $f", f.type >= minOf(f.largeType, 1.3f) && f.type <= minOf(f.largeType, 1.6f))
             for ((now, usual) in listOf(f.timeSize to MapFrame.TIME, f.noticeSize to MapFrame.NOTICE, f.ownersSize to MapFrame.OWNERS))
                 assertEquals(usual * f.type, now, .001f)
-            // The page words, which another part of the app sets, grow by the same rule.
             assertEquals(f.type, MapFrame.grown(f.width, f.height, f.largeType), 0f)
         }
         // Turned sideways the same phone does not take it back.

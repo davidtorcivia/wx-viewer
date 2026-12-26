@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui.rooms
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,13 +68,12 @@ import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.city.CARD
 import zone.disinfo.wx.ui.city.FINGER
 import zone.disinfo.wx.ui.city.Face
-import zone.disinfo.wx.ui.city.FootRows
 import zone.disinfo.wx.ui.city.PAPER
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageLie
+import zone.disinfo.wx.ui.city.PagesRow
 import zone.disinfo.wx.ui.city.PlacesRow
 import zone.disinfo.wx.ui.city.SUMI
-import zone.disinfo.wx.ui.city.Seated
 import zone.disinfo.wx.ui.city.inked
 import zone.disinfo.wx.ui.city.paper
 import zone.disinfo.wx.ui.city.rememberFibres
@@ -100,23 +100,6 @@ internal class RoomLie(val lie: PageLie, val foot: Float, /** Of the room beside
 /** A thin cut across the paper, over what stands in the foot. */
 internal fun DrawScope.cut(ink: Color, y: Float) = drawRect(ink.copy(alpha = .22f), Offset(0f, y), Size(size.width, 1.dp.toPx()))
 
-/** The words of the foot, each with its place: from, top, width, height and the left edge of its letters. */
-internal class RoomSpot(val word: String, val from: Float, val row: Int, val width: Float, val x: Float)
-
-/** The words in one row with equal air between them, or, where they do not fit, three over two. */
-internal fun roomSpots(room: Float, side: Float, broad: (String) -> Float): List<RoomSpot> {
-    val words = PageDoors.ROW
-    val gap = (room - 2 * side - words.sumOf { broad(it).toDouble() }.toFloat()) / (words.size - 1)
-    if (gap < LEAST_GAP) return words.mapIndexed { i, word -> RoomSpot(word, i % 3 * room / 3, i / 3, room / 3, side + i % 3 * (room - side) / 3) }
-    var x = side
-    return words.map { word ->
-        val from = max(0f, x - gap / 2)
-        RoomSpot(word, from, 0, min(room, x + broad(word) + gap / 2) - from, x).also { x += broad(word) + gap }
-    }
-}
-
-private const val LEAST_GAP = 9f
-
 /**
  * A room of the app: paper, the name of the place over it, the pages under it, and [content] between. [own] is the page that this is. No picture stands behind a room: it would
  * draw the eye from what is read there, and cost the phone a press of its own.
@@ -140,11 +123,8 @@ internal fun Room(
         val lie = remember(width, height, top, bottom, density) {
             PageLie.fit(width, height, top, bottom, density.fontScale, false, emptyList(), ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale)))
         }
-        val size = if (lie.rows == FootRows.One) lie.linkSize else min(16.5f * lie.letters, lie.room * .068f)
-        val spots = remember(lie, density) { roomSpots(lie.room, lie.footSide) { ruler(measurer, density, lie).width(it, size, Face(size, 620)) } }
-        val high = max(PageLie.FOOT_ROW, size * 1.35f)
-        val under = if (bottom > 32) bottom else max(4f, bottom - 8)
-        val foot = height - (spots.last().row + 1) * high - under
+        // The signs stand where they stand under the weather, so that nothing moves when a page is turned.
+        val foot = lie.foot + lie.reel + lie.links
         val ink = roomInk
         val dark = Wx.colors.dark
         val at = RoomLie(lie, foot, lie.panel, ink, dark)
@@ -155,13 +135,8 @@ internal fun Room(
         content(at)
         PlacesRow(lie, doors, Modifier.inked({ ink }, ink, 0f, width * density.density) { 0f })
         // The foot is the last, so that a screen reader comes to it last.
-        Box(Modifier.offset(y = foot.dp).width(lie.room.dp).height((height - foot).dp).drawBehind { cut(ink, 0f) }) {
-            for (spot in spots) Box(
-                Modifier.offset(spot.from.dp, (spot.row * high).dp).width(spot.width.dp).height(high.dp)
-                    .selectable(spot.word == own, remember { MutableInteractionSource() }, null, role = Role.Tab) { doors.onPage(spot.word) }.testTag("tab_${spot.word.lowercase()}"),
-                Alignment.CenterStart,
-            ) { Seated(spot.word, lie, Face(size, if (spot.word == own) 720 else 460), size * 1.3f, Modifier.padding(start = (spot.x - spot.from).dp), size, ink) }
-        }
+        Canvas(Modifier.offset(y = foot.dp).width(lie.room.dp).height((height - foot).dp)) { cut(ink, 0f) }
+        PagesRow(lie, own, told = true, away = false, ink, doors.onPage)
     }
 }
 
@@ -227,7 +202,7 @@ internal fun SheetWord(text: String, tag: String, modifier: Modifier = Modifier,
 @Composable
 internal fun Choice(text: String, chosen: Boolean, tag: String, several: Boolean = false, line: String = "", onChoose: (Boolean) -> Unit) {
     val choose = if (several) Modifier.toggleable(chosen, role = Role.Checkbox, onValueChange = onChoose) else Modifier.selectable(chosen, role = Role.RadioButton) { onChoose(true) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).then(choose).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(choose).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(22.dp)) { if (chosen) Box(Modifier.size(9.dp).background(SEAL)) }
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             WebText(text, 20f, if (chosen) 600 else 460, color = roomInk)

@@ -3,7 +3,6 @@ package zone.disinfo.wx.ui.rooms
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,20 +112,6 @@ class RiverTest {
             assertTrue(axis.x(54f) < width - 40)
             assertEquals(0, axis.hour(-5f))
         }
-    }
-
-    @Test
-    fun fiveWordsStandInTheFootOfEveryPhone() {
-        for (room in listOf(290f, 320f, 412f, 900f)) for (size in listOf(14f, 16.5f, 26f)) {
-            val spots = roomSpots(room, 24f) { it.length * size * .52f }
-            assertEquals(listOf("Weather", "Ten days", "Radar", "Plumes", "Alerts"), spots.map { it.word })
-            for (spot in spots) {
-                assertTrue("$room $size ${spot.word}", spot.from >= 0 && spot.from + spot.width <= room + .1f)
-                assertTrue(spot.x + spot.word.length * size * .52f <= room + 1)
-            }
-            for ((a, b) in spots.zipWithNext()) if (a.row == b.row) assertTrue(a.from + a.width <= b.from + .1f)
-        }
-        assertNotNull(roomSpots(320f, 24f) { 100f }.last { it.row == 1 })
     }
 
     @Test

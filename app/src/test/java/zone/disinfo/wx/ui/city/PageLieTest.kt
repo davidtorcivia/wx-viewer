@@ -60,13 +60,18 @@ class PageLieTest {
         }
     }
 
-    /** On an upright phone with letters of the usual size there are five words, each on 60 dp or more of the glass, and one row of them. */
+    /** On an upright phone with letters of the usual size there are five signs in columns of one breadth, each with its word in the middle and room for a thumb. */
     @Test
     fun aThumbHasRoomInTheFoot() {
         for (glass in glasses.filter { it.first < it.second }) {
             val lie = fit(glass)
-            for (s in linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }) assertTrue("$glass ${s.link}: ${s.to - s.from} x ${s.high}", s.high >= 52 && s.to - s.from >= 50)
-            assertTrue("$glass: letters of ${lie.linkSize}", lie.linkSize >= 14)
+            for (s in linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }) assertTrue("$glass ${s.link}: ${s.to - s.from} x ${s.high}", s.high >= 62 && s.to - s.from >= 60)
+            val spots = linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }
+            assertEquals(listOf("Weather", "Ten days", "Radar", "Plumes", "Alerts"), spots.map { it.link })
+            for (s in spots) assertEquals("$glass ${s.link}", s.x - s.from, s.to - (s.x + s.link.length * s.size * .5f), .1f)
+            for ((a, b) in spots.zipWithNext()) assertEquals("$glass ${b.link}", a.to, b.from, .1f)
+            // The word stands under its sign: 12 sp is what the words of Android's own bar have.
+            assertTrue("$glass: letters of ${lie.linkSize}", lie.linkSize >= 12)
         }
     }
 
@@ -93,7 +98,7 @@ class PageLieTest {
         assertEquals(73.8f, lie.date, .01f)
         assertEquals(90.8f, lie.headline, .01f)
         assertEquals("two lines, air, and one small line", 90.8f + 70 + 6 + 20, lie.words, .1f)
-        assertEquals(892f - 44 - 36 - 52 - 4, lie.foot, .01f)
+        assertEquals(892f - 44 - 40 - 62 - 4, lie.foot, .01f)
         assertEquals("a beam makes the words begin lower", 9f, lie.date - fit(412 to 892, beam = false).date, .01f)
     }
 

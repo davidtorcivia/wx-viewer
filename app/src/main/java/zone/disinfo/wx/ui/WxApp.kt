@@ -52,10 +52,10 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -73,7 +73,6 @@ import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.LocationAccess
-import zone.disinfo.wx.map.screen.HaloText
 import zone.disinfo.wx.map.screen.MapDoors
 import zone.disinfo.wx.map.screen.MapFrame
 import zone.disinfo.wx.map.screen.MapSearchState
@@ -83,6 +82,7 @@ import zone.disinfo.wx.ui.city.CityWeatherScreen
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageLie
 import zone.disinfo.wx.ui.city.PageNotice
+import zone.disinfo.wx.ui.city.footSign
 import zone.disinfo.wx.ui.city.WarningTexts
 import zone.disinfo.wx.ui.city.hasCityPage
 import zone.disinfo.wx.ui.rooms.AlertsRoom
@@ -642,7 +642,7 @@ private fun LocationStatus(state: WxState, ink: Color, hidden: Boolean, onLocate
 private const val TAB_SIZE = 12f
 
 private val destinations =
-    MapFrame.TAB_WORDS.zip(
+    listOf("Weather", "Radar", "Plumes", "Alerts").zip(
         listOf(Icons.Outlined.WbSunny, Icons.Outlined.Radar, Icons.Outlined.ShowChart, Icons.Outlined.NotificationsNone)
     )
 
@@ -655,43 +655,29 @@ private fun BoxWithConstraintsScope.tabSize(size: TextUnit): TextUnit {
     return remember(room, metrics, size) {
         val style = webTextStyle(size.value, STRONG_WEIGHT)
         val widest = with(metrics) {
-            MapFrame.TAB_WORDS.maxOf { measurer.measure(it, style, maxLines = 1).size.width }.toDp()
+            destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
         }
         with(metrics) { (size.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
     }
 }
 
-/** The page words alone, lying on the map, each with its middle where the navigation bar of the other pages has it. */
+/** The signs of the pages alone, lying on the map in the columns that they have on every other page. */
 @Composable
 private fun MapTabs(page: String, onSelect: (String) -> Unit) {
-    BoxWithConstraints(Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
-        // They grow as all words of the map do, and are never larger than the time above them.
-        val window = LocalWindowInfo.current.containerSize
-        val density = LocalDensity.current
-        val size = with(density) {
-            val type = MapFrame.grown(window.width.toDp().value, window.height.toDp().value, fontScale)
-            tabSize((MapFrame.TAB * type).dp.toSp())
-        }
-        Row(
-            Modifier.fillMaxWidth().height(MapFrame.TABS.dp).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (title in MapFrame.TAB_WORDS) {
-                val selected = page == title
-                Box(
-                    Modifier.weight(1f)
-                        .fillMaxHeight()
-                        .selectable(selected, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(title) }
-                        .testTag("tab_${title.lowercase()}"),
-                    Alignment.Center,
-                ) {
-                    HaloText(
-                        title,
-                        webTextStyle(MapFrame.TAB, if (selected) 700 else 560)
-                            .copy(color = Survey.ink, fontSize = size, lineHeight = 1.35.em),
-                        Modifier.offset(y = (MapFrame.TABS / 2 - MapFrame.TAB_MIDDLE).dp),
-                    )
-                }
+    Row(
+        Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets).fillMaxWidth().height(MapFrame.TABS.dp).padding(horizontal = PageLie.FOOT_SIDE.dp).selectableGroup(),
+    ) {
+        for (title in PageDoors.ROW) {
+            val selected = page == title
+            Box(
+                Modifier.weight(1f)
+                    .fillMaxHeight()
+                    .selectable(selected, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(title) }
+                    .semantics { contentDescription = title }
+                    .testTag("tab_${title.lowercase()}"),
+                Alignment.Center,
+            ) {
+                Canvas(Modifier.offset(y = (MapFrame.TABS / 2 - MapFrame.SIGN_MIDDLE).dp).size(MapFrame.SIGN.dp)) { footSign(title, selected, Survey.ink, rim = true) }
             }
         }
     }
