@@ -399,16 +399,17 @@ class CityWeatherDeviceTest {
 
     /** The name of the place opens all places; there [name] is touched. */
     private fun goTo(name: String) {
-        press(called)
+        // The print is called so too, for those who cannot see it; only at the head it is written.
+        press(called) { it.text?.toString() == called }
         await("the wall of places does not open") { find { it.isCalled("Arrange the wall") } != null || find { it.isCalled(name) } != null }
         press(name)
     }
 
-    private fun press(name: String) {
+    private fun press(name: String, isIt: (AccessibilityNodeInfo) -> Boolean = { it.isCalled(name) }) {
         var room = Rect()
         await("$name is not on the page") {
             // In the foot the words are parts of their links.
-            val found = find { it.isCalled(name) && it.isVisibleToUser }
+            val found = find { isIt(it) && it.isVisibleToUser }
             found?.getBoundsInScreen(room)
             found != null && !room.isEmpty
         }
@@ -416,7 +417,7 @@ class CityWeatherDeviceTest {
         do {
             val was = Rect(room)
             Thread.sleep(300)
-            find { it.isCalled(name) && it.isVisibleToUser }?.getBoundsInScreen(room)
+            find { isIt(it) && it.isVisibleToUser }?.getBoundsInScreen(room)
         } while (room != was)
         stroke(room.exactCenterX(), room.exactCenterY(), room.exactCenterX(), room.exactCenterY())
     }
