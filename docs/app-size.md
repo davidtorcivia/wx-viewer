@@ -1,15 +1,15 @@
 # App size
 
 All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 25 December 2026 (version
-0.2.7-preview, `preview` build), with the painted map, the city's weather page, all five cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
+0.2.7-preview, `preview` build), with the painted map, the city's weather page, all six cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
 
-**The app, its cities and its settings are counted apart.** Six scene packs are built in for now, 5.06 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), and eleven settings
-for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 53.73 now.**
+**The app, its cities and its settings are counted apart.** Seven scene packs are built in for now, 5.55 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), and eleven settings
+for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 54.25 now.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | the app without cities and settings | 7.40 | 17.94 | 6.99 | 14.84 | 8 / 20 |
-| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72 | 5.02 | 5.06 | 5.02 | 5.06 | - / 8, and 1 for each |
+| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72, Chicago 0.49 (came last, in no other sum on this page yet) | 5.51 | 5.55 | 5.51 | 5.55 | - / 8, and 1 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 32, and 4 for each |
 | **together** | **42.92** | **53.73** | **42.51** | **50.63** | |
 
@@ -19,7 +19,7 @@ The point is to keep things small, so whoever adds weight still says what weighs
 
 **The settings** came the same day: the owner wants them all in the app and lets it grow for them until they are fetched from a server. 4 MB for one and 32 MB for all were then set by whoever directed the work.
 
-What is left: 1.27 MB for settings, 2.94 MB for more cities, 2.06 MB on the phone for the app, 0.60 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
+What is left: 1.27 MB for settings, 2.45 MB for more cities, 2.06 MB on the phone for the app, 0.60 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
 
 How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
 7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows, 7.31 / 17.78 with the press for land sheets,
