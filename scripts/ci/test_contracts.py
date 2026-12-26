@@ -102,7 +102,7 @@ class InstrumentationContractTest(unittest.TestCase):
             adb = root / 'adb'
             adb.write_text(f'#!/bin/bash\ncase "$*" in *"am instrument"*) echo "$ANSWER";; pull*) cp "{root}/picture.jpg" "{output}/page-failed-example.jpg";; esac\n')
             adb.chmod(0o755)
-            for answer, code in (('OK (34 tests)', 0), ('OK (30 tests)', 1), ('Tests run: 31,  Failures: 1', 1)):
+            for answer, code in (('OK (35 tests)', 0), ('OK (30 tests)', 1), ('Tests run: 31,  Failures: 1', 1)):
                 env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'], ANSWER=answer)
                 run = subprocess.run(['bash', HERE.resolve().parents[1] / 'scripts/run-press-device.sh', 'app.apk', 'tests.apk', output], capture_output=True, text=True, env=env)
                 self.assertEqual(run.returncode, code, run.stderr)
