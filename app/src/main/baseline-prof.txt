@@ -1,0 +1,12 @@
+# What is needed until the first picture of a place stands: made ready when the app is installed, not while somebody waits.
+HSPLzone/disinfo/wx/*;->**(**)**
+HSPLzone/disinfo/wx/ui/*;->**(**)**
+HSPLzone/disinfo/wx/ui/city/*;->**(**)**
+HSPLzone/disinfo/wx/ui/land/*;->**(**)**
+HSPLzone/disinfo/wx/print/*;->**(**)**
+HSPLzone/disinfo/wx/city/**;->**(**)**
+HSPLzone/disinfo/wx/sheet/**;->**(**)**
+Lzone/disinfo/wx/ui/city/*;
+Lzone/disinfo/wx/print/*;
+Lzone/disinfo/wx/city/**;
+Lzone/disinfo/wx/sheet/**;

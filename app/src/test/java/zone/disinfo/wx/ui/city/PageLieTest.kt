@@ -37,9 +37,7 @@ class PageLieTest {
 
     @Test
     fun theFootHasTheRowsItNeeds() {
-        assertEquals(FootRows.One, fit(412 to 892).rows)
-        assertEquals(FootRows.One, fit(360 to 640).rows)
-        assertEquals(FootRows.Two, fit(412 to 892, 1.3f).rows)
+        for (glass in listOf(412 to 892, 360 to 640)) for (type in listOf(1f, 1.15f)) assertEquals("$glass $type", FootRows.One, fit(glass, type).rows)
         assertEquals("very large letters: no hours over the words", FootRows.Fold, fit(412 to 892, 2f).rows)
         assertTrue(fit(892 to 412, 2f).rows != FootRows.Fold)
     }
@@ -50,15 +48,41 @@ class PageLieTest {
             val lie = fit(glass, type)
             val spots = linkSpots(lie, away) { text, size, _ -> text.length * size * .5f }
             val name = "$glass $type"
-            assertEquals(name, (if (away && lie.rows == FootRows.Two) 1 else 0) + 6, spots.size)
+            assertEquals(name, listOf(if (away) "Now" else "Weather", "Ten days", "Radar", "Plumes", "Alerts"), spots.map { it.link }.sortedBy { PageLie.links(away).indexOf(it) })
             for (s in spots) {
                 assertTrue("$name ${s.link} is ${s.high} high", s.high >= 48)
-                assertTrue("$name ${s.link} from ${s.from} to ${s.to}", s.from >= 0 && s.to <= lie.room && s.x >= s.from && s.to - s.from >= 36)
+                assertTrue("$name ${s.link} from ${s.from} to ${s.to}", s.from >= 0 && s.to <= lie.room && s.x >= s.from && s.to - s.from >= 48)
                 assertTrue("$name ${s.link} ends at ${s.top + s.high}", lie.foot + s.top + s.high <= lie.height + .1f)
             }
             for ((i, a) in spots.withIndex()) for (b in spots.drop(i + 1)) assertTrue(
                 "$name ${a.link} and ${b.link}", a.to <= b.from + .1f || b.to <= a.from + .1f || a.top + a.high <= b.top + .1f || b.top + b.high <= a.top + .1f,
             )
+        }
+    }
+
+    /** On an upright phone with letters of the usual size there are five words, each on 60 dp or more of the glass, and one row of them. */
+    @Test
+    fun aThumbHasRoomInTheFoot() {
+        for (glass in glasses.filter { it.first < it.second }) {
+            val lie = fit(glass)
+            for (s in linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }) assertTrue("$glass ${s.link}: ${s.to - s.from} x ${s.high}", s.high >= 52 && s.to - s.from >= 50)
+            assertTrue("$glass: letters of ${lie.linkSize}", lie.linkSize >= 14)
+        }
+    }
+
+    /** The name of the place and the sign of settings share a row that is higher than a finger; Details begins under it, ends over the headline's second line, and the date never runs into it. */
+    @Test
+    fun theDoorsOfTheHeadAreLargeAndApart() {
+        for (glass in glasses) for (type in types) {
+            val lie = fit(glass, type)
+            val name = "$glass $type"
+            val low = lie.names + 11 * lie.letters + lie.tap / 2
+            assertTrue("$name: ${lie.tap}", lie.tap >= 56)
+            assertTrue("$name: Details at ${lie.doorTop}, the names to $low", lie.doorTop >= low - .1f)
+            assertTrue("$name: Details is ${lie.door} broad", lie.door >= 80)
+            assertTrue("$name: ${lie.dateRoom} for the date", lie.dateRoom >= 90)
+            val middle = lie.date + 8.5f * lie.letters
+            assertTrue("$name: the word stands where a finger finds it", middle > lie.doorTop && middle < lie.doorTop + 48)
         }
     }
 
@@ -69,7 +93,7 @@ class PageLieTest {
         assertEquals(73.8f, lie.date, .01f)
         assertEquals(90.8f, lie.headline, .01f)
         assertEquals("two lines, air, and one small line", 90.8f + 70 + 6 + 20, lie.words, .1f)
-        assertEquals(892f - 44 - 36 - 9 - 20 - 11, lie.foot, .01f)
+        assertEquals(892f - 44 - 36 - 52 - 4, lie.foot, .01f)
         assertEquals("a beam makes the words begin lower", 9f, lie.date - fit(412 to 892, beam = false).date, .01f)
     }
 
@@ -88,7 +112,6 @@ class PageLieTest {
         for (window in windows() + listOf(412 to 250, 412 to 267, 412 to 300, 412 to 320, 360 to 300, 870 to 1280, 900 to 1280)) for (type in listOf(1f, 1.3f, 2f)) {
             val lie = fit(window, type)
             val name = "$window $type"
-            assertTrue("$name: the names begin at ${lie.left - lie.nameGap / 2}", lie.left - lie.nameGap / 2 >= 0)
             assertTrue("$name: ${lie.panel} are for the words", lie.panel <= window.first - 100 && lie.linkSize > 0)
             for (away in listOf(false, true)) for (s in linkSpots(lie, away) { text, size, _ -> text.length * size * .5f }) assertTrue("$name ${s.link}: ${s.x} from ${s.from} to ${s.to}", s.x >= s.from && s.to > s.from)
         }
@@ -103,7 +126,7 @@ class PageLieTest {
             assertTrue("$name: words to ${lie.words}, foot at ${lie.foot}", lie.words + (if (lie.beside) 6 else 46) <= lie.foot)
             assertTrue("$name: links of ${lie.linkSize}", lie.linkSize >= 11)
             val spots = linkSpots(lie, false) { text, size, _ -> text.length * size * .5f }
-            for (row in spots.groupBy { it.middle }.values) for ((a, b) in row.zipWithNext()) assertTrue("$name: ${a.link} runs into ${b.link}", a.x + a.link.length * a.size * .5f + 6.9f <= b.x)
+            for (row in spots.groupBy { it.top }.values) for ((a, b) in row.zipWithNext()) assertTrue("$name: ${a.link} runs into ${b.link}", a.x + a.link.length * a.size * .5f + 6.9f <= b.x)
         }
         assertEquals("where there is room nothing is left out", 0, fit(640 to 360).short)
     }

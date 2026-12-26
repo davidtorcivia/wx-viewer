@@ -16,6 +16,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,12 +25,12 @@ import kotlinx.coroutines.withContext
 import zone.disinfo.wx.data.WeatherDay
 
 /**
- * Rain as green watercolour, and a total of snow in blue. It is reckoned dot by dot into a small picture, [STEP] dots to a dp, which is laid down soft: pigment that is thin where it runs out, gathers at its shores
+ * Watercolour: rain in green, a total of snow in blue, wind in thinned ink, a temperature in the colour of its warmth. It is reckoned dot by dot into a small picture, [STEP] dots to a dp, which is laid down soft: pigment that is thin where it runs out, gathers at its shores
  * and is never quite even. All lengths are in dp. The dots are colours with their strength, as Android keeps them.
  */
 internal object Wash {
-    /** Where the water stands at one place of the axis: its upper and lower shore, and the middle around which the pigment is deepest. */
-    class Column(val top: Float, val foot: Float, val middle: Float)
+    /** Where the water stands at one place of the axis: its upper and lower shore, and the middle around which the pigment is deepest; from [high] to [low] if that is known. */
+    class Column(val top: Float, val foot: Float, val middle: Float, val high: Float = Float.NaN, val low: Float = Float.NaN)
 
     const val STEP = 1f
 
@@ -37,33 +38,64 @@ internal object Wash {
     enum class Pigment(val day: Pair<Int, Int>, val night: Pair<Int, Int>) {
         Rain(0x9bbf98 to 0x154727, 0x5f8f74 to 0x98c8a6),
         Snow(0x9dbbd2 to 0x1c4a7e, 0x5f82ad to 0xa6c6ea),
+        /** Thinned ink. */
+        Wind(0xa9afba to 0x2c3448, 0x69748c to 0xc4cddd),
+    }
+
+    /** Degrees Fahrenheit and the pigment there, by day and by night: violet and blue in the cold, ochre where it is mild, vermilion in the heat. */
+    private val WARMTH = listOf(
+        5f to ((0xa3a4cc to 0x34347c) to (0x6a6cae to 0xb4b6ea)),
+        32f to ((0x93b3d0 to 0x1d4a82) to (0x5f82ad to 0xa6c6ea)),
+        49f to ((0x9cc0bd to 0x1f6068) to (0x4f8f90 to 0xa3d6d0)),
+        65f to ((0xdccb8e to 0x9a7420) to (0xa08a4a to 0xe8d08a)),
+        80f to ((0xe3a877 to 0xb0481f) to (0xb0703f to 0xf0b080)),
+        96f to ((0xdb8470 to 0x94201c) to (0xa8503f to 0xf09a84)),
+    )
+
+    /** The pigment of a temperature, in degrees Fahrenheit. */
+    fun warmth(f: Float, night: Boolean): Pair<Int, Int> {
+        fun of(i: Int) = WARMTH[i].second.let { if (night) it.second else it.first }
+        val i = WARMTH.indexOfLast { it.first <= f }
+        if (i < 0) return of(0)
+        if (i == WARMTH.lastIndex) return of(i)
+        val t = (f - WARMTH[i].first) / (WARMTH[i + 1].first - WARMTH[i].first)
+        fun mix(a: Int, b: Int) = listOf(16, 8, 0).sumOf { shift -> ((a shr shift and 255) + ((b shr shift and 255) - (a shr shift and 255)) * t).roundToInt() shl shift }
+        return mix(of(i).first, of(i + 1).first) to mix(of(i).second, of(i + 1).second)
     }
 
     /** The range of a total [width] by [height]; [at] is asked for every place along it, and answers null where no rain is yet. */
-    fun range(width: Int, height: Int, pigment: Pigment, night: Boolean, at: (Float) -> Column?): IntArray {
+    fun range(width: Int, height: Int, pigment: Pigment, night: Boolean, at: (Float) -> Column?): IntArray = (if (night) pigment.night else pigment.day).let { colours -> range(width, height, { colours }, night, at = at) }
+
+    /** The same with colours of its own at every height, each from thin to thick. */
+    fun range(width: Int, height: Int, pigment: (Int) -> Pair<Int, Int>, night: Boolean, /** How far the brush tears where it leaves the paper. */ tear: Float = 1f, at: (Float) -> Column?): IntArray {
+        val colours = Array(height, pigment)
         val dots = IntArray(width * height)
         // From where to where there is water: it is brushed out at its end.
         val columns = Array(width) { at(it.toFloat()) }
         val last = columns.indexOfLast { it != null }
         for (x in 0 until width) {
             val c = columns[x] ?: continue
+            // On a steep shore the water is as far from it as it is straight across, not downwards.
+            val upper = slant(columns, x, last) { it.top }
+            val lower = slant(columns, x, last) { it.foot }
             for (y in 0 until height) {
                 val sway = (cloud(x * .045f, y * .02f, 3) - .5f) * 5 + (cloud(x * .3f, y * .3f, 5) - .5f) * 1.6f
                 val room = c.foot - c.top
                 // Thin water keeps its shores: it would be swayed away.
-                val inside = minOf(y - c.top, c.foot - y) + sway * (room / 40).coerceAtMost(1f)
+                val inside = minOf((y - c.top) * upper, (c.foot - y) * lower) + sway * (room / 40).coerceAtMost(1f)
                 if (inside <= -.5f) continue
                 val shore = (inside + .5f).coerceAtMost(1f)
                 val half = (if (y < c.middle) c.middle - c.top else c.foot - c.middle).coerceAtLeast(1f)
                 val far = abs(y - c.middle) / half
-                val deep = exp(-(far / .34f).pow(2))
+                val core = if (c.high.isNaN()) .34f else ((if (y < c.middle) c.middle - c.high else c.low - c.middle) * 1.15f / half).coerceIn(.2f, .8f)
+                val deep = exp(-(far / core).pow(2))
                 val rim = exp(-inside.coerceAtLeast(0f) / 1.6f)
                 var strength = .36f + .52f * deep + .16f * rim
                 strength *= 1 + (cloud(x * .035f, y * .05f, 7) - .5f) * .5f + (cloud(x * .8f, y * .8f, 9) - .5f) * .3f
                 // The brush leaves the paper unevenly: long tears, short ones in them, and grains of dry paper between.
                 val torn = (cloud(3f, y * .043f, 11) - .5f) * 26 + (cloud(5f, y * .13f, 13) - .5f) * 11 + (cloud(x * .12f, y * .55f, 15) - .5f) * 9
-                val end = (last - x - 4 + torn) / 24f
-                dots[y * width + x] = dot(pigment, strength.coerceIn(.12f, 1f) * shore * smooth(end) * smooth((last - x) / 7f), night)
+                val end = (last - x - 4 + torn * tear) / 24f
+                dots[y * width + x] = dot(colours[y], strength.coerceIn(.12f, 1f) * shore * smooth(end) * smooth((last - x) / 7f), night)
             }
         }
         return dots
@@ -98,6 +130,14 @@ internal object Wash {
         return dots
     }
 
+    private inline fun slant(columns: Array<Column?>, x: Int, last: Int, of: (Column) -> Float): Float {
+        val a = columns[maxOf(0, x - 1)]
+        val b = columns[minOf(last, x + 1)]
+        if (a == null || b == null) return 1f
+        val rise = (of(b) - of(a)) / 2
+        return 1 / sqrt(1 + rise * rise)
+    }
+
     /** How much of the breadth of a print the rain of so many inches takes, 0 to 1. */
     fun size(inches: Double): Float = (.75 * (inches / 1.3).pow(.68)).coerceIn(.08, .8).toFloat()
 
@@ -105,10 +145,10 @@ internal object Wash {
     fun strength(chance: Double): Float = (chance / 100).coerceIn(0.0, 1.0).pow(1.25).toFloat()
 
     /** Thin pigment is light and lets the paper through, thick is deep; by night it is a pale body colour that lies on the dark. */
-    private fun dot(pigment: Pigment, strength: Float, night: Boolean): Int {
+    private fun dot(colours: Pair<Int, Int>, strength: Float, night: Boolean): Int {
         if (strength <= 0) return 0
         val s = strength.coerceAtMost(1f)
-        val (from, to) = if (night) pigment.night else pigment.day
+        val (from, to) = colours
         val a = ((if (night) .75f * s else 1 - (1 - s).pow(2.4f)) * 255).roundToInt()
         fun mix(shift: Int) = ((from shr shift and 255) + ((to shr shift and 255) - (from shr shift and 255)) * s).roundToInt() shl shift
         return a shl 24 or mix(16) or mix(8) or mix(0)

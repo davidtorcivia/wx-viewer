@@ -172,7 +172,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.maplibre.gl:android-sdk:11.8.0")
-    add("benchmarkImplementation", "androidx.profileinstaller:profileinstaller:1.4.1")
+    // So that a phone makes the parts of the first picture ready before they are asked for (src/main/baseline-prof.txt), however the app got there.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     // Local rules that need no device: sky contrast, insights, alert decisions, parsing.
     testImplementation("junit:junit:4.13.2")

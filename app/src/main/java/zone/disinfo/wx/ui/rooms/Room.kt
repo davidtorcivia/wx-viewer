@@ -42,7 +42,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -62,13 +61,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.max
 import kotlin.math.min
-import zone.disinfo.wx.WxState
 import zone.disinfo.wx.ui.DialogBars
 import zone.disinfo.wx.ui.WebText
 import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.city.CARD
 import zone.disinfo.wx.ui.city.FINGER
 import zone.disinfo.wx.ui.city.Face
+import zone.disinfo.wx.ui.city.FootRows
 import zone.disinfo.wx.ui.city.PAPER
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageLie
@@ -82,15 +81,13 @@ import zone.disinfo.wx.ui.city.ruler
 
 /*
  * The rooms of the app beside the weather: Plumes, Alerts, Your places and Settings. They have the names of the places, the letters and the paper of the
- * page of a city, and the four pages in their foot.
+ * page of a city, and the five pages in their foot.
  */
 
 /** Paper when the page is dark, a sheet on it, and the ink there. */
 private val NIGHT_PAPER = Color(0xff202c39)
 private val NIGHT_CARD = Color(0xff2a3745)
 private val NIGHT_INK = Color(0xfff3ecd8)
-/** What the four words stand on, whatever lies behind the room. */
-internal val FOOT = Color(0xff122a32)
 internal val SEAL = Color(0xffb93a22)
 
 internal val roomPaper: Color @Composable get() = if (Wx.colors.dark) NIGHT_PAPER else PAPER
@@ -98,39 +95,19 @@ internal val roomCard: Color @Composable get() = if (Wx.colors.dark) NIGHT_CARD 
 internal val roomInk: Color @Composable get() = if (Wx.colors.dark) NIGHT_INK else SUMI
 
 /** Where the things of a room stand, in dp, and in which ink. The words have [lie].room, beginning at 0, down to [foot]. */
-internal class RoomLie(val lie: PageLie, val foot: Float, /** Of the room beside a panel of words; 0 where there is none. */ val panel: Float, val ink: Color, val isPale: Boolean, val onPicture: Boolean, /** Of the hour that is read; without a picture the page itself is dark. */ val isNight: Boolean, over: RoomLie? = null) {
-    /** The same for what stands beside the panel of words: over the picture, if there is one. */
-    val over: RoomLie = over ?: this
-    /** Letters over a picture keep a breath of the other tone round them: nobody knows what is behind them. */
-    val halo = if (onPicture) Shadow(if (isPale) Color(0xb0101c2c) else Color(0xb0faf3de), Offset.Zero, 9f) else null
-    /** The same for letters on the dark ground that the foot stands on. */
-    val ground get() = RoomLie(lie, foot, panel, PAPER, true, false, isNight)
-    /** And for what is drawn on the mist. */
-    val mist get() = if (onPicture) RoomLie(lie, foot, panel, if (isNight) PAPER else SUMI, isNight, false, isNight) else this
-}
+internal class RoomLie(val lie: PageLie, val foot: Float, /** Of the room beside a panel of words; 0 where there is none. */ val panel: Float, val ink: Color, /** The ink is pale: the paper is that of the night. */ val isPale: Boolean)
 
-/** Mist lies over the picture where a river is drawn, as the plain does in a print, so that its water and its numbers are read before any land. */
-internal fun Modifier.mist(at: RoomLie) = if (!at.onPicture) this else (if (at.isNight) NIGHT_MIST else MIST).let { c ->
-    drawBehind { drawRect(Brush.verticalGradient(0f to c.copy(alpha = 0f), 1f to c, startY = 0f, endY = 24.dp.toPx())) }
-}
-
-private val MIST = Color(0xd9e6dab8)
-private val NIGHT_MIST = Color(0xd9243148)
-
-/** The dark ground of the foot begins softly [soft] px over [from] and fills all under it. */
-internal fun DrawScope.ground(from: Float, soft: Float) {
-    drawRect(Brush.verticalGradient(0f to FOOT.copy(alpha = 0f), 1f to FOOT, startY = from - soft, endY = from), Offset(0f, from - soft), Size(size.width, soft))
-    drawRect(FOOT, Offset(0f, from), Size(size.width, size.height - from))
-}
+/** A thin cut across the paper, over what stands in the foot. */
+internal fun DrawScope.cut(ink: Color, y: Float) = drawRect(ink.copy(alpha = .22f), Offset(0f, y), Size(size.width, 1.dp.toPx()))
 
 /** The words of the foot, each with its place: from, top, width, height and the left edge of its letters. */
 internal class RoomSpot(val word: String, val from: Float, val row: Int, val width: Float, val x: Float)
 
-/** Four words in one row with equal air between them, or, where they do not fit, in two rows of two. */
+/** The words in one row with equal air between them, or, where they do not fit, three over two. */
 internal fun roomSpots(room: Float, side: Float, broad: (String) -> Float): List<RoomSpot> {
-    val words = listOf(PageLie.WEATHER) + PageDoors.PAGES
+    val words = PageDoors.ROW
     val gap = (room - 2 * side - words.sumOf { broad(it).toDouble() }.toFloat()) / (words.size - 1)
-    if (gap < LEAST_GAP) return words.mapIndexed { i, word -> RoomSpot(word, i % 2 * room / 2, i / 2, room / 2, side + i % 2 * (room - side) / 2) }
+    if (gap < LEAST_GAP) return words.mapIndexed { i, word -> RoomSpot(word, i % 3 * room / 3, i / 3, room / 3, side + i % 3 * (room - side) / 3) }
     var x = side
     return words.map { word ->
         val from = max(0f, x - gap / 2)
@@ -141,17 +118,14 @@ internal fun roomSpots(room: Float, side: Float, broad: (String) -> Float): List
 private const val LEAST_GAP = 9f
 
 /**
- * A room of the app: the picture of the place or paper, the names over it, the four pages under it, and [content] between. [own] is the page that this is.
- * [words] says where the lowest words over the picture end, so that nobody in the picture stands behind them.
+ * A room of the app: paper, the name of the place over it, the pages under it, and [content] between. [own] is the page that this is. No picture stands behind a room: it would
+ * draw the eye from what is read there, and cost the phone a press of its own.
  */
 @Composable
 internal fun Room(
-    state: WxState,
     doors: PageDoors,
     own: String,
     onTop: (Boolean) -> Unit,
-    hour: () -> Float = { 0f },
-    words: (PageLie) -> Float = { it.words },
     content: @Composable BoxScope.(RoomLie) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -166,33 +140,27 @@ internal fun Room(
         val lie = remember(width, height, top, bottom, density) {
             PageLie.fit(width, height, top, bottom, density.fontScale, false, emptyList(), ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale)))
         }
-        val size = min(16.5f * lie.letters, lie.room * .075f)
-        val spots = remember(lie, density) { roomSpots(lie.room, 24f) { ruler(measurer, density, lie).width(it, size, Face(size, 620)) } }
-        val high = max(FINGER, size * 1.35f)
-        val under = if (bottom > 0) bottom else 6f
+        val size = if (lie.rows == FootRows.One) lie.linkSize else min(16.5f * lie.letters, lie.room * .068f)
+        val spots = remember(lie, density) { roomSpots(lie.room, lie.footSide) { ruler(measurer, density, lie).width(it, size, Face(size, 620)) } }
+        val high = max(PageLie.FOOT_ROW, size * 1.35f)
+        val under = if (bottom > 32) bottom else max(4f, bottom - 8)
         val foot = height - (spots.last().row + 1) * high - under
-        val window = RoomWindow(width - lie.panel, height, if (lie.beside) 0f else lie.namesFoot, if (lie.beside) 0f else words(lie), if (lie.beside) height else foot, density.density)
-        val picture = roomPicture(state, doors.here, window, hour)
-        val pale = picture?.isPale?.invoke()
+        val ink = roomInk
         val dark = Wx.colors.dark
-        val over = RoomLie(lie, foot, lie.panel, if (pale == null) roomInk else if (pale) PAPER else SUMI, pale ?: dark, pale != null, if (pale == null) dark else picture.isNight())
-        val at = if (lie.beside) RoomLie(lie, foot, lie.panel, roomInk, dark, false, dark, over) else over
-        val ink = at.ink
-        val isPale = at.isPale
+        val at = RoomLie(lie, foot, lie.panel, ink, dark)
         val says by rememberUpdatedState(onTop)
-        LaunchedEffect(isPale) { says(isPale) }
+        LaunchedEffect(dark) { says(dark) }
         val paper = roomPaper
         Box(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) })
-        picture?.let { it.show(Modifier.padding(start = lie.panel.dp)) }
         content(at)
         PlacesRow(lie, doors, Modifier.inked({ ink }, ink, 0f, width * density.density) { 0f })
         // The foot is the last, so that a screen reader comes to it last.
-        Box(Modifier.offset(y = foot.dp).width(lie.room.dp).height((height - foot).dp).background(FOOT)) {
+        Box(Modifier.offset(y = foot.dp).width(lie.room.dp).height((height - foot).dp).drawBehind { cut(ink, 0f) }) {
             for (spot in spots) Box(
                 Modifier.offset(spot.from.dp, (spot.row * high).dp).width(spot.width.dp).height(high.dp)
                     .selectable(spot.word == own, remember { MutableInteractionSource() }, null, role = Role.Tab) { doors.onPage(spot.word) }.testTag("tab_${spot.word.lowercase()}"),
                 Alignment.CenterStart,
-            ) { Seated(spot.word, lie, Face(size, if (spot.word == own) 620 else 460), size * 1.3f, Modifier.padding(start = (spot.x - spot.from).dp), size, PAPER) }
+            ) { Seated(spot.word, lie, Face(size, if (spot.word == own) 720 else 460), size * 1.3f, Modifier.padding(start = (spot.x - spot.from).dp), size, ink) }
         }
     }
 }
@@ -203,7 +171,7 @@ internal fun RoomText(text: String, at: RoomLie, face: Face, modifier: Modifier 
     BasicText(PageLie.glued(text), modifier, roomStyle(at, face, size, line).let { if (link) it.copy(textDecoration = TextDecoration.Underline) else it }, maxLines = lines)
 
 @Composable
-internal fun roomStyle(at: RoomLie, face: Face, size: Float = face.size * at.lie.letters, line: Float = size * 1.3f): TextStyle = at.lie.style(LocalDensity.current, face, line, size).copy(color = at.ink, shadow = at.halo)
+internal fun roomStyle(at: RoomLie, face: Face, size: Float = face.size * at.lie.letters, line: Float = size * 1.3f): TextStyle = at.lie.style(LocalDensity.current, face, line, size).copy(color = at.ink)
 
 /** A word that does something, a finger high. */
 @Composable

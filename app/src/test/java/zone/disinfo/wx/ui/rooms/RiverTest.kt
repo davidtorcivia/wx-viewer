@@ -36,7 +36,7 @@ class RiverTest {
         assertTrue("one run is enough", runs(0.0) { 0.0 }.let { dry -> dry.copy(series = dry.series + ("b" to snow.mean)) }.snowAhead(now))
         val river = River.of(snow, Subject.Snow, imperial, now)!!
         assertEquals("a total tells its end", river.last, river.rest)
-        assertEquals("By Thursday, 5 PM", riverWhen(Subject.Snow, river.rest, now, imperial, zone))
+        assertEquals("By Thursday, Dec 24, 5 PM", riverWhen(Subject.Snow, river.rest, now, imperial, zone))
         assertEquals("4.0 in", Subject.Snow.says(river.at(river.last.toFloat())!!.value, imperial))
         assertEquals("10.2 cm", Subject.Snow.says(River.of(snow, Subject.Snow, metric, now)!!.at(54f)!!.value, metric))
     }
@@ -55,11 +55,7 @@ class RiverTest {
         val total = River.of(runs(0.0) { it * .01 }, Subject.Rain, imperial, now)!!
         assertEquals(RIVER_HOURS, total.last)
         assertEquals(total.last, total.rest)
-        assertEquals("By Thursday, 5 PM", riverWhen(Subject.Rain, total.rest, now, imperial, zone))
-        val wettest = River.of(runs(0.0) { if (it == 13 / 3 * 3) .3 else .01 }, Subject.RainBy3, imperial, now)!!
-        assertEquals(8, wettest.rest)
-        assertEquals("Tuesday, 4 PM to 7 PM", riverWhen(Subject.RainBy3, 8, now, imperial, zone))
-        assertEquals("Tuesday, 16:00 to 19:00", riverWhen(Subject.RainBy3, 8, now, metric, zone))
+        assertEquals("By Thursday, Dec 24, 5 PM", riverWhen(Subject.Rain, total.rest, now, imperial, zone))
     }
 
     @Test
@@ -90,14 +86,13 @@ class RiverTest {
         assertEquals("0.6 in", Subject.Rain.says(.62, imperial))
         assertEquals("0.04 in", Subject.Rain.says(.04, imperial))
         assertEquals("0 in", Subject.Rain.says(.001, imperial))
-        assertEquals("0.25 in", Subject.RainBy3.says(.25, imperial))
         assertEquals("15 mm", Subject.Rain.says(15.2, metric))
         assertEquals("19 km/h", Subject.Wind.says(19.0, metric))
     }
 
     @Test
     fun theHoursUnderTheRiverAreMidnightsAndNoons() =
-        assertEquals(listOf(0 to "Now", 13 to "12 AM", 25 to "Wed noon", 37 to "12 AM", 49 to "Thu noon"), riverMarks(now, 54, imperial, zone))
+        assertEquals(listOf(0 to "Now", 13 to "12 AM", 25 to "Wed 23", 37 to "12 AM", 49 to "Thu 24"), riverMarks(now, 54, imperial, zone))
 
     @Test
     fun whatIsMissingIsSaid() {
@@ -121,10 +116,10 @@ class RiverTest {
     }
 
     @Test
-    fun fourWordsStandInTheFootOfEveryPhone() {
+    fun fiveWordsStandInTheFootOfEveryPhone() {
         for (room in listOf(290f, 320f, 412f, 900f)) for (size in listOf(14f, 16.5f, 26f)) {
             val spots = roomSpots(room, 24f) { it.length * size * .52f }
-            assertEquals(listOf("Weather", "Radar", "Plumes", "Alerts"), spots.map { it.word })
+            assertEquals(listOf("Weather", "Ten days", "Radar", "Plumes", "Alerts"), spots.map { it.word })
             for (spot in spots) {
                 assertTrue("$room $size ${spot.word}", spot.from >= 0 && spot.from + spot.width <= room + .1f)
                 assertTrue(spot.x + spot.word.length * size * .52f <= room + 1)

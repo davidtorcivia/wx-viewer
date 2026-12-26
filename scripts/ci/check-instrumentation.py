@@ -59,6 +59,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#detailsAndTenDaysOpenAndClose',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#fromRadarOnePageComesBackAndAnotherCityHasItsOwn',
     'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#withoutAForecastThereIsThePictureAndThePhoneMayTurn',
+    'zone.disinfo.wx.ui.city.CityWeatherDeviceTest#whatWasPrintedOnceIsThereAtOnceTheNextTime',
 }
 
 def source_inventory(root):

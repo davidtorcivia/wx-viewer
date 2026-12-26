@@ -131,7 +131,7 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
     var watchError by remember(settings) { mutableStateOf<String?>(null) }
     val motion = rememberMotion()
 
-    Room(state, doors, "Alerts", onTop) { at ->
+    Room(doors, "Alerts", onTop) { at ->
         val lie = at.lie
         val strip = 62 * lie.letters
         val turn by rememberUpdatedState { by: Int -> page = AlertPage.entries[(page.ordinal + by).coerceIn(AlertPage.entries.indices)] }
@@ -148,7 +148,7 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
         ) {
             RoomText(alertState(page, settings, blocked, here.works, checkedAt, now), at, Face.DATE, Modifier.testTag("alert_check_status").semantics { liveRegion = LiveRegionMode.Polite })
             AnimatedContent(Triple(page, settings, blocked), Modifier.padding(top = 4.dp), { if (motion && initialState.first != targetState.first) fadeIn() togetherWith fadeOut() else EnterTransition.None togetherWith ExitTransition.None }, label = "alert") { (page, settings, blocked) ->
-                val lead = lie.leadStyle(LocalDensity.current).copy(color = at.ink, shadow = at.halo)
+                val lead = lie.leadStyle(LocalDensity.current).copy(color = at.ink)
                 Sentence(
                     when {
                         !settings.alerts.enabled -> listOf(Piece("Alerts are off."))
@@ -193,8 +193,8 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
                 RoomWord("All alerts", at, "alerts_all") { all = true }
             }
         }
-        Box(Modifier.offset(y = (at.foot - strip - 12).dp).width(lie.room.dp).height((strip + 12).dp).drawBehind { ground(12.dp.toPx(), 12.dp.toPx()) })
-        Pages(at.ground, Modifier.offset(y = (at.foot - strip).dp).height(strip.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+        Box(Modifier.offset(y = (at.foot - strip).dp).width(lie.room.dp).height(strip.dp).drawBehind { cut(at.ink, 0f) })
+        Pages(at, Modifier.offset(y = (at.foot - strip).dp).height(strip.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
     }
 
     if (all) RoomSheet("All alerts", { all = false }) {

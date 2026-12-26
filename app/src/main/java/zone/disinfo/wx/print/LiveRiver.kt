@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.view.Choreographer
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.animation.core.Animatable
@@ -47,10 +48,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 /** The files of the living river: its numbers, its wood, and finished pictures of some hours. */
@@ -252,7 +255,7 @@ internal class Glass private constructor(private val width: Int, private val hei
  * cannot print, and on phones with little memory. A wide window shows the whole sheet, a tall one is filled.
  *
  * A source that [SceneSource.fills] gets the whole window. Its finished picture goes softly when the press prints, and rain falls over
- * it until then; [onStill] says that it is there.
+ * it until then; [onStill] says that it is there. While it lives, [glass] gives copies of it.
  *
  * It says nothing to screen readers: whoever knows what hour this is and how to change it must do that. Another [source]
  * needs another one of these.
@@ -265,6 +268,7 @@ internal fun LivingScene(
     moving: Boolean = true,
     meter: LiveMeter? = null,
     onStill: () -> Unit = {},
+    glass: LivingGlass? = null,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -286,6 +290,10 @@ internal fun LivingScene(
                 onDispose { lifecycle.removeObserver(watch) }
             }
             DisposableEffect(window) { onDispose(window::close) }
+            DisposableEffect(window, glass, state is LiveLoop.State.Live) {
+                if (state is LiveLoop.State.Live) glass?.view = window.view
+                onDispose { if (glass?.view === window.view) glass.view = null }
+            }
             LaunchedEffect(window) { snapshotFlow { now() }.collect { window.hour = it } }
             LaunchedEffect(window, moving) { window.moving = moving }
             AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
@@ -318,6 +326,32 @@ internal fun LivingScene(
         }
         // The print is held while the glass gets other dots: rain goes on over it.
         if (state is LiveLoop.State.Held && moving && over.value == 0f) FallingStrokes(source, hour)
+    }
+}
+
+/** The window of a living scene, for whoever wants a copy of what is on it. For the main thread. */
+internal class LivingGlass {
+    /** Null while nothing lives. */
+    var view: SurfaceView? by mutableStateOf(null)
+
+    /** What is on the glass now, in its own dots; null if it cannot be had. */
+    suspend fun copy(): Bitmap? {
+        val view = view ?: return null
+        val frame = view.holder.surfaceFrame
+        if (frame.isEmpty || !view.holder.surface.isValid) return null
+        val picture = try {
+            Bitmap.createBitmap(frame.width(), frame.height(), Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return null
+        }
+        return suspendCancellableCoroutine { waits ->
+            try {
+                PixelCopy.request(view, picture, { waits.resume(picture.takeIf { _ -> it == PixelCopy.SUCCESS }) }, Handler(view.context.mainLooper))
+            } catch (_: IllegalArgumentException) {
+                // The window has just gone.
+                waits.resume(null)
+            }
+        }
     }
 }
 

@@ -231,7 +231,7 @@ class PageWordsTest {
         for (of in composed) {
             out.append("\n${of.name}\n")
             fun row(name: String, s: PageStop, sky: String) = out.append("  ${name.padEnd(16)}${sky.padEnd(9)}${(s.number?.let { "$it°" } ?: "").padEnd(6)}${s.headline.joinToString(" / ").padEnd(44)}${s.line ?: ""}\n")
-            for (h in of.story.hours) row(h.date?.let { it.take(3) + it.substringAfter(',') } ?: "Now", h, of.story.sky.air(h.at.toDouble()).weather.name)
+            for (h in of.story.hours) row(if (h.at == 0) "Now" else h.date!!.let { it.take(3) + it.substringAfterLast(',') }, h, of.story.sky.air(h.at.toDouble()).weather.name)
             for (d in of.story.stops.filterIsInstance<PageDay>()) row(d.name, d, of.story.sky.air(d.at.toDouble()).weather.name)
             out.append("  Ten days: ${of.story.days.joinToString("; ") { "${it.name} ${it.says}" }}\n")
             for (i in listOf(0, of.story.stops.size / 3, of.story.stops.lastIndex)) of.story.stops[i].let { s -> out.append("  Details, ${s.title}: ${s.facts.joinToString("; ") { "${it.name} ${it.says}" }}\n") }

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import java.io.IOException
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -109,6 +110,9 @@ internal fun LivingPlace(
     meter: LiveMeter? = null,
     engine: SceneEngine? = null,
     onNone: () -> Unit = {},
+    /** What was seen here the last time. It lies over everything until something of now is there. */
+    seen: ImageBitmap? = null,
+    glass: LivingGlass? = null,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val now by rememberUpdatedState(hour)
@@ -124,7 +128,7 @@ internal fun LivingPlace(
     Box(modifier) {
         if (!change.waiting) key(change.shown) {
             val mine = change.shown
-            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter, onStill = { if (mine === change.shown) change.standing = true }) {
+            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter, onStill = { if (mine === change.shown) change.standing = true }, glass = glass) {
                 // The window that goes may still say something after the change.
                 if (mine === change.shown) change.state = it
                 report(it)
@@ -132,8 +136,33 @@ internal fun LivingPlace(
         }
         // It lies where the scene under it lies, or the city would shrink while it comes in.
         change.cover?.let { SceneBox(change.covering, Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
+        seen?.let { Remembered(it, change, hour, moving) }
     }
 }
+
+/**
+ * The picture of the last time goes when the print lives. A finished picture is softer than it, so it gives way to one only where that is of now and this is not: when the finger has gone to another
+ * hour, when something falls, which may not stand still, and when nothing will ever live here.
+ */
+@Composable
+private fun Remembered(picture: ImageBitmap, change: SceneChange, hour: () -> Float, moving: Boolean) {
+    val over = remember(picture) { Animatable(1f) }
+    val now by rememberUpdatedState(hour)
+    val motion by rememberUpdatedState(moving)
+    LaunchedEffect(picture, change) {
+        val from = now()
+        snapshotFlow {
+            val state = change.state
+            state is LiveLoop.State.Live || state is LiveLoop.State.Held ||
+                change.standing && (abs(now() - from) > .3f || state is LiveLoop.State.Refused || change.shown.strokes(now()) != null)
+        }.first { it }
+        if (motion) over.animateTo(0f, tween(GONE)) else over.snapTo(0f)
+    }
+    if (over.value > 0) SheetPicture(picture, Modifier.alpha(over.value))
+}
+
+/** Milliseconds in which the remembered picture goes. */
+private const val GONE = 450
 
 @Composable
 private fun City(change: SceneChange, place: Place, engine: SceneEngine, moving: Boolean) {

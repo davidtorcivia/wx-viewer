@@ -81,6 +81,7 @@ import zone.disinfo.wx.map.screen.PaintedMapScreen
 import zone.disinfo.wx.map.screen.Survey
 import zone.disinfo.wx.ui.city.CityWeatherScreen
 import zone.disinfo.wx.ui.city.PageDoors
+import zone.disinfo.wx.ui.city.PageLie
 import zone.disinfo.wx.ui.city.PageNotice
 import zone.disinfo.wx.ui.city.WarningTexts
 import zone.disinfo.wx.ui.city.hasCityPage
@@ -205,6 +206,16 @@ fun WxApp(
     val room = rooms && (showSettings || state.place != null && page in listOf("Plumes", "Alerts"))
     val whole = painted || cityPage || room
     var cityTop by remember { mutableStateOf(true) }
+    var wantsDays by rememberSaveable { mutableStateOf(false) }
+    val go = { title: String ->
+        // A map link from Plumes picks the layer once; the tab always opens live radar.
+        radarLayer = null
+        radarTime = null
+        plainRadar = false
+        showWarnings = false
+        wantsDays = title == PageLie.TEN_DAYS
+        page = if (title == PageLie.TEN_DAYS) PageLie.WEATHER else title
+    }
     val doors: @Composable (Place) -> PageDoors = { here ->
         PageDoors(
             state.places,
@@ -215,16 +226,12 @@ fun WxApp(
                 showSearch = true
             },
             onSettings = { showSettings = true },
-            onPage = {
-                radarLayer = null
-                radarTime = null
-                plainRadar = false
-                showWarnings = false
-                page = it
-            },
+            onPage = go,
             notice = locationNotice(state, hideLocationProblem, onLocate) { hideLocationProblem = true },
             onRefresh = model::refreshFromGesture,
             onLocate = locate,
+            wantsDays = wantsDays,
+            onDays = { wantsDays = false },
         )
     }
     // A sheet of paper has no night.
@@ -381,14 +388,6 @@ fun WxApp(
             },
             bottomBar = {
                 if (!showSettings && !cityPage && !room) {
-                    val go = { title: String ->
-                        // A map link from Plumes picks the layer once; the tab always opens live radar.
-                        radarLayer = null
-                        radarTime = null
-                        plainRadar = false
-                        showWarnings = false
-                        page = title
-                    }
                     if (painted) MapTabs(page, go) else WxNavigationBar(page, go)
                 }
             },
@@ -656,7 +655,7 @@ private fun BoxWithConstraintsScope.tabSize(size: TextUnit): TextUnit {
     return remember(room, metrics, size) {
         val style = webTextStyle(size.value, STRONG_WEIGHT)
         val widest = with(metrics) {
-            destinations.maxOf { measurer.measure(it.first, style, maxLines = 1).size.width }.toDp()
+            MapFrame.TAB_WORDS.maxOf { measurer.measure(it, style, maxLines = 1).size.width }.toDp()
         }
         with(metrics) { (size.toDp() * (room / widest).coerceAtMost(1f)).toSp() }
     }
@@ -677,7 +676,7 @@ private fun MapTabs(page: String, onSelect: (String) -> Unit) {
             Modifier.fillMaxWidth().height(MapFrame.TABS.dp).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for ((title, _) in destinations) {
+            for (title in MapFrame.TAB_WORDS) {
                 val selected = page == title
                 Box(
                     Modifier.weight(1f)

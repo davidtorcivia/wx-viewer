@@ -119,7 +119,7 @@ private fun Head(lie: PageLie, lines: List<String>, onClose: () -> Unit) {
         BasicText(
             PageLie.glued(lines.joinToString(if (lie.beside) " " else "\n")), Modifier.weight(1f).padding(end = 16.dp).semantics { heading() }.lines(size * 1.2f, PageLie.SEAT * size), lie.style(density, Face.HEAD, size * 1.2f, size).copy(SUMI),
         )
-        Box(Modifier.height((size * 1.2f).dp).requiredHeight(FINGER.dp).widthIn(min = FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose), Alignment.CenterEnd) {
+        Box(Modifier.height((size * 1.2f).dp).requiredHeight(TAP.dp).widthIn(min = TAP.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose), Alignment.CenterEnd) {
             Seated("Close", lie, Face.LINK, size * 1.2f, colour = SUMI)
         }
     }
@@ -141,7 +141,7 @@ private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Bool
             Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0); wash(washes[i], day) })
             CardWords(lie, day, rise.clearAndSetSemantics {})
             Box(Modifier.clickable(role = Role.Button) { onDay(day) }.semantics {
-                contentDescription = PageSpoken.of(day.name, day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
+                contentDescription = PageSpoken.of("${day.name}, ${PageWords.date(day.day)}", day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
             })
         }
     }, Modifier.fillMaxWidth()) { all, constraints ->
@@ -192,12 +192,12 @@ private fun DrawScope.wash(sheet: WashSheet, day: PageDay) {
     with(sheet) { lay(day, Rect(Offset.Zero, size).deflate(5 * density)) { width, height -> Wash.shower(width, height, rain.inches, rain.chance, day.day.dayOfYear) } }
 }
 
-/** "Thu 58° 45°", the day in stronger letters, and what the day will be. */
+/** "Thu 2  58° 45°", the day in stronger letters, and what the day will be. The first one has its month too. */
 @Composable
 private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
     val line = 18.4f * lie.letters
     val size = Face.CARD.size * lie.letters
-    val name = if (day.name.startsWith("Next ")) "Next\u00a0${day.short}" else day.short
+    val name = if (day.name == TODAY) "$TODAY, ${PageWords.date(day.day)}" else day.short
     val says = buildAnnotatedString {
         withStyle(SpanStyle(fontWeight = FontWeight(Face.LINK.weight), fontFamily = webFont(size, Face.LINK.weight))) { append(name) }
         listOfNotNull(day.high, day.low).takeIf { it.isNotEmpty() }?.let { append(it.joinToString("\u00a0", "  ") { t -> "$t°" }) }
@@ -205,6 +205,8 @@ private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
     }
     BasicText(says, modifier.lines(line, PageLie.SEAT * size), lie.style(LocalDensity.current, Face.CARD, line).copy(SUMI))
 }
+
+private const val TODAY = "Today"
 
 /** Milliseconds: how long a card rises, how much later the next one does, and all of it. */
 private const val RISE = 300f

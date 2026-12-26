@@ -448,6 +448,10 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
 
         fun degrees(shown: Int) = "$shown°"
         fun name(day: LocalDate): String = day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)
+        /** "Dec 26". */
+        fun date(day: LocalDate): String = day.month.getDisplayName(TextStyle.SHORT, Locale.US) + "\u00a0" + day.dayOfMonth
+        /** "Sat 26", and where a month begins "Fri, Jan 1". */
+        fun short(day: LocalDate): String = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US) + if (day.dayOfMonth == 1) ", ${date(day)}" else "\u00a0${day.dayOfMonth}"
         fun part(hour: Int) = when (hour) {
             in 0..4 -> "night"
             in 5..11 -> "morning"

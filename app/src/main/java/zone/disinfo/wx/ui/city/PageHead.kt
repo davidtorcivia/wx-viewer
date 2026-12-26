@@ -4,8 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,20 +19,13 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -42,8 +35,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -57,9 +48,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -67,50 +55,56 @@ import kotlin.math.roundToInt
 /** A finger's breadth. */
 internal const val FINGER = 48f
 
-/** The names of the places, and the signs for search and settings, in one ink that [Modifier.inked] gives. */
+/** What is touched most is higher than a finger. */
+internal const val TAP = 56f
+
+/**
+ * The name of the place, which opens all places, and the sign for settings, in one ink that [Modifier.inked] gives. Two things and no more: each is found without looking.
+ */
 @Composable
 internal fun PlacesRow(lie: PageLie, doors: PageDoors, inked: Modifier) {
-    val density = LocalDensity.current
     val line = 22 * lie.letters
-    val high = max(FINGER, line)
-    // Every name has half of the way to the next one, so that a finger finds it.
-    val half = lie.nameGap / 2
-    val before = lie.left - half
-    Row(Modifier.offset(y = (lie.names + line / 2 - high / 2).dp).width(lie.room.dp).requiredHeight(high.dp).then(inked), verticalAlignment = Alignment.CenterVertically) {
-        val scroll = rememberScrollState()
-        val names = Modifier.weight(1f)
-        Pulled { Row(
-            names.fillMaxHeight().fading({ scroll.canScrollBackward }, { scroll.canScrollForward }, 26 * density.density)
-                .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = before.dp),
+    Row(Modifier.offset(y = (lie.names + line / 2 - lie.tap / 2).dp).width(lie.room.dp).requiredHeight(lie.tap.dp).then(inked), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).fillMaxHeight().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Your places", role = Role.Button, onClick = doors.onSearch).testTag("find_place").padding(start = lie.left.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (place in doors.places) {
-                val here = place.id == doors.here.id
-                var at by remember { mutableStateOf<Rect?>(null) }
-                // As far as it must to be seen; a name that is broader than all the room begins where the room begins.
-                if (here) LaunchedEffect(place.id) {
-                    val name = snapshotFlow { at }.filterNotNull().first()
-                    scroll.animateScrollTo(min(max(scroll.value.toFloat(), name.right + before * density.density - scroll.viewportSize), name.left).roundToInt())
-                }
-                Box(
-                    Modifier.onPlaced { at = Rect(it.positionInParent(), it.size.toSize()) }.selectable(here, remember { MutableInteractionSource() }, null, role = Role.Tab) { doors.onPlace(place) }
-                        .fillMaxHeight().widthIn(min = FINGER.dp).padding(horizontal = half.dp),
-                    Alignment.CenterStart,
-                ) { Seated(pageName(place), lie, if (here) Face.HERE else Face.PLACE, line) }
+            BasicText(
+                pageName(doors.here), Modifier.weight(1f, fill = false).lines(line, PageLie.SEAT * Face.TOP.size * lie.letters), lie.style(LocalDensity.current, Face.TOP, line).copy(Color.Black), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Canvas(Modifier.padding(start = 8.dp, end = 12.dp).size((11 * lie.letters).dp)) {
+                val d = size.width / 11
+                drawLine(Color.Black, Offset(1.2f * d, 4.2f * d), Offset(5.5f * d, 8.4f * d), 1.7f * d, StrokeCap.Round)
+                drawLine(Color.Black, Offset(5.5f * d, 8.4f * d), Offset(9.8f * d, 4.2f * d), 1.7f * d, StrokeCap.Round)
             }
-        } }
-        // The signs stand 22 dp wide; between them, too, the way is shared.
-        val between = max(lie.signGap / 2, 11f)
-        Sign("Find a place", "find_place", max(FINGER, 22 + 2 * between), between, doors.onSearch) {
-            drawCircle(Color.Black, 6.3f, Offset(9.5f, 9.5f), style = Stroke(1.6f))
-            stroke(14.3f, 14.3f, 19.5f, 19.5f)
         }
-        Sign("Settings", "settings", between + 22 + lie.left, lie.left, doors.onSettings) {
+        Sign("Settings", "settings", 20 + 24 + lie.left, lie.left, lie.tap, doors.onSettings) {
             stroke(2f, 7f, 12.6f, 7f)
             stroke(18.6f, 7f, 20f, 7f)
             drawCircle(Color.Black, 2.8f, Offset(15.6f, 7f), style = Stroke(1.6f))
             stroke(2f, 15f, 3.4f, 15f)
             stroke(9.4f, 15f, 20f, 15f)
             drawCircle(Color.Black, 2.8f, Offset(6.4f, 15f), style = Stroke(1.6f))
+        }
+    }
+}
+
+/** "Details", at the end of the line of the date. Its place for a finger begins under that of the names. */
+@Composable
+internal fun DetailsDoor(lie: PageLie, inked: Modifier, onClick: () -> Unit) {
+    val letters = lie.doorLetters
+    val middle = lie.date + 8.5f * lie.letters
+    val top = lie.doorTop
+    Box(
+        Modifier.offset((lie.room - lie.door).dp, top.dp).size(lie.door.dp, FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick).testTag("tab_details"),
+    ) {
+        Row(Modifier.fillMaxWidth().offset(y = (middle - top - 10 * letters).dp).height((20 * letters).dp).then(inked).padding(end = lie.left.dp), Arrangement.End, Alignment.CenterVertically) {
+            Seated(PageLie.DETAILS, lie, Face.LINK, 20 * letters, size = Face.LINK.size * letters)
+            Canvas(Modifier.padding(start = 6.dp).size((10 * letters).dp)) {
+                val d = size.width / 10
+                drawLine(Color.Black, Offset(1.2f * d, 7f * d), Offset(5 * d, 3.2f * d), 1.5f * d, StrokeCap.Round)
+                drawLine(Color.Black, Offset(5 * d, 3.2f * d), Offset(8.8f * d, 7f * d), 1.5f * d, StrokeCap.Round)
+            }
         }
     }
 }
@@ -132,29 +126,35 @@ internal fun Modifier.lines(line: Float, seat: Float): Modifier = layout { measu
 
 private fun DrawScope.stroke(x: Float, y: Float, toX: Float, toY: Float) = drawLine(Color.Black, Offset(x, y), Offset(toX, toY), 1.6f, StrokeCap.Round)
 
-/** A drawn sign in the last 22 dp but [after] of a place [broad] dp wide; [draw] draws on a sheet of 22 x 22. */
+/** A drawn sign in the last 24 dp but [after] of a place [broad] dp wide and [high] dp high; [draw] draws on a sheet of 22 x 22. */
 @Composable
-private fun Sign(name: String, tag: String, broad: Float, after: Float, onClick: () -> Unit, draw: DrawScope.() -> Unit) {
+private fun Sign(name: String, tag: String, broad: Float, after: Float, high: Float, onClick: () -> Unit, draw: DrawScope.() -> Unit) {
     Box(
-        Modifier.width(broad.dp).height(FINGER.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = name },
+        Modifier.width(broad.dp).height(high.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = name },
         Alignment.CenterEnd,
     ) {
-        Canvas(Modifier.padding(end = after.dp).size(22.dp)) { scale(density, density, Offset.Zero, draw) }
+        Canvas(Modifier.padding(end = after.dp).size(24.dp)) { scale(density * 24 / 22, density * 24 / 22, Offset.Zero, draw) }
     }
 }
 
 /**
- * Date and headline of [stop] and its small [line], and in place of the date what must be said just now. They say nothing to screen readers: the page says it all as one sentence.
+ * Date, unless something else [isSaid] in its place, and headline of [stop] and its small [line], and in place of the date what must be said just now. They say nothing to screen readers: the page says it all as one sentence.
  * [flies]: nobody could read them.
  */
 @Composable
-internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, moving: Boolean, inked: (Float) -> Modifier) {
+internal fun Words(lie: PageLie, stop: PageStop, line: String?, isSaid: Boolean, flies: Boolean, moving: Boolean, inked: (Float) -> Modifier) {
     val density = LocalDensity.current
     val seen = remember { Animatable(1f) }
     LaunchedEffect(flies) { if (flies) seen.snapTo(0f) else if (moving) seen.animateTo(1f, tween(160)) else seen.snapTo(1f) }
     Column(Modifier.offset(y = lie.date.dp).width(lie.room.dp).padding(horizontal = lie.left.dp).clearAndSetSemantics {}) {
         Box(Modifier.fillMaxWidth().height((lie.headline - lie.date).dp).then(inked(lie.date + 8.5f * lie.letters))) {
-            stop.date?.let { BasicText(it, Modifier.lines(17 * lie.letters, PageLie.WORDS_SEAT * Face.DATE.size * lie.letters), lie.style(density, Face.DATE, 17 * lie.letters), softWrap = false) }
+            stop.date?.takeIf { !isSaid }?.let {
+                val measurer = rememberTextMeasurer(8)
+                val full = Face.DATE.size * lie.letters
+                // Never into the word of Details.
+                val size = remember(it, lie, density) { full * min(1f, lie.dateRoom * density.density / measurer.measure(it, lie.style(density, Face.DATE, 17 * lie.letters), softWrap = false, maxLines = 1).size.width) }
+                BasicText(it, Modifier.lines(17 * lie.letters, PageLie.WORDS_SEAT * size), lie.style(density, Face.DATE, 17 * lie.letters, size), softWrap = false)
+            }
         }
         Column(Modifier.graphicsLayer { alpha = seen.value }) {
             // Room for two lines, also where one is enough.
@@ -171,20 +171,20 @@ internal fun Words(lie: PageLie, stop: PageStop, line: String?, flies: Boolean, 
  * in place of the small line. Never cut: rather without the word of its [link], which it then is itself, and a little smaller.
  */
 @Composable
-internal fun Says(lie: PageLie, top: Float, says: String, link: String?, label: String, inked: (Float) -> Modifier, onClick: (() -> Unit)?) {
+internal fun Says(lie: PageLie, top: Float, room: Float, says: String, link: String?, label: String, inked: (Float) -> Modifier, onClick: (() -> Unit)?) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
     val line = 17 * lie.letters
     val high = max(FINGER, line)
-    val (size, isWhole) = remember(lie, says, link, density) {
+    val (size, isWhole) = remember(lie, room, says, link, density) {
         val full = Face.DATE.size * lie.letters
-        fun fits(vararg all: String) = (lie.room - 2 * lie.left - (all.size - 1) * LINK_GAP) / (all.sumOf { measurer.measure(it, lie.style(density, Face.DATE, line, full), softWrap = false, maxLines = 1).size.width } / density.density)
+        fun fits(vararg all: String) = (room - (all.size - 1) * LINK_GAP) / (all.sumOf { measurer.measure(it, lie.style(density, Face.DATE, line, full), softWrap = false, maxLines = 1).size.width } / density.density)
         val both = if (link == null) 0f else fits(says, link)
         if (both >= .9f) full * min(1f, both) to true else full * fits(says).coerceIn(.6f, 1f) to false
     }
     Row(
         Modifier.offset(y = (top + line / 2 - high / 2).dp).height(high.dp).then(inked(top + line / 2)).semantics { liveRegion = LiveRegionMode.Polite }
-            .then(if (onClick == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = label, role = Role.Button, onClick = onClick)).padding(horizontal = lie.left.dp),
+            .then(if (onClick == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = label, role = Role.Button, onClick = onClick)).padding(start = lie.left.dp).widthIn(max = room.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val style = lie.style(density, Face.DATE, line, size)

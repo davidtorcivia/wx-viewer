@@ -100,7 +100,7 @@ private fun letters(lie: PageLie, story: PageStory, measurer: TextMeasurer, dens
         val x = StripAxis.x(d.at.toFloat())
         if (labels.last().run { this.x + broad } + 5 <= x) labels += label(story.hours.size + i, x, set(d.short, Face.TEMPERATURE, 18 * lie.letters), d.high, d.low)
     }
-    val begins = story.hours.filter { it.begins != null }.map { it.at to it.begins!!.take(3) } + listOfNotNull(wall.firstOrNull()?.takeIf { it.at - 12 > story.hours.last().at }?.let { it.at - 12 to it.short })
+    val begins = story.hours.filter { it.begins != null }.map { it.at to it.begins!! } + listOfNotNull(wall.firstOrNull()?.takeIf { it.at - 12 > story.hours.last().at }?.let { it.at - 12 to it.short })
     return StripLetters(labels, begins.map { (at, name) -> DayName(StripAxis.x(at.toFloat()), set(name, Face.NOW, 18 * lie.letters)) })
 }
 

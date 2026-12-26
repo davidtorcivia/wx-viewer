@@ -1,6 +1,14 @@
 package zone.disinfo.wx.ui.city
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,10 +42,10 @@ import kotlin.math.roundToInt
 
 /**
  * Details: the facts of an hour or a day on a sheet of paper. [PageView] lays it over the foot and pulls it up; it is as high as its facts need. Its upper margin carries the [sky] of
- * the hour, wiped away downwards as a printer does it. No Close: the word that opened it in the foot shuts it. [keep]: so high, in dp, it may be before it hides the number.
+ * the hour, wiped away downwards as a printer does it. [keep]: so high, in dp, it may be before it hides the number.
  */
 @Composable
-internal fun DetailsSheet(lie: PageLie, of: () -> PageStop, fibres: Brush?, sky: () -> Color, keep: Float) {
+internal fun DetailsSheet(lie: PageLie, of: () -> PageStop, fibres: Brush?, sky: () -> Color, keep: Float, onClose: () -> Unit) {
     val stop = of()
     val density = LocalDensity.current
     val scroll = rememberScrollState()
@@ -52,7 +60,13 @@ internal fun DetailsSheet(lie: PageLie, of: () -> PageStop, fibres: Brush?, sky:
         ) {
             // Large, but no word of it is ever broken.
             val size = min(Face.HEAD.size * lie.letters, (lie.width - lie.panel) * .085f)
-            BasicText(PageLie.glued(stop.title), Modifier.padding(top = 5.6.dp, bottom = 11.2.dp).semantics { heading() }.lines(size * 1.15f, PageLie.SEAT * size), lie.style(density, Face.HEAD, size * 1.15f, size).copy(SUMI))
+            Row(Modifier.fillMaxWidth()) {
+                BasicText(PageLie.glued(stop.title), Modifier.weight(1f).padding(top = 5.6.dp, bottom = 11.2.dp, end = 12.dp).semantics { heading() }.lines(size * 1.15f, PageLie.SEAT * size), lie.style(density, Face.HEAD, size * 1.15f, size).copy(SUMI))
+                Box(
+                    Modifier.offset(y = (5.6f + size * .575f - TAP / 2).dp).size((Face.LINK.size * 3 * lie.letters).coerceAtLeast(FINGER).dp, TAP.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose),
+                    Alignment.CenterEnd,
+                ) { Seated("Close", lie, Face.LINK, 20 * lie.letters, colour = SUMI) }
+            }
             Facts(lie, stop.facts, keep - MARGIN_HIGH - 12)
         }
     }

@@ -103,15 +103,16 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             val number = h.told?.tempF?.let { units.toTemp(it).roundToInt() }
             val label = words.label(h.time)
             // In autumn one hour comes twice.
-            val date = if (h.at == 0) null else "$day, $label${if (before.hour == at.hour) " again" else ""}"
+            val again = "$label${if (before.hour == at.hour) " again" else ""}"
+            val date = PageWords.date(at.toLocalDate()).let { if (h.at == 0) "$day, $it" else "$day, $it, $again" }
             val said = words.hour(h.at)
             val then = hours.drop(h.at + 1).takeWhile { it.told != null }.firstOrNull { it.sky.weather != h.sky.weather }
             val sun = turns.firstOrNull { it.time > moment }?.takeIf { it.time - moment < 24 * HOUR }
             PageHour(
-                h.at, h.time, if (h.at == 0) "Now" else label, at.hour, if (h.at > 0 && before.toLocalDate() != at.toLocalDate()) day else null, date, said.headline, said.line, number,
-                listOfNotNull(if (h.at == 0) "Now" else null, "$day ${words.label(moment)}", number?.let { "$it°" }).joinToString(", "),
+                h.at, h.time, if (h.at == 0) "Now" else label, at.hour, if (h.at > 0 && before.toLocalDate() != at.toLocalDate()) PageWords.short(at.toLocalDate()) else null, date, said.headline, said.line, number,
+                listOfNotNull(at.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US), PageWords.date(at.toLocalDate()), words.label(moment), number?.let { "$it°" }).joinToString(", "),
                 PageFacts.hour(h, chances.find { h.time >= it.startMillis && h.time < it.endMillis }?.takeUnless { words.fallsSoon(h.at) }?.let { it to part(it) }, then?.let { it to words.clock(it.turns ?: it.time) }, sun?.let { it to words.clock(it.time) }, units),
-                PageSpoken.of(date ?: "Now", number?.let { "$it°" }, listOfNotNull(warning?.says?.takeIf { h.at == 0 }, said.headline.joinToString(" "), said.line)),
+                PageSpoken.of(if (h.at == 0) "Now" else "$day, $again", number?.let { "$it°" }, listOfNotNull(warning?.says?.takeIf { h.at == 0 }, said.headline.joinToString(" "), said.line)),
             )
         },
         daily.mapIndexed { i, (day, d) ->
@@ -122,9 +123,9 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             val says = dayWords.says(day, d, next)
             val said = dayWords.page(name, d, next)
             PageDay(
-                noon(day), day, name, if (day == today) name else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US), high, d.lowF?.let { units.toTemp(it).roundToInt() }, says,
-                said.headline, said.line, name, PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
-                PageSpoken.of(name, high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)), dayRain(d).takeIf { dayWords.falls(day, d, next) !== DayFall.DRY },
+                noon(day), day, name, PageWords.short(day), high, d.lowF?.let { units.toTemp(it).roundToInt() }, says,
+                said.headline, said.line, "$name, ${PageWords.date(day)}", PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
+                PageSpoken.of("$name, ${PageWords.date(day)}", high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)), dayRain(d).takeIf { dayWords.falls(day, d, next) !== DayFall.DRY },
             )
         },
         warning,

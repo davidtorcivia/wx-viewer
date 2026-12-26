@@ -47,6 +47,7 @@ import zone.disinfo.wx.data.Forecast
 import zone.disinfo.wx.data.OfficialAlert
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
+import zone.disinfo.wx.print.LivingGlass
 import zone.disinfo.wx.print.LivingPlace
 import zone.disinfo.wx.print.NoScene
 import zone.disinfo.wx.print.SceneEngine
@@ -139,8 +140,10 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
         told = news to next
     }
     LaunchedEffect(turn, story) { snapshotFlow { turn.stop }.collect { looked = if (it > 0) story.stops[it].key() else null } }
+    val glass = remember(page) { LivingGlass() }
+    val seen = rememberSeen(place, story.sky, story.stops.size > 1, { story.stops[turn.stop].at.toFloat() }, page, turn, glass)
     val top by rememberUpdatedState(onTop)
-    LaunchedEffect(page, turn) { snapshotFlow { page.scene?.run { isTopPale(turn.glass { hour(it.day.toEpochDay()) }, page.wish) } != false }.distinctUntilChanged().collect { top(it) } }
+    LaunchedEffect(page, turn, seen) { snapshotFlow { page.scene?.run { isTopPale(turn.glass { hour(it.day.toEpochDay()) }, page.wish) } ?: seen?.look?.isTopPale(0f, null) != false }.distinctUntilChanged().collect { top(it) } }
     val motion = rememberMotion()
     LaunchedEffect(turn, motion) {
         // The first time of all the page shows that it can be turned.
@@ -151,7 +154,7 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
         seen.edit().putBoolean(NODDED, true).apply()
         if (turn.place == 0f && !turn.runs) turn.nod(this)
     }
-    PageView(story, turn, page, doors.copy(notice = doors.notice ?: notice(state, now, doors), unwarned = unwarned(state, doors))) { hour, isSeen -> LivingPlace(river, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = { if (land == null) onNoPicture() }) }
+    PageView(story, turn, page, doors.copy(notice = doors.notice ?: notice(state, now, doors), unwarned = unwarned(state, doors)), seen = seen?.look) { hour, isSeen -> LivingPlace(river, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = { if (land == null) onNoPicture() }, seen = seen?.picture, glass = glass) }
 }
 
 /** All of Ten days, and the last hour, over which the wall of the days comes in. */

@@ -10,7 +10,7 @@ internal class PageFact(val name: String, val says: String)
 internal sealed interface PageStop {
     /** Where it lies on the axis of the page: the hour of [PageStory.sky] that the press prints. */
     val at: Int
-    /** Over the headline: "Wednesday, 3 PM". Null now, and on whole days. */
+    /** Over the headline: "Wednesday, Oct 1, 3 PM"; now, "Wednesday, Oct 1"; on a whole day, whose headline has its name, "Oct 4". */
     val date: String?
     /** One or two lines, broken where they are to be broken; none where the forecast says nothing. */
     val headline: List<String>
@@ -32,7 +32,7 @@ internal class PageHour(
     val label: String,
     /** The hour of the clock of the place, 0 to 23. On the day on which the clocks go back one of them comes twice. */
     val clock: Int,
-    /** The day that begins with this hour, "Thursday", for its name on the strip. */
+    /** The day that begins with this hour, "Thu 2", for its name on the strip. */
     val begins: String?,
     override val date: String?,
     override val headline: List<String>,
@@ -46,7 +46,7 @@ internal class PageHour(
 internal class PageDay(
     override val at: Int,
     val day: LocalDate,
-    /** "Today", "Saturday", "Next Wednesday" from the seventh day on, and "Sat" on the strip. */
+    /** "Today", "Saturday", "Next Wednesday" from the seventh day on, and "Sat 4" on the strip and in Ten days. */
     val name: String,
     val short: String,
     val high: Int?,
@@ -60,7 +60,7 @@ internal class PageDay(
     override val spoken: String,
     val rain: DayRain? = null,
 ) : PageStop {
-    override val date get() = null
+    override val date get() = PageWords.date(day)
     override val number get() = high
 }
 

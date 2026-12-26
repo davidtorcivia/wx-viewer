@@ -68,7 +68,7 @@ import zone.disinfo.wx.city.press.CityPage
 import zone.disinfo.wx.city.press.PageLayout
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
-import zone.disinfo.wx.sheet.PageScene
+import zone.disinfo.wx.sheet.PageLook
 import zone.disinfo.wx.sheet.SceneInks
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.land.stepsTo
@@ -83,7 +83,7 @@ internal enum class PageSheet { None, Details, TenDays }
  * While the hours turn nothing here is composed but the words, when they change: whatever follows the finger reads [turn] where it is drawn.
  */
 @Composable
-internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
+internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, /** The picture of the last time, on which the page stands until there is a scene. */ seen: PageLook? = null, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val motion = rememberMotion()
@@ -107,6 +107,12 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         sheet = if (open) PageSheet.Details else PageSheet.None
         pull.go(scope, open)
     }
+    // Another page of the app may have asked for the days.
+    LaunchedEffect(doors.wantsDays, story.stops.size > 1) {
+        if (!doors.wantsDays || story.stops.size < 2) return@LaunchedEffect
+        sheet = PageSheet.TenDays
+        doors.onDays()
+    }
     LaunchedEffect(pull.open) { if (pull.open) sheet = PageSheet.Details else if (sheet == PageSheet.Details) sheet = PageSheet.None }
     val days = remember(story) { story.stops.filterIsInstance<PageDay>().map { it.day.toEpochDay() } }
     /** All that takes room. A new story that says the same moves nothing. */
@@ -127,7 +133,8 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             if (page.measure != both) page.measure = both
         }
         // For the moment before there is a city the page is paper. If the moment is long, the words do not wait for it.
-        val view = page.scene
+        val scene = page.scene
+        val view: PageLook? = scene ?: seen
         val isLate by produceState(false, view == null) {
             value = false
             if (view == null) {
@@ -151,7 +158,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val middle = lie.left + (lie.room - 2 * lie.left) * .4f
         val wordInk = remember(inked, onPicture) { { y: Float -> inked(0f, if (onPicture) ({ inks.words(middle, y) }) else ({ SUMI }), SUMI) { null } } }
         val nameInk = remember(inked, onPicture) { inked(0f, if (onPicture) ({ inks.top(lie.width / 2, lie.names + 11 * lie.letters) }) else ({ SUMI }), SUMI) { null } }
-        val links = remember(turn, doors) { PageLinks({ turn.travel(scope, 0) }, doors.onPage, { details(!pull.open) }, { sheet = PageSheet.TenDays; pull.go(scope, false) }) }
+        val links = remember(turn, doors) { PageLinks({ turn.travel(scope, 0) }, doors.onPage, { sheet = PageSheet.TenDays; pull.go(scope, false) }) }
         val touches by rememberUpdatedState(
             PageTouches(
                 { at -> story.stops.size > 1 && !pull.open && at.y / density.density < lie.foot && at.x / density.density > lie.panel }, { details(true) }, { if (pull.open) details(false) }, { doors.onRefresh?.invoke() },
@@ -199,15 +206,16 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                 }
             }
             PlacesRow(lie, doors, nameInk)
-            HourStrip(lie, story, turn, view?.strip, low, if (onPicture) NOW_ON_DARK else NOW_ON_PAPER, motion)
-            PagesRow(lie, story.stops.size > 1, away, pull.open, low, links)
+            HourStrip(lie, story, turn, scene?.strip, low, if (onPicture) NOW_ON_DARK else NOW_ON_PAPER, motion)
+            PagesRow(lie, story.stops.size > 1, away, low, links)
+            if (story.stops.size > 1 && !pull.open) DetailsDoor(lie, wordInk(lie.date + 8.5f * lie.letters)) { details(true) }
             if (pull.seen) Box(Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp).clipToBounds()) {
                 Box(
                     Modifier.align(Alignment.BottomStart).heightIn(max = (if (lie.beside) lie.height - 20 else lie.foot - lie.namesFoot - 14).dp)
                         .onSizeChanged { pull.high = it.height / density.density }.offset { IntOffset(0, ceil((1 - pull.at) * 1.02f * pull.high * this.density).roundToInt()) },
                 ) {
                     val number = view?.seat?.run { top + height }?.toFloat()?.takeIf { !lie.beside && lie.type <= 1.4f }
-                    DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4)
+                    DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4) { details(false) }
                 }
             }
         }
@@ -226,10 +234,12 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
 private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: (Float) -> Modifier, number: @Composable (Int) -> Unit) {
     val words = reading.words.coerceIn(story.stops.indices)
     val lines = if (words == 0) PageLines(story.warning, doors) else null
-    Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, reading.flies && !lie.beside, motion, ink)
+    val told = story.stops.size > 1
+    val whole = lie.room - 2 * lie.left
+    Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, lines?.run { isFirst || second != null } == true, reading.flies && !lie.beside, motion, ink)
     @Composable
-    fun line(top: Float, notice: PageNotice) = Says(lie, top, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
-    lines?.warning?.let { Says(lie, lie.date, it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
+    fun line(top: Float, notice: PageNotice) = Says(lie, top, if (told && top == lie.date) lie.dateRoom else whole, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
+    lines?.warning?.let { Says(lie, lie.date, if (told) lie.dateRoom else whole, it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
     lines?.unwarned?.let { line(lie.date, it) }
     lines?.second?.let { line(if (lines.isFirst) lie.words - 20 * lie.letters else lie.date, it) }
     number(reading.number.coerceIn(story.stops.indices))
@@ -246,7 +256,7 @@ private class Widths(private val ruler: PageLie.Companion.Ruler) : PageLie.Compa
 private const val LATE = 700L
 
 /** The inks of the hour that the press prints, not of the whole one the words speak of: letters turn with the sky behind them. */
-private class PageInks(private val view: PageScene?, private val seat: GlassSeat, private val page: CityPage) {
+private class PageInks(private val view: PageLook?, private val seat: GlassSeat, private val page: CityPage) {
     private data class All(val words: Color, val number: Color, val top: Color, val sky: Color)
 
     private val all by derivedStateOf {
@@ -343,7 +353,7 @@ private class Digits(val path: Numeral, val value: Int, val left: Float, val top
     val broad = path.width(value) * high
 }
 
-private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageScene?): Digits? {
+private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageLook?): Digits? {
     val value = stop.number ?: return null
     fun ending(right: Float, top: Float, high: Float, onPaper: Boolean) = Digits(numeral, value, right - numeral.width(value) * high, top, high, onPaper)
     lie.numberBeside?.let { return ending(lie.panel - lie.left, lie.foot - 12 - it, it, true) }

@@ -6,20 +6,13 @@ import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.print.LiveMeter
 import zone.disinfo.wx.print.Strokes
 
-/**
- * What the page asks of whatever is printed under its words: a city of the kit, or a sheet of a land. The picture itself comes through [zone.disinfo.wx.print.SceneSource], for both
- * alike; this is only what the words, the strip of hours and the wall of days must know of it. For the main thread, but for [strip]. It is made anew when the page
- * or the forecast is another one, and never changes.
- */
-internal interface PageScene {
+/** What the words on a picture must know of it. */
+internal interface PageLook {
     /** The names of the places stand on a beam of the picture, so the words begin a little lower. */
     val beam: Boolean
 
     /** Where the number hangs over the picture; null: this picture has no place for one. It stands still while the hours turn. */
     val seat: NumberSeat?
-
-    /** The strip of hours, for this forecast. For a worker. */
-    val strip: StripPrint
 
     /** In which inks the letters stand at this moment. Quick: it is asked with every picture while the hours turn. */
     fun inks(hour: Float, wish: Wish?): SceneInks
@@ -32,6 +25,16 @@ internal interface PageScene {
 
     /** Whether the names at the top, and the signs of the system over them, are pale. */
     fun isTopPale(hour: Float, wish: Wish?): Boolean
+}
+
+/**
+ * What the page asks of whatever is printed under its words: a city of the kit, or a sheet of a land. The picture itself comes through [zone.disinfo.wx.print.SceneSource], for both
+ * alike; this is only what the words, the strip of hours and the wall of days must know of it. For the main thread, but for [strip]. It is made anew when the page
+ * or the forecast is another one, and never changes.
+ */
+internal interface PageScene : PageLook {
+    /** The strip of hours, for this forecast. For a worker. */
+    val strip: StripPrint
 
     /** The hour of the axis at which the [day] (of the epoch) is printed on the wall of days; null if it has none. */
     fun hour(day: Long): Int?

@@ -9,7 +9,7 @@ internal data class PageDoors(
     val onPlace: (Place) -> Unit,
     val onSearch: () -> Unit,
     val onSettings: () -> Unit,
-    /** One of [PAGES]. */
+    /** One of [ROW]. */
     val onPage: (String) -> Unit,
     val notice: PageNotice? = null,
     /** Nobody knows whether a warning is in force. It stands where a warning would. */
@@ -17,9 +17,15 @@ internal data class PageDoors(
     /** Asks for a newer forecast, and for the position of the phone. */
     val onRefresh: (() -> Unit)? = null,
     val onLocate: (() -> Unit)? = null,
+    /** Ten days is to be opened on the page of the weather, which says [onDays] when it has done so. */
+    val wantsDays: Boolean = false,
+    val onDays: () -> Unit = {},
 ) {
     companion object {
         val PAGES = listOf("Radar", "Plumes", "Alerts")
+
+        /** The words in the foot of every page. */
+        val ROW = listOf(PageLie.WEATHER, PageLie.TEN_DAYS) + PAGES
     }
 }
 

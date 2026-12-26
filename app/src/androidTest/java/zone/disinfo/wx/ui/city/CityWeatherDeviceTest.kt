@@ -187,15 +187,33 @@ class CityWeatherDeviceTest {
         look("back-from-radar")
         val back = prints()
 
-        press(far.name.substringBefore(','))
+        goTo(far.name.substringBefore(','))
         await("Los Angeles is not printed") { prints() > back }
         called = far.name.substringBefore(',')
         assertTrue("Los Angeles says nothing", saysNow().isNotEmpty())
         look("another-place")
-        press("Boston")
+        goTo("Boston")
         called = "Boston"
         await("Boston does not come back") { hours() != null }
         assertTrue("Boston says nothing", saysNow().isNotEmpty())
+    }
+
+    /** Nobody waits for the press a second time: a copy of what it printed is there with the page. */
+    @Test
+    fun whatWasPrintedOnceIsThereAtOnceTheNextTime() {
+        fun remembered() = shell("logcat -d -T ${begun / 1000}.${(begun % 1000).toString().padStart(3, '0')} -s SeenPicture:I").lines().count { "a remembered picture" in it }
+        val folder = File(context.cacheDir, "seen").also { it.deleteRecursively() }
+        app {
+            saysNow()
+            printed()
+            await("no copy of the print is kept", 180) { folder.walk().any { it.isFile && !it.name.endsWith(".new") } }
+        }
+        app {
+            await("the page does not begin with it") { remembered() > 0 }
+            saysNow()
+            look("remembered")
+            printed()
+        }
     }
 
     /** Far from every city: the same page round the land of the place, with the same doors. */
@@ -204,7 +222,7 @@ class CityWeatherDeviceTest {
         saysNow()
         printed()
         val prints = prints()
-        press(desert.name.substringBefore(','))
+        goTo(desert.name.substringBefore(','))
         called = desert.name.substringBefore(',')
         val now = saysNow()
         assertTrue("no temperature in: $now", '°' in now || "degrees" in now)
@@ -230,7 +248,7 @@ class CityWeatherDeviceTest {
         await("the word does not open Details") { isDetails(true) }
         press(CLOSE)
         await("its Close does not close Details") { isDetails(false) }
-        press("Boston")
+        goTo("Boston")
         called = "Boston"
         saysNow()
     }
@@ -264,7 +282,7 @@ class CityWeatherDeviceTest {
         printed(1)
         Thread.sleep(1500)
         look("sideways")
-        for (sign in listOf("Find a place", "Settings", "Radar", "Plumes", "Alerts")) assertTrue("$sign is not on the glass", find { it.isCalled(sign) } != null)
+        for (sign in listOf("Boston", "Settings", "Radar", "Plumes", "Alerts")) assertTrue("$sign is not on the glass", find { it.isCalled(sign) } != null)
     }
 
     // The app
@@ -377,6 +395,13 @@ class CityWeatherDeviceTest {
             days.isNotEmpty()
         }
         return days
+    }
+
+    /** The name of the place opens all places; there [name] is touched. */
+    private fun goTo(name: String) {
+        press(called)
+        await("the wall of places does not open") { find { it.isCalled("Arrange the wall") } != null || find { it.isCalled(name) } != null }
+        press(name)
     }
 
     private fun press(name: String) {

@@ -19,11 +19,10 @@ internal enum class Subject(val word: String, val of: PlumeParameter) {
     Rain("Rain", PlumeParameter.PRECIPITATION),
     /** Only where some is forecast: see [snowAhead]. */
     Snow("Snow", PlumeParameter.SNOW),
-    Wind("Wind", PlumeParameter.WIND),
-    RainBy3("Rain by 3 hours", PlumeParameter.PRECIPITATION_3H);
+    Wind("Wind", PlumeParameter.WIND);
 
-    val isTotal get() = this == Rain || this == Snow
-    val falls get() = isTotal || this == RainBy3
+    /** A total from now on: rain and snow. */
+    val falls get() = this == Rain || this == Snow
 
     /** The figures of [value], which is already in the reader's unit; a temperature gets its degree sign elsewhere. */
     fun figures(value: Double, units: DisplayUnits): String = when {
@@ -61,10 +60,9 @@ internal class River(val subject: Subject, val now: Long, val hours: List<RiverH
         return RiverHour(hour, mix { it.value }, mix { it.low }, mix { it.channelLow }, mix { it.channelHigh }, mix { it.high })
     }
 
-    /** The hour that is told while nobody reads another one: the end of a total, the end of the wettest three hours, else now. */
+    /** The hour that is told while nobody reads another one: the end of a total, else now. */
     val rest: Int = when (subject) {
         Subject.Rain, Subject.Snow -> last
-        Subject.RainBy3 -> hours.filter { it.hour in 0f..last.toFloat() }.maxByOrNull { it.value }?.hour?.roundToInt() ?: last
         else -> 0
     }
 
@@ -105,7 +103,7 @@ internal class River(val subject: Subject, val now: Long, val hours: List<RiverH
         }
 
         /** So much the scale shows at least, or a breath of air would look like a storm. */
-        private val LEAST = mapOf(Subject.Temperature to 12.0, Subject.Rain to .3, Subject.Snow to 1.0, Subject.Wind to 12.0, Subject.RainBy3 to .2)
+        private val LEAST = mapOf(Subject.Temperature to 12.0, Subject.Rain to .3, Subject.Snow to 1.0, Subject.Wind to 12.0)
     }
 }
 
@@ -120,22 +118,21 @@ internal fun EnsembleData.snowAhead(now: Long): Boolean {
 
 /** The day and hour that the big number belongs to, [hour] hours from [now]. */
 internal fun riverWhen(subject: Subject, hour: Int, now: Long, units: DisplayUnits, zone: String): String {
-    fun day(h: Int) = plumeTime(now + h * ENSEMBLE_HOUR, zone, "EEEE")
+    fun day(h: Int) = plumeTime(now + h * ENSEMBLE_HOUR, zone, "EEEE, MMM d")
     fun clock(h: Int) = units.hourText(now + h * ENSEMBLE_HOUR, zone)
     return when {
         hour <= 0 -> "Now"
-        subject.isTotal -> "By ${day(hour)}, ${clock(hour)}"
-        subject == Subject.RainBy3 && hour >= 3 -> "${day(hour)}, ${clock(hour - 3)} to ${clock(hour)}"
+        subject.falls -> "By ${day(hour)}, ${clock(hour)}"
         else -> "${day(hour)}, ${clock(hour)}"
     }
 }
 
-/** The hours with a word under the river: now, and every midnight and noon that is far enough from it. */
+/** The hours with a word under the river: now, and every midnight; each day has its name and date at its noon. */
 internal fun riverMarks(now: Long, last: Int, units: DisplayUnits, zone: String): List<Pair<Int, String>> = listOf(0 to "Now") + (6..last).mapNotNull { h ->
     val time = now + h * ENSEMBLE_HOUR
     when (plumeTime(time, zone, "H")) {
         "0" -> h to units.hourText(time, zone)
-        "12" -> h to "${plumeTime(time, zone, "EEE")} noon"
+        "12" -> h to plumeTime(time, zone, "EEE d")
         else -> null
     }
 }
