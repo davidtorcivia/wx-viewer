@@ -35,6 +35,9 @@ If one of them fails, all is taken out again and the test is named. `scripts/pla
 **4. Write down**, by hand:
 - `CitiesTest.placesGetTheirCityAndOthersTheRiver`: a town near the edge of the new circle, and one just outside. If this test names a place in the new circle as having no city (Philadelphia is one of them), take another one
   far from every city in its stead, *before* step 3.
+- `SettingChoiceTest.theCitiesKeepTheirCircles`: the city in both lists, and the land in which it lies.
+- `scripts/ci/test_places.py`: the two lists of all cities.
+- For a city of engine 2 or more, before step 3: `values-<city>.json.gz`, the numbers of the web press ([how](scene-packs.md#a-new-or-changed-city)).
 - [app-size.md](app-size.md): the row of the cities, the sum, and what is left of 8 MB.
 - [scene-packs.md](scene-packs.md): how many packs there are, and which the press prints.
 
