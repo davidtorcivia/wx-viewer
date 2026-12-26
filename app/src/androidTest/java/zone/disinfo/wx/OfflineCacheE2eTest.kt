@@ -141,7 +141,7 @@ class OfflineCacheE2eTest {
         }
     }
 
-    /** The page of a city has its own row of names and its own number. It, too, comes out of the store of a phone that has been restarted. */
+    /** The page of a city has the name of its place, behind which all places hang, and its own number. It, too, comes out of the store of a phone that has been restarted. */
     @Test
     fun savedPlacesAndNamesStayOnScreenOnThePageOfACityToo() {
         val boston = Place("offline-strip-boston", "Boston", BOSTON_LAT, BOSTON_LON)
@@ -156,7 +156,13 @@ class OfflineCacheE2eTest {
             compose.waitUntil(5_000) { compose.shows(page, place, degrees) }
             compose.waitForIdle()
             assertTrue("$place lost its number", compose.shows(page, place, degrees))
-            for (saved in places) compose.onNodeWithText(saved.name, useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("find_place").assertIsDisplayed()
+            compose.onNodeWithText(place.name, useUnmergedTree = true).assertIsDisplayed()
+        }
+        fun goTo(place: Place) {
+            compose.onNodeWithTag("find_place").performClick()
+            for (saved in places) compose.onNodeWithTag("place_print_${saved.id}").assertExists()
+            compose.onNodeWithTag("place_print_${place.id}").performScrollTo().performClick()
         }
         repeat(2) { launch ->
             scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -166,12 +172,12 @@ class OfflineCacheE2eTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             if (launch == 0) {
-                compose.onNodeWithText("Los Angeles", useUnmergedTree = true).performClick()
+                goTo(angeles)
                 shows(WeatherPage.City, angeles, 48)
                 // The page of a land is the page of a city.
-                compose.onNodeWithText("Denver", useUnmergedTree = true).performClick()
+                goTo(denver)
                 shows(WeatherPage.City, denver, 48)
-                compose.onNodeWithText("Boston", useUnmergedTree = true).performClick()
+                goTo(boston)
                 shows(WeatherPage.City, boston, 61)
             }
             scenario!!.close()
