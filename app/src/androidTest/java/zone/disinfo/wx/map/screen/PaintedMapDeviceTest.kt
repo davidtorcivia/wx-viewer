@@ -293,13 +293,13 @@ class PaintedMapDeviceTest {
         sane("sideways")
     }
 
-    /** Share of the dots, in the middle of the glass, that are of a brown ink. */
-    private fun Bitmap.brown(): Double {
+    /** Share of the dots, in the middle of the glass, that are of the teal of the wind: more blue than red, and more green too. */
+    private fun Bitmap.teal(): Double {
         val x0 = width / 8
         val y0 = height / 4
         val all = IntArray(width * 3 / 4 * (height * 2 / 5))
         getPixels(all, 0, width * 3 / 4, x0, y0, width * 3 / 4, height * 2 / 5)
-        return all.count { Color.red(it) in 90..205 && Color.red(it) > Color.green(it) + 14 && Color.green(it) > Color.blue(it) + 12 }.toDouble() / all.size
+        return all.count { Color.blue(it) > Color.red(it) + 18 && Color.green(it) > Color.red(it) + 8 }.toDouble() / all.size
     }
 
     /** The word top left opens the choice; [layer] is chosen, and stands there afterwards. */
@@ -344,15 +344,17 @@ class PaintedMapDeviceTest {
     }
 
     @Test
-    fun theWindIsInkOnBarePaperAndTheChoiceIsKept() = page { scenario ->
+    fun theWindIsAWashOverAllAndTheChoiceIsKept() = page { scenario ->
         val rain = sound("before-wind")
         assertEquals("Map of the rain", said("map_layer"))
-        val none = checkNotNull(shot()).brown()
+        val none = checkNotNull(shot()).teal()
         choose("wind")
         var ink = 0.0
-        await("no strokes of the wind: $ink, before it $none", 90) { ink = shot()?.brown() ?: 0.0; ink > none + .02 }
-        val seen = watch("wind") { it.west.painted < .1 && it.west.land > LAND }
-        assertTrue("the rain is still there: ${seen.west}, before ${rain.west}", seen.west.painted < rain.west.painted / 2)
+        await("no wash of the wind: $ink, before it $none", 90) { ink = shot()?.teal() ?: 0.0; ink > none + .08 }
+        // The same wind blows everywhere, and its pale teal counts as paint here too: with the rain gone the west is no more painted than the east.
+        val seen = watch("wind") { abs(it.west.painted - it.east.painted) < .25 && it.west.land > LAND }
+        val rained = rain.west.painted - rain.east.painted
+        assertTrue("the rain is still there: ${seen.west} and ${seen.east}, before $rained more", abs(seen.west.painted - seen.east.painted) < rained / 2)
         await("the page does not say the wind: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Wind. Midmap. 22 mph, from the west, gusts 34.") }
         tap(seen.width * .3f, seen.height * .45f)
         var heard: String? = null
