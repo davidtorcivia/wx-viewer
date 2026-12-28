@@ -296,7 +296,8 @@ private fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean,
                     else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Choose what the map shows", role = Role.Button) { onOpen(true) }
                 )
                 .testTag(if (open) "map_choice_${one.name.lowercase()}" else "map_layer")
-                .semantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
+                // Set and not added: beside a child of its own a button would hand the sentence to a node beneath it.
+                .clearAndSetSemantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
             Alignment.CenterStart,
         ) {
             Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = Color(ground))
