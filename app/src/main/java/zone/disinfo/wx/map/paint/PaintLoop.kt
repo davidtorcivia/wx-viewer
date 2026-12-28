@@ -211,7 +211,7 @@ internal class PaintLoop(
                 if (inking.over >= 1f) hatched = hatching
                 if (++good >= STEADY) failures = 0
                 state = State.Live
-                val more = scene.running && scene.air == null && chip.ahead(seen)
+                val more = scene.running && scene.wet && chip.ahead(seen)
                 when {
                     from != null || steady !== scene.timeline || more || hatched !== scene.hatch -> FRAME
                     // A picture that was only moved is not the last word: when the finger rests, it is painted anew.
@@ -255,7 +255,7 @@ internal class PaintLoop(
             steady = scene.timeline
             return
         }
-        if (scene.air == null && before != null && scene.running && scene.time - before.time !in -BACK..ON && before.timeline.scans.isNotEmpty()) {
+        if (scene.wet && before != null && scene.running && scene.time - before.time !in -BACK..ON && before.timeline.scans.isNotEmpty()) {
             from = before
             again = true
             since = now

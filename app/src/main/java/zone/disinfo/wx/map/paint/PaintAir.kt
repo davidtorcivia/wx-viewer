@@ -25,20 +25,37 @@ internal class PaintAir(
     /** It moves by itself; else it stands still. */
     val blows: Boolean = false,
     val celsius: Boolean = false,
+    /** Lightning, over a storm that is read from the scans of the radar and not from [minutes]. */
+    val strokes: PaintStrokes? = null,
 ) {
-    enum class Kind(val inks: AirInks) { WIND(AirInks.Wind), WARMTH(AirInks.Warmth) }
+    enum class Kind(val inks: AirInks) {
+        WIND(AirInks.Wind), WARMTH(AirInks.Warmth), CLOUD(AirInks.Cloud), SNOW(AirInks.Snow), SMOKE(AirInks.Smoke), STORM(AirInks.Storm);
+
+        /** It is made of the scans of the radar. */
+        val wet get() = this == STORM
+    }
+}
+
+/** Strokes of lightning as the chip takes them: [EACH] numbers a stroke, web mercator from [x], [y] and minutes from [time], seconds since 1970. */
+internal class PaintStrokes(val x: Double, val y: Double, val time: Long, val data: FloatArray) {
+    val count get() = data.size / EACH
+
+    companion object {
+        const val EACH = 3
+    }
 }
 
 /**
  * What was worked out of one hour for one piece of [ground], [EACH] numbers a cell: the number itself, dp to where the numbers end, and two of the
- * layer's own: which way the wind goes, or how the warmth rises to the east and to the south for a dp.
+ * layer's own: which way the wind goes, how the warmth rises to the east and to the south for a dp, or whether the ground was asked for at all.
+ * [sky]: the picture of a satellite, which is finer than any net.
  */
-internal class AirHour(val ground: AirGround, val data: FloatArray, val hairs: PaintHairs? = null) {
+internal class AirHour(val ground: AirGround, val data: FloatArray, val hairs: PaintHairs? = null, val sky: PaintSky? = null) {
     companion object {
         const val EACH = 4
 
         /** An hour that knows nothing here, and that is known too. */
-        fun nothing(ground: AirGround) = AirHour(ground, FloatArray(ground.columns * ground.rows * EACH) { if (it % EACH == 1) -AirNet.HORIZON else 0f })
+        fun nothing(ground: AirGround) = AirHour(ground, FloatArray(ground.columns * ground.rows * EACH) { if (it % EACH == 1) -AirNet.HORIZON else if (it % EACH == 2) 1f else 0f })
     }
 }
 
@@ -144,7 +161,26 @@ internal class AirNet(val ground: AirGround, val layers: List<FloatArray>, val d
         return above + (below - above) * (fy - j)
     }
 
+    /** The same with the numbers of [near], a finer sheet of a part of this ground, laid over it; over its rim one goes softly into the other. */
+    fun under(near: AirNet?): AirNet {
+        if (near == null) return this
+        fun there(o: Int) = PaintTimeline.smooth(0f, OVER, near.deep[o])
+        return AirNet(
+            ground, layers.indices.map { l -> FloatArray(deep.size) { o -> there(o).let { layers[l][o] * (1 - it) + near.layers[l][o] * it } } },
+            FloatArray(deep.size) { o -> max(deep[o], near.deep[o]) },
+        )
+    }
+
     companion object {
+        /** dp over which a finer sheet comes in. */
+        private const val OVER = 24f
+
+        /** [near]: a finer sheet of the same hour over a part of it. */
+        fun of(ground: AirGround, grid: RadarGrid, near: RadarGrid?, soft: Double): AirNet? {
+            val fine = near?.let { of(ground, it, soft) }
+            return (of(ground, grid, soft) ?: return fine).under(fine)
+        }
+
         /** How much of each number of the server's row or column goes into one of ours. */
         private class Share(val first: Int, val parts: FloatArray)
 
@@ -231,7 +267,7 @@ internal class AirNet(val ground: AirGround, val layers: List<FloatArray>, val d
         private const val FAR = 1e6f
 
         /** dp to where [known] falls to a half, twice over the whole ground; [HORIZON] at most, for beyond that no edge is seen. */
-        private fun deep(known: FloatArray, columns: Int, rows: Int): FloatArray {
+        internal fun deep(known: FloatArray, columns: Int, rows: Int): FloatArray {
             fun way(inside: Boolean): FloatArray {
                 val d = FloatArray(known.size) { if (known[it] >= .5f == inside) FAR else 0f }
                 val straight = AirGround.CELL.toFloat()

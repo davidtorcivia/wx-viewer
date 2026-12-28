@@ -12,10 +12,13 @@ uniform vec2 u_hatchDp;                 // dp of what the two pictures of hatche
 uniform vec2 u_past;                    // how far the middle of the map lies beyond the last line of each slant, units
 uniform vec4 u_ruling;                  // units from line to line, how far the lines between these have come, dp of a unit, dots of a dp
 uniform float u_band;                   // dp from the border to where the lines are mostly single
+uniform float u_yields;                 // how far the paint gives way to paper on that ground, so that the lines stay clear on a dark one; not at all in the rain
 varying vec2 v_paint, v_ink, v_ground, v_hatch, v_hatchOld;
 
 // How much of a dot is ink for a line [wide] dp wide, [off] units away.
 vec2 stroke(vec2 off, float wide) { return clamp((wide * .5 - off * u_ruling.z) * u_ruling.w + .5, 0., 1.); }
+
+float under = 0.;                       // how far a dot lies on it
 
 // Whether a picture of hatched ground reaches there: beyond its end it knows nothing.
 float within(vec2 at) { return step(max(abs(at.x - .5), abs(at.y - .5)), .5); }
@@ -38,6 +41,7 @@ float hatching() {
     vec2 line = stroke(abs(fract(at + .5) - .5) * u_ruling.x, wide);
     if (u_ruling.y > 0.) line = max(line, u_ruling.y * stroke(abs(fract(at) - .5) * u_ruling.x, wide));
     line *= vec2(.5 + .42 * near + .14 * grave * (1. - near), .92 * min(1., near * 1.25));
+    under = known * in_.x;
     return known * in_.x * (1. - (1. - line.x) * (1. - line.y));
 }
 
@@ -53,7 +57,7 @@ void main() {
     i.b = mix(i.b, max(i.b, max(i.r, i.g)), min(1., rim * 8.));
     p.rgb = mix(p.rgb, u_paper, rim * .62);
     // Over the rain, and only where the land has laid nothing: its waters, its roads and the rims of its names keep themselves free.
-    if (u_hatched.x > 0.) p.rgb = mix(p.rgb, u_hatchInk, hatching() * u_hatched.x * bar * bare);
+    if (u_hatched.x > 0.) { float red = hatching() * u_hatched.x * bar * bare; p.rgb = mix(mix(p.rgb, u_paper, under * u_hatched.x * u_yields), u_hatchInk, red); }
     // Ink with a lot of light in it covers, dark ink glazes: a white halo stays white, and black stays black.
     vec3 through = p.rgb * (i.rgb + 1. - i.a), over = i.rgb + p.rgb * (1. - i.a);
     gl_FragColor = vec4(mix(over, through, u_glaze), 1.);

@@ -49,6 +49,12 @@ internal object PaintLevels {
         return l
     }
 
+    /** Back from a level to the radar's dBZ. */
+    fun dbz(level: Float, steps: FloatArray = rain): Float {
+        val i = level.toInt().coerceIn(0, steps.size - 2)
+        return steps[i] + (level - i) * (steps[i + 1] - steps[i])
+    }
+
     /** Where the steps of another kind lie on the scale of rain, which is the one that scans are kept in. */
     fun onRain(steps: FloatArray) = FloatArray(steps.size) { level(steps[it]) }
 

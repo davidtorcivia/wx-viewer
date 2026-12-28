@@ -40,6 +40,10 @@ internal class PaintedRain(
         return RainSteps.strength(rate(dbz(r.level), kind), kind)
     }
 
+    /** How strong the echo is there, null where no radar looks. */
+    fun dbz(x: Double, y: Double, at: Long): Double? =
+        if (at > until) null else reader.at(World.lon(x), World.lat(y), at / 1000.0)?.takeIf { it.covered >= .5f }?.let { dbz(it.level) }
+
     override fun asked(x: Double, y: Double, at: Long): Boolean =
         reader.at(World.lon(x), World.lat(y), at / 1000.0)?.known != false
 
@@ -56,10 +60,8 @@ internal class PaintedRain(
     companion object {
         /** Back from the paint's level on the scale of rain to the radar's dBZ. */
         fun dbz(level: Float): Double {
-            val s = PaintLevels.rain
             if (level <= 0) return -32.0
-            val i = floor(level).toInt().coerceIn(0, s.size - 2)
-            return s[i] + (level - i).toDouble() * (s[i + 1] - s[i])
+            return PaintLevels.dbz(level).toDouble()
         }
 
         /** Liquid mm an hour, by the server's own two laws (dbz_rate), so that alerts agree. */

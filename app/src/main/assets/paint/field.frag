@@ -14,15 +14,7 @@ uniform vec4 u_nation, u_aOpen, u_bOpen;   // the ground of the server's whole p
 uniform float u_cell, u_coarse, u_far, u_ages, u_hasKinds;
 layout(location = 0) out vec4 o_rain;   // level, snow, ice, covered
 layout(location = 1) out vec4 o_way;    // units of the ground a minute, east and south; 1 where the radar was asked, 0 where it was not; levels a km
-const float DEG = 57.29577951308232;
-
-vec2 degrees_(vec2 u) {
-    float d = u.y * u_sky.y, h = d * .5, h2 = h * h, sh = h * (1. + h2 / 6. * (1. + h2 / 20. * (1. + h2 / 42.))), ch = 1. + h2 * .5 * (1. + h2 / 12. * (1. + h2 / 30.));
-    float up = 2. * (u_sky.w * ch + u_sky.z * sh) * sh, x = up / (1. + u_sky.z * (u_sky.z + up)), x2 = x * x;
-    float a = abs(x) < .4 ? x * (1. - x2 * (1. / 3. - x2 * (.2 - x2 / 7.))) : atan(x);
-    return vec2(u.x * u_sky.x, -a * DEG);
-}
-vec4 b3(float f) { float g = 1. - f; return vec4(g * g * g, 3. * f * f * f - 6. * f * f + 4., 3. * g * g * g - 6. * g * g + 4., f * f * f) / 6.; }
+//+ degrees.glsl
 // level, snow, covered of a scan, through a round brush, and whether it was fetched here: that fades towards the rim, so that no edge of a picture is ever seen
 vec4 scan(sampler2D s, vec4 at, vec4 open, vec2 p) {
     vec2 uv = at.xy + p * at.zw, n = u_nation.xy + p * u_nation.zw;

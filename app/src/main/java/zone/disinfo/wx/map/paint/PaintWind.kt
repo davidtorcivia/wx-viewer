@@ -20,8 +20,8 @@ internal object PaintWind {
     private const val SOFT = 4.0
 
     /** Some tens of milliseconds of work. */
-    fun of(ground: AirGround, grid: RadarGrid): AirHour {
-        val net = AirNet.of(ground, grid, SOFT) ?: return AirHour.nothing(ground)
+    fun of(ground: AirGround, grid: RadarGrid, near: RadarGrid? = null): AirHour {
+        val net = AirNet.of(ground, grid, near, SOFT) ?: return AirHour.nothing(ground)
         val (east, north) = net.layers
         val data = FloatArray(east.size * AirHour.EACH)
         for (o in east.indices) {

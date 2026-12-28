@@ -81,11 +81,11 @@ internal object PaintWarmth {
     }
 
     /** Some tens of milliseconds of work; where no number is known, nothing but the end of them. */
-    fun of(ground: AirGround, grid: RadarGrid, celsius: Boolean = false): AirHour {
+    fun of(ground: AirGround, grid: RadarGrid, celsius: Boolean = false, near: RadarGrid? = null): AirHour {
         val columns = ground.columns
         val rows = ground.rows
         val out = FloatArray(columns * rows * AirHour.EACH)
-        val net = AirNet.of(ground, grid, soft(ground.zoom)) ?: return AirHour.nothing(ground)
+        val net = AirNet.of(ground, grid, near, soft(ground.zoom)) ?: return AirHour.nothing(ground)
         val t = net.layers[0]
         val scale = grid.meta.scale.toFloat()
         for (o in t.indices) t[o] /= scale

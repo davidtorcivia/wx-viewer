@@ -18,6 +18,7 @@ uniform int u_gaps;
 uniform vec4 u_gap[12];                  // bare paper: middle and half size, dp from the middle of the map
 out vec4 o;                             // the paint on its paper
 //+ tooth.glsl
+//+ ruling.glsl
 // the level on the scale of what falls: one step of rain is not one step of snow. x level, y how much steeper
 vec2 own(float l, float at[6]) {
     vec2 r = vec2(0);
@@ -102,12 +103,9 @@ void main() {
     // Ground for which no scan was asked yet is plain paper: neither dry nor without radar.
     D *= wash.z; R *= wash.z; W *= wash.z;
     vec3 col = exp(-max(D, 0.) * (u_rainInk * wet + u_snowInk * snow + u_iceInk * ice) - max(R, 0.) * u_worstInk - max(W, 0.) * u_heavyInk);
-    // Where no radar looks, the sheet says so by a thin ruling. That is not the same as dry.
     float blind = (1. - smoothstep(.38, .62, was.w + n.b * .3)) * wash.z;
     if (blind > 0.) {
-        float r = (u_net.x + g.x + u_net.y + g.y) / 8., far = abs(fract(r) - .5), between = abs(fract(r + .5) - .5), dp = 8. * .7071 * u_view.w;
-        float ruled = max((1. - smoothstep(.25, .75, (.5 - far) * dp)), (1. - smoothstep(.25, .75, (.5 - between) * dp)) * u_mix);
-        col *= exp(-blind * (.05 + .22 * ruled * (1. - bare)) * u_noRadarInk);
+        col *= ruling((u_net.x + g.x + u_net.y + g.y) / 8., blind, bare);
     }
     o = vec4(u_paper * (1. + (grain * .05 + n.g * .02)) * col, 1.);
 }

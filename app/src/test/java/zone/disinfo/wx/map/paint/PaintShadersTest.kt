@@ -26,14 +26,14 @@ class PaintShadersTest {
         val asked = shaders.values.flatMap(::uniforms).toSet()
         val named = Regex(""""(u_\w+)"""").findAll(press).map { it.groupValues[1] }.toMutableSet()
         named += listOf("u_was0", "u_was1", "u_was2")
-        named += listOf("u_a", "u_b", "u_fa", "u_fb", "u_kinds").map { it + "At" }
+        named += listOf("u_a", "u_b", "u_fa", "u_fb", "u_kinds", "u_here", "u_next", "u_way").map { it + "At" }
         assertEquals("asked but never given", emptySet<String>(), asked - named)
         assertEquals("given but never asked for", emptySet<String>(), named - asked)
     }
 
     @Test
     fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
-        assertEquals(15, shaders.size)
+        assertEquals(19, shaders.size)
         assertTrue("a line that asks for another file is left over", shaders.values.none { "//+" in it })
         for ((name, text) in shaders) {
             assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
@@ -65,10 +65,24 @@ class PaintShadersTest {
         assertTrue("u_brush.x > 0. ? brushed(" in shaders.getValue("airlay.frag"))
     }
 
+    /** Clouds are finer than any net, so theirs is read once more; and lightning asks for no texture at all but its own picture. */
+    @Test
+    fun cloudsAndLightningAreNoDearerThanTheRain() {
+        assertEquals(5, reads(shaders.getValue("cloud.frag").substringAfter("void main()"), "tooth" to 2))
+        // A dot of their fine net: four in each of two pictures, and the way between them.
+        val sky = shaders.getValue("sky.frag")
+        assertEquals(4, reads(sky.substringAfter("vec4 cloud(").substringBefore("void main()")))
+        assertEquals(9, reads(sky.substringAfter("void main()"), "cloud" to 4))
+        for (free in listOf("strike.frag", "strike.vert")) assertEquals(0, Regex("""\btexture\w*\(""").findAll(shaders.getValue(free)).count())
+    }
+
     /** The paper, its waves and its grain are the same under every layer: one text for all. */
     @Test
     fun theAirLiesOnThePaperOfTheRain() {
-        for ((piece, users) in mapOf("tooth.glsl" to listOf("paint.frag", "air.frag"), "paper.glsl" to listOf("lay.frag", "airlay.frag"))) {
+        for ((piece, users) in mapOf(
+            "tooth.glsl" to listOf("paint.frag", "air.frag", "cloud.frag"), "paper.glsl" to listOf("lay.frag", "airlay.frag"), "ends.glsl" to listOf("air.frag", "cloud.frag"),
+            "ruling.glsl" to listOf("paint.frag", "air.frag", "cloud.frag"), "degrees.glsl" to listOf("field.frag", "sky.frag"),
+        )) {
             val text = File(files, piece).readText().trim()
             for (u in users) {
                 assertTrue("$u without $piece", text in shaders.getValue(u))
@@ -77,6 +91,7 @@ class PaintShadersTest {
         }
         assertTrue("uniform float u_at[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
         assertTrue("uniform vec3 u_coats[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
+        assertTrue("uniform vec4 u_shore[${AirInks.COATS}];" in shaders.getValue("air.frag"))
     }
 
     /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */
