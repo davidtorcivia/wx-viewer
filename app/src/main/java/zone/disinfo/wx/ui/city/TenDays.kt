@@ -37,7 +37,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -184,18 +186,22 @@ private fun DayRow(lie: PageLie, at: DaysLie, day: PageDay, ink: Color, broad: I
     val picture = Modifier.width(share.dp).height(at.printHigh.dp).drawBehind { dayPrint(print(), ink) }
     Box(
         Modifier.fillMaxWidth().then(if (at.isStacked) Modifier.heightIn(min = at.high.dp) else Modifier.height(at.high.dp)).drawBehind { if (isCut) drawRect(ink.copy(alpha = .18f), Offset.Zero, Size(size.width, .8f * this.density)) }
-            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onDay).semantics { contentDescription = spoken }.testTag("day_${day.day}"),
+            // One button that says the whole day. With anything under it, Android would hang what it says on a second node that cannot be touched.
+            .testTag("day_${day.day}").clearAndSetSemantics {
+                contentDescription = spoken
+                role = Role.Button
+                onClick { onDay(); true }
+            }.clickable(remember { MutableInteractionSource() }, null, onClick = onDay),
         Alignment.CenterStart,
     ) {
-        val words = Modifier.clearAndSetSemantics {}
-        if (at.isStacked) Column(words.padding(vertical = (if (at.isTight) 2 else 6).dp)) {
+        if (at.isStacked) Column(Modifier.padding(vertical = (if (at.isTight) 2 else 6).dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 text(short, Face.HERE, Modifier.weight(1f), line = Face.HERE.size * l * 1.1f)
                 degrees()
             }
             Box(picture)
             day.says?.let { text(it, Face.CARD, Modifier.padding(top = (if (at.isTight) 1 else 3).dp), lines = if (at.isTight) 1 else 2) }
-        } else Column(words) {
+        } else Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width((at.name * l).dp)) {
                     text(if (at.isLow) short else name, Face.HERE, line = Face.HERE.size * l * 1.12f)
