@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -65,7 +66,8 @@ import zone.disinfo.wx.ui.assertRadarControlsAtFieldTop
  */
 @RunWith(AndroidJUnit4::class)
 class WeatherAppE2eTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createEmptyComposeRule(onMainThread())
     @get:Rule val testName = TestName()
     private val instrumentation
         get() = InstrumentationRegistry.getInstrumentation()

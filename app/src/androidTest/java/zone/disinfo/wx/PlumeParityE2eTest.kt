@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -25,7 +26,8 @@ import zone.disinfo.wx.data.*
 /** Production Activity/navigation/renderers with explicitly synthetic cached ensemble data. */
 @RunWith(AndroidJUnit4::class)
 class PlumeParityE2eTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createEmptyComposeRule(onMainThread())
     @get:Rule val name = TestName()
     private val instrumentation
         get() = InstrumentationRegistry.getInstrumentation()
