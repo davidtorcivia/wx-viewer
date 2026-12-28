@@ -15,7 +15,7 @@ Two sizes count, both in decimal megabytes:
   whether the limit is meant for Android 8 too, the owner of the app has not said yet.
 
 The scenes of the cities, assets/cities/*.pack, are counted for themselves: both sizes are those of the app without them, and
-they have limits of their own. So have the same scenes laid open, assets/cities/*.quick, which spare the phone the unpacking. They are packed already, so a ZIP takes off hardly anything. The settings of all other places, assets/sheets/*.sheets, are counted in the
+they have limits of their own. So have the same scenes laid open, assets/cities/*.quick, which spare the phone the unpacking, and their first pictures, assets/cities/*.looks. They are packed already, so a ZIP takes off hardly anything. The settings of all other places, assets/sheets/*.sheets, are counted in the
 same way, with limits of their own.
 """
 import argparse
@@ -33,6 +33,9 @@ CITIES_LIMIT = 8_000_000  # It was 5, for five cities. Whose decision this is: d
 # The cities laid open, for a quick first picture. The owner on 25 December 2026: lift the limit as needed, the point is to keep things small; on 28 December: dramatically quicker.
 QUICK_LIMIT = 2_500_000
 QUICKS_LIMIT = 16_000_000
+# The sharp first pictures of the cities. The owner on 28 December 2026: still too slow to the first picture.
+LOOK_LIMIT = 3_000_000
+LOOKS_LIMIT = 16_000_000
 # One setting, and all of them. The director of the pictures has set these; the owner has not said yet whether they hold: docs/app-size.md.
 SETTING_LIMIT = 4_000_000
 SETTINGS_LIMIT = 32_000_000
@@ -41,6 +44,7 @@ LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")
 CITY = re.compile(r"assets/cities/([^/]+)\.pack$")
 QUICK = re.compile(r"assets/cities/([^/]+)\.quick$")
+LOOK = re.compile(r"assets/cities/([^/]+)\.looks$")
 SETTING = re.compile(r"assets/sheets/([^/]+)\.sheets$")
 
 
@@ -73,7 +77,7 @@ def packed(path):
 
 def measure(path):
     path = Path(path)
-    parts, types, written_out, written_out_8, cities, quicks, settings, sent, sent_quicks, sent_settings = {}, set(), 0, 0, {}, {}, {}, 0, 0, 0
+    parts, types, written_out, written_out_8, cities, quicks, looks, settings, sent, sent_quicks, sent_looks, sent_settings = {}, set(), 0, 0, {}, {}, {}, {}, 0, 0, 0, 0
     with zipfile.ZipFile(path) as app:
         for entry in app.infolist():
             part = kind(entry.filename)
@@ -86,6 +90,10 @@ def measure(path):
             if quick:
                 quicks[quick[1]] = entry.compress_size
                 sent_quicks += len(zlib.compress(app.read(entry), 9))
+            look = LOOK.match(entry.filename)
+            if look:
+                looks[look[1]] = entry.compress_size
+                sent_looks += len(zlib.compress(app.read(entry), 9))
             setting = SETTING.match(entry.filename)
             if setting:
                 settings[setting[1]] = entry.compress_size
@@ -102,10 +110,10 @@ def measure(path):
     size = path.stat().st_size
     parts["file list, alignment, signature"] = size - sum(parts.values())
     return {"name": path.name, "types": sorted(types), "parts": parts, "file": size,
-            "cities": cities, "cities_download": sent, "quicks": quicks, "quicks_download": sent_quicks, "settings": settings, "settings_download": sent_settings,
-            "download": packed(path) - sent - sent_quicks - sent_settings,
-            "installed": size + written_out - pictures(cities, quicks, settings),
-            "installed_8": size + written_out_8 - pictures(cities, quicks, settings)}
+            "cities": cities, "cities_download": sent, "quicks": quicks, "quicks_download": sent_quicks, "looks": looks, "looks_download": sent_looks, "settings": settings, "settings_download": sent_settings,
+            "download": packed(path) - sent - sent_quicks - sent_looks - sent_settings,
+            "installed": size + written_out - pictures(cities, quicks, looks, settings),
+            "installed_8": size + written_out_8 - pictures(cities, quicks, looks, settings)}
 
 
 def pictures(*kinds):
@@ -131,6 +139,12 @@ def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
     if sum(app["quicks"].values()) > QUICKS_LIMIT:
         out.append(f"{app['name']}: all open cities, {sum(app['quicks'].values()):,} bytes, are over the limit of {QUICKS_LIMIT:,}; "
                    f"{heaviest(app, 'quicks')} is the heaviest")
+    for city, size in app["looks"].items():
+        if size > LOOK_LIMIT:
+            out.append(f"{app['name']}: the first pictures of {city}, {size:,} bytes, are over the limit of {LOOK_LIMIT:,}")
+    if sum(app["looks"].values()) > LOOKS_LIMIT:
+        out.append(f"{app['name']}: all first pictures, {sum(app['looks'].values()):,} bytes, are over the limit of {LOOKS_LIMIT:,}; "
+                   f"{heaviest(app, 'looks')} are the heaviest")
     for land, size in app["settings"].items():
         if size > SETTING_LIMIT:
             out.append(f"{app['name']}: the setting {land}, {size:,} bytes, is over the limit of {SETTING_LIMIT:,}")
@@ -165,10 +179,12 @@ def table(apps):
     rows.append([f"heaviest city (limit {mb(CITY_LIMIT)})", *(heaviest(app) if app["cities"] else "none" for app in apps)])
     rows.append([f"**cities laid open** (limit {mb(QUICKS_LIMIT)})", *(mb(sum(app["quicks"].values())) for app in apps)])
     rows.append([f"heaviest open city (limit {mb(QUICK_LIMIT)})", *(heaviest(app, "quicks") if app["quicks"] else "none" for app in apps)])
+    rows.append([f"**first pictures of the cities** (limit {mb(LOOKS_LIMIT)})", *(mb(sum(app["looks"].values())) for app in apps)])
+    rows.append([f"heaviest first pictures (limit {mb(LOOK_LIMIT)})", *(heaviest(app, "looks") if app["looks"] else "none" for app in apps)])
     rows.append([f"**settings** (limit {mb(SETTINGS_LIMIT)})", *(mb(sum(app["settings"].values())) for app in apps)])
     rows.append([f"heaviest setting (limit {mb(SETTING_LIMIT)})", *(heaviest(app, "settings") if app["settings"] else "none" for app in apps)])
-    rows.append(["download with all", *(mb(app["download"] + app["cities_download"] + app["quicks_download"] + app["settings_download"]) for app in apps)])
-    rows.append(["installed with all", *(mb(app["installed"] + pictures(app["cities"], app["quicks"], app["settings"])) for app in apps)])
+    rows.append(["download with all", *(mb(app["download"] + app["cities_download"] + app["quicks_download"] + app["looks_download"] + app["settings_download"]) for app in apps)])
+    rows.append(["installed with all", *(mb(app["installed"] + pictures(app["cities"], app["quicks"], app["looks"], app["settings"])) for app in apps)])
     return "\n".join(f"| {' | '.join(row)} |" for row in rows)
 
 

@@ -32,6 +32,12 @@ internal class QuickPack private constructor(private val open: () -> InputStream
 
     fun hasBlock(name: String) = BLOCK + name in pieces
 
+    /** The names of the finished pictures, `clear@12`: a weather and a clock. */
+    val looks: List<String> get() = pieces.keys.filter { it.startsWith(LOOK) }.map { it.removePrefix(LOOK) }.sorted()
+
+    /** One of them, as WebP. */
+    fun look(name: String): ByteArray? = pieces[LOOK + name]?.let { piece -> bytes(piece)?.takeIf { crc(it) == piece.crc } }
+
     private fun words(name: String): String? {
         val piece = pieces[name] ?: return null
         val packed = bytes(piece) ?: return null
@@ -61,6 +67,8 @@ internal class QuickPack private constructor(private val open: () -> InputStream
 
     companion object {
         const val ENDING = ".quick"
+        /** Of the file beside it that holds the finished pictures, in the same form. `scripts/places/looks.js` prints them. */
+        const val LOOKS = ".looks"
         private val MARK = "CITYQUIK".toByteArray()
         private const val EDITION = 1
         private const val HEAD = 8 + 4 + 32 + 4 + 4
@@ -70,6 +78,7 @@ internal class QuickPack private constructor(private val open: () -> InputStream
         private const val TABLE = "table"
         private const val TEXT = "text "
         private const val BLOCK = "block "
+        private const val LOOK = "look "
 
         /** Null if there is none, or none for the pack with this checksum. */
         fun of(sha256: String, open: () -> InputStream): QuickPack? = try {

@@ -29,7 +29,7 @@ pack is old, or the app's press does something else than the web's. That is a fa
 ```sh
 scripts/places/add <city>.pack --lat 39.95 --lon -75.17 --km 40 --kit <art library>/kit
 ```
-It writes the pack, the same laid open for a quick first picture (`<city>.quick`) and its line in the catalogue (all in `app/src/main/assets/cities/`) and its check values (`app/src/test/resources/cities-golden.txt`), and runs every test that goes through the cities.
+It writes the pack, the same laid open for a quick first picture (`<city>.quick`), its finished first pictures (`<city>.looks`, printed with the kit: a minute or two) and its line in the catalogue (all in `app/src/main/assets/cities/`) and its check values (`app/src/test/resources/cities-golden.txt`), and runs every test that goes through the cities.
 If one of them fails, all is taken out again and the test is named. `scripts/places/remove <city>` takes a city out at any later time, and lists what else speaks of it.
 
 **4. Write down**, by hand:

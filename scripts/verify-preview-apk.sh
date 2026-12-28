@@ -40,6 +40,10 @@ if [ "$(sed -nE 's#^assets/cities/(.*)\.quick$#\1#p' <<< "$entries" | sort)" != 
   echo "Preview does not carry every city laid open" >&2
   exit 1
 fi
+if [ "$(sed -nE 's#^assets/cities/(.*)\.looks$#\1#p' <<< "$entries" | sort)" != "$kit" ]; then
+  echo "Preview does not carry the first pictures of every city" >&2
+  exit 1
+fi
 # The same for the settings of all other places.
 lands=$(unzip -p "$apk" assets/sheets/catalogue.json | grep -oE '"land": *"[a-z]+"' | grep -oE '[a-z]+"$' | tr -d '"')
 for land in plains $lands; do

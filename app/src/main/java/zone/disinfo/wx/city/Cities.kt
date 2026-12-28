@@ -163,13 +163,15 @@ internal class Cities(
     private fun builtIn(entry: CityEntry): CityPack? = if (entry.sha256 in broken) null else try {
         // One byte more than is told, to see whether there is more.
         val bytes = built("${entry.city}.pack").use { it.upTo(entry.bytes + 1) }
-        if (bytes.size == entry.bytes && CityStore.sha256(bytes) == entry.sha256) opened(bytes, entry.city, entry.version, entry.sha256, QuickPack.of(entry.sha256) { built(entry.city + QuickPack.ENDING) }) else null
+        if (bytes.size == entry.bytes && CityStore.sha256(bytes) == entry.sha256) opened(bytes, entry.city, entry.version, entry.sha256, beside(entry, QuickPack.ENDING), beside(entry, QuickPack.LOOKS)) else null
     } catch (_: IOException) {
         null
     }
 
-    private fun opened(bytes: ByteArray, city: String, version: Int, sha256: String, quick: QuickPack? = null): CityPack? = try {
-        CityPack.open(bytes, sha256, quick).takeIf { it.city == city && it.version == version }
+    private fun beside(entry: CityEntry, ending: String) = QuickPack.of(entry.sha256) { built(entry.city + ending) }
+
+    private fun opened(bytes: ByteArray, city: String, version: Int, sha256: String, quick: QuickPack? = null, looks: QuickPack? = null): CityPack? = try {
+        CityPack.open(bytes, sha256, quick, looks).takeIf { it.city == city && it.version == version }
     } catch (_: PackRefused) {
         null
     }

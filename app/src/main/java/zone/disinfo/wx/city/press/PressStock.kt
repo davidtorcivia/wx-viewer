@@ -3,6 +3,7 @@ package zone.disinfo.wx.city.press
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -32,6 +33,9 @@ internal interface PressStock {
 
     /** `cu`, the clouds: body, shade, line, bank of fog, one under the other. `dk`, the closed cover, in the same way. */
     fun clouds(): Map<String, Grey>
+
+    /** Programs that the chip has compiled before; null where none are kept. */
+    val programs: ProgramShelf? get() = null
 
     /** The hairs of the paper, 2 dots a unit. */
     fun hairs(seed: Int): Grey
@@ -84,6 +88,7 @@ internal interface PressStock {
 internal class AssetStock(context: Context) : PressStock {
     private val assets = context.applicationContext.assets
     private val kept = File(context.applicationContext.cacheDir, "press-grain.$TURN")
+    override val programs: ProgramShelf by lazy { shelf(context.applicationContext) }
 
     override fun grain(): Map<String, Grey> = tiles() + listOf("tB" to "arcs", "tD" to "breaks", "tG" to "pricks").associate { (tile, file) -> tile to picture(file) }
 
@@ -152,6 +157,13 @@ internal class AssetStock(context: Context) : PressStock {
     private fun crc(all: ByteArray) = CRC32().apply { update(all, 0, SIZE) }.value
 
     private companion object {
+        /** One for the app: it counts its starts. */
+        private var shelf: ProgramShelf? = null
+
+        private fun shelf(app: Context) = synchronized(this) {
+            shelf ?: ProgramShelf(File(app.cacheDir, "press-programs"), Build.FINGERPRINT).also { shelf = it }
+        }
+
         val ONCE = Any()
         /** Goes up when the tiles are reckoned in another way. */
         const val TURN = 1

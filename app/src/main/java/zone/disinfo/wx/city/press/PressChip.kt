@@ -11,12 +11,12 @@ import zone.disinfo.wx.print.ChipRefused
  * The few things the press asks of OpenGL ES 3, and a count of what lies on the chip. It belongs to one thread and to the context that is
  * current there. Nothing here ever copies one texture into another, and there are no layers: pictures broke over both on real phones.
  */
-internal class PressChip {
+internal class PressChip(/** Where programs lie that were compiled before. */ private val shelf: ProgramShelf? = null) {
     class Texture(val id: Int, val width: Int, val height: Int, val bytes: Int) {
         var isGone = false
     }
 
-    class Program(val id: Int, val name: String, val units: List<String>, val shaders: List<Int>) {
+    class Program(val id: Int, val name: String, val units: List<String>, val shaders: List<Int>, /** Under which it is to be kept; null if it is, or if nothing is. */ var key: String? = null) {
         private val places = HashMap<String, Int>()
         fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
         fun one(name: String, v: Int) = GLES30.glUniform1i(at(name), v)
@@ -126,7 +126,10 @@ internal class PressChip {
      * Gives the text to the chip without waiting: many chips make several programs at once. [finish] asks what became of it.
      */
     fun program(name: String, vertex: String, fragment: String): Program {
+        val key = shelf?.takeIf { keeps }?.key(chip, vertex, fragment)
+        if (key != null) kept(name, key, fragment)?.let { return it }
         val id = GLES30.glCreateProgram()
+        if (key != null) GLES30.glProgramParameteri(id, GLES30.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GLES30.GL_TRUE)
         val shaders = listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment).map { (kind, text) ->
             GLES30.glCreateShader(kind).also {
                 GLES30.glShaderSource(it, text)
@@ -135,7 +138,46 @@ internal class PressChip {
             }
         }
         GLES30.glLinkProgram(id)
-        return Program(id, name, PressPrograms.samplers(fragment), shaders)
+        return Program(id, name, PressPrograms.samplers(fragment), shaders, key).also { if (key != null) unkept += it }
+    }
+
+    private val chip by lazy { listOf(GLES30.GL_VENDOR, GLES30.GL_RENDERER, GLES30.GL_VERSION).joinToString(" ") { GLES30.glGetString(it).orEmpty() } }
+    /** Some chips give nothing back. */
+    private val keeps by lazy { one[0] = 0; GLES30.glGetIntegerv(GLES30.GL_NUM_PROGRAM_BINARY_FORMATS, one, 0); one[0] > 0 }
+    private val unkept = ArrayDeque<Program>()
+
+    /** The program as it was compiled another time, or null. The chip may refuse it at any time, after an update of the system for one. */
+    private fun kept(name: String, key: String, fragment: String): Program? {
+        val it = shelf?.take(key) ?: return null
+        val id = GLES30.glCreateProgram()
+        GLES30.glProgramBinary(id, it.format, direct(it.bytes.size).put(it.bytes).flip(), it.bytes.size)
+        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, one, 0)
+        if (one[0] != 0) return Program(id, name, PressPrograms.samplers(fragment), emptyList())
+        GLES30.glDeleteProgram(id)
+        // A refusal is no fault of the press.
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+        shelf.drop(key)
+        return null
+    }
+
+    /**
+     * For a quiet moment after the first picture: takes the next compiled program back from the chip and gives what is to be written to [aside]. False if there is none left.
+     */
+    fun keepNext(aside: (() -> Unit) -> Unit): Boolean {
+        val shelf = shelf ?: return false
+        val p = unkept.removeFirstOrNull() ?: return false
+        val key = p.key ?: return true
+        p.key = null
+        GLES30.glGetProgramiv(p.id, GLES30.GL_PROGRAM_BINARY_LENGTH, one, 0)
+        val size = one[0]
+        if (size <= 0) return true
+        val bytes = direct(size)
+        val format = IntArray(1)
+        GLES30.glGetProgramBinary(p.id, size, one, 0, format, 0, bytes)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR || one[0] !in 1..size) return true
+        val all = ByteArray(one[0]).also { bytes.position(0); bytes.get(it) }
+        aside { shelf.keep(key, ProgramShelf.Kept(format[0], all)) }
+        return true
     }
 
     fun finish(p: Program) {

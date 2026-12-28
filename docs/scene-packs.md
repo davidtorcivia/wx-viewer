@@ -151,6 +151,13 @@ Every phone undoes that in its own compiled code. The blocks are read one by one
 - `scripts/places/add` writes it. `QuickPackTest` unpacks every pack and holds each dot against it. By hand: `PLACE_QUICK=<city>`, or `all`, before the test.
 - It weighs two to three times as much as its pack ([app size](app-size.md)). A host needs only the packs: a fetched city is unpacked once and then lies in the cache.
 
+### Its first pictures
+Beside pack and `.quick` lies `<city>.looks`: finished prints of the city in the same container, made by the kit's own press (`scripts/places/looks.js`), as sharp as the page. `FinishedLooks` shows the one nearest to the hour and the weather until the
+press has printed its own; the small ones inside the pack are for wherever a picture is small, and for a city that has no `.looks` or a damaged one. A city that slides on tall phones has a second set, whose names end in `~0`.
+`scripts/places/add` makes them, `QuickPackTest` asks that every city has them.
+
+**The programs of the chip** are kept between two starts (`ProgramShelf.kt`): to translate them is a good part of the first second. They belong to one chip, one driver and one text of the program; whatever does not fit is translated anew.
+
 What else the first picture does not wait for: of the finished pictures only the two that are needed are unpacked; the grain of the wood, reckoned once for each phone, is begun when the app opens with the painted pages on, and made on all cores.
 
 What an engine must keep to:

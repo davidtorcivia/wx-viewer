@@ -17,18 +17,21 @@ import zone.disinfo.wx.city.CityPack
  * The finished pictures of a city: small, of the whole sheet, with nobody in them, a few hours of each weather. For any other light the two that
  * come nearest together are mixed. How near a picture is, its light says by the same rules by which the press prints.
  */
-internal class FinishedLooks private constructor(private val lights: List<Light>, /** The picture of this number, unpacked; null if it cannot be. */ private val read: (Int) -> Pixels?) {
-    constructor(pictures: List<Pixels>, lights: List<Light>) : this(lights, pictures::get) {
+internal class FinishedLooks private constructor(private val lights: List<Light>, /** The picture of this number, unpacked; null if it cannot be. */ private val kept: Int = KEPT, /** The slide at which they are printed. */ val slide: Double = 1.0, private val read: (Int) -> Pixels?) {
+    constructor(pictures: List<Pixels>, lights: List<Light>) : this(lights, read = pictures::get) {
         require(pictures.size == lights.size && pictures.isNotEmpty()) { "${pictures.size} pictures, ${lights.size} lights" }
         require(pictures.all { it.width == pictures[0].width && it.height == pictures[0].height }) { "pictures of several sizes" }
     }
 
     /** A page needs two of them, a wall of days a few more: only those are unpacked, and the last ones stay. */
     private val lately = object : LinkedHashMap<Int, Pixels>(8, .75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<Int, Pixels>) = size > KEPT
+        override fun removeEldestEntry(eldest: Map.Entry<Int, Pixels>) = size > kept
     }
 
     private fun picture(i: Int): Pixels? = synchronized(lately) { lately[i] ?: read(i)?.also { lately[i] = it } }
+
+    /** Forgets what is unpacked. */
+    fun rest() = synchronized(lately) { lately.clear() }
 
     /** How many there are that can be unpacked. All of them are, one after the other. */
     fun readable(): Int = lights.indices.count { read(it) != null }
@@ -68,7 +71,7 @@ internal class FinishedLooks private constructor(private val lights: List<Light>
         if (t < .004) return picture(i)
         if (t > .996) return picture(j)
         val a = picture(i) ?: return picture(j)
-        val b = picture(j) ?: return a
+        val b = picture(j)?.takeIf { it.width == a.width && it.height == a.height } ?: return a
         val part = (t * 256).toInt()
         return Pixels(a.width, a.height, IntArray(a.dots.size) { k ->
             var c = 255 shl 24
@@ -87,7 +90,29 @@ internal class FinishedLooks private constructor(private val lights: List<Light>
         private const val MIXED = .004
         private const val KEPT = 6
 
-        /** Null if the pack has none. */
+        private const val LOW = "~0"
+        /** Of the sharp ones only the two of the page stay: five megabytes each. */
+        private const val PAIR = 2
+
+        /** `clear@12`: a weather and a clock. `~0` behind it: printed at slide 0, for tall pages of a city whose land goes with the page. */
+        private fun wish(name: String): Wish? {
+            val weather = Weather.entries.find { it.name.equals(name.substringBefore('@'), ignoreCase = true) } ?: return null
+            return Wish(weather, name.substringAfter('@', "").toDoubleOrNull()?.takeIf { it in 0.0..24.0 } ?: return null, AMOUNT)
+        }
+
+        /** Those that lie beside a built-in pack, as fine as the glass needs them. Nothing falls in them, and neither sun nor moon hangs there. Null if there are none. */
+        fun sharp(pack: CityPack, numbers: CityNumbers, case: PictureCase, /** That of the page. */ slide: Double = 1.0): FinishedLooks? {
+            val file = pack.looks ?: return null
+            val low = file.looks.filter { it.endsWith(LOW) }
+            val isLow = slide < .5 && low.isNotEmpty()
+            val all = (if (isLow) low else file.looks - low.toSet()).mapNotNull { name -> wish(name.removeSuffix(LOW))?.let { name to it } }
+            if (all.isEmpty()) return null
+            val by = CityLight(numbers)
+            val hours = numbers.example()
+            return FinishedLooks(all.map { (_, wish) -> by.at(hours, 0.0, wish) }, PAIR, if (isLow) 0.0 else 1.0) { i -> file.look(all[i].first)?.let(case::read) }
+        }
+
+        /** The small ones in the pack itself. Null if it has none. */
         fun of(pack: CityPack, numbers: CityNumbers, case: PictureCase): FinishedLooks? {
             if (pack.parts.none { it.id == PART }) return null
             val by = CityLight(numbers)
@@ -96,14 +121,12 @@ internal class FinishedLooks private constructor(private val lights: List<Light>
             var size: Pair<Int, Int>? = null
             val lights = ArrayList<Light>()
             pack.pictures(PART) { about, file ->
-                // `clear@12`: a weather and a clock.
-                val weather = Weather.entries.find { it.name.equals(about.name.substringBefore('@'), ignoreCase = true) }
-                val clock = about.name.substringAfter('@', "").toDoubleOrNull()?.takeIf { it in 0.0..24.0 }
+                val wish = wish(about.name)
                 val mine = about.width to about.height
-                if (weather != null && clock != null && mine == (size ?: mine)) {
+                if (wish != null && mine == (size ?: mine)) {
                     size = mine
                     files += file
-                    lights += by.at(hours, 0.0, Wish(weather, clock, AMOUNT))
+                    lights += by.at(hours, 0.0, wish)
                 }
             }
             val (w, h) = size ?: return null
@@ -130,9 +153,9 @@ internal class FinishedLooks private constructor(private val lights: List<Light>
         private val PARTS = listOf(Tone.Part.lo to .35, Tone.Part.hi to .45, Tone.Part.sat to .12, Tone.Part.ta to 1.0, Tone.Part.tb to 1.0, Tone.Part.cl to .2, Tone.Part.shade to .1)
 
         /** Where they lie in a window, in dp: left, top, right, bottom. */
-        fun place(numbers: CityNumbers, look: PageCamera.Look): FloatArray {
-            // They are printed at slide 1. Where the land goes with the page they go with the land: with its nearest flats, of which most is seen.
-            val down = if (numbers.city.moves) (numbers.flats.maxByOrNull { abs(it.slide[1]) }?.slide?.get(1) ?: 0.0) * (look.slide - 1) else 0.0
+        fun place(numbers: CityNumbers, look: PageCamera.Look, /** At which they are printed. */ slide: Double = 1.0): FloatArray {
+            // Where the land goes with the page they go with the land: with its nearest flats, of which most is seen.
+            val down = if (numbers.city.moves) (numbers.flats.maxByOrNull { abs(it.slide[1]) }?.slide?.get(1) ?: 0.0) * (look.slide - slide) else 0.0
             return FloatArray(4) { ((numbers.city.master[it] - if (it % 2 == 0) look.x0 else look.y0 - down) * look.scale).toFloat() }
         }
     }

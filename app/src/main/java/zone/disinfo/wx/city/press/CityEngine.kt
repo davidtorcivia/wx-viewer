@@ -104,7 +104,7 @@ internal class CitySource(
             if (this.lie !== lie) return
             // One of the press that is no longer quite right is still better, with its people, until the press comes.
             if (page.prints[day.day] != null) continue
-            val picture = filled(finished?.at(lights.at(lie.hours, day.hour.toDouble())) ?: return, lie.placed)
+            val picture = filled(small?.at(lights.at(lie.hours, day.hour.toDouble())) ?: return, lie.placed)
             hang(day, picture, lie, printed = false)
         }
     }
@@ -119,10 +119,10 @@ internal class CitySource(
         synchronized(door) { if (!closed) page.prints[day.day] = print }
     }
 
-    private fun filled(picture: Pixels, placed: Placed, isSoft: Boolean = false): Pixels {
+    private fun filled(picture: Pixels, placed: Placed, isSoft: Boolean = false, slide: Double = 1.0): Pixels {
         val look = placed.look
         val window = placed.page.lay.let { it.width / (it.dots / look.scale) to it.height / (it.dots / look.scale) }
-        return FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers, look), isSoft)
+        return FirstPicture.fill(picture, window.first, window.second, FinishedLooks.place(numbers, look, slide), isSoft)
     }
 
     /** The same place, for a glass of other dots. */
@@ -156,7 +156,9 @@ internal class CitySource(
         val lately = if (look.hour == 0 && look.weather == null) last?.take(of(lie)) else null
         lately?.let(pictures::bitmap)?.let { return it.also { told("the last print") } }
         val light = if (look.weather == null) lights.at(lie.hours, look.hour / 4.0) else lights.at(lie.hours, 0.0, Wish(look.weather, look.clock / 4.0, look.amount))
-        val picture = finished?.at(light) ?: return null
+        val slide = lie.placed.look.slide
+        if (page.printed.isNaN()) sharp(slide)?.let { it.at(light)?.let { picture -> return pictures.bitmap(filled(picture, lie.placed, slide = it.slide)).also { told("a sharp finished picture") } } }
+        val picture = small?.at(light) ?: return null
         // Of a land that goes with a tall page the finished pictures have all but the things that stand still. Before the press prints them somewhere else only their colours are laid.
         val isSoft = numbers.city.moves && lie.placed.look.slide < .5 && !look.isAlone
         return pictures.bitmap(filled(picture, lie.placed, isSoft)).also { told("a finished picture") }
@@ -169,7 +171,21 @@ internal class CitySource(
     }
 
     private val lights = CityLight(numbers)
-    private val finished: FinishedLooks? by lazy { FinishedLooks.of(pack, numbers, pictures) }
+    /** The first picture of a page at this [slide]. */
+    @Synchronized
+    private fun sharp(slide: Double): FinishedLooks? {
+        val isLow = slide < .5
+        if (!isSharpRead || isLow != wasLow) sharp = FinishedLooks.sharp(pack, numbers, pictures, slide)
+        isSharpRead = true
+        wasLow = isLow
+        return sharp
+    }
+
+    private var sharp: FinishedLooks? = null
+    private var isSharpRead = false
+    private var wasLow = false
+    /** For walls, where they hang small, and for a fetched city. */
+    private val small: FinishedLooks? by lazy { FinishedLooks.of(pack, numbers, pictures) }
 
     private var isTold = false
 
@@ -280,6 +296,7 @@ internal class CitySource(
             if (first) wake()
             if (first) aside {
                 // For a quicker next time, when nobody waits any more.
+                sharp?.rest()
                 shelf.fill { !closed }
                 mayKeep = true
                 isFilled = true

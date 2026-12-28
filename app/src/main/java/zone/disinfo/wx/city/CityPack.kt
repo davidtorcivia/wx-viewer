@@ -28,6 +28,8 @@ internal class CityPack private constructor(
     val sha256: String,
     /** The same laid open, if it lies beside the pack. */
     val quick: QuickPack?,
+    /** Its finished pictures, sharp, if they lie beside the pack. */
+    val looks: QuickPack?,
 ) : AutoCloseable {
     val city: String = table.city
     val name: String = table.name
@@ -294,7 +296,7 @@ internal class CityPack private constructor(
         fun tableOf(bytes: ByteArray): String = ByteBuffer.wrap(bytes, 0, HEAD).order(ByteOrder.LITTLE_ENDIAN).let { utf8(unpacked(bytes, HEAD, it.getInt(12), it.getInt(16))) }
 
         /** Opens the file whose bytes these are; they are not copied and must not change. [quick] saves the unpacking of what is in it, and must be of this very file. */
-        fun open(bytes: ByteArray, sha256: String = "", quick: QuickPack? = null): CityPack {
+        fun open(bytes: ByteArray, sha256: String = "", quick: QuickPack? = null, looks: QuickPack? = null): CityPack {
             if (bytes.size < HEAD) no(Refusal.Short, "no head")
             if (MAGIC.indices.any { bytes[it] != MAGIC[it] }) no(Refusal.Magic, "no city pack")
             val head = ByteBuffer.wrap(bytes, 0, HEAD).order(ByteOrder.LITTLE_ENDIAN)
@@ -317,7 +319,7 @@ internal class CityPack private constructor(
             }
             val table = PlainJson.read(text) ?: no(Refusal.Head, "table makes no sense")
             val body = HEAD + packed.toInt()
-            return CityPack(bytes, body, table(table, bytes.size - body), sha256, quick)
+            return CityPack(bytes, body, table(table, bytes.size - body), sha256, quick, looks)
         }
 
         private fun table(o: JSONObject, bytes: Int): Table {

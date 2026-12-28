@@ -32,7 +32,7 @@ internal class PressHand(
     private val nanos: () -> Long = System::nanoTime,
     private val wake: () -> Unit,
 ) : ScenePress {
-    val chip = PressChip()
+    val chip = PressChip(stock.programs)
     private val city = mind.city
 
     /** Something that a worker reads. */
@@ -396,7 +396,7 @@ internal class PressHand(
 
     /** One piece of the programs and the laying. False if there is nothing to do, or somebody is still reading. */
     private fun place(): Boolean {
-        val making = opening ?: moreMaking?.takeIf { asksMore } ?: laying ?: moreMaking?.takeIf { hasPrinted } ?: return false
+        val making = opening ?: moreMaking?.takeIf { asksMore } ?: laying ?: moreMaking?.takeIf { hasPrinted } ?: return hasPrinted && chip.keepNext(::keep)
         if (making.hasNext()) return making.next() == Pace.More
         when (making) {
             opening -> opening = null
@@ -411,6 +411,21 @@ internal class PressHand(
             }
         }
         return true
+    }
+
+    /** Writes something that no picture waits for. If it cannot be, it is as if nobody had asked. */
+    private fun keep(what: () -> Unit) {
+        try {
+            worker.execute {
+                try {
+                    what()
+                } catch (e: Exception) {
+                    Log.w(TAG, "A program is not kept", e)
+                }
+            }
+        } catch (_: ChipRefused) {
+            // The city was let go meanwhile.
+        }
     }
 
     /** One piece of what is to be done for people. False if there is nothing to do now. */
@@ -486,6 +501,7 @@ internal class PressHand(
         sort = (if (p.wx1[2] > 0) 1 else 0) + (if (p.wx1[3] > 0) 2 else 0) + (if (p.wx1[1] > .02f) 4 else 0) + (if (p.nl > 0) 8 else 0) + (if (p.hasMore) 16 else 0)
         if (!hasPrinted) {
             told("the first picture")
+            stock.programs?.stands()
             if (moreMaking != null) wake()
         }
         hasPrinted = true

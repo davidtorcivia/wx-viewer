@@ -1,18 +1,19 @@
 # App size
 
-All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 28 December 2026 (version
+All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 28 December 2026, but for the first pictures and the packs, which were weighed as files a little later the same day (version
 0.2.7-preview, `preview` build), with the painted map, the city's weather page, all seven cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
 
-**The app, its cities and its settings are counted apart.** Eight scene packs are built in for now, 6.05 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), the same cities laid open for a quick first picture, 10.12 MB, and eleven settings
-for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 64.88 now.**
+**The app, its cities and its settings are counted apart.** Eight scene packs are built in for now, 6.05 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), the same cities laid open, 10.12 MB, with their first pictures, 10.54 MB, and eleven settings
+for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 64.88 with them, and 75.42 with the first pictures.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | the app without cities and settings | 7.42 | 17.98 | 7.01 | 14.88 | 8 / 20 |
 | cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72, San Francisco 0.50, Chicago 0.49 | - | 6.05 | - | 6.05 | - / 8, and 1 for each |
 | the same laid open: Atlanta 2.05, Augusta 1.74, Los Angeles 1.69, New York 1.38, Boston 1.27, San Francisco 1.05, Chicago 0.93 | - | 10.12 | - | 10.12 | - / 16, and 2.5 for each |
+| their first pictures: New York 2.58, Boston 1.55, Augusta 1.50, Atlanta 1.45, Los Angeles 1.37, Chicago 1.09, San Francisco 1.01 | - | 10.54 | - | 10.54 | - / 16, and 3 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 32, and 4 for each |
-| **together** | **53.71** | **64.88** | **53.30** | **61.78** | |
+| **together** | **64.25** | **75.42** | **63.84** | **72.32** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
@@ -20,6 +21,9 @@ The point is to keep things small, so whoever adds weight still says what weighs
 
 **The open cities** came on 28 December, when the owner asked for a dramatically quicker first picture. They are ten megabytes that say nothing new, and spare each phone seconds of unpacking. 2.5 MB for one and 16 MB for all
 were set by whoever did the work, after the owner's word that limits may be lifted as needed. When the cities are fetched from a host, they can go.
+
+**The first pictures** (`<city>.looks`) came the same evening, when the owner found the first picture still too slow, and its edges soft. They are finished prints of the same 37 hours and weathers that each pack holds small, sharp enough for the whole page, so that a
+page is right at once and not only when the press has printed. 3 MB for one and 16 MB for all were set by whoever did the work, on the same word of the owner. New York weighs most, for it has two sets: a tall phone sees more of its street.
 
 **The settings** came the same day as the limits of the cities: the owner wants them all in the app and lets it grow for them until they are fetched from a server. 4 MB for one and 32 MB for all were then set by whoever directed the work.
 

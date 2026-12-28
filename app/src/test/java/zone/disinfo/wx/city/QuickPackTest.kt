@@ -67,6 +67,31 @@ class QuickPackTest {
         }
     }
 
+    /** What stands on the page until the press has printed. */
+    @Test
+    fun `every city of the kit has its first pictures beside its pack, sharp, and for every page`() {
+        assertEquals("Run scripts/places/add", kit.map { it.city + QuickPack.LOOKS }.toSet(), PackKit.assets.list()!!.filter { it.endsWith(QuickPack.LOOKS) }.toSet())
+        for (city in kit.map { it.city }) {
+            val bytes = PackKit.file(city)
+            val sha = PackKit.sha(bytes)
+            val file = File(PackKit.assets, city + QuickPack.LOOKS)
+            val looks = checkNotNull(QuickPack.of(sha) { file.inputStream() }) { "$city.looks is not of this pack: run scripts/places/looks.js" }
+            val pack = CityPack.open(bytes, sha, looks = looks)
+            val numbers = CityNumbers.of(pack)
+            val small = ArrayList<String>()
+            pack.pictures("looks") { about, _ -> small += about.name }
+            val slides = numbers.city.slides
+            assertEquals(city, (small + if (0.0 in slides) small.map { "$it~0" } else emptyList()).toSet(), looks.looks.toSet())
+            val sizes = looks.looks.map { name -> checkNotNull(CityPack.webpSize(checkNotNull(looks.look(name)) { "$city $name" })) }.toSet()
+            assertEquals("$city: all of one size", 1, sizes.size)
+            val (w, h) = sizes.first()
+            val (left, top, right, bottom) = numbers.city.master
+            assertEquals(city, (bottom - top) / (right - left), h / w.toDouble(), .01)
+            assertTrue("$city: $w dots for ${right - left} units", w / (right - left) >= 1.2)
+            assertTrue("$city: ${file.length()} bytes", file.length() < 3_000_000)
+        }
+    }
+
     @Test
     fun `an open city is read without its pack being unpacked`() {
         val city = kit.first().city

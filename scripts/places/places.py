@@ -21,6 +21,9 @@ KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256"
 # Every test that goes through the cities of the catalogue.
 TESTS = ("*.city.CitiesTest", "*.city.CityPackTest", "*.city.press.CityEngineTest", "*.city.press.KitCitiesTest")
 
+# A city of the kit in the app: its pack, the same laid open, and its finished first pictures.
+BESIDE = ("pack", "quick", "looks")
+
 # Lays a pack open beside itself, for a quick first picture, and holds the two against each other.
 QUICK_TEST = ("*.city.QuickPackTest",)
 
@@ -66,7 +69,7 @@ class App:
         self.golden.write_text("".join(line + "\n" for line in sorted(rest + list(lines), key=lambda line: line.split(" ", 1)[0])))
 
     def files(self, city):
-        return self.catalogue, self.golden, self.assets / f"{city}.pack", self.assets / f"{city}.quick"
+        return self.catalogue, self.golden, *(self.assets / f"{city}.{ending}" for ending in BESIDE)
 
 
 def kilometres(a, b):
@@ -173,6 +176,13 @@ def golden(app, kit, city):
     return done.stdout.splitlines()
 
 
+def looks(app, kit, city, log):
+    """Prints the sharp first pictures of the city out of its pack with the kit's own press: a minute or two."""
+    pack = app.assets / f"{city}.pack"
+    if run(["node", "scripts/places/looks.js", str(kit.resolve()), str(pack), str(pack.with_suffix(".looks"))], app.root, log):
+        raise Stop(f"Its first pictures cannot be printed: node and playwright are needed, NODE_PATH says where they are. More in {log}\n{tail(log, 5)}")
+
+
 def say(title, lines):
     if lines:
         print(f"\n{title}")
@@ -180,7 +190,7 @@ def say(title, lines):
             print(f"  - {line}")
 
 
-def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle):
+def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=looks):
     parser = argparse.ArgumentParser(prog="scripts/places/add", description="Holds a finished city pack, or the sheets of a region, against the app, prints it with the app's own press and puts it in. docs/ADD_A_PLACE.md")
     parser.add_argument("pack", type=Path, help="<city>.pack, as the kit builds it, or <region>.sheets")
     parser.add_argument("--lat", type=float, help="middle of the circle in which people get this city, degrees north")
@@ -218,7 +228,7 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle):
         if args.check:
             print("\nNothing is wrong. Nothing was put in, for --check only looks.")
             return 0
-        put(app, line, data, args, values, test, folder / "log.txt")
+        put(app, line, data, args, values, test, pictures, folder / "log.txt")
         print(f"\n{line['name']} is in the app, for {line['km']:g} km around {line['lat']}, {line['lon']}. The tests that go through the cities passed.")
         print("Still to do by hand: docs/ADD_A_PLACE.md, from step 4.")
         return 0
@@ -260,7 +270,7 @@ def add_region(app, args, test):
     return 0
 
 
-def put(app, line, data, args, values, test, log):
+def put(app, line, data, args, values, test, pictures, log):
     """All of it or nothing: what fails leaves the app as it was."""
     city = line["city"]
     before = {f: f.read_bytes() if f.exists() else None for f in app.files(city)}
@@ -270,6 +280,8 @@ def put(app, line, data, args, values, test, log):
         app.write({**app.cities(), city: line})
         app.write_golden(city, values(app, args.kit, city))
         log.parent.mkdir(parents=True, exist_ok=True)
+        if line["kind"] == "kit":
+            pictures(app, args.kit, city, log)
         if line["kind"] == "kit" and test(app.root, QUICK_TEST, log, args.gradle.split(), PLACE_QUICK=city):
             raise Stop(f"\nIt cannot be laid open, so it was taken out again. More in {log}\n{failures(log)}")
         if test(app.root, TESTS, log, args.gradle.split()):
@@ -304,7 +316,7 @@ def remove(argv=None, app=None):
     name = cities.pop(args.city)["name"]
     app.write(cities)
     app.write_golden(args.city, [])
-    for ending in ("pack", "quick"):
+    for ending in BESIDE:
         (app.assets / f"{args.city}.{ending}").unlink(missing_ok=True)
     print(f"{name} is out: its pack, its line in the catalogue and its check values.")
     word = re.compile(rf"\b{re.escape(args.city)}\.pack\b|\"{re.escape(args.city)}\"|\b{re.escape(name)}\b")

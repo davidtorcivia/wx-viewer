@@ -96,7 +96,7 @@ class CitiesTest {
     @Test
     fun everyBuiltInPackIsTheOneInItsCatalogueAndWithinItsLimit() {
         val catalogue = PackKit.catalogue
-        assertEquals(PackKit.assets.list()!!.toSet(), (catalogue.entries.map { "${it.city}.pack" } + catalogue.entries.filter { it.kind == CityNumbers.KIND }.map { it.city + QuickPack.ENDING }).toSet() + "catalogue.json")
+        assertEquals(PackKit.assets.list()!!.toSet(), (catalogue.entries.map { "${it.city}.pack" } + catalogue.entries.filter { it.kind == CityNumbers.KIND }.flatMap { listOf(it.city + QuickPack.ENDING, it.city + QuickPack.LOOKS) }).toSet() + "catalogue.json")
         val licences = File("src/main/assets/licenses/Cities.txt").readText()
         for (e in catalogue.entries) {
             val b = PackKit.file(e.city)
