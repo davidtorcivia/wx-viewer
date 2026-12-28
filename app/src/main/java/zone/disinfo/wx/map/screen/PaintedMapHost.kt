@@ -15,10 +15,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +50,11 @@ import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.paint.AirInks
+import zone.disinfo.wx.map.paint.CloudSheet
 import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintArea
 import zone.disinfo.wx.map.paint.PaintCamera
+import zone.disinfo.wx.map.paint.PaintCloud
 import zone.disinfo.wx.map.paint.PaintGap
 import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
@@ -74,6 +79,7 @@ import zone.disinfo.wx.map.words.SurveyType
 import zone.disinfo.wx.map.words.Touched
 import zone.disinfo.wx.map.words.World
 import zone.disinfo.wx.ui.RadarBounds
+import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarMapCache
 import zone.disinfo.wx.ui.loadRadarFrames
 import zone.disinfo.wx.ui.loadRadarGrid
@@ -250,6 +256,13 @@ internal class PaintedMapHost(
             { System.currentTimeMillis() / 1000 },
         ) { aired() }
     private val airSheet = AirSheet(scope, air, ::ask)
+    private val bolts = MapStrikes(scope, ::loadStrikes, { System.currentTimeMillis() / 1000 }) { struck() }
+    private val offer = MapOffer(scope, ::something, { System.currentTimeMillis() / 1000 }) { offers() }
+    /** The layers of which there is something to show; one that was shown last time stands there until it is known. */
+    var offered by mutableStateOf(offer.offered(layer))
+        private set
+    /** Nobody has chosen yet: the layer is the one of last time. */
+    private var kept = true
     /** Where the numbers of the layer stand, and for what they were set there. */
     private var spots = emptyList<Pair<Double, Double>>()
     private var spotsFor: Any? = null
@@ -270,6 +283,8 @@ internal class PaintedMapHost(
                 addView(map, FrameLayout.LayoutParams(-1, -1))
             }
         words.onChanged = ::ask
+        air.cut = ::cut
+        near()
         rain.thin = sparing()
         air.thin = rain.thin
         air.show(layer)
@@ -379,6 +394,7 @@ internal class PaintedMapHost(
         if (closed) return
         savedAt = air.savedAt
         if (air.row.isNotEmpty() || air.whole) waiting = false
+        offering()
         ask()
     }
 
@@ -386,9 +402,14 @@ internal class PaintedMapHost(
     fun show(to: MapLayer) {
         choose(false)
         stir()
-        if (to == layer) return
-        layer = to
+        kept = false
         seat.layer = to
+        if (to != layer) change(to)
+    }
+
+    private fun change(to: MapLayer) {
+        layer = to
+        offers()
         touched = null
         reading?.cancel()
         spots = emptyList()
@@ -400,18 +421,95 @@ internal class PaintedMapHost(
         waiting = true
         savedAt = null
         air.show(to)
-        if (to == MapLayer.RAIN) {
+        if (to.wet) {
             words.clear()
             ground?.let { rain.look(it, seat.zoom) }
+            if (to == MapLayer.LIGHTNING) bolts.refresh()
             taken()
             scope.launch { rain.refresh() }
-        }
+        } else ground?.let { air.look(it, seat.zoom) }
         ask()
+    }
+
+    /** What there is to choose from is another thing, or it is known now whether what was shown last time can be shown again. */
+    private fun offers() {
+        if (closed) return
+        // What was chosen last stays the person's choice for another day; today there is none of it.
+        if (kept && offer.has(layer) == false) {
+            kept = false
+            return change(MapLayer.RAIN)
+        }
+        val now = offer.offered(layer)
+        if (now == offered) return
+        offered = now
+        if (choosing) furnish()
+    }
+
+    private fun offering() {
+        if (!rain.thin && if (layer.wet) rain.whole else air.whole) offer.refresh(layer)
+    }
+
+    /** The land on which it counts whether there is something of a layer: what is on the glass and what is about the place. */
+    private fun near() {
+        val g = ground
+        val west = min(place.lon - ABOUT, g?.west ?: 180.0)
+        val east = max(place.lon + ABOUT, g?.east ?: -180.0)
+        val south = min(place.lat - ABOUT, g?.south ?: 85.0)
+        val north = max(place.lat + ABOUT, g?.north ?: -85.0)
+        offer.look(RadarBounds(west.coerceIn(-180.0, 179.0), south.coerceIn(-85.0, 84.0), east.coerceIn(-179.0, 180.0), north.coerceIn(-84.0, 85.0)))
+        offers()
+    }
+
+    /** The server's answer for one layer. */
+    private suspend fun something(of: MapLayer): Something = when (of) {
+        MapLayer.CLOUD -> loadRadarFrames(server, "sky", "now").frames.maxOfOrNull { it.time }.let { newest ->
+            if (newest != null && newest > wall() - CLOUDS) Something { it.west < PaintCloud.WHOLE.east && it.east > PaintCloud.WHOLE.west && it.north > PaintCloud.WHOLE.south && it.south < PaintCloud.WHOLE.north }
+            else MapOffer.NOTHING
+        }
+        MapLayer.LIGHTNING -> loadStrikes().let { s ->
+            bolts.take(s)
+            if (s.count == 0) MapOffer.NOTHING else Something { s.any(it, System.currentTimeMillis() / 1000) }
+        }
+        MapLayer.SNOW, MapLayer.SMOKE -> {
+            val now = wall()
+            val frame = loadRadarFrames(server, checkNotNull(of.field), "hourly").frames.filter { it.grid != null }.minByOrNull { abs(it.time - now) }
+            val grid = frame?.takeIf { abs(it.time - now) < 2 * 3600 }?.let { loadRadarGrid(server, it) }
+            if (grid == null) MapOffer.NOTHING else MapOffer.of(grid, if (of == MapLayer.SNOW) SOME_SNOW else SOME_SMOKE)
+        }
+        else -> MapOffer.NOTHING
+    }
+
+    private suspend fun loadStrikes(): Strikes = nativeWeatherJson("$server/api/radar/strikes", 12_000).let { withContext(Dispatchers.Default) { Strikes.parse(it) } }
+
+    private fun struck() {
+        if (closed || layer != MapLayer.LIGHTNING) return
+        ask()
+    }
+
+    /** Cuts a piece of a layer out of the server's sheet; null where it can only send the whole. */
+    private suspend fun cut(frame: RadarFrame, area: AirArea): AirPiece? {
+        if (frame.source != RadarFrame.SKY) return loadRadarGrid(server, frame, area.bounds, area.step)?.let { AirPiece(near = it, area = area) }
+        val b = area.bounds
+        val query = "w=%.2f&s=%.2f&e=%.2f&n=%.2f&step=%d".format(Locale.US, b.west, b.south, b.east, b.north, area.step.toInt())
+        val from = "$server/api/radar/cloud/${frame.time}"
+        val tops = loadRadarPixels("$from/crop.png?$query")
+        // Without it the clouds go over into each other where they stand.
+        val way = try {
+            loadRadarPixels("$from/flow.png?$query")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            null
+        }
+        if (tops.channels != 3) throw IOException("The picture of the clouds is of another kind")
+        return AirPiece(clouds = CloudSheet(frame.time, tops, way?.takeIf { it.channels == 3 }), area = area)
     }
 
     fun choose(open: Boolean) {
         if (choosing == open) return
         choosing = open
+        // With Data Saver nothing is asked for that nobody wants to see.
+        if (open) offer.refresh(layer)
         stir()
         furnish()
     }
@@ -422,11 +520,12 @@ internal class PaintedMapHost(
     }
 
     private fun taken() {
-        if (layer != MapLayer.RAIN) return
+        if (!layer.wet) return
         trouble = rain.trouble
         savedAt = rain.savedAt
         missed = rain.missed
-        chill()
+        if (layer == MapLayer.RAIN) chill()
+        offering()
         look()
         if (rain.timeline.scans.isNotEmpty() || rain.whole) waiting = false
         ask()
@@ -438,7 +537,10 @@ internal class PaintedMapHost(
             while (true) {
                 rain.thin = sparing()
                 air.thin = rain.thin
-                if (layer == MapLayer.RAIN) rain.refresh() else air.refresh()
+                if (layer.wet) rain.refresh() else air.refresh()
+                if (layer == MapLayer.LIGHTNING) bolts.refresh()
+                // What is on the glass comes first; then it is asked what else there is.
+                if (kept && !layer.always) offer.refresh(layer, alone = true) else offering()
                 if (warningsAt == null) warn()
                 fade()
                 delay(60_000)
@@ -480,8 +582,8 @@ internal class PaintedMapHost(
         val passed = if (before == 0L) 0.0 else (nanos - before) / 1e9
         before = nanos
         val line = rain.timeline
-        val wet = layer == MapLayer.RAIN
-        val now = if (wet) MapSpan(wall(), line.last?.toDouble(), line.first?.toDouble(), rain.whole, rain.moves) else air.span(wall())
+        val wet = layer.wet
+        val now = if (wet) MapSpan(wall(), line.last?.toDouble(), line.first?.toDouble(), rain.whole, rain.moves && layer == MapLayer.RAIN) else air.span(wall())
         clock.tick(passed, now, still, c.zoom, if (clock.playing && wet) drift(c, now) else 0.0)
         rain.shown = clock.shown
         // The scale is drawn anew only when it differs to the eye.
@@ -491,7 +593,7 @@ internal class PaintedMapHost(
             rain.know(MapFrost.known(nowcast, place.lon, place.lat), nowcast?.timeMillis ?: 0)
         }
         val calm = haste.of(seen(live), passed)
-        if (!wet) return airy(live, camera, passed, calm)
+        if (layer != MapLayer.RAIN) return airy(live, camera, passed, calm)
         val spot = spot()
         val occasion =
             Occasion(
@@ -533,7 +635,7 @@ internal class PaintedMapHost(
         val around = Surroundings(furniture, names + home)
         val rested = stirred + BLOWS - SystemClock.uptimeMillis()
         val blows = !still && rested > 0 && layer == MapLayer.WIND
-        val sheet = airSheet.draw(live, time, passed, still, blows, units.temperatureUnit == TemperatureUnit.C)
+        val sheet = if (layer == MapLayer.LIGHTNING) airSheet.storm(bolts.strikes?.strokes) else airSheet.draw(live, time, passed, still, blows, units.temperatureUnit == TemperatureUnit.C)
         settle(camera, around, time)
         val touch = touched?.let { it.words to airWords(it.words, time) }
         val f = airWords.draw(marks(time), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
@@ -542,6 +644,7 @@ internal class PaintedMapHost(
             rooms(true)
         }
         air.beside(time)
+        if (settled && !clock.playing && !clock.leading) air.closer(time)
         tell(time)
         val gaps = listOf(PaintGap(home.x, home.y, RING, RING))
         hatch(live)
@@ -560,19 +663,23 @@ internal class PaintedMapHost(
     private var spotsZoom = 0.0
 
     /** The numbers for this minute. Those of the warmth stand on its lines, and go before these have wandered off under them. */
-    private fun marks(time: Double) = when {
-        layer != MapLayer.TEMPERATURE -> WindWords.marks(spots, air, time, units, spotsZoom)
-        abs(time - numbersAt) < STAND -> numbers
-        else -> emptyList()
+    private fun marks(time: Double) = when (layer) {
+        MapLayer.WIND -> WindWords.marks(spots, air, time, units, spotsZoom)
+        MapLayer.SNOW -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Snow, SnowWords.INK, null) { SnowWords.text(it, units) }
+        MapLayer.SMOKE -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, SmokeWords::number)
+        else -> if (abs(time - numbersAt) < STAND) numbers else emptyList()
     }
 
     /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
     private fun settle(camera: Camera, around: Surroundings, time: Double) {
-        if (!settled || clock.playing || clock.leading || airSheet.moving || air.at(time) == null) return
+        if (!settled || clock.playing || clock.leading || airSheet.moving) return
+        val strikes = bolts.strikes.takeIf { layer == MapLayer.LIGHTNING }
+        val moment = air.at(time)
+        if (moment == null && strikes == null) return
         val warm = airSheet.minute.takeIf { layer == MapLayer.TEMPERATURE }
         val key = listOf(
-            camera, around, Math.round(time / if (warm == null) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
-            air.at(time)?.a?.key, warm?.a, warm?.b,
+            layer, camera, around, Math.round(time / if (layer == MapLayer.WIND) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
+            units.metric, moment?.a?.key, warm?.a, warm?.b, strikes, if (layer.finer) moment?.let { air.piece(it.a) } else null,
         )
         if (key == spotsFor) return
         spotsFor = key
@@ -589,7 +696,7 @@ internal class PaintedMapHost(
         }
         fun lon(x: Float, y: Float) = World.lon(camera.worldX(x, y))
         fun lat(x: Float, y: Float) = World.lat(camera.worldY(x, y))
-        under = inks?.let { AirGrounds.under(it, frame.layer) { x, y -> number(lon(x, y), lat(x, y), time) } } ?: Halo.PAPER
+        under = inks?.let { AirGrounds.under(it, frame.layer, camera.zoom) { x, y -> number(lon(x, y), lat(x, y), time) } } ?: Halo.PAPER
         if (layer == MapLayer.TEMPERATURE) {
             numbersAt = time
             numbers = warm?.let {
@@ -597,6 +704,20 @@ internal class PaintedMapHost(
                 val most = AirSpots.soundings(camera.width, camera.height) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees?.toFloat() }
                 WarmWords.place(WarmLines.spots(it, ladder), camera, airWords, frame.type, units, around.furniture, named, most, crossed)
             }.orEmpty()
+            return
+        }
+        fun rim(x: Float, y: Float) = number(lon(x, y), lat(x, y), time)?.let { AirGrounds.at(checkNotNull(inks), it.toFloat(), zoom = camera.zoom) } ?: Halo.PAPER
+        if (layer == MapLayer.CLOUD || strikes != null) {
+            numbersAt = time
+            numbers = if (strikes != null) StrikeWords.place(strikes, time, camera, airWords, frame.type, around.furniture, named, ::rim)
+            else SkyWords.place(camera, airWords, frame.type, around.furniture, named, { x, y -> air.cloud(lon(x, y), lat(x, y), time) }, crossed, ::rim)
+            return
+        }
+        if (layer == MapLayer.SNOW || layer == MapLayer.SMOKE) {
+            val snow = layer == MapLayer.SNOW
+            val all = AirSpots.soundings(camera.width, camera.height, if (snow) SnowWords.AGREES else SmokeWords.AGREES) { x, y -> air.much(lon(x, y), lat(x, y), time)?.toFloat() }
+            val box = Soundings.box(airWords, frame.type, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", if (snow) 0f else AirWords.BELOW)
+            spots = AirSpots.place(all, camera, box, around.furniture, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
             return
         }
         // Below that no stroke is drawn to which a number could belong.
@@ -608,26 +729,31 @@ internal class PaintedMapHost(
 
     /** What a layer of the air says of a spot. There is room for one smaller line, and a warning comes before the way of the wind. */
     private fun airWords(at: Touched, time: Double): SpotWords {
-        val (first, second) = air.words(World.lon(at.x), World.lat(at.y), time, units) ?: ((if (air.whole) "No ${layer.said}" else "On its way") to null)
+        val (first, second) = said(World.lon(at.x), World.lat(at.y), time) ?: ((if (!heard) "On its way" else if (layer.always) "No ${layer.said}" else "Not known here") to null)
         val here = number(World.lon(at.x), World.lat(at.y), time)
-        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN, here?.let { n -> inks?.let { AirGrounds.at(it, n.toFloat(), maxOf(it.lifted, READ)) } } ?: Halo.PAPER)
+        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN, here?.let { n -> inks?.let { AirGrounds.at(it, n.toFloat(), maxOf(it.lifted, READ), stage.camera()?.zoom) } } ?: Halo.PAPER)
     }
 
     /** The pigments of the layer, null for the rain, and its number at a spot. */
-    private val inks get() = when (layer) {
-        MapLayer.RAIN -> null
-        MapLayer.WIND -> AirInks.Wind
-        MapLayer.TEMPERATURE -> AirInks.Warmth
-    }
+    private val inks get() = layer.kind?.inks
 
-    private fun number(lon: Double, lat: Double, time: Double) = if (layer == MapLayer.TEMPERATURE) air.warmth(lon, lat, time)?.degrees else air.wind(lon, lat, time)?.mph
+    private fun number(lon: Double, lat: Double, time: Double): Double? =
+        if (layer != MapLayer.LIGHTNING) air.number(lon, lat, time)
+        else rain.rain?.dbz(World.x(lon), World.y(lat), (time * 1000).toLong())?.let { checkNotNull(AirInks.Storm.shores).number(it.toFloat()).toDouble() }
+
+    /** Everything that can say something of a spot is here. */
+    private val heard get() = if (layer == MapLayer.LIGHTNING) bolts.strikes != null || bolts.missed else air.whole
+
+    /** Null where nothing is known. Nothing known is never told as nothing there. */
+    private fun said(lon: Double, lat: Double, time: Double) =
+        if (layer == MapLayer.LIGHTNING) bolts.strikes?.near(lon, lat, time)?.let { StrikeWords.words(it, units) } else air.words(lon, lat, time, units)
 
     /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */
     private fun tell(time: Double) {
         val spot = if (away) Spot("Middle of the map", seat.lon, seat.lat, false) else Spot(place.name.substringBefore(','), place.lon, place.lat, true)
         val says = airWords(Touched(World.x(spot.lon), World.y(spot.lat)), time)
         val hour = zone.full(Math.floorDiv(time.toLong(), 900L) * 900_000)
-        val told = "${layer.word}. ${spot.name}. ${listOfNotNull(says.first, says.second).joinToString(", ")}. $hour."
+        val told = "${layer.word}. ${spot.name}. ${MapSayings.aloud(listOfNotNull(says.first, says.second).joinToString(", "))}. $hour."
         if (told != airTold) airTold = told
     }
 
@@ -677,7 +803,7 @@ internal class PaintedMapHost(
     fun troubles(offline: Boolean, zone: PlaceClock): MapSayings.Trouble {
         val now = System.currentTimeMillis()
         fun clock(ms: Long) = MapSayings.clock(ms, now, zone)
-        if (layer != MapLayer.RAIN)
+        if (!layer.wet)
             return MapSayings.Trouble(
                 offline, savedAt?.let(::clock), missed = air.missed && !span.fresh, newest = span.scan?.let { clock(it.toLong() * 1000) }.orEmpty(), aside = aside,
                 bare = bare, empty = span.scan == null, waiting = waiting, span = span, warnings = if (warningsOld(now)) warnedAt?.let(::clock).orEmpty() else null,
@@ -688,10 +814,11 @@ internal class PaintedMapHost(
         return MapSayings.Trouble(
             offline, savedAt?.let(::clock), trouble,
             // One answer that is missing while the radar is fresh is nothing to speak of.
-            missed = missed > if (span.fresh && savedAt == null) 1 else 0,
+            missed = missed > (if (span.fresh && savedAt == null) 1 else 0) || layer == MapLayer.LIGHTNING && bolts.missed,
             newest = scan?.let { clock(it.toLong() * 1000) }.orEmpty(), aside = aside,
             bare = bare, empty = empty, waiting = waiting, sight = if (empty) MapSayings.Sight.WHOLE else sight, span = span,
-            warnings = if (warningsOld(now)) warnedAt?.let(::clock).orEmpty() else null, frost = frost,
+            warnings = if (warningsOld(now)) warnedAt?.let(::clock).orEmpty() else null, frost = frost && layer == MapLayer.RAIN,
+            layer = if (layer == MapLayer.RAIN) "radar" else layer.said,
         )
     }
 
@@ -699,7 +826,7 @@ internal class PaintedMapHost(
     private val aside by derivedStateOf { !clock.live && span.scan.let { it != null && abs(clock.shown - it) >= 60 } }
 
     private fun furnish() {
-        furniture = frame.taken(noticed, strayed, naming, if (choosing) MapLayer.entries.size else 0)
+        furniture = frame.taken(noticed, strayed, naming, if (choosing) offered.size else 0)
         ask()
         rooms(true)
     }
@@ -751,11 +878,12 @@ internal class PaintedMapHost(
             .getOrNull()
             ?.let {
                 ground = it
-                if (layer == MapLayer.RAIN) {
+                near()
+                if (layer.wet) {
                     rain.look(it, seat.zoom)
-                    chill()
+                    if (layer == MapLayer.RAIN) chill()
                     look()
-                }
+                } else air.look(it, seat.zoom)
             }
         val last = warningsAt
         if (last == null || abs(last.latitude - seat.lat) > 3 || abs(last.longitude - seat.lon) > 3) warn()
@@ -861,6 +989,7 @@ internal class PaintedMapHost(
         val old = place
         if (to == old || closed) return
         place = to
+        near()
         spots()
         val followed = !away && !clockwork()
         away = radarAwayFrom(to, seat.lat, seat.lon, seat.zoom)
@@ -938,7 +1067,8 @@ internal class PaintedMapHost(
     /** Back online, or a tap on Try again. */
     fun again() {
         if (bare || style == null) dress()
-        if (layer == MapLayer.RAIN) scope.launch { rain.refresh() } else air.refresh(atOnce = true)
+        if (layer.wet) scope.launch { rain.refresh() } else air.refresh(atOnce = true)
+        if (layer == MapLayer.LIGHTNING) bolts.refresh()
         warn()
     }
 
@@ -992,6 +1122,13 @@ internal class PaintedMapHost(
         const val STAND = 300.0
         /** Milliseconds after which warnings are no longer today's news. */
         const val OLD = 10 * 60_000L
+        /** Degrees about the place in which something of a layer is worth offering it. */
+        const val ABOUT = 6.0
+        /** Seconds after which a picture of the clouds is none of today's sky. */
+        const val CLOUDS = 5400
+        /** Inches of snow and millionths of a gram of smoke from which on there is something to see. */
+        const val SOME_SNOW = .5
+        const val SOME_SMOKE = 4.0
     }
 
     fun close() {
@@ -1001,6 +1138,8 @@ internal class PaintedMapHost(
         closed = true
         rain.close()
         air.close()
+        bolts.close()
+        offer.close()
         airSheet.clear()
         main.removeCallbacks(resting)
         warningsJob?.cancel()

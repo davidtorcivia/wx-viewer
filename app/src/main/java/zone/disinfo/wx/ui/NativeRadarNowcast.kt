@@ -517,7 +517,8 @@ internal class RadarImageHttpException(val status: Int) :
         else "Radar image returned HTTP $status"
     )
 
-internal data class RadarPngResponse(val bytes: ByteArray, val crop: String?)
+/** [crop] and [grid]: which ground it covers, as the server says for a picture and for a sheet of numbers. */
+internal data class RadarPngResponse(val bytes: ByteArray, val crop: String?, val grid: String? = null)
 
 private val radarImageExecutor =
     Executors.newFixedThreadPool(3) { Thread(it, "wx-radar-images").apply { isDaemon = true } }
@@ -598,6 +599,7 @@ internal suspend fun fetchRadarAsset(
                                 RadarPngResponse(
                                     data.toByteArray(),
                                     connection.getHeaderField("X-Crop"),
+                                    connection.getHeaderField("X-Grid"),
                                 )
                             )
                     } catch (e: Exception) {

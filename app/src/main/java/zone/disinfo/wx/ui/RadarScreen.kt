@@ -106,6 +106,8 @@ private val radarFields =
         "clouds" to "cloud",
         "precip" to "qpf",
         "snow" to "snowtot",
+        "snowdep" to "snowdep",
+        "smoke" to "smoke",
     )
 private val radarRanges = listOf("now" to "Recent", "hourly" to "36h", "extended" to "3½d")
 
@@ -143,6 +145,11 @@ internal data class RadarFrame(
             else ->
                 "$base/api/radar/tile/$time/{z}/{x}/{y}.png?v=mrms${if(source=="librewxr")"&src=librewxr"else""}${revision?.let{"&nx=$it"}.orEmpty()}"
         }
+
+    companion object {
+        /** The source of a frame of cloud as the satellites see it. */
+        const val SKY = "goes"
+    }
 }
 
 /** Shared production source construction, covered by device and minified-preview tests. */
@@ -1285,6 +1292,14 @@ internal suspend fun loadRadarFrames(
                 ?: if (range != "now")
                     mapOf("radar" to "refc", "satellite" to "sat", "both" to "both")[overlay]
                 else null
+        // Cloud from the satellites is no field of the model; its pictures are cut like those of the radar.
+        if (overlay == "sky") {
+            val array = framesJson("$base/api/radar/cloud/frames").optJSONArray("frames") ?: JSONArray()
+            val frames = (0 until array.length()).mapNotNull { i ->
+                array.optJSONObject(i)?.optLong("time")?.takeIf { it > 0 }?.let { RadarFrame(it, RadarFrame.SKY, field = "sky/$it") }
+            }
+            return@withContext RadarFrames(frames, savedAt = savedAt)
+        }
         if (name != null) {
             val json = framesJson("$base/api/radar/field?mode=$range&field=$name")
             val grid = json.optJSONObject("grid")

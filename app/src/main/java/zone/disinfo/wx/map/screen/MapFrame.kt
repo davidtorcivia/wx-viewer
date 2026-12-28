@@ -66,7 +66,8 @@ internal data class MapFrame(
     /** The rooms of [count] words that lead to the other layers: a column that begins under the first, two beside each other where the glass is low. */
     fun choices(count: Int): List<Box> {
         val wide = layer.right - layer.left
-        val high = ((signs - layer.top) / ROW).toInt().coerceAtLeast(1)
+        // The sign that leads back stands at the foot of the same column.
+        val high = ((home.top - layer.top) / ROW).toInt().coerceAtLeast(1)
         return List(count) { layer.shifted((it / high) * wide, (it % high) * ROW) }
     }
 

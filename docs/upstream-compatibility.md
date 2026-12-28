@@ -17,4 +17,6 @@ The notification endpoint gates approaching-precipitation alerts; typed samples 
 
 Native map nowcast additionally reads `/api/radar/mrms/:time/crop.png`, `flow.png?mean=1`, the radar palette, and optional NEXRAD crops. It follows the source motion encoding and resamples into Mercator for MapLibre `ImageSource` geometry.
 
+The painted map reads, where the server has them, the fields `snowdep` and `smoke` (`mode=hourly`), parts of a field's sheet (`grid.bin?w=&s=&e=&n=&step=`, known by `X-Grid`), `/api/radar/cloud/frames` with its `crop.png` and `flow.png`, and `/api/radar/strikes`. A server without them answers 400 or 404, or sends the whole sheet: then the layer is not offered, or the whole sheet is used.
+
 No server deployments or existing pull-request merges are part of this client publication. Endpoint incompatibilities should fail visibly or leave data missing, never fabricate conditions.

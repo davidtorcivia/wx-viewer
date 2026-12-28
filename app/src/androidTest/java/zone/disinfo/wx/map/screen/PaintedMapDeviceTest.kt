@@ -306,7 +306,8 @@ class PaintedMapDeviceTest {
     private fun choose(layer: String) {
         press("map_layer")
         val finger = 48 * context.resources.displayMetrics.density - 2
-        for (one in MapLayer.entries) {
+        // The others are offered only where the server has something of them.
+        for (one in MapLayer.entries.filter { it.always }) {
             val room = Rect().also { need("map_choice_${one.name.lowercase()}").getBoundsInScreen(it) }
             assertTrue("$one at $room is too small", room.width() >= finger && room.height() >= finger)
         }

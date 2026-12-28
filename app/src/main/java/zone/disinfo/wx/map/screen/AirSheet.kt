@@ -17,6 +17,9 @@ import zone.disinfo.wx.map.paint.AirMinute
 import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintAir
 import zone.disinfo.wx.map.paint.PaintCamera
+import zone.disinfo.wx.map.paint.PaintCloud
+import zone.disinfo.wx.map.paint.PaintShore
+import zone.disinfo.wx.map.paint.PaintStrokes
 import zone.disinfo.wx.map.paint.PaintWarmth
 import zone.disinfo.wx.map.paint.PaintWind
 import zone.disinfo.wx.map.paint.WarmLines
@@ -77,7 +80,10 @@ internal class AirTide {
 internal class AirSheet(private val scope: CoroutineScope, private val air: MapAir, private val changed: () -> Unit) {
     private data class Key(val sheet: String, val ground: AirGround, val celsius: Boolean)
 
-    private val made = LinkedHashMap<Key, AirHour>(8, .75f, true)
+    /** What was made of a [piece]; when a finer one of the same hour comes it is made anew, and until then this one stands. */
+    private class Made(val piece: AirPiece, val hour: AirHour)
+
+    private val made = LinkedHashMap<Key, Made>(8, .75f, true)
     private var job: Job? = null
     /** The piece of ground that is shown, and the one that is being worked out. */
     private var ground: AirGround? = null
@@ -88,7 +94,7 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
     /** What is to be painted for this minute. [moving]: afterwards, whether another picture is wanted at once. */
     fun draw(camera: PaintCamera, time: Double, seconds: Double, still: Boolean, blows: Boolean, celsius: Boolean = false): PaintAir {
         val m = air.at(time)
-        fun of(f: RadarFrame?, on: AirGround) = f?.let { made[Key(it.key, on, celsius)] }
+        fun of(f: RadarFrame?, on: AirGround) = f?.let { made[Key(it.key, on, celsius)]?.hour }
         // The piece that is shown stays as long as it serves; else the best that is there takes its place, though the finger may be beyond it already.
         val old = ground
         if (old == null || !old.serves(camera)) {
@@ -105,10 +111,17 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
         val to = if (m == null || a == null) b?.let { AirMinute(it, null, 0f) } else AirMinute(a, b, if (b == null) 0f else m.over)
         moving = tide.step(to, seconds.toFloat(), still)
         val shown = tide.shown
-        val kind = if (air.layer == MapLayer.TEMPERATURE) PaintAir.Kind.WARMTH else PaintAir.Kind.WIND
+        val kind = air.layer.kind ?: PaintAir.Kind.WIND
         // The same picture is the same thing: only another one is painted.
         last?.let { if (it.kind == kind && it.blows == blows && it.celsius == celsius && it.minutes == shown) return it }
         return PaintAir(kind, shown, blows, celsius).also { last = it }
+    }
+
+    /** Lightning over the storm: that is the radar's, and only the strokes are laid upon it. */
+    fun storm(strokes: PaintStrokes?): PaintAir {
+        moving = false
+        last?.let { if (it.kind == PaintAir.Kind.STORM && it.strokes === strokes) return it }
+        return PaintAir(PaintAir.Kind.STORM, strokes = strokes).also { last = it }
     }
 
     var moving = false
@@ -119,18 +132,29 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
 
     private fun work(keys: List<Pair<Key, RadarFrame>>) {
         if (job?.isActive == true) return
-        val (key, frame) = keys.firstOrNull { (k, f) -> k !in made && air.sheet(f) != null } ?: return
-        val grid = air.sheet(frame) ?: return
+        val (key, frame) = keys.firstOrNull { (k, f) -> air.piece(f).let { it != null && made[k]?.piece !== it } } ?: return
+        val piece = air.piece(frame) ?: return
         working = key.ground
-        val warmth = air.layer == MapLayer.TEMPERATURE
+        val layer = air.layer
         job = scope.launch {
-            made[key] = withContext(Dispatchers.Default) {
-                if (warmth) PaintWarmth.of(key.ground, grid, key.celsius) else PaintWind.of(key.ground, grid)
-            }
+            val hour = withContext(Dispatchers.Default) { hour(layer, key.ground, piece, key.celsius) }
+            made[key] = Made(piece, hour)
             while (made.size > ROOM) made.remove(made.keys.first())
             job = null
             working = null
             changed()
+        }
+    }
+
+    private fun hour(layer: MapLayer, ground: AirGround, piece: AirPiece, celsius: Boolean): AirHour {
+        // Where no satellite looks there is no picture, and that is known.
+        if (layer == MapLayer.CLOUD) return piece.clouds?.let { PaintCloud.of(ground, it) } ?: AirHour.nothing(ground)
+        val grid = checkNotNull(piece.grid)
+        return when (layer) {
+            MapLayer.TEMPERATURE -> PaintWarmth.of(ground, grid, celsius)
+            MapLayer.SNOW -> PaintShore.of(ground, grid, AirInks.Snow, piece.near)
+            MapLayer.SMOKE -> PaintShore.of(ground, grid, AirInks.Smoke, piece.near)
+            else -> PaintWind.of(ground, grid)
         }
     }
 
@@ -171,8 +195,13 @@ internal object AirSpots {
     /** A spot on the glass and what it is there. */
     class Sounding(val x: Float, val y: Float, val value: Float)
 
-    /** What there is on the glass, the most first. [value]: null where nothing is known; it is asked a little beyond the glass too. */
-    fun soundings(width: Float, height: Float, value: (Float, Float) -> Float?): List<Sounding> {
+    /**
+     * What there is on the glass, the most first. [value]: null where nothing is known; it is asked a little beyond the glass too. [agrees]: more than
+     * that share a number may not differ from those about it.
+     */
+    fun soundings(width: Float, height: Float, value: (Float, Float) -> Float?): List<Sounding> = soundings(width, height, AGREES, value)
+
+    fun soundings(width: Float, height: Float, agrees: Float, value: (Float, Float) -> Float?): List<Sounding> {
         val across = (width / PACE).toInt() + 2 * SHORE
         val down = (height / PACE).toInt() + 2 * SHORE
         fun at(i: Int) = (i - SHORE + .5f) * PACE
@@ -183,7 +212,7 @@ internal object AirSpots {
             if (all[j - SHORE][i] == null || all[j + SHORE][i] == null || all[j][i - SHORE] == null || all[j][i + SHORE] == null) continue
             var sum = -v
             for (b in -1..1) for (a in -1..1) sum += all[j + b][i + a] ?: Float.NaN
-            if (abs(sum / 8 - v) <= max(LEAST, abs(v) * AGREES)) out += Sounding(at(i), at(j), v)
+            if (abs(sum / 8 - v) <= max(LEAST, abs(v) * agrees)) out += Sounding(at(i), at(j), v)
         }
         return out.sortedByDescending { it.value }
     }
@@ -224,13 +253,13 @@ internal object AirGrounds {
     /** dp over which a wash ends. */
     private const val EDGE = 30f
 
-    fun at(inks: AirInks, number: Float, lifted: Float = inks.lifted): Int = inks.ground(number, lifted).fold(0xff) { c, v -> c shl 8 or (v * 255).roundToInt() }
+    fun at(inks: AirInks, number: Float, lifted: Float = inks.lifted, zoom: Double? = null): Int = inks.ground(number, lifted, zoom).fold(0xff) { c, v -> c shl 8 or (v * 255).roundToInt() }
 
     /** That of the word of the layer in its room [b]: a wash where one lies under all of it, and else paper. */
-    fun under(inks: AirInks, b: Box, number: (Float, Float) -> Double?): Int {
+    fun under(inks: AirInks, b: Box, zoom: Double? = null, number: (Float, Float) -> Double?): Int {
         val x = b.left + 60
         val known = listOf(b.top - EDGE, b.bottom + EDGE).all { number(x, it) != null }
-        return number(x, (b.top + b.bottom) / 2)?.takeIf { known }?.let { at(inks, it.toFloat()) } ?: Halo.PAPER
+        return number(x, (b.top + b.bottom) / 2)?.takeIf { known }?.let { at(inks, it.toFloat(), zoom = zoom) } ?: Halo.PAPER
     }
 }
 

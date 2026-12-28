@@ -9,8 +9,8 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. [ground]: the colour round it. */
-data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f, val ground: Int = Halo.PAPER)
+/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. [ground]: the colour round it. [below]: what stands small beneath it. */
+data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f, val ground: Int = Halo.PAPER, val below: String? = null)
 
 /**
  * The words of a layer of the air: its numbers, which only fade, and the reading of a touched spot. All in one frame, as those of the rain, so that
@@ -61,7 +61,8 @@ class AirWords(private val measure: Measure) {
             val x = camera.screenX(m.x, m.y)
             val y = camera.screenY(m.x, m.y)
             val turn = upright(m.turn - camera.bearing.toFloat())
-            val b = slanted(x, y, half + 2, size * .42f, turn)
+            val small = BELOW * large
+            val b = slanted(x, y, half + 2, size * .42f, turn).let { b -> if (m.below == null) b else b.copy(bottom = b.bottom + small * 1.2f) }
             var a = ease(s.presence) * calm * ease(b.inside(glass) / 8) * ease((.9f - abs(camera.zoom - m.zoom).toFloat()) / .4f)
             for (f in around.furniture) a *= ease(f.gap(b) / 8)
             for (n in names) a *= ease(n.gap(b) / 3)
@@ -69,6 +70,7 @@ class AirWords(private val measure: Measure) {
             if (a < .004f) continue
             boxes += b
             letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn, m.ground)
+            if (m.below != null) letters += Letter(m.below, x - width(m.below, small) / 2, y + size * MIDDLE + small * 1.15f, small, 0f, Face.SURVEY_ITALIC, m.color, a, 0f, m.ground)
         }
         val made = base.copy(letters = letters + base.letters, times = boxes, moving = base.moving || shown.any { it.leaving || it.presence < 1f })
         if (made != frame) frame = made
@@ -81,6 +83,8 @@ class AirWords(private val measure: Measure) {
     }
 
     companion object {
+        /** Size of what stands beneath a number, dp. */
+        const val BELOW = 9.6f
         private val PLAIN = RainInks().plain
 
         /** So that nothing stands on its head, -90 to 90. */

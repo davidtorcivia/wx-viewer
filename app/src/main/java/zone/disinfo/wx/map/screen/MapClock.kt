@@ -23,12 +23,14 @@ internal data class MapSpan(
     val whole: Boolean = true,
     /** The way of the rain in the newest scan is known. Without it there is no hour to come. */
     val moves: Boolean = true,
+    /** Seconds for which the newest one is news. */
+    val lasts: Double = FRESH,
 ) {
     val from = now - BACK
     /** The far end of the scale. */
     val end = now + AHEAD
     /** A scan ten minutes old says nothing of the hour to come. */
-    val fresh = scan != null && now - scan >= -120 && now - scan < FRESH
+    val fresh = scan != null && now - scan >= -120 && now - scan < lasts
     /** The last minute that can be shown: an hour after the newest scan, or that scan. */
     val until = when {
         scan == null -> now

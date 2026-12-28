@@ -91,24 +91,30 @@ freezing rain, for the radar cannot tell (`MapFrost`).
 
 The word top left (`MapLayer`) says what lies on the paper. A tap opens the others under it, each with 48 dp for the finger, the one that is
 shown underlined in red; a tap beside them closes the choice. Rain is the first word and what opens at first; after that the last choice is kept,
-for all places alike (`MapSeat.layer`). One layer is shown at a time. The names of the land step aside for these words, and under them the paper
+for all places alike (`MapSeat.layer`). Rain, wind and temperature are always there; cloud, snow on the ground, smoke and lightning only while the server
+has them and there is something of them (see below). One layer is shown at a time. The names of the land step aside for these words, and under them the paper
 is cleared closely in the shape of the letters, in the colour of what lies there (`Clearing`), so that no road runs into them and no cloud of paper stands
 on a wash. While the choice is closed a small notch cut after the word says that it opens. Another layer comes over
 the one before within .6 seconds. Hatching, land, scale and signs are the same for all.
 
 All layers of the air are painted as the rain is, in watercolour on the same paper, by one brush. A layer is no more than a net of numbers for a piece of
-ground (`AirHour`), a table of pigments (`AirInks`), and for the wind a few marks (`PaintHairs`). A new one brings those and no shader.
+ground (`AirHour`), a table of pigments (`AirInks`), and for some a few marks (`PaintHairs`, `PaintStrokes`). Only the clouds have a small brush of their own, for they are
+finer than any net. A new layer brings a net and a table and no shader.
 
 - **Once a cell of the net** (`airlay.frag`): the number between two hours, how steep it is, the wash its pigments make, clouds and wetness of the
   paper, drops of water, and for the wind the unrest of the paper drawn out along the air. **Once a dot** (`air.frag`): the net twice, the paper twice, and
-  the hairs once where there are any. So five reads where the rain has six, and on the net at most 112 where the rain, between two scans, has some 120.
+  the hairs once where there are any. So five reads where the rain has six, and on the net at most 116 where the rain, between two scans, has some 120.
   While only the hairs drift the net is not laid again.
-- What the rain and the air share stands in one text, `paper.glsl` (the waves) and `tooth.glsl` (the grain): a line `//+ name` in a shader asks for it. Every noise
+- What the rain and the air share stands in one text each, among them `paper.glsl` (the waves), `tooth.glsl` (the grain) and `ruling.glsl` (what is not known): a line `//+ name` in a shader asks for it. Every noise
   belongs to the ground and two sizes of it are mixed by the zoom, so nothing jumps.
 - A piece of ground reaches 128 dp beyond the glass (`AirGround`) and is worked out off the main thread. It serves until less than 40 dp of it are left or the
   zoom is a third of a step away. From hour to hour the numbers themselves go over into each other, so the shores wander; only a leap in time or another
   piece of ground is laid over within .6 seconds (`AirTide`).
-- Where the server's numbers end the wash runs out raggedly, here wet and there dry. Beyond is bare paper.
+- Where the server's numbers end the wash runs out raggedly, here wet and there dry. Beyond is bare paper; under cloud, snow, smoke and lightning, where bare paper means that
+  there is none, it is ruled with the grey lines of the rain's "not known". A touched spot there says "Not known here", and never that there is nothing.
+- **Shores** (`AirInks.Shores`): snow, smoke and the storm under the lightning are coats that lie on each other, as the rain's. Each has a place on a ladder of the layer's own numbers;
+  on dry paper it ends in a crisp shore with a dark foot, on wet paper it runs out. Under a warning these paints give way a little (`yields`), so that
+  the red lines are read on the darkest of them.
 
 **Wind** is a thin wash from teal into indigo, deeper the harder it blows, and in it long hairs along the true way of the air: thin at the tail, pressed at the
 head, longer, broader and closer in strong wind; some are ink and some lift the wash. Below about five miles an hour there is only paper. Over a city the
@@ -136,7 +142,34 @@ A patch less than about 46 dp across has none: its numbers are filled up to the 
 - The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the shores would be staircases; a touched spot reads the server's number.
 - A touched spot says "41°". TalkBack hears "Temperature", the place, its degrees and the hour.
 
-`MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is not the rain, no scan is fetched. What was
+**Cloud** is one ink with one rule: more ink is more cloud, and clear is the bare map (`sky.frag`, `cloud.frag`). Low and thin cloud is a pale neutral grey, high and cold cloud a full wash; folds of the
+tops come from what is colder or warmer than all about it. The edge is the satellite's own.
+
+- The server cuts the pictures of GOES (`/api/radar/cloud/:time/crop.png`), every ten minutes for three hours; the last two are shown. Between two of them the clouds travel by the way in `flow.png`; without one they go
+  over into each other where they stand. There is no hour to come: the scale ends at the newest picture.
+- All of it is cut for the ground on the glass and a quarter more on each side: the whole scale with at most 400 cells a side, and the minute that rests on the glass with up to 1000. The rim lies on round degrees, so a small move asks for nothing.
+- Words lie on the land where the sky is the same all round (`SkyWords`): Clear, Mostly clear, Partly cloudy, Mostly cloudy, Overcast, by the share of cloud within ten miles.
+
+**Snow depth** is snow that lies on the ground, a blue that deepens at 1, 4, 8, 14, 22 and 36 inches. **Smoke** is sepia near the ground, drawn out in bands, a coat at 4, 12, 35, 75, 150 and 300 µg/m³; over a city it is a veil,
+or the streets would go under. Both are the model's, for now as well as later (`snowdep`, `smoke`), and so there is nothing measured in them.
+
+- Up to five numbers stand on each, as on the wind; the strongest smoke has its unit beneath. A touched spot says "7 in" or "18 cm", and "Unhealthy" over "80 µg/m³".
+- The words of the smoke stand in one table (`SmokeWords.steps`) with one test. They have not been compared with their source yet, and are made for the mean of a day.
+- The server's sheet has one byte a number and ends at 254 µg/m³: what is more is told as "250+".
+- When the map rests from zoom 5.5 on, the numbers of the shown hour are asked for again for this piece of land, twice and then four times as close (`grid.bin?w&s&e&n&step`). Only an answer with `X-Grid` is taken for that. A server that
+  sends the whole sheet instead is not asked a second time.
+
+**Lightning** is every stroke to the ground of the last two hours, a small round point at its place, none left out and none moved (`strike.vert`): yellow with a rim of ink for ten minutes, then rust that
+fades. Beneath lies the storm in indigo, from the same scans and the same net as the rain. Beside old trails stands how long ago they were. A touched spot says "Strike 3 mi" and "in the last 10 min".
+
+- The source gives strokes on squares of .01 degree, so from about zoom 8 on they stand in rows. They are not shaken to hide that.
+- They come as runs of five minutes (`/api/radar/strikes`). A stroke is seen from the end of its run on; there is no hour to come.
+
+**What is offered** (`MapOffer`): when the layer on the glass is there, the server is asked for one of these four after the other. Cloud needs a picture of the last hour and a half, lightning a stroke of the last two hours,
+snow half an inch and smoke 4 µg/m³, all in sight or within 6 degrees of the place. 400 or 404 means that the server has no such thing: it is not offered, and asked for again after an hour. Another failure changes nothing and is tried after two minutes; an answer
+holds for ten. With Data Saver they are asked for only when the choice is opened. A layer that is being looked at does not vanish; the last choice, of which there is none today, gives way to the rain and is kept for another day.
+
+`MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is neither the rain nor the lightning, no scan is fetched. What was
 measured (RTMA, every quarter of an hour, back to two hours ago) comes first and the forecast (RRFS, every hour) goes on from it, on the same scale,
 drawn through until now and dotted after. Sheets come one by one, those around now first: at most 14, 174 KB each for the wind and 74 KB for the temperature. Data Saver takes every
 second of the measured ones. Gusts and the dew point come only for the minute that is shown. All goes through the app's own cache, so that what was seen is there without a
@@ -218,9 +251,16 @@ A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 read
 6.6 MB, net about 8 MB, paper 1.8 MB, hatched ground .1 to .25 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
 
-A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`); the print is the same for all. For 412 x 892 dp its
+| Reads of a texture | for one dot of paint | for one cell of the net |
+| --- | --- | --- |
+| Wind, temperature | 5, 4 | 112, 34 |
+| Snow, smoke | 4 | 38, 116 |
+| Cloud | 5 | 38, and 9 for each of the 9 cells of its finer net: 119 |
+| Lightning | 5, and none for the strokes | 38, and the field of the rain |
+
+A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`, for cloud `cloud.frag`); the print is the same for all. For 412 x 892 dp its
 textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 3.4 MB more for a picture of its hairs and
-1.5 to 7 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. All of it goes when the rain comes back. How long it takes on a phone is not measured.
+1.5 to 7 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. Altogether, paint and paper included: wind 14 to 19 MB, temperature, snow and smoke 9 to 10, cloud 13 to 19, lightning 19 to 27, the rain with one scan 12 to 19. All of it goes when the rain comes back. How long it takes on a phone is not measured.
 
 ## Calm close by
 
@@ -387,7 +427,7 @@ The time left out is 12 and 20 minutes long. The motion in these data was found 
 ## Tests
 
 `map/**` in the JVM tests: motion against a storm with a known way, loop and pace, `PaintWay`, uniforms and reads of the
-shaders, clock, choice of scans and what is asked again, lines that keep off the ring of the place, warnings, hatched ground, seats, land.
+shaders, clock, choice of scans and what is asked again, layers with an old server, an empty answer and none, with finer numbers and without (`MapLayersTest`, `PaintLayersTest`), lines that keep off the ring of the place, warnings, hatched ground, seats, land.
 `PaintFollowTest` holds the live camera against a map with bearing, padding and date line, runs MapLibre's two threads in small to
 see that every picture gets its own camera (and that it would not with the remembered one, nor without the wait), and counts how far
 words are from their ground. `PaintDeviceTest` paints a storm of its own on a real chip, lays land over it, sends the page to the
@@ -407,6 +447,7 @@ press lane (`scripts/run-press-device.sh`), which must pass there.
   classes.
 - The numbers come from one day of weather, 9 January 2024.
 - Where no radar looks, the grey ruling for that and the red lines slant the same way; only the colour tells them apart there.
+- Cloud, snow depth, smoke and lightning have only been seen in pictures put together by a script, never against a server that has them, and nobody has timed them on a phone.
 - Sleet and freezing rain are painted as rain or snow. Only words speak of them.
 - While another view loads, its ground is paper; there is no coarser picture beneath.
 - Names that step aside for the ring make room for others, and these may take the place of an arrival time.

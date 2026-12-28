@@ -237,7 +237,7 @@ internal fun PaintedMapScreen(
                 }
             )
             Heard(host, frame)
-            LayerChoice(host.layer, host.choosing, frame, host.under, onOpen = host::choose, onLayer = host::show)
+            LayerChoice(host.layer, host.offered, host.choosing, frame, host.under, onOpen = host::choose, onLayer = host::show)
             MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
             MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
             if (host.strayed)
@@ -284,10 +284,10 @@ internal fun PaintedMapScreen(
 
 /** What the map shows, as a word on the land; a touch opens the others beneath it. Only while they are open is there more than one. */
 @Composable
-private fun LayerChoice(layer: MapLayer, open: Boolean, frame: MapFrame, ground: Int, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
+private fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean, frame: MapFrame, ground: Int, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
     BackHandler(open) { onOpen(false) }
     val style = with(LocalDensity.current) { mapType(frame.layerSize, 640) }
-    val words = if (open) MapLayer.entries else listOf(layer)
+    val words = if (open) offered else listOf(layer)
     for ((one, room) in words.zip(frame.choices(words.size)))
         Box(
             Modifier.at(room)

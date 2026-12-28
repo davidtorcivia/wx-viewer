@@ -228,7 +228,9 @@ class MapAirTest {
     @Test
     fun theLastChoiceIsKeptAndTheRainIsTheFirst() {
         assertEquals(MapLayer.RAIN, MapLayer.of(null))
-        assertEquals(MapLayer.RAIN, MapLayer.of("CLOUD"))
+        // One that some later version knows and this one does not.
+        assertEquals(MapLayer.RAIN, MapLayer.of("FOG"))
+        assertEquals(MapLayer.CLOUD, MapLayer.of("CLOUD"))
         assertEquals(MapLayer.WIND, MapLayer.of("WIND"))
         assertEquals("Rain", MapLayer.entries.first().word)
     }

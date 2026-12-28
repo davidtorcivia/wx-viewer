@@ -41,8 +41,13 @@ internal object MapSayings {
         if (expires <= 0) title else "$title until ${clock(expires * 1000, now, at)}"
 
     /** The reading of a spot for the ear, said once and not again while the rain goes on. */
-    fun reading(says: SpotWords): String = "At this spot: ${says.spoken}."
+    fun reading(says: SpotWords): String = "At this spot: ${aloud(says.spoken)}."
 
+    /** Signs that a voice would spell are said in full. */
+    fun aloud(text: String) = text.replace(SmokeWords.UNIT, "micrograms per cubic meter").replace(ONE, "$1 mile").replace(MILES, "$1 miles").replace("250+", "more than 250")
+
+    private val ONE = Regex("\\b(1) mi\\b")
+    private val MILES = Regex("\\b(\\d+) mi\\b")
     private val DAY = DateTimeFormatter.ofPattern("EEE", Locale.US)
 
     fun age(seconds: Double, long: Boolean = false): String {

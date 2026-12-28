@@ -2,25 +2,51 @@ package zone.disinfo.wx.map.screen
 
 import java.io.IOException
 import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import zone.disinfo.wx.data.DisplayUnits
+import zone.disinfo.wx.map.paint.AirInks
+import zone.disinfo.wx.map.paint.CloudSheet
+import zone.disinfo.wx.map.paint.PaintAir
+import zone.disinfo.wx.map.paint.PaintCloud
+import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarFrames
 import zone.disinfo.wx.ui.RadarGrid
 
-/** What the map can show, in the order in which it is offered. [word]: on the glass; [field]: the server's name for it, null for the rain. */
-internal enum class MapLayer(val word: String, val field: String?, val beside: String?) {
-    RAIN("Rain", null, null),
-    WIND("Wind", "wind", "gust"),
-    TEMPERATURE("Temperature", "temp", null);
+/**
+ * What the map can show, in the order in which it is offered. [word]: on the glass; [field]: the app's name for its sheets, null where the map is made of
+ * the radar's scans; [parts]: which lists the server has of them, what was measured and what is told; [said]: in a sentence.
+ */
+internal enum class MapLayer(val word: String, val field: String?, val beside: String? = null, val parts: List<String> = listOf("now", "hourly"), val said: String = word.lowercase(), val kind: PaintAir.Kind? = null) {
+    RAIN("Rain", null),
+    WIND("Wind", "wind", "gust", kind = PaintAir.Kind.WIND),
+    TEMPERATURE("Temperature", "temp", kind = PaintAir.Kind.WARMTH),
+    CLOUD("Cloud", "sky", parts = listOf("now"), kind = PaintAir.Kind.CLOUD),
+    SNOW("Snow depth", "snowdep", parts = listOf("hourly"), said = "snow on the ground", kind = PaintAir.Kind.SNOW),
+    SMOKE("Smoke", "smoke", parts = listOf("hourly"), kind = PaintAir.Kind.SMOKE),
+    LIGHTNING("Lightning", null, kind = PaintAir.Kind.STORM);
 
-    /** In a sentence. */
-    val said get() = word.lowercase()
+    /** Every server has it, and there is always some. The others are offered only where there is something to show, see [MapOffer]. */
+    val always get() = this == RAIN || this == WIND || this == TEMPERATURE
+
+    /** All of it is cut out for the ground on the glass; there is no sheet of the whole country. */
+    val cut get() = this == CLOUD
+
+    /** Close by, finer numbers show more of it than the sheet of the whole country does. */
+    val finer get() = this == CLOUD || this == SNOW || this == SMOKE
+
+    /** It is made of the radar's scans. */
+    val wet get() = field == null
 
     companion object {
         /** The one that was last chosen; the rain where there was none, or one that is not offered any more. */
@@ -30,6 +56,12 @@ internal enum class MapLayer(val word: String, val field: String?, val beside: S
 
 /** Two sheets of the server between which a minute lies, and how far it lies from the first. */
 internal data class AirMoment(val a: RadarFrame, val b: RadarFrame?, val over: Float)
+
+/** A part of the land for which numbers or pictures are cut out. [step]: degrees from one to the next, of a cloud's picture whole cells of the satellite. */
+internal data class AirArea(val bounds: RadarBounds, val step: Double)
+
+/** What is here of one hour: a sheet of the whole country and [near] a finer one of a part of it, or the clouds over [area], null where no satellite looks. */
+internal class AirPiece(val grid: RadarGrid? = null, val near: RadarGrid? = null, val clouds: CloudSheet? = null, val area: AirArea? = null)
 
 /** What to fetch and which of it to show, without fetching. */
 internal object AirPlan {
@@ -43,7 +75,7 @@ internal object AirPlan {
      * as the scale goes. [thin]: every second of the measured ones.
      */
     fun row(seen: List<RadarFrame>, told: List<RadarFrame>, now: Long, thin: Boolean = false): List<RadarFrame> {
-        fun List<RadarFrame>.fit() = filter { it.grid != null && it.time > 0 }.distinctBy { it.time }.sortedBy { it.time }
+        fun List<RadarFrame>.fit() = filter { (it.grid != null || it.source == RadarFrame.SKY) && it.time > 0 }.distinctBy { it.time }.sortedBy { it.time }
         val past = seen.fit().filter { it.time <= now + 600 }
         val last = past.lastOrNull()?.time ?: Long.MIN_VALUE
         val from = now - MapSpan.BACK.toLong()
@@ -55,6 +87,53 @@ internal object AirPlan {
         val end = coming.indexOfFirst { it.time >= now + MapSpan.AHEAD.toLong() + SPARE }.let { if (it < 0) coming.size else it + 1 }
         return kept + if (begin < end) coming.subList(begin, end) else emptyList()
     }
+
+    /**
+     * The view, and half a degree more, in whole degrees as the server cuts them; null from so far that the sheet of the whole country is as fine as the
+     * glass, or that more than the server gives would be wanted.
+     */
+    fun near(view: RadarBounds, zoom: Double): AirArea? {
+        if (zoom < NEAR) return null
+        val b = RadarBounds(floor(view.west - .5).coerceAtLeast(-180.0), floor(view.south - .5).coerceAtLeast(-85.0), ceil(view.east + .5).coerceAtMost(180.0), ceil(view.north + .5).coerceAtMost(85.0))
+        return if (b.east - b.west > WIDEST || b.north - b.south > WIDEST) null else AirArea(b, if (zoom < NEARER) .05 else .025)
+    }
+
+    /**
+     * The view and a quarter of it on every side, for clouds. [fine]: a cell to a dp or finer, for the minute that rests on the glass; else so that all
+     * of the scale is no more to fetch and to hold than the rain is. Its rim lies on round degrees, so that small moves find the same pictures. Null
+     * where no satellite of the server looks.
+     */
+    fun sky(view: RadarBounds, zoom: Double, fine: Boolean): AirArea? {
+        val grid = if (view.east - view.west > 10) 1.0 else if (view.east - view.west > 4) .5 else .25
+        val mx = max((view.east - view.west) / 4, .5)
+        val my = max((view.north - view.south) / 4, .5)
+        val all = PaintCloud.WHOLE
+        val west = max(floor((view.west - mx) / grid) * grid, all.west)
+        val east = min(ceil((view.east + mx) / grid) * grid, all.east)
+        val south = max(floor((view.south - my) / grid) * grid, all.south)
+        val north = min(ceil((view.north + my) / grid) * grid, all.north)
+        if (west >= east || south >= north) return null
+        val cells = max(east - west, north - south) / PaintCloud.CELL
+        val step = maxOf(1.0, floor(360 / (512 * 2.0.pow(zoom)) / PaintCloud.CELL), ceil(cells / if (fine) FINE else COARSE)).coerceAtMost(64.0)
+        return AirArea(RadarBounds(west, south, east, north), step)
+    }
+
+    /** Whether what was cut out for [area] does for [view], which would rather have [wanted]. */
+    fun serves(area: AirArea?, wanted: AirArea?, view: RadarBounds): Boolean {
+        if (area == null || wanted == null) return area == wanted
+        val b = area.bounds
+        val all = PaintCloud.WHOLE
+        // Beyond the end of what there is no more would come.
+        return area.step <= wanted.step && b.west <= max(view.west, all.west) && b.east >= min(view.east, all.east) && b.south <= max(view.south, all.south) && b.north >= min(view.north, all.north)
+    }
+
+    private const val NEAR = 5.5
+    private const val NEARER = 6.75
+    /** Degrees a side, as the server allows. */
+    private const val WIDEST = 10.0
+    /** Cells a side of a cloud's picture. */
+    private const val FINE = 1000.0
+    private const val COARSE = 400.0
 
     /** Null where nothing is known of that minute. */
     fun at(row: List<RadarFrame>, time: Double): AirMoment? {
@@ -144,7 +223,17 @@ internal class MapAir(
     var savedAt: Long? = null
         private set
 
-    private val sheets = LinkedHashMap<String, RadarGrid>(16, .75f, true)
+    /** Cuts a part out of a sheet, finer than the whole; null where the server can only send the whole. Without it only that is asked for. */
+    var cut: (suspend (RadarFrame, AirArea) -> AirPiece?)? = null
+    private val sheets = HashMap<String, AirPiece>()
+    /** The same finer, of the minute that rests on the glass. */
+    private val close = LinkedHashMap<String, AirPiece>()
+    /** What could not be had finer, until the next list. */
+    private val refused = HashSet<Pair<String, AirArea>>()
+    /** The server only has whole sheets. */
+    private var uncut = false
+    private var view: Pair<RadarBounds, Double>? = null
+    private var nearer: Job? = null
     private var beside = emptyList<RadarFrame>()
     private var asked = 0L
     private var job: Job? = null
@@ -155,19 +244,45 @@ internal class MapAir(
         layer = to
         job?.cancel()
         side?.cancel()
+        nearer?.cancel()
         job = null
         side = null
+        nearer = null
         row = emptyList()
         beside = emptyList()
         sheets.clear()
+        close.clear()
+        refused.clear()
         whole = false
         missed = false
         savedAt = null
         asked = 0
-        if (to != MapLayer.RAIN) refresh()
+        refresh()
     }
 
-    fun sheet(of: RadarFrame): RadarGrid? = sheets[of.key]
+    /** The map rests over [bounds]: what is cut out for the ground is cut for that. */
+    fun look(bounds: RadarBounds, zoom: Double) {
+        view = bounds to zoom
+        if (layer.cut && row.any(::lacks)) {
+            whole = false
+            refresh()
+        }
+    }
+
+    fun piece(of: RadarFrame): AirPiece? {
+        val fine = close[of.key]
+        val all = sheets[of.key] ?: return fine
+        // Of clouds the finer piece counts only as long as it was cut for this ground.
+        return if (fine == null || layer.cut && !lies(fine, true) && lies(all, false)) all else fine
+    }
+
+    fun sheet(of: RadarFrame): RadarGrid? = piece(of)?.grid
+
+    private fun area(fine: Boolean) = view?.let { (b, z) -> if (layer.cut) AirPlan.sky(b, z, fine) else AirPlan.near(b, z) }
+
+    private fun lies(piece: AirPiece, fine: Boolean) = view?.let { (b, _) -> AirPlan.serves(piece.area, area(fine), b) } ?: true
+
+    private fun lacks(f: RadarFrame) = sheets[f.key].let { it == null || layer.cut && !lies(it, false) }
 
     /** Asks the server for its lists, when the last ones are some minutes old, and for the sheets that are not here. */
     fun refresh(atOnce: Boolean = false) {
@@ -175,14 +290,15 @@ internal class MapAir(
         val field = of.field ?: return
         if (job?.isActive == true) return
         job = scope.launch {
-            if (atOnce || missed || row.isEmpty() || now() - asked >= AGAIN) lists(field, of.beside)
-            for (f in AirPlan.order(row, now().toDouble())) if (sheet(f) == null) fetch(f)
+            if (atOnce || missed || row.isEmpty() || now() - asked >= AGAIN) lists(of, field, of.beside)
+            // Until the map has a size nobody knows what to cut out.
+            if (!of.cut || view != null) while (true) fetch(AirPlan.order(row, now().toDouble()).firstOrNull(::lacks) ?: break)
             whole = true
             changed()
         }
     }
 
-    private suspend fun lists(field: String, second: String?) {
+    private suspend fun lists(of: MapLayer, field: String, second: String?) {
         var old: Long? = null
         var failed = false
         suspend fun list(name: String, part: String): List<RadarFrame> {
@@ -197,7 +313,7 @@ internal class MapAir(
             }
             return emptyList()
         }
-        val new = AirPlan.row(list(field, "now"), list(field, "hourly"), now(), thin)
+        val new = AirPlan.row(if ("now" in of.parts) list(field, "now") else emptyList(), if ("hourly" in of.parts) list(field, "hourly") else emptyList(), now(), thin)
         // What stands is better than nothing.
         if (new.isNotEmpty() || !failed) row = new
         if (second != null) beside = AirPlan.row(list(second, "now"), list(second, "hourly"), now(), thin).ifEmpty { beside }
@@ -206,27 +322,57 @@ internal class MapAir(
         asked = now()
         val known = (row + beside).mapTo(HashSet()) { it.key }
         sheets.keys.retainAll(known)
+        close.keys.retainAll(known)
+        refused.clear()
         changed()
     }
 
     private suspend fun fetch(f: RadarFrame): Boolean {
-        val grid = try {
-            load(f)
+        val area = area(false)
+        val piece = try {
+            if (!layer.cut || f.source != RadarFrame.SKY) load(f)?.let { AirPiece(it) } else if (area == null) AirPiece() else cut?.invoke(f, area)
         } catch (e: CancellationException) {
             throw e
         } catch (_: IOException) {
             null
         }
         // One that cannot be read is left out until the next list; between its neighbours the air is told on.
-        if (grid == null) {
+        if (piece == null) {
             row = row - f
             beside = beside - f
             asked = 0
             return false
         }
-        sheets[f.key] = grid
+        sheets[f.key] = piece
         changed()
         return true
+    }
+
+    /** The minute that rests on the glass is worth finer sheets, for as much of the land as is seen. */
+    fun closer(time: Double) {
+        val cut = cut ?: return
+        if (!layer.finer || uncut || nearer?.isActive == true) return
+        val area = area(true) ?: return
+        if (layer.cut && area(false)?.step == area.step) return
+        val m = AirPlan.at(row, time) ?: return
+        val f = listOfNotNull(m.a, m.b).firstOrNull { f -> piece(f).let { it != null && it.area != area } && (f.key to area) !in refused } ?: return
+        val whole = sheets[f.key]
+        nearer = scope.launch {
+            val fine = try {
+                cut(f, area).also { if (it == null) uncut = true }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                null
+            }
+            nearer = null
+            if (fine == null) refused += f.key to area
+            else {
+                close[f.key] = if (whole?.grid == null) fine else AirPiece(whole.grid, fine.near, area = area)
+                while (close.size > CLOSE) close.remove(close.keys.first())
+                changed()
+            }
+        }
     }
 
     /** What is told of a spot beside the layer's own number is fetched only for the minute that is shown. */
@@ -238,24 +384,25 @@ internal class MapAir(
         side = scope.launch { for (f in missing) fetch(f) }
     }
 
-    fun span(at: Double) = AirPlan.span(row, { sheet(it) != null }, at, whole)
+    fun span(at: Double) = AirPlan.span(row, { piece(it) != null }, at, whole).let { if (layer.cut) it.copy(lasts = SEEN) else it }
 
     /** The two sheets of a minute as far as they are here: where one is still to come, the other stands for both. */
     fun at(time: Double): AirMoment? {
         val m = AirPlan.at(row, time) ?: return null
-        val b = m.b ?: return m.takeIf { sheet(m.a) != null }
+        val b = m.b ?: return m.takeIf { piece(m.a) != null }
         return when {
-            sheet(m.a) != null && sheet(b) != null -> m
-            sheet(m.a) != null -> AirMoment(m.a, null, 0f)
-            sheet(b) != null -> AirMoment(b, null, 0f)
+            piece(m.a) != null && piece(b) != null -> m
+            piece(m.a) != null -> AirMoment(m.a, null, 0f)
+            piece(b) != null -> AirMoment(b, null, 0f)
             else -> null
         }
     }
 
     private fun read(row: List<RadarFrame>, lon: Double, lat: Double, time: Double, of: (RadarGrid) -> Double?): Double? {
         val m = AirPlan.at(row, time) ?: return null
-        val a = sheet(m.a)?.let(of)
-        val b = m.b?.let(::sheet)?.let(of)
+        fun told(f: RadarFrame) = piece(f)?.let { p -> p.near?.let(of) ?: p.grid?.let(of) }
+        val a = told(m.a)
+        val b = m.b?.let(::told)
         return if (a != null && b != null) a + (b - a) * m.over else a ?: b
     }
 
@@ -271,19 +418,50 @@ internal class MapAir(
     fun warmth(lon: Double, lat: Double, time: Double): WarmthAt? =
         read(row, lon, lat, time) { it.scalar(lon, lat) }?.let(::WarmthAt)
 
+    /** Snow on the ground in inches, or smoke in millionths of a gram a cubic metre. */
+    fun much(lon: Double, lat: Double, time: Double): Double? = read(row, lon, lat, time) { it.scalar(lon, lat) }
+
+    private fun sky(time: Double, of: (CloudSheet) -> Double?): Double? {
+        val m = AirPlan.at(row, time) ?: return null
+        val a = piece(m.a)?.clouds?.let(of)
+        val b = m.b?.let(::piece)?.clouds?.let(of)
+        return if (a != null && b != null) a + (b - a) * m.over else a ?: b
+    }
+
+    /** Percent of the sky that is cloud; null where the satellites do not look, or that is not here. */
+    fun cloud(lon: Double, lat: Double, time: Double) = sky(time) { it.share(lon, lat) }
+
+    /** The number of the layer there as its pigments count it. */
+    fun number(lon: Double, lat: Double, time: Double): Double? = when (layer) {
+        MapLayer.WIND -> wind(lon, lat, time)?.mph
+        MapLayer.TEMPERATURE -> warmth(lon, lat, time)?.degrees
+        MapLayer.CLOUD -> sky(time) { it.ink(lon, lat) }
+        MapLayer.SNOW -> much(lon, lat, time)?.let { checkNotNull(AirInks.Snow.shores).number(it.toFloat()).toDouble() }
+        MapLayer.SMOKE -> much(lon, lat, time)?.let { checkNotNull(AirInks.Smoke.shores).number(it.toFloat()).toDouble() }
+        MapLayer.RAIN, MapLayer.LIGHTNING -> null
+    }
+
     /** What the layer says of a spot, in a word and a smaller one below it. */
     fun words(lon: Double, lat: Double, time: Double, units: DisplayUnits): Pair<String, String?>? = when (layer) {
-        MapLayer.RAIN -> null
+        MapLayer.RAIN, MapLayer.LIGHTNING -> null
         MapLayer.WIND -> wind(lon, lat, time)?.words(units)
         MapLayer.TEMPERATURE -> warmth(lon, lat, time)?.words(units)
+        MapLayer.CLOUD -> cloud(lon, lat, time)?.let { SkyWords.word(it) to null }
+        MapLayer.SNOW -> much(lon, lat, time)?.let { SnowWords.words(it, units) }
+        MapLayer.SMOKE -> much(lon, lat, time)?.let(SmokeWords::words)
     }
 
     fun close() {
         job?.cancel()
         side?.cancel()
+        nearer?.cancel()
     }
 
     private companion object {
+        /** Seconds for which a picture of the satellites is news: they need a quarter of an hour to get here. */
+        const val SEEN = 1800.0
+        /** Finer sheets that are kept: those of the minute on the glass and of the last ones. */
+        const val CLOSE = 4
         /** Seconds after which the lists are asked for again: the server has a new sheet every quarter of an hour. */
         const val AGAIN = 300
         /** Miles an hour in one step of the server's. */

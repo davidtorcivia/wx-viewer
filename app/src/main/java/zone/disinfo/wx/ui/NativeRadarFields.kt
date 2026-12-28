@@ -3,7 +3,10 @@ package zone.disinfo.wx.ui
 import android.graphics.Color
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
@@ -173,6 +176,38 @@ internal suspend fun loadRadarGrid(base: String, frame: RadarFrame): RadarGrid? 
     val url = "$base/api/radar/field/${frame.field}/grid.bin?v=3"
     val raw = RadarAssetCache.get(url) { radarBinary(url) }
     return decodeRadarGrid(raw, meta)
+}
+
+/**
+ * The same numbers closer together over [box], whole degrees, [step] degrees from one to the next. Null when the server sends the whole country all the
+ * same: one that cannot cut says nothing of which part it is.
+ */
+internal suspend fun loadRadarGrid(base: String, frame: RadarFrame, box: RadarBounds, step: Double): RadarGrid? {
+    val meta = frame.grid ?: return null
+    val url = "$base/api/radar/field/${frame.field}/grid.bin?v=3&w=%.0f&s=%.0f&e=%.0f&n=%.0f&step=%s"
+        .format(Locale.US, box.west, box.south, box.east, box.north, step.toString())
+    val packed = RadarAssetCache.get(url) {
+        val response = fetchRadarAsset(url, 16 * 1024 * 1024, "application/octet-stream")
+        val output = ByteArrayOutputStream()
+        // Of an answer to another question only that is kept, and not the country a second time.
+        val part = radarGridPart(meta, response.grid)
+        DataOutputStream(output).use {
+            it.writeUTF(if (part == null) "" else response.grid.orEmpty())
+            if (part != null) it.write(response.bytes)
+        }
+        if (part != null) decodeRadarGrid(response.bytes, part)
+        output.toByteArray()
+    }
+    val input = DataInputStream(ByteArrayInputStream(packed))
+    val part = radarGridPart(meta, input.readUTF()) ?: return null
+    return decodeRadarGrid(input.readBytes(), part)
+}
+
+/** What `X-Grid: west,north,step,nx,ny` says; null when it says nothing that can be used. */
+internal fun radarGridPart(meta: RadarGridMeta, header: String?): RadarGridMeta? {
+    val said = header?.split(',')?.map { it.trim().toDoubleOrNull() ?: return null } ?: return null
+    if (said.size != 5) return null
+    return meta.copy(west = said[0], north = said[1], step = said[2], nx = said[3].toInt(), ny = said[4].toInt()).takeIf { it.expectedByteCount() != null }
 }
 
 internal suspend fun decodeRadarGrid(raw: ByteArray, meta: RadarGridMeta): RadarGrid =
