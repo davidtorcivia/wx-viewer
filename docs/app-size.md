@@ -11,7 +11,7 @@ for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The s
 | the app without cities and settings | 7.40 | 17.94 | 6.99 | 14.84 | 8 / 20 |
 | cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72, Chicago 0.49 (came last, in no other sum on this page yet) | 5.51 | 5.55 | 5.51 | 5.55 | - / 8, and 1 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 32, and 4 for each |
-| **together** | **42.92** | **53.73** | **42.51** | **50.63** | |
+| **together** | **43.41** | **54.23** | **43.00** | **51.13** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
@@ -27,17 +27,17 @@ How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 be
 
 ## Which file to install
 
-With all six cities and eleven settings:
+With all seven packs (six cities and the river) and eleven settings:
 
 | file | for | version code | size of the file, and on the phone | packed, as sent |
 | --- | --- | ---: | ---: | ---: |
-| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 53.73 | 42.92 |
-| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 50.63 | 42.51 |
-| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 53.99, 53.96 | 43.06, 43.12 |
-| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 85.24 | 53.67 |
+| `wx-viewer-arm64-v8a.apk` | **nearly every phone of today** | 102 | 54.23 | 43.41 |
+| `wx-viewer-armeabi-v7a.apk` | old 32-bit phones | 101 | 51.13 | 43.00 |
+| `wx-viewer-x86_64.apk`, `wx-viewer-x86.apk` | emulators, some Chromebooks | 104, 103 | 54.50, 54.46 | 43.55, 43.61 |
+| `app-preview.apk` | everything: tests, and when nobody knows the phone | 100 | 85.74 | 54.15 |
 
 "On the phone" is for Android 9 and later. **Android 8, the oldest the app runs on, takes 5.05 MB more**, for it writes the code out in any case:
-without cities and settings arm64 23.00 and armv7 19.89, with them 58.78 and 55.68. The arm64 app is over the limit there (see [the gate](#the-gate)).
+without cities and settings arm64 23.00 and armv7 19.89, with them 59.28 and 56.18. The arm64 app is over the limit there (see [the gate](#the-gate)).
 
 Before 24 December only the last one existed: 45.34 MB, and 49.18 MB on the phone with the copy of the code that Android makes.
 

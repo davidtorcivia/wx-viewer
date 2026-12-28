@@ -73,7 +73,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual({"city": "phl", "name": "Philadelphia", "kind": "kit", "version": 3, "engine": 2, "format": 1, "bytes": 6,
                           "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.95, "lon": -75.17, "km": 40.0}, line)
         self.assertEqual(b"a pack", (self.app.assets / "phl.pack").read_bytes())
-        self.assertEqual(["atl", "augusta", "chicago", "door", "la", "ny", "phl", "river"], list(self.app.cities()))
+        self.assertEqual(["atl", "augusta", "chicago", "door", "la", "ny", "phl", "river", "sf"], list(self.app.cities()))
         self.assertIn("phl numbers 1\nphl looks 2\nriver ", self.app.golden.read_text())
         self.assertIn("app/src/main/assets/cities/phl.pack", self.asked[0], "the tests run with the city in its place")
         self.assertEqual(2, len(self.asked), "it is laid open before the tests go through the cities")

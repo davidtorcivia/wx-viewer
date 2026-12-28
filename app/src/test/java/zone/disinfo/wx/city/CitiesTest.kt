@@ -122,7 +122,8 @@ class CitiesTest {
         assertEquals("door", at(42.37, -71.11)) // Cambridge
         assertEquals("chicago", at(41.77, -88.15)) // Naperville
         assertNull(at(43.04, -87.91)) // Milwaukee
-        for ((lat, lon) in listOf(39.95 to -75.17, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
+        assertEquals("sf", at(37.442, -122.143)) // Palo Alto (43 km from SF)
+        for ((lat, lon) in listOf(39.95 to -75.17, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
     /** A new city needs no line above to be held here: in the middle of its circle it is the nearest, and it opens. */
