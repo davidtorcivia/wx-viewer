@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -36,8 +35,7 @@ import zone.disinfo.wx.data.*
 /** Real Activity + persistent Android storage; synthetic data and an unreachable HTTPS origin. */
 @RunWith(AndroidJUnit4::class)
 class OfflineCacheE2eTest {
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createEmptyComposeRule(onMainThread())
+    @get:Rule val compose = createEmptyComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val server = "https://wx-offline-cache-e2e.invalid"

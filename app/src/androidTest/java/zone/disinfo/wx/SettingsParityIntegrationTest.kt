@@ -4,7 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,8 +39,7 @@ import zone.disinfo.wx.data.WindUnit
 /** Settings parity exercised through the real activity and persisted Android preferences. */
 @RunWith(AndroidJUnit4::class)
 class SettingsParityIntegrationTest {
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createEmptyComposeRule(onMainThread())
+    @get:Rule val compose = createEmptyComposeRule()
     @get:Rule val name = TestName()
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext

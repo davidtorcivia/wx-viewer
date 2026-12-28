@@ -2,7 +2,6 @@ package zone.disinfo.wx
 
 import android.content.Context
 import android.os.Build
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -41,8 +40,7 @@ import zone.disinfo.wx.location.LocationAccess
 /** Real Android storage, permission state, activity disclosure and worker target resolution. */
 @RunWith(AndroidJUnit4::class)
 class BackgroundLocationIntegrationTest {
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createEmptyComposeRule(onMainThread())
+    @get:Rule val compose = createEmptyComposeRule()
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 

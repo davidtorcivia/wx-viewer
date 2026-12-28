@@ -12,7 +12,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.onAncestors
 import androidx.compose.ui.test.onLast
@@ -48,8 +47,7 @@ import zone.disinfo.wx.ui.WebWeatherScreen
  */
 @RunWith(AndroidJUnit4::class)
 class ScreenBeautyE2eTest {
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createComposeRule(onMainThread())
+    @get:Rule val compose = createComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val server = "https://wx-beauty-synthetic.invalid"
