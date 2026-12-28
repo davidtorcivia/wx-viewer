@@ -180,7 +180,7 @@ internal fun Says(lie: PageLie, top: Float, room: Float, says: String, link: Str
         val full = Face.DATE.size * lie.letters
         fun fits(vararg all: String) = (room - (all.size - 1) * LINK_GAP) / (all.sumOf { measurer.measure(it, lie.style(density, Face.DATE, line, full), softWrap = false, maxLines = 1).size.width } / density.density)
         val both = if (link == null) 0f else fits(says, link)
-        if (both >= .9f) full * min(1f, both) to true else full * fits(says).coerceIn(.6f, 1f) to false
+        if (both >= .9f) full * min(1f, both) to true else full * (fits(says) * SMALLER).coerceIn(.6f, 1f) to false
     }
     Row(
         Modifier.offset(y = (top + line / 2 - high / 2).dp).height(high.dp).then(inked(top + line / 2)).semantics { liveRegion = LiveRegionMode.Polite }
@@ -196,3 +196,6 @@ internal fun Says(lie: PageLie, top: Float, room: Float, says: String, link: Str
 }
 
 private const val LINK_GAP = 14f
+
+/** Small letters are a little broader for their size than those that were measured. */
+private const val SMALLER = .94f

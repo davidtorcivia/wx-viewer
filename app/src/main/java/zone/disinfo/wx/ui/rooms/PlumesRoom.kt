@@ -192,7 +192,7 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 if (notice != null) {
                     RoomText(notice.says, at, Face.DATE, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, lines = 1)
                     notice.act?.let { (word, act) -> RoomWord(word, at, "room_notice", Modifier.padding(end = 14.dp), onClick = act) }
-                } else if (river != null) RoomText(riverWhen(subject, shown, now, units, zone), at, Face.DATE, Modifier.weight(1f).testTag("plume_when"), lines = 1) else Spacer(Modifier.weight(1f))
+                } else if (river != null) RoomText(riverWhen(subject, shown, now, units, zone, short = lie.room / lie.letters < 370), at, Face.DATE, Modifier.weight(1f).testTag("plume_when"), lines = 1) else Spacer(Modifier.weight(1f))
                 RoomWord("All charts", at, "plume_charts") { charts = true }
             }
         }

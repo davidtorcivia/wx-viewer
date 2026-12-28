@@ -117,8 +117,8 @@ internal fun EnsembleData.snowAhead(now: Long): Boolean {
 }
 
 /** The day and hour that the big number belongs to, [hour] hours from [now]. */
-internal fun riverWhen(subject: Subject, hour: Int, now: Long, units: DisplayUnits, zone: String): String {
-    fun day(h: Int) = plumeTime(now + h * ENSEMBLE_HOUR, zone, "EEEE, MMM d")
+internal fun riverWhen(subject: Subject, hour: Int, now: Long, units: DisplayUnits, zone: String, /** "Wed" alone, where the letters are large: no river is a week long. */ short: Boolean = false): String {
+    fun day(h: Int) = plumeTime(now + h * ENSEMBLE_HOUR, zone, if (short) "EEE" else "EEEE, MMM d")
     fun clock(h: Int) = units.hourText(now + h * ENSEMBLE_HOUR, zone)
     return when {
         hour <= 0 -> "Now"

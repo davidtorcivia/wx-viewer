@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import zone.disinfo.wx.WxState
@@ -133,7 +134,11 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
 
     Room(doors, "Alerts", onTop) { at ->
         val lie = at.lie
-        val strip = 62 * lie.letters
+        // All eight are seen at once, beside the sentence or under it where it leaves room for that; else they stand in one row that can be pulled aside.
+        val isBeside = at.panel > 0
+        val list = AlertPage.entries.size * EACH * lie.letters + 8
+        val isList = !isBeside && at.foot - lie.date - list >= SENTENCE * lie.letters
+        val strip = if (isBeside) 0f else if (isList) list else 62 * lie.letters
         val turn by rememberUpdatedState { by: Int -> page = AlertPage.entries[(page.ordinal + by).coerceIn(AlertPage.entries.indices)] }
         Column(
             Modifier.offset(y = lie.date.dp).width(lie.room.dp).height((at.foot - strip - lie.date).dp)
@@ -193,8 +198,15 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
                 RoomWord("All alerts", at, "alerts_all") { all = true }
             }
         }
-        Box(Modifier.offset(y = (at.foot - strip).dp).width(lie.room.dp).height(strip.dp).drawBehind { cut(at.ink, 0f) })
-        Pages(at, Modifier.offset(y = (at.foot - strip).dp).height(strip.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+        if (!isBeside) Box(Modifier.offset(y = (at.foot - strip).dp).width(lie.room.dp).height(strip.dp).drawBehind { cut(at.ink, 0f) })
+        val under = Modifier.offset(y = (at.foot - strip).dp).height(strip.dp)
+        if (isBeside) {
+            val top = max(lie.top, 4f)
+            Box(Modifier.offset(at.panel.dp, top.dp).width((lie.width - at.panel).dp).height((lie.height - top - lie.bottom).dp).verticalScroll(rememberScrollState()), Alignment.CenterStart) {
+                PageList(at, Modifier.fillMaxWidth().padding(horizontal = 24.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+            }
+        } else if (isList) PageList(at, under.width(lie.room.dp).padding(horizontal = lie.left.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+        else Pages(at, under, page, { alertValue(it, settings, warnings.size) }) { page = it }
     }
 
     if (all) RoomSheet("All alerts", { all = false }) {
@@ -232,6 +244,29 @@ private fun Under(page: AlertPage, at: RoomLie, state: WxState, withoutRadar: Se
         else -> alertAhead(page, state.forecast, state.settings.displayUnits, now)
     } ?: return
     RoomText(text, at, Face.LINE, Modifier.padding(top = 4.dp).testTag("alert_line"))
+}
+
+/** How high each of them is in the list, and how much the sentence and its words need over it, in dp of plain letters. */
+private const val EACH = 48f
+private const val SENTENCE = 235f
+
+/** All eight, one under the other, each with what is set for it; the open one with its seal. */
+@Composable
+private fun PageList(at: RoomLie, modifier: Modifier, chosen: AlertPage, value: (AlertPage) -> String, onChoose: (AlertPage) -> Unit) = Column(modifier) {
+    for (page in AlertPage.entries) {
+        val isChosen = page == chosen
+        Row(
+            Modifier.fillMaxWidth().height((EACH * at.lie.letters).dp).selectable(isChosen, remember { MutableInteractionSource() }, null, role = Role.Tab) { onChoose(page) }.testTag("alert_page_${page.name.lowercase()}")
+                .drawBehind {
+                    if (page.ordinal > 0) cut(at.ink, 0f)
+                    if (isChosen) drawRect(SEAL, Offset(-14.dp.toPx(), size.height / 2 - 3.5.dp.toPx()), Size(7.dp.toPx(), 7.dp.toPx()))
+                },
+            Arrangement.SpaceBetween, Alignment.CenterVertically,
+        ) {
+            RoomText(page.word, at, if (isChosen) Face.HERE else Face.PLACE, lines = 1)
+            RoomText(value(page), at, Face.CARD, lines = 1)
+        }
+    }
 }
 
 /** All eight in one row that can be pulled aside. */

@@ -10,7 +10,7 @@ The code is in `sheet/`, the press in `sheet/press/`. The word on the format is 
 1. **A city goes first.** In the circle of a city nobody looks for a setting, also where the press cannot print that city yet (Atlanta, Augusta, Los Angeles, New York): there the plain page stays. `landOf` in `CityWeatherScreen.kt`.
 2. **`SettingChoice`** says which setting a place has, by a table in the app. No place is sent anywhere.
 3. **`Sheets`** looks into `assets/sheets/catalogue.json` (land, size, SHA-256; one a line). If the setting is not in it, or its file has turned out to be broken since the app started, the place has the plain page.
-4. **`SheetSource`** opens the pack on a worker with the first question, gives finished pictures until the press prints, hangs the days for Ten days, and lets go of everything when the page goes.
+4. **`SheetSource`** opens the pack on a worker with the first question, gives finished pictures until the press prints, gives the strip of hours, from which Ten days cuts its prints, and lets go of everything when the page goes.
 
 ## From the forecast to a picture
 - **`SheetHours`** makes of the same `Hours` that a city has what a sheet is told (`SheetState`). `SheetChoice` says for each whole hour which weather it is and how much falls, so words, strip and picture speak of one weather.

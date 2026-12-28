@@ -104,14 +104,13 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
         if (tick != 0.0 && isFree) put(tickWord(river, tick, units), label, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f)
     }
     if (!river.isDry) clipRect(right = end + 6 * dp) { if (flat) total(river, at, ink, estimate, sheet) else water(river, at, ink, units, estimate, sheet) }
-    // The last hour, each number at its own height, a small cut leading to it; where they would touch only the estimate is said.
+    // The last hour, each number at its own height; where they would touch only the estimate is said.
     river.at(river.last.toFloat())?.let { last ->
         val three = listOf(last.high to false, last.value to true, last.low to false).filter { it.second || river.subject.figures(it.first, units) != river.subject.figures(last.value, units) }
         val apart = three.zipWithNext().all { (a, b) -> at.y(b.first) - at.y(a.first) >= 18 * letters * dp }
         for ((value, isEstimate) in if (apart) three else three.filter { it.second }) {
             val y = at.y(value)
-            drawLine(ink.word, Offset(end + 7 * dp, y), Offset(end + 14 * dp, y), 1.2f * dp)
-            put(river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "", if (isEstimate) strong else label, end + 17 * dp, y, 0f)
+            put(river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "", if (isEstimate) strong else label, end + 10 * dp, y, 0f)
         }
     }
     if (read == null && peakWord != null) river.peak?.let { peak ->
@@ -124,12 +123,13 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
     val broadly = marks - low
     var free = 0f
     for ((h, word, value) in under) {
-        val broad = measurer.measure(word, label, softWrap = false).size.width
+        val broad = maxOf(measurer.measure(word, label, softWrap = false).size.width, measurer.measure(value, strong, softWrap = false).size.width)
         val left = at.x(h.toFloat()) - if (h == 0) 0f else broad / 2f
         if (left < free || left + broad > size.width) continue
         free = left + broad + 10 * dp
-        put(word, label, left, foot + broadly * .3f, 0f)
-        put(value, strong, at.x(h.toFloat()), foot + broadly * .72f, if (h == 0) 0f else .5f)
+        val align = if (h == 0) 0f else .5f
+        put(word, label, at.x(h.toFloat()), foot + broadly * .3f, align)
+        put(value, strong, at.x(h.toFloat()), foot + broadly * .72f, align)
     }
     if (read != null) river.at(read.toFloat())?.let { now ->
         val x = at.x(read.toFloat())
@@ -187,7 +187,7 @@ private fun DrawScope.total(river: River, at: RiverPlace, ink: RiverInk, estimat
         }
     }
     val from = high.indexOfFirst { zero - it.y >= .6f * dp }.coerceAtLeast(1) - 1
-    drawPath(Path().apply { curve(estimate.drop(from), flat = true) }, RiverInk.estimate, style = Stroke(2.4f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(Path().apply { curve(estimate.drop(from), flat = true) }, ink.stroke, style = Stroke(2.4f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 /** So much paper is around a wash, in dp, for the unevenness of its shores. */

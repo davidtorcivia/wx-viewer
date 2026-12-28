@@ -24,12 +24,14 @@ import zone.disinfo.wx.sheet.StripPrint
  * and its chance by the hour of the year. So a house stays with its hour, too, when the hour before it is over.
  */
 internal class StripPainter(
-    numbers: CityNumbers, private val hours: Hours,
+    private val numbers: CityNumbers, private val hours: Hours,
     /** The colours of a sheet at an hour. Then sky and land are printed in them and stand on dry ground, and rain in dark strokes. Null, as for every city: all of it stands in the light of the hour. */
     private val own: ((Double) -> SheetStrip?)? = null,
+    /** One day by itself: then its sun hangs there once. */
+    private val isAlone: Boolean = false,
     private val find: () -> StripLand?,
 ) : StripPrint {
-    constructor(numbers: CityNumbers, hours: Hours, land: StripLand?) : this(numbers, hours, null, { land })
+    constructor(numbers: CityNumbers, hours: Hours, land: StripLand?) : this(numbers, hours, null, false, { land })
 
     private val lights = CityLight(numbers)
     private val lean = if (numbers.city.windFromRight) 1f else -1f
@@ -59,6 +61,8 @@ internal class StripPainter(
         if (dots < 2.2f) return halved(Sheet(left, width, dots * 2).print())
         return Sheet(left, width, dots).print()
     }
+
+    override fun of(hours: Hours, from: Int): StripPrint = StripPainter(numbers, hours, own?.let { colours -> { hour -> colours(hour + from) } }, isAlone = true) { land }
 
     private fun halved(p: Pixels): Pixels {
         val w = (p.width + 1) / 2
@@ -205,11 +209,12 @@ internal class StripPainter(
                 fun hang(hour: Double) {
                     val x = StripAxis.x(hour.toFloat())
                     val strength = seen(hour)
-                    if (hour < .35 || hour > last - .5 || strength < .25 || out.any { abs(it.x - x) < APART }) return
+                    if (hour < .35 || hour > last - .5 || strength < .25 || out.any { isAlone && it.age == null || abs(it.x - x) < APART }) return
                     val up = sin(PI * clamp((hour - rise) / (set - rise)))
                     val low = 1 - soft(.15, .55, up)
                     val smoke = lights.at(hours, hour).air.smoke
-                    out += Disc(x, mix(22.5, 11.0, soft(0.0, .8, up)).toFloat(), (4.8 + .5 * low).toFloat(), Colour.rgb(Colour.mix(Colour.mix(HIGH_SUN, if (hour > (rise + set) / 2) EVENING_SUN else MORNING_SUN, low), RED_SUN, soft(.1, .6, smoke))), strength.toFloat())
+                    // Of a day by itself only the lower part of the sky is seen.
+                    out += Disc(x, if (isAlone) 22.5f else mix(22.5, 11.0, soft(0.0, .8, up)).toFloat(), (4.8 + .5 * low).toFloat(), Colour.rgb(Colour.mix(Colour.mix(HIGH_SUN, if (hour > (rise + set) / 2) EVENING_SUN else MORNING_SUN, low), RED_SUN, soft(.1, .6, smoke))), strength.toFloat())
                 }
                 // High where the sky is clearest within three hours of noon, and still ahead.
                 val noon = max((rise + set) / 2, .9)

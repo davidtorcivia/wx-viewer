@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -81,6 +82,16 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
         StoryHour(i, time, told.hours.getOrNull(i), sky, night(i), told.turns[i])
     }
 
+    // One day by itself: from dawn to night, and of today what is left of it with the night that follows.
+    val moons = SunDays.moons(place, origin, clock, suns)
+    fun from(day: LocalDate) = if (day == today) 0 else (noon(day) - 12 + PageDay.DAWN).coerceIn(0, end)
+    fun alone(day: LocalDate): Hours {
+        val until = noon(day) + if (day == today) 18 else 10
+        val many = ChronoUnit.DAYS.between(today, day).toInt()
+        val skies = all.subList(from(day), until.coerceIn(from(day) + 1, end + 1)).map { it.sky }
+        return if (day == today) Hours.of(clock, skies, suns, moons, gone, day.dayOfYear) else Hours.of(PageDay.DAWN.toDouble(), skies, suns.drop(many), moons.drop(many), 0.0, day.dayOfYear)
+    }
+
     // The words.
     val hours = all.take(last + 1)
     val turns = suns.flatMapIndexed { day, sun ->
@@ -94,7 +105,7 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     fun part(of: PrecipPeriod) = if (now in of.startMillis until of.endMillis || of.date == today) if (of.night) "tonight" else "today" else PageWords.name(of.date) + if (of.night) " night" else ""
     return PageStory(
         pageName(place),
-        Hours.of(clock, all.map { it.sky }, suns, SunDays.moons(place, origin, clock, suns), gone, start.dayOfYear),
+        Hours.of(clock, all.map { it.sky }, suns, moons, gone, start.dayOfYear),
         hours.map { h ->
             val at = Instant.ofEpochMilli(h.time).atZone(zone)
             val before = at.minusHours(1)
@@ -119,13 +130,18 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             val next = daily.getOrNull(i + 1)?.takeIf { it.first == day.plusDays(1) }?.second
             val full = PageWords.name(day)
             val name = if (day == today) "Today" else if (day.isBefore(today.plusDays(7))) full else "Next $full"
-            val high = d.highF?.let { units.toTemp(it).roundToInt() }
+            // Late in the day the forecast has no more low, or no more high, for today: then its hours say it, to the end of the coming night.
+            val rest = if (day != today) emptyList() else hours.filter { Instant.ofEpochMilli(it.time).atZone(zone).run { toLocalDate() == today || toLocalDate() == today.plusDays(1) && hour < 8 } }.mapNotNull { it.told?.tempF }
+            val high = (d.highF ?: rest.maxOrNull())?.let { units.toTemp(it).roundToInt() }
+            val low = (d.lowF ?: rest.minOrNull())?.let { units.toTemp(it).roundToInt() }
+            val falls = dayWords.falls(day, d, next)
             val says = dayWords.says(day, d, next)
             val said = dayWords.page(name, d, next)
             PageDay(
-                noon(day), day, name, PageWords.short(day), high, d.lowF?.let { units.toTemp(it).roundToInt() }, says,
+                noon(day), day, name, PageWords.short(day), high, low, says,
                 said.headline, said.line, "$name, ${PageWords.date(day)}", PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
-                PageSpoken.of("$name, ${PageWords.date(day)}", high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)), dayRain(d).takeIf { dayWords.falls(day, d, next) !== DayFall.DRY },
+                PageSpoken.of("$name, ${PageWords.date(day)}", high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)), dayRain(d).takeIf { falls !== DayFall.DRY },
+                alone(day), from(day),
             )
         },
         warning,
@@ -159,5 +175,5 @@ private fun warning(warnings: List<OfficialAlert>, now: Long, zone: ZoneId, word
     val title = worst.title.substringBefore(" issued ").trim()
     val until = worst.expiresAt?.let { end -> " until " + (if (day(end) == day(now)) "" else day(end).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US) + " ") + words.label(end) }.orEmpty()
     // One line on the narrowest phone; the page of Alerts has the rest.
-    return PageWarning(if (title.length + until.length <= LINE) title + until else title, inForce.size)
+    return PageWarning(if (title.length + until.length <= LINE) title + until else title, inForce.size, title)
 }

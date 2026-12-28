@@ -1,6 +1,7 @@
 package zone.disinfo.wx.sheet
 
 import zone.disinfo.wx.city.press.Cut
+import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.print.LiveMeter
@@ -65,4 +66,7 @@ internal interface StripPrint {
 
     /** [width] dp of it from [left] dp on, with [dots] to a dp. */
     fun paint(left: Int, width: Int, dots: Float): Pixels
+
+    /** The same land under other [hours], which begin [from] hours after those of this strip: one day by itself. */
+    fun of(hours: Hours, from: Int): StripPrint
 }

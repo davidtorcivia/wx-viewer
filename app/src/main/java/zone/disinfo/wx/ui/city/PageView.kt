@@ -83,7 +83,7 @@ internal enum class PageSheet { None, Details, TenDays }
  * While the hours turn nothing here is composed but the words, when they change: whatever follows the finger reads [turn] where it is drawn.
  */
 @Composable
-internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, /** The picture of the last time, on which the page stands until there is a scene. */ seen: PageLook? = null, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
+internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, /** The picture of the last time, on which the page stands until there is a scene. */ seen: PageLook? = null, /** Told whether Ten days lies over the picture. */ onWall: (Boolean) -> Unit = {}, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val motion = rememberMotion()
@@ -167,6 +167,8 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
 
         val wall = remember { Animatable(if (sheet == PageSheet.TenDays) 1f else 0f) }
         LaunchedEffect(sheet) { (if (sheet == PageSheet.TenDays) 1f else 0f).let { if (motion) wall.animateTo(it, tween(260)) else wall.snapTo(it) } }
+        val walled by rememberUpdatedState(onWall)
+        LaunchedEffect(sheet) { walled(sheet == PageSheet.TenDays) }
         val daysSeen by remember { derivedStateOf { wall.value > 0 } }
         val daysAlone by remember { derivedStateOf { wall.value >= 1 } }
 
@@ -196,13 +198,13 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
             if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
                 numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
-                    val ink = remember(inked, digits.left, digits.onPaper) { 
-                        inked(digits.left, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) {
-                            if (digits.onPaper || seat.at != null) null else inks.parted(digits.left - lie.panel, digits.top, density.density)
+                    val ink = remember(inked, digits.start, digits.onPaper) {
+                        inked(digits.start, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) {
+                            if (digits.onPaper || seat.at != null) null else inks.parted(digits.start - lie.panel, digits.top, density.density)
                         }
                     }
                     // Not half behind the sheet of Details.
-                    Number(lie, digits, story.stops[stop] is PageDay, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
+                    Number(lie, digits, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
                 }
             }
             PlacesRow(lie, doors, nameInk)
@@ -223,7 +225,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             }
         }
         if (daysSeen) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wall.value }) {
-            TenDays(lie, story, page, fibres, motion, { sheet = PageSheet.None }) { day ->
+            TenDays(lie, story, doors, remember(story, scene?.strip) { DayPrints(story.days, scene?.strip) }, fibres, { sheet = PageSheet.None }) { day ->
                 sheet = PageSheet.None
                 turn.travel(scope, if (day === story.days.first()) 0 else turn.stopAt(day.at.toFloat()))
             }
@@ -242,7 +244,7 @@ private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: Pa
     Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, lines?.run { isFirst || second != null } == true, reading.flies && !lie.beside, motion, ink)
     @Composable
     fun line(top: Float, notice: PageNotice) = Says(lie, top, if (told && top == lie.date) lie.dateRoom else whole, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
-    lines?.warning?.let { Says(lie, lie.date, if (told) lie.dateRoom else whole, it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
+    lines?.warning?.let { Says(lie, lie.date, if (told) lie.dateRoom else whole, if (lie.dateRoom / lie.letters < 262) it.short else it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
     lines?.unwarned?.let { line(lie.date, it) }
     lines?.second?.let { line(if (lines.isFirst) lie.words - 20 * lie.letters else lie.date, it) }
     number(reading.number.coerceIn(story.stops.indices))
@@ -352,13 +354,17 @@ private fun Hours(story: PageStory, turn: PageTurn, modifier: Modifier, onDetail
 }
 
 /** The number and where it hangs, all in dp. */
-private class Digits(val path: Numeral, val value: Int, val left: Float, val top: Float, val high: Float, val onPaper: Boolean) {
+private class Digits(val path: Numeral, val value: Int, val left: Float, val top: Float, val high: Float, val onPaper: Boolean, /** "high" stands before it, so many dp broad. */ val word: Float = 0f) {
     val broad = path.width(value) * high
+    /** Where the word begins, or the number where there is none. */
+    val start = left - word
 }
 
 private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageLook?): Digits? {
     val value = stop.number ?: return null
-    fun ending(right: Float, top: Float, high: Float, onPaper: Boolean) = Digits(numeral, value, right - numeral.width(value) * high, top, high, onPaper)
+    // Of a day it is the highest one, and says so: before the number, for behind it the page ends.
+    val word = if (stop is PageDay && lie.letters < 1.4f && !lie.beside) HIGH_ROOM * lie.letters else 0f
+    fun ending(right: Float, top: Float, high: Float, onPaper: Boolean) = Digits(numeral, value, right - numeral.width(value) * high, top, high, onPaper, word)
     lie.numberBeside?.let { return ending(lie.panel - lie.left, lie.foot - 12 - it, it, true) }
     // Without a picture it stands under the words, on paper.
     if (view == null) return (lie.foot - lie.words - 40).takeIf { it > 40 }?.let { ending(lie.width - lie.left, lie.words + 18, min(it, 86 * lie.grow), true) }
@@ -368,27 +374,27 @@ private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: Pa
     // Over a framed print it stands inside of the margin; over paper it ends where the prints end.
     val isDay = stop is PageDay
     val inside = if (isDay && lie.beside) 22f else 0f
-    seat.left?.let { return Digits(numeral, value, lie.panel + it.toFloat() + inside, top + inside, high, false) }
+    seat.left?.let { return Digits(numeral, value, lie.panel + it.toFloat() + inside + word, top + inside, high, false, word) }
     return ending(if (isDay) lie.width - lie.left - inside else lie.panel + (seat.right ?: return null).toFloat(), top + inside, high, false)
 }
 
 @Composable
-private fun Number(lie: PageLie, digits: Digits, isDay: Boolean, inked: Modifier) {
+private fun Number(lie: PageLie, digits: Digits, inked: Modifier) {
     val density = LocalDensity.current
     val dots = density.density
     val path = remember(digits.value, digits.high, dots) { digits.path.path(digits.value, digits.high * dots) }
     val line = 18 * lie.letters
     val seat = PageLie.WORDS_SEAT * Face.DATE.size * lie.letters
     val style = lie.style(density, Face.DATE, line)
-    // Of a day it is the highest one.
-    val says = isDay && lie.letters < 1.4f
-    Box(Modifier.offset(digits.left.dp, digits.top.dp).then(inked)) {
-        Canvas(Modifier.width((digits.broad + 2).dp).height((digits.high + 2).dp)) { drawPath(path, Color.Black) }
-        if (says && !lie.beside) BasicText(HIGH, Modifier.padding((digits.broad + 9).dp, (digits.high - line).dp, 0.dp, 0.dp).lines(line, seat).clearAndSetSemantics {}, style)
-    }
-    if (says && digits.onPaper) Box(Modifier.offset(y = (digits.top + digits.high - line).dp).width((digits.left - 9).dp), Alignment.CenterEnd) {
-        BasicText(HIGH, Modifier.lines(line, seat).clearAndSetSemantics {}, style.copy(NUMBER))
+    Box(Modifier.offset(digits.start.dp, digits.top.dp).then(inked)) {
+        Canvas(Modifier.padding(start = digits.word.dp).width((digits.broad + 2).dp).height((digits.high + 2).dp)) { drawPath(path, Color.Black) }
+        if (digits.word > 0) Box(Modifier.offset(y = (digits.high - line).dp).width((digits.word - 9).dp), Alignment.CenterEnd) {
+            BasicText(HIGH, Modifier.lines(line, seat).clearAndSetSemantics {}, style, softWrap = false, maxLines = 1)
+        }
     }
 }
 
 private const val HIGH = "high"
+
+/** Dp that the word takes, with the air behind it. */
+private const val HIGH_ROOM = 46f

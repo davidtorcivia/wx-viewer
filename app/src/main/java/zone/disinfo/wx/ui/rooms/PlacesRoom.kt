@@ -18,7 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -97,21 +103,29 @@ import zone.disinfo.wx.ui.webTextStyle
 private val DAY_SKY = Color(0xffa9bfca)
 private val NIGHT_SKY = Color(0xff31455a)
 
-/** A page that opens over everything: its [title] and [done] on a strip of sky that goes out into the paper, and [content] under it. */
+/** A page that opens over everything: its [title] and [done] stay at its head, on a sky that goes out into the paper, and [content] is pulled under them. */
 @Composable
 internal fun OpenPage(title: String, done: String, onDone: () -> Unit, tag: String, doneTag: String = "page_close", content: @Composable ColumnScope.() -> Unit) {
     val fibres = rememberFibres()
     val paper = roomPaper
     val sky = if (Wx.colors.dark) NIGHT_SKY else DAY_SKY
-    Box(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) }, Alignment.TopCenter) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).drawBehind { minOf(size.height, 250.dp.toPx()).let { drawRect(wiped(sky, it), size = Size(size.width, it)) } }.testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.safeDrawingPadding().widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 26.dp).padding(bottom = 24.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    WebText(title, 16.5f, 620, Modifier.weight(1f).semantics { heading() }, roomInk)
-                    SheetWord(done, doneTag, Modifier.semantics { contentDescription = if (doneTag == "settings_close") "Back" else done }, onClick = onDone)
-                }
-                content()
-            }
+    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    Column(
+        Modifier.fillMaxSize().drawBehind {
+            paper(paper, fibres)
+            minOf(size.height, 250.dp.toPx()).let { drawRect(wiped(sky, it), size = Size(size.width, it)) }
+        }.windowInsetsPadding(sides).testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 26.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            WebText(title, 20.5f, 620, Modifier.weight(1f).semantics { heading() }, roomInk)
+            SheetWord(done, doneTag, Modifier.semantics { contentDescription = if (doneTag == "settings_close") "Back" else done }, onClick = onDone)
+        }
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 26.dp)) {
+            content()
+            // The last of it can be pulled clear of the bar of the system, and of the keys.
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

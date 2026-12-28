@@ -15,7 +15,7 @@ import zone.disinfo.wx.print.Strokes
 /** A sheet as the page sees it, for one forecast on one page. For the main thread. */
 internal class SheetScene(private val pack: SheetPack, val forecast: CityForecast, private val hours: SheetHours, val lie: SheetSeat, override val strip: StripPrint, days: List<CityDay>) : PageScene {
     constructor(pack: SheetPack, forecast: CityForecast, hours: SheetHours, lie: SheetSeat, days: List<CityDay>, land: () -> StripLand?) : this(
-        pack, forecast, hours, lie, StripPainter(SheetSkyline.numbers(pack.land, pack.slant > 0), forecast.hours, { pack.strip(hours.state(it.toFloat())) }, land), days,
+        pack, forecast, hours, lie, StripPainter(SheetSkyline.numbers(pack.land, pack.slant > 0), forecast.hours, { pack.strip(hours.state(it.toFloat())) }, false, land), days,
     )
 
     /** Goes up when more of the pack is read: then the inks may be others, so whoever has asked asks again. */

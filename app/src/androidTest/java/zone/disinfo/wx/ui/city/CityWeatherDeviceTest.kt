@@ -159,8 +159,9 @@ class CityWeatherDeviceTest {
         printed()
         Thread.sleep(3000)
         look("ten-days")
-        press(CLOSE)
-        await("Close does not close Ten days") { hours() != null }
+        // The foot stays, and its first word leads back.
+        press(WEATHER)
+        await("Weather does not close Ten days") { hours() != null }
         press(TEN)
         days()
         glass.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
@@ -504,7 +505,8 @@ class CityWeatherDeviceTest {
         const val NOW = "Now"
         const val DETAILS = "Details"
         const val TEN = "Ten days"
-        /** The word of Details while it is open, and that of Ten days. */
+        const val WEATHER = "Weather"
+        /** The word of Details while it is open. */
         const val CLOSE = "Close"
         /** So many letters fit into one line of Android's log, and so many dots wide is the picture in the log of the lane. */
         const val LINE = 3500

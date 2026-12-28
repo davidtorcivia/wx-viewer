@@ -176,11 +176,13 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
                     val x = (left + d.x) * dp
                     // At its midnight it begins at the pin; an hour later it has gone, before anybody sees it cut.
                     val a = ((left + d.x - StripAxis.PIN) / (.8f * StripAxis.HOUR) + 1).coerceIn(0f, 1f)
-                    if (x > size.width || a <= 0f) continue
+                    // Nor at the other end: it comes when all of it is there.
+                    val whole = ((size.width - x - d.name.size.width - 13.2f * dp) / (.8f * StripAxis.HOUR * dp)).coerceIn(0f, 1f)
+                    if (x > size.width || a * whole <= 0f) continue
                     val y = (if (lie.beside) 5 else 3) * dp
-                    drawRect(NIGHT, Offset(x, y), Size(d.name.size.width + 13.2f * dp, line), alpha = a)
-                    drawRect(DAY_NAME, Offset(x, y), Size(1.2f * dp, line), alpha = .75f * a)
-                    drawText(d.name, DAY_NAME, Offset(x + 7.2f * dp, seated(d.name, Face.NOW.size, y / dp, 18f)), a)
+                    drawRect(NIGHT, Offset(x, y), Size(d.name.size.width + 13.2f * dp, line), alpha = a * whole)
+                    drawRect(DAY_NAME, Offset(x, y), Size(1.2f * dp, line), alpha = .75f * a * whole)
+                    drawText(d.name, DAY_NAME, Offset(x + 7.2f * dp, seated(d.name, Face.NOW.size, y / dp, 18f)), a * whole)
                 }
                 val y = lie.strip - 1
                 for (l in letters.labels) {
@@ -232,7 +234,7 @@ private fun Modifier.stripStrokes(lie: PageLie, turn: PageTurn, scope: Coroutine
 }
 
 private const val PIECE = 256
-private val BARE = Color(0xffe2d8bc)
+internal val BARE = Color(0xffe2d8bc)
 private val EDGES = listOf(Triple(Color(0xff22272b), 0f, .9f), Triple(Color(0xffe6dcc0), .9f, 1.4f), Triple(Color(0xff22272b), 2.3f, .7f))
 private val DAY_NAME = Color(0xfff4ecd6)
 private val NIGHT = Color(28, 37, 60, 189)

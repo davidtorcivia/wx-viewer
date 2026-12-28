@@ -53,6 +53,7 @@ import zone.disinfo.wx.print.NoScene
 import zone.disinfo.wx.print.SceneEngine
 import zone.disinfo.wx.sheet.Sheets
 import zone.disinfo.wx.ui.WarningCard
+import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.positionAge
 import zone.disinfo.wx.ui.severityRank
@@ -143,7 +144,9 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
     val glass = remember(page) { LivingGlass() }
     val seen = rememberSeen(place, story.sky, story.stops.size > 1, { story.stops[turn.stop].at.toFloat() }, page, turn, glass)
     val top by rememberUpdatedState(onTop)
-    LaunchedEffect(page, turn, seen) { snapshotFlow { page.scene?.run { isTopPale(turn.glass { hour(it.day.toEpochDay()) }, page.wish) } ?: seen?.look?.isTopPale(0f, null) != false }.distinctUntilChanged().collect { top(it) } }
+    var isWalled by remember { mutableStateOf(false) }
+    val dark by rememberUpdatedState(Wx.colors.dark)
+    LaunchedEffect(page, turn, seen) { snapshotFlow { if (isWalled) dark else page.scene?.run { isTopPale(turn.glass { hour(it.day.toEpochDay()) }, page.wish) } ?: seen?.look?.isTopPale(0f, null) != false }.distinctUntilChanged().collect { top(it) } }
     val motion = rememberMotion()
     LaunchedEffect(turn, motion) {
         // The first time of all the page shows that it can be turned.
@@ -154,7 +157,7 @@ internal fun CityWeatherScreen(state: WxState, doors: PageDoors, onNoPicture: ()
         seen.edit().putBoolean(NODDED, true).apply()
         if (turn.place == 0f && !turn.runs) turn.nod(this)
     }
-    PageView(story, turn, page, doors.copy(notice = doors.notice ?: notice(state, now, doors), unwarned = unwarned(state, doors)), seen = seen?.look) { hour, isSeen -> LivingPlace(river, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = { if (land == null) onNoPicture() }, seen = seen?.picture, glass = glass) }
+    PageView(story, turn, page, doors.copy(notice = doors.notice ?: notice(state, now, doors), unwarned = unwarned(state, doors)), seen = seen?.look, onWall = { isWalled = it }) { hour, isSeen -> LivingPlace(river, place, hour, Modifier.fillMaxSize(), motion && isSeen, engine = engine, onNone = { if (land == null) onNoPicture() }, seen = seen?.picture, glass = glass) }
 }
 
 /** All of Ten days, and the last hour, over which the wall of the days comes in. */

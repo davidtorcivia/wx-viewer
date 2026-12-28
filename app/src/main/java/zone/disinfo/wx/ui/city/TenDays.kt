@@ -1,214 +1,224 @@
 package zone.disinfo.wx.ui.city
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
-import zone.disinfo.wx.city.press.CityPage
-import zone.disinfo.wx.print.Strokes
-import zone.disinfo.wx.print.fall
-import zone.disinfo.wx.print.rememberFall
-import zone.disinfo.wx.ui.webFont
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import zone.disinfo.wx.city.press.PictureCase
+import zone.disinfo.wx.city.press.StripAxis
+import zone.disinfo.wx.sheet.StripPrint
+import zone.disinfo.wx.ui.rooms.cut
+import zone.disinfo.wx.ui.rooms.roomInk
+import zone.disinfo.wx.ui.rooms.roomPaper
 
-/** How ten prints hang on one wall: how many in each row, how many would have room in it, and how high a print is at least and at most, in dp. */
-internal class DayRows(val rows: List<Int>, private val each: Int?, val least: Float, val most: Float) {
-    /** The number of the first print in each row, and behind them how many there are. */
-    val first = rows.runningFold(0, Int::plus)
+/**
+ * Where the days of Ten days stand, in dp: from [left], [broad] wide, between [top] and [foot], in [columns] of rows [high] high. All of them are seen at once wherever the letters
+ * leave room for that; else the page is pulled.
+ */
+internal class DaysLie(lie: PageLie, days: Int, /** How high the line over them is, with its air. */ head: Float) {
+    /** Beside the panel with the name of the place, if there is a page there that days have room on. */
+    val isBeside = lie.beside && lie.width - lie.panel >= 300
+    private val low = lie.height - max(lie.bottom, 10f)
+    val left = if (isBeside) lie.panel + 20 else EDGE
+    val broad = (if (isBeside) lie.width - 20 else lie.room - EDGE) - left
+    val top = if (isBeside) max(12f, lie.top) else lie.namesFoot + 12 * lie.grow + head
+    val foot = if (isBeside) low else lie.foot + lie.reel + lie.links - 2
+    private val room = foot - top
+    val columns = if (days > 5 && room / days < LEAST * lie.letters && broad / 2 >= 200 * lie.letters) 2 else 1
+    val rows = (days + columns - 1) / columns
+    val each = (broad - (columns - 1) * GAP) / columns
+    /** The words of a day have a line of their own, under its name. */
+    val isStacked = each / lie.letters < 240
+    /** In two columns, on a phone on its side, there is one line of words and little air. */
+    val isTight = isStacked && columns > 1
+    val least = (if (isTight) 70f else if (isStacked) 82f else LEAST) * lie.letters
+    /** How high the letters under and over a print are together, with their air. */
+    private val words = (if (isTight) 54 else if (isStacked) 60 else 23) * lie.letters
+    val high = (room / max(1, rows)).coerceIn(least, max(least, 80 * lie.letters))
+    /** On a small phone the date stands beside the name, not under it. */
+    val isLow = !isStacked && high < 60 * lie.letters
+    /** Dp of plain letters that the name of a day takes. */
+    val name = if (isLow) 64f else 54f
+    /** The print of a day: as broad as its row leaves it, and as many hours of the day are seen. */
+    val printHigh = (high - words).coerceIn(20f, min(DayPrints.HIGH, if (isTight) 24f else DayPrints.HIGH))
+    val isWhole get() = high * rows <= room + .5f
 
-    fun columns(row: Int) = each ?: rows[row]
-
-    fun of(print: Int) = rows.indices.first { print < first[it + 1] }
+    /** Dp that the print of a day has beside its name and its degrees; [high] is the highest of all of them, for three figures are broader. */
+    fun printBroad(high: Int, letters: Float): Int = (if (isStacked) each else each - (name + 38 + 10 + if (high >= 100) 50 else 38) * letters).coerceIn(48f, (DayPrints.HOURS * StripAxis.HOUR).toFloat()).toInt()
 
     companion object {
-        /** A lower print is a slit that shows either heads or feet: then the wall goes on under the edge and is pulled. */
-        private const val LEAST = 100f
-
-        fun of(lie: PageLie, days: Int): DayRows {
-            fun even(each: Int, least: Float, most: Float) = DayRows(List((days + each - 1) / each) { min(each, days - it * each) }, each, least, most)
-            return when {
-                lie.beside -> even(if (lie.letters > 1.4f) 3 else 5, LEAST, max(LEAST, min(150f, lie.height * .38f)))
-                lie.letters > 1.4f && lie.width < 600 -> even(1, 170f, 170f)
-                lie.width / lie.letters < 340 -> even(2, LEAST, 190f)
-                else -> DayRows(upright(days), null, LEAST, 260f)
-            }
-        }
-
-        /** The first two days and the last two are broader: those that one looks for, and those that say least. */
-        private fun upright(days: Int) = when (days) {
-            10 -> listOf(2, 3, 3, 2)
-            9 -> listOf(2, 2, 3, 2)
-            8 -> listOf(2, 3, 3)
-            7 -> listOf(2, 3, 2)
-            6 -> listOf(3, 3)
-            5 -> listOf(2, 3)
-            4 -> listOf(2, 2)
-            else -> listOfNotNull(days.takeIf { it > 0 })
-        }
+        /** The lowest row whose print still shows the land. */
+        const val LEAST = 45f
+        const val EDGE = PageLie.SIDE
+        const val GAP = 28f
     }
 }
 
-/** Ten days: all the prints of the wall behind the last hour on one page. One of them, touched, is travelled to. */
-@Composable
-internal fun TenDays(lie: PageLie, story: PageStory, page: CityPage, fibres: Brush?, motion: Boolean, onClose: () -> Unit, onDay: (PageDay) -> Unit) {
-    var past by remember { mutableFloatStateOf(if (motion) 0f else COMING) }
-    LaunchedEffect(Unit) { animate(past, COMING, animationSpec = tween((COMING - past).toInt(), easing = LinearEasing)) { v, _ -> past = v } }
-    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { paper(WALL, fibres) }.semantics { paneTitle = PageLie.TEN_DAYS }) {
-        val high = maxHeight
-        val under = max(12f, lie.bottom)
-        val top = if (lie.beside) max(16f, lie.top + 6) else max(28f, lie.top + 10)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = high).padding(start = lie.left.dp, end = lie.left.dp, top = top.dp, bottom = under.dp)) {
-            fun risen(i: Int) = 1 - (1 - ((past - i * AFTER) / RISE).coerceIn(0f, 1f)).pow(3)
-            Wall(lie, story.days, page, motion, high.value - top - under, ::risen, onDay) { Head(lie, story.tenDays, onClose) }
+/**
+ * The prints of the days: cuts of the strip of hours, each a day by itself from dawn to night, with its own sky, its rain at the hours when it falls, and the land under it. They are printed one
+ * after the other as soon as somebody looks, and stay as long as the forecast does.
+ */
+internal class DayPrints(private val days: List<PageDay>, private val strip: StripPrint?) {
+    private val made = mutableStateMapOf<Pair<Int, Int>, ImageBitmap>()
+
+    /** That of day [i], [broad] dp broad. */
+    operator fun get(i: Int, broad: Int): ImageBitmap? = made[i to broad]
+
+    suspend fun print(broad: Int, dots: Float) {
+        val strip = strip ?: return
+        for ((i, day) in days.withIndex()) {
+            if (made[i to broad] != null) continue
+            val sky = day.sky ?: continue
+            // Noon and the hour after it stand in the middle. Of today what is still to come is seen, from now on.
+            val left = if (day.from == 0) StripAxis.PIN.toInt() else (StripAxis.x(13f - PageDay.DAWN) - broad / 2f).roundToInt()
+            made[i to broad] = withContext(Dispatchers.Default) { strip.of(sky, day.from).paint(left, broad, dots).let(PictureCase.System::bitmap) }?.asImageBitmap() ?: return
         }
+    }
+
+    companion object {
+        /** So much of a strip is seen at most, in dp, and where it ends: under that it is wiped away. */
+        const val HIGH = 46f
+        const val FOOT = 49f
+        /** Hours that a print has at most, from dawn on. */
+        const val HOURS = 16
     }
 }
 
+/** Ten days: each a row with its print, what falls, and its highest and lowest temperature. One of them, touched, is travelled to. The name of the place and the foot are those of every page. */
 @Composable
-private fun Head(lie: PageLie, lines: List<String>, onClose: () -> Unit) {
+internal fun TenDays(lie: PageLie, story: PageStory, doors: PageDoors, prints: DayPrints, fibres: Brush?, onClose: () -> Unit, onDay: (PageDay) -> Unit) {
     val density = LocalDensity.current
-    val size = min(Face.HEAD.size * lie.letters, lie.width * .085f)
-    Row(Modifier.fillMaxWidth().padding(bottom = if (lie.beside) 10.dp else 16.dp), Arrangement.SpaceBetween, Alignment.Top) {
+    val measurer = rememberTextMeasurer(0)
+    val ink = roomInk
+    val sheet = roomPaper
+    // In one line if it need not be much smaller for that: the days have the height.
+    val full = min(Face.HEAD.size * lie.letters, lie.room * .068f)
+    val whole = story.tenDays.joinToString(" ")
+    val share = remember(lie, whole, density) { (lie.room - 2 * DaysLie.EDGE) / ruler(measurer, density, lie).width(whole, full, Face.HEAD) * .98f }
+    val lines = if (share >= .78f) listOf(whole) else story.tenDays
+    val size = if (lines.size == 1) full * min(1f, share) else full
+    val line = size * 1.2f
+    val at = DaysLie(lie, story.days.size, lines.size * line + 8 * lie.grow)
+    val broad = at.printBroad(story.days.maxOfOrNull { it.high ?: 0 } ?: 0, lie.letters)
+    LaunchedEffect(prints, broad, density.density) { prints.print(broad, density.density) }
+    Box(Modifier.fillMaxSize().drawBehind { paper(sheet, fibres) }.semantics { paneTitle = PageLie.TEN_DAYS }.testTag("ten_days")) {
         BasicText(
-            PageLie.glued(lines.joinToString(if (lie.beside) " " else "\n")), Modifier.weight(1f).padding(end = 16.dp).semantics { heading() }.lines(size * 1.2f, PageLie.SEAT * size), lie.style(density, Face.HEAD, size * 1.2f, size).copy(SUMI),
+            PageLie.glued(lines.joinToString("\n")),
+            Modifier.offset((if (at.isBeside) lie.left else DaysLie.EDGE).dp, (lie.namesFoot + 12 * lie.grow).dp).width((lie.room - 2 * DaysLie.EDGE).dp).semantics { heading() },
+            lie.style(density, Face.HEAD, line, size).copy(ink),
         )
-        Box(Modifier.height((size * 1.2f).dp).requiredHeight(TAP.dp).widthIn(min = TAP.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose), Alignment.CenterEnd) {
-            Seated("Close", lie, Face.LINK, size * 1.2f, colour = SUMI)
-        }
-    }
-}
-
-/** The [head], and the cards: each a framed print and the words under it. The prints share what height the words leave of [high] dp. */
-@Composable
-private fun Wall(lie: PageLie, days: List<PageDay>, page: CityPage, motion: Boolean, high: Float, risen: (Int) -> Float, onDay: (PageDay) -> Unit, head: @Composable () -> Unit) {
-    val rows = remember(lie, days.size) { DayRows.of(lie, days.size) }
-    val view = page.scene
-    val strokes = remember(view, days) { days.map { d -> view?.hour(d.day.toEpochDay())?.let { view.strokes(it.toFloat()) } } }
-    val seconds = if (motion && strokes.any { it != null }) rememberFall() else null
-    Layout({
-        head()
-        val aside = rememberCoroutineScope()
-        val washes = remember(days) { days.map { WashSheet(aside) } }
-        days.forEachIndexed { i, day ->
-            val rise = Modifier.graphicsLayer { risen(i).let { alpha = it; translationY = (1 - it) * 10 * this.density } }
-            Box(rise.drawBehind { card(lie, page, i, day.day.toEpochDay(), strokes[i], seconds?.doubleValue ?: 0.0); wash(washes[i], day) })
-            CardWords(lie, day, rise.clearAndSetSemantics {})
-            Box(Modifier.clickable(role = Role.Button) { onDay(day) }.semantics {
-                contentDescription = PageSpoken.of("${day.name}, ${PageWords.date(day.day)}", day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
-            })
-        }
-    }, Modifier.fillMaxWidth()) { all, constraints ->
-        val gap = (if (lie.beside) 18 else 14).dp.roundToPx()
-        val under = 8.dp.roundToPx()
-        val air = (if (lie.beside) 10 else 17).dp.roundToPx()
-        fun wide(row: Int) = (constraints.maxWidth - gap * (rows.columns(row) - 1)) / rows.columns(row)
-        val top = all[0].measure(Constraints(maxWidth = constraints.maxWidth))
-        val cards = all.drop(1).chunked(3)
-        // First the words, then the prints fill what is left.
-        val words = cards.mapIndexed { i, (_, text) -> text.measure(Constraints(maxWidth = wide(rows.of(i)))) }
-        val texts = rows.rows.indices.map { r -> under + (rows.first[r] until rows.first[r + 1]).maxOf { words[it].height } }
-        val left = high.dp.roundToPx() - top.height - texts.sum() - air * max(0, texts.size - 1)
-        val print = (left / max(1, texts.size)).coerceIn(rows.least.dp.roundToPx(), rows.most.dp.roundToPx())
-        val tops = texts.runningFold(top.height) { y, text -> y + print + text + air }
-        val prints = cards.mapIndexed { i, (box) -> box.measure(Constraints.fixed(wide(rows.of(i)), print)) }
-        val touches = cards.mapIndexed { i, (_, _, box) -> box.measure(Constraints.fixed(wide(rows.of(i)), print + texts[rows.of(i)])) }
-        layout(constraints.maxWidth, max(top.height, tops.last() - air)) {
-            top.place(0, 0)
-            for (i in cards.indices) rows.of(i).let { r ->
-                val x = (i - rows.first[r]) * (wide(r) + gap)
-                prints[i].place(x, tops[r])
-                words[i].place(x, tops[r] + print + under)
-                touches[i].place(x, tops[r])
+        Column(Modifier.offset(at.left.dp, at.top.dp).width(at.broad.dp).height((at.foot - at.top).dp).verticalScroll(rememberScrollState(), enabled = !at.isWhole)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(DaysLie.GAP.dp)) {
+                story.days.withIndex().chunked(max(1, at.rows)).forEach { column ->
+                    Column(Modifier.width(at.each.dp)) { column.forEachIndexed { row, (i, day) -> DayRow(lie, at, day, ink, broad, row > 0, { prints[i, broad] }) { onDay(day) } } }
+                }
             }
         }
+        PlacesRow(lie, doors, Modifier.inked({ ink }, ink, 0f, lie.width * density.density) { 0f })
+        Box(Modifier.offset(y = (lie.foot + lie.reel + lie.links).dp).width(lie.room.dp).height(1.dp).drawBehind { cut(ink, 0f) })
+        PagesRow(lie, PageLie.TEN_DAYS, told = true, away = false, ink) { if (it == PageLie.WEATHER) onClose() else if (it != PageLie.TEN_DAYS) doors.onPage(it) }
     }
 }
 
-/** One framed print, cut out of the picture of its [day]. What falls in it goes on falling. */
-private fun DrawScope.card(lie: PageLie, page: CityPage, i: Int, day: Long, strokes: Strokes?, seconds: Double) {
-    val frame = Rect(Offset.Zero, size)
-    print(frame)
-    val inner = frame.deflate(5 * density)
-    val print = page.prints[day] ?: return
-    val view = page.scene ?: return
-    val broad = lie.width - lie.panel
-    val cut = view.cut(i, day, inner.width / inner.height, broad, lie.height * print.share) ?: return
-    val scale = inner.width / density / cut.width
-    val at = inner.topLeft - Offset(cut.left, cut.top) * (scale * density)
-    picture(print, inner, at, broad * scale, lie.height * scale)
-    if (strokes != null) clipRect(inner) { fall(strokes, seconds, at, density * scale) }
-}
-
-/** The rain of [day] in wash over the picture of its card; a dry day has none. */
-private fun DrawScope.wash(sheet: WashSheet, day: PageDay) {
-    val rain = day.rain ?: return
-    with(sheet) { lay(day, Rect(Offset.Zero, size).deflate(5 * density)) { width, height -> Wash.shower(width, height, rain.inches, rain.chance, day.day.dayOfYear) } }
-}
-
-/** "Thu 2  58° 45°", the day in stronger letters, and what the day will be. The first one has its month too. */
 @Composable
-private fun CardWords(lie: PageLie, day: PageDay, modifier: Modifier) {
-    val line = 18.4f * lie.letters
-    val size = Face.CARD.size * lie.letters
-    val name = if (day.name == TODAY) "$TODAY, ${PageWords.date(day.day)}" else day.short
-    val says = buildAnnotatedString {
-        withStyle(SpanStyle(fontWeight = FontWeight(Face.LINK.weight), fontFamily = webFont(size, Face.LINK.weight))) { append(name) }
-        listOfNotNull(day.high, day.low).takeIf { it.isNotEmpty() }?.let { append(it.joinToString("\u00a0", "  ") { t -> "$t°" }) }
-        day.says?.let { append("\n${PageLie.glued(it)}") }
+private fun DayRow(lie: PageLie, at: DaysLie, day: PageDay, ink: Color, broad: Int, isCut: Boolean, print: () -> ImageBitmap?, onDay: () -> Unit) {
+    val l = lie.letters
+    val density = LocalDensity.current
+    @Composable
+    fun text(says: String, face: Face, modifier: Modifier = Modifier, size: Float = face.size * l, line: Float = size * 1.2f, colour: Color = ink, lines: Int = 1) =
+        BasicText(PageLie.glued(says), modifier, lie.style(density, face, line, size).copy(colour), overflow = TextOverflow.Ellipsis, maxLines = lines, softWrap = lines > 1)
+    val degrees = @Composable {
+        text(day.high?.let { "$it°" } ?: "–", HIGH, line = HIGH.size * l * if (at.isTight) 1f else 1.2f)
+        Box(Modifier.width((38 * l).dp), Alignment.CenterEnd) { day.low?.let { text("$it°", LOW, line = LOW.size * l * 1.1f, colour = ink.copy(alpha = .72f)) } }
     }
-    BasicText(says, modifier.lines(line, PageLie.SEAT * size), lie.style(LocalDensity.current, Face.CARD, line).copy(SUMI))
+    val spoken = PageSpoken.of("${day.name}, ${PageWords.date(day.day)}", day.high?.let { "high $it°" }, listOfNotNull(day.low?.let { "low $it°" }, day.says))
+    val name = if (day.name == "Today") "Today" else day.day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
+    val short = if (name == "Today") name else "$name ${day.day.dayOfMonth}"
+    // What is left of today can be less than a whole day: then its print is as short.
+    val share = ((day.sky?.until ?: 0.0) * StripAxis.HOUR).toFloat().let { if (day.from == 0) min(broad.toFloat(), max(it, 3f * StripAxis.HOUR)) else broad.toFloat() }
+    val picture = Modifier.width(share.dp).height(at.printHigh.dp).drawBehind { dayPrint(print(), ink) }
+    Box(
+        Modifier.fillMaxWidth().then(if (at.isStacked) Modifier.heightIn(min = at.high.dp) else Modifier.height(at.high.dp)).drawBehind { if (isCut) drawRect(ink.copy(alpha = .18f), Offset.Zero, Size(size.width, .8f * this.density)) }
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onDay).semantics { contentDescription = spoken }.testTag("day_${day.day}"),
+        Alignment.CenterStart,
+    ) {
+        val words = Modifier.clearAndSetSemantics {}
+        if (at.isStacked) Column(words.padding(vertical = (if (at.isTight) 2 else 6).dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                text(short, Face.HERE, Modifier.weight(1f), line = Face.HERE.size * l * 1.1f)
+                degrees()
+            }
+            Box(picture)
+            day.says?.let { text(it, Face.CARD, Modifier.padding(top = (if (at.isTight) 1 else 3).dp), lines = if (at.isTight) 1 else 2) }
+        } else Column(words) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width((at.name * l).dp)) {
+                    text(if (at.isLow) short else name, Face.HERE, line = Face.HERE.size * l * 1.12f)
+                    if (!at.isLow) text(PageWords.date(day.day), DATE)
+                }
+                Box(Modifier.weight(1f)) { Box(picture) }
+                degrees()
+            }
+            day.says?.let { text(it, Face.CARD, Modifier.padding(start = (at.name * l).dp, top = (if (at.isLow) 1 else 3).dp)) }
+        }
+    }
 }
 
-private const val TODAY = "Today"
+/** The lowest part of [strip], where its land stands, between two cuts, as the strip of hours lies on its page. Before it is printed there is its bare paper. */
+private fun DrawScope.dayPrint(strip: ImageBitmap?, ink: Color) {
+    drawRect(BARE)
+    if (strip != null) clipRect { drawImage(strip, Offset(0f, size.height - DayPrints.FOOT * density)) }
+    drawRect(ink.copy(alpha = .85f), Offset(0f, 0f), Size(size.width, density))
+    drawRect(ink.copy(alpha = .85f), Offset(0f, size.height - density), Size(size.width, density))
+    drawRect(ink.copy(alpha = .85f), Offset(0f, 0f), Size(density, size.height))
+    drawRect(ink.copy(alpha = .85f), Offset(size.width - density, 0f), Size(density, size.height))
+}
 
-/** Milliseconds: how long a card rises, how much later the next one does, and all of it. */
-private const val RISE = 300f
-private const val AFTER = 18f
-private const val COMING = RISE + 10 * AFTER
+private val HIGH = Face(23f, 640, -.01f)
+private val LOW = Face(18.5f, 440, -.01f)
+private val DATE = Face(13f, 460)

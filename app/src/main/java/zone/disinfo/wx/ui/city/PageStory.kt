@@ -59,13 +59,20 @@ internal class PageDay(
     override val facts: List<PageFact>,
     override val spoken: String,
     val rain: DayRain? = null,
+    /** The day by itself for its print in Ten days, from [DAWN] o'clock on, or from now; it begins [from] hours after the axis does. */
+    val sky: Hours? = null,
+    val from: Int = 0,
 ) : PageStop {
     override val date get() = PageWords.date(day)
     override val number get() = high
+
+    companion object {
+        const val DAWN = 5
+    }
 }
 
 /** The one line that says a warning is in force; it opens the page of Alerts. [many]: how many there are. */
-internal class PageWarning(val says: String, val many: Int)
+internal class PageWarning(val says: String, val many: Int, /** Without its end, where the letters are too large for all of it. */ val short: String = says)
 
 /**
  * Everything the page draws and says, made of a forecast by [pageStory] and changed by nobody. The page knows no weather, no units and no clock of its own.
