@@ -325,6 +325,22 @@ class PlumeParityE2eTest {
         openRiver()
         screenshot("plumes-river-synthetic")
         compose.onAllNodesWithTag("plume_subject_Total-SNO").assertCountEquals(0)
+        // A swipe turns to the next plume and back, and reads no hour; a touch reads one.
+        compose.onNodeWithTag("plume_river").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("plume_subject_Total-QPF").assertIsSelected()
+        compose.onNodeWithTag("plume_now").assertDoesNotExist()
+        compose.onNodeWithTag("plume_river").performTouchInput { swipeRight() }
+        compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
+        compose.onNodeWithTag("plume_river").performTouchInput { click(center) }
+        compose.onNodeWithTag("plume_now").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("plume_river").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(androidx.compose.ui.geometry.Offset(width * .2f, 0f))
+            up()
+        }
+        compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
+        compose.onNodeWithTag("plume_now").assertIsDisplayed().performClick()
         compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithTag("plume_charts").performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty() }

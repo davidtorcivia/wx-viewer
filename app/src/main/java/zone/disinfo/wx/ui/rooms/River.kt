@@ -107,13 +107,14 @@ internal class River(val subject: Subject, val now: Long, val hours: List<RiverH
     }
 }
 
-/** Whether any run lets a tenth of an inch of snow fall after [now]. Where none does, nothing speaks of snow, not even with a zero. */
+/** Whether a quarter of the runs let a tenth of an inch of snow fall after [now]. One stray run is no snow. Where there is none, nothing speaks of snow, not even with a zero. */
 internal fun EnsembleData.snowAhead(now: Long): Boolean {
     fun falls(points: List<EnsemblePoint>, of: (EnsemblePoint) -> Double?): Boolean {
         val (before, after) = points.sortedBy { it.timeMillis }.partition { it.timeMillis <= now }
         return (after.mapNotNull(of).maxOrNull() ?: return false) - (before.lastOrNull()?.let(of) ?: 0.0) >= .1
     }
-    return falls(mean) { it.p90 } || series.values.any { run -> falls(run) { it.value } }
+    val runs = members
+    return if (runs.isEmpty()) falls(mean) { it.p75 ?: it.value } else runs.count { run -> falls(run) { it.value } } * 4 >= runs.size
 }
 
 /** The day and hour that the big number belongs to, [hour] hours from [now]. */

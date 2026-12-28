@@ -1,15 +1,16 @@
 package zone.disinfo.wx.ui.rooms
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +27,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,28 +47,31 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -75,11 +83,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.data.DisplayUnits
@@ -140,7 +150,7 @@ private fun rememberRuns(server: String, station: String?, network: NetworkAvail
 }
 
 /**
- * Plumes: the runs of the forecast as a river of watercolour on paper. A finger on it reads an hour. All charts, earlier runs, another station
+ * Plumes: the runs of the forecast as a river of watercolour on paper. A swipe turns to the next one, a touch reads an hour, and held, the finger travels through the hours. All charts, earlier runs, another station
  * and the pictures to save are one word away.
  */
 @Composable
@@ -169,13 +179,21 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
     val runs = rememberRuns(state.settings.serverUrl, station, state.networkAvailability, state.refreshRevision, System.currentTimeMillis())
     var wanted by rememberSaveable { mutableStateOf(Subject.Temperature) }
     val snows = remember(runs.data[Subject.Snow], now) { runs.data[Subject.Snow]?.snowAhead(now) == true }
-    val subjects = Subject.entries.filter { it != Subject.Snow || snows }
-    val subject = wanted.takeIf { it in subjects } ?: Subject.Temperature
+    val subjects = remember(snows) { Subject.entries.filter { it != Subject.Snow || snows } }
+    val all by rememberUpdatedState(subjects)
+    val pages = rememberPagerState(subjects.indexOf(wanted).coerceAtLeast(0)) { all.size }
+    val turning = rememberCoroutineScope()
+    val motion = rememberMotion()
+    // Snow comes into the row, or goes out of it, when its runs are there: the chosen one stays.
+    LaunchedEffect(subjects) { subjects.indexOf(wanted).takeIf { it >= 0 && it != pages.currentPage }?.let { pages.scrollToPage(it) } }
+    LaunchedEffect(pages) { snapshotFlow { pages.settledPage }.drop(1).collect { all.getOrNull(it)?.let { s -> wanted = s } } }
+    val subject = subjects[pages.currentPage.coerceAtMost(subjects.lastIndex)]
     var read by rememberSaveable(place.id) { mutableIntStateOf(NOBODY) }
     val units = state.settings.displayUnits
     val zone = state.forecast?.timeZone ?: ZoneId.systemDefault().id
     val data = runs.data[subject]
-    val river = remember(data, subject, units, now) { data?.let { River.of(it, subject, units, now) } }
+    val rivers = subjects.associateWith { s -> key(s) { runs.data[s].let { d -> remember(d, units, now) { d?.let { River.of(it, s, units, now) } } } } }
+    val river = rivers[subject]
     val hour = if (read == NOBODY) null else read.coerceAtMost(river?.last ?: read)
     val shown = hour ?: river?.rest ?: 0
     val says = riverState(station != null, nearest != null, river != null, runs.building, subject in runs.failed || data != null && river == null, data?.let(::ensembleSavedAge).orEmpty())
@@ -196,7 +214,7 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 RoomWord("All charts", at, "plume_charts") { charts = true }
             }
         }
-        Row(Modifier.width(lie.room.dp).offset(y = number(lie).dp).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
+        Row(Modifier.width(lie.room.dp).offset(y = number(lie).dp).scrollable(pages, Orientation.Horizontal, reverseDirection = true, flingBehavior = PagerDefaults.flingBehavior(pages)).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
             val value = river?.at(shown.toFloat())?.value
             if (value != null) {
                 val figures = subject.figures(value, units)
@@ -212,7 +230,10 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 Modifier.weight(1f).align(Alignment.Bottom).padding(start = if (value == null) 0.dp else 16.dp).testTag(if (river == null) "plume_state" else "plume_saved").semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Subjects(at, Modifier.offset(y = row.dp), subjects, subject) { wanted = it }
+        Subjects(at, Modifier.offset(y = row.dp), subjects, subject) {
+            wanted = it
+            turning.launch { subjects.indexOf(it).let { to -> if (motion) pages.animateScrollToPage(to) else pages.scrollToPage(to) } }
+        }
         val x = at.panel
         val top = if (x > 0) lie.names else row + max(TAP, 22 * lie.letters) + 8
         // The hours stand over the foot; beside the words they have it to themselves.
@@ -220,13 +241,19 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
         val marks = 46 * min(lie.letters, 1.4f) + under
         val foot = if (x > 0) lie.height else at.foot
         Box(Modifier.offset(x.dp, top.dp).width((lie.width - x).dp).height(max(60f, foot - top).dp)) {
-            if (river != null) RiverView(at, under, river, units, zone, hour, marks) { read = it ?: NOBODY }
+            if (river != null || rivers.values.any { it != null }) HorizontalPager(pages, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { subjects.getOrNull(it) ?: it }) { page ->
+                val its = subjects.getOrNull(page)
+                rivers[its]?.let { r -> RiverView(at, under, r, units, zone, if (read == NOBODY) null else read.coerceAtMost(r.last), marks, isHere = its == subject) { read = it ?: NOBODY } }
+            }
             else if (station == null) RoomWord("Choose a station", at, "plume_station_missing", Modifier.padding(horizontal = lie.left.dp)) { charts = true }
         }
     }
 }
 
 private const val NOBODY = -1
+
+/** So near, in dp, a finger has the line of the hour that is read. */
+private const val GRAB = 26f
 
 private fun hourOf(time: Long) = time - Math.floorMod(time, ENSEMBLE_HOUR)
 
@@ -260,17 +287,12 @@ private fun Subjects(at: RoomLie, modifier: Modifier, subjects: List<Subject>, c
 
 /** The river itself with the hours under it, and for screen readers and keys one thing with a value: the hour. */
 @Composable
-private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, onRead: (Int?) -> Unit) {
+private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, /** The page that is looked at, not one of its neighbours. */ isHere: Boolean, onRead: (Int?) -> Unit) {
     val measurer = rememberTextMeasurer(64)
-    val motion = rememberMotion()
-    val seen = remember { Animatable(1f) }
-    LaunchedEffect(river.subject) {
-        if (!motion) return@LaunchedEffect
-        seen.snapTo(0f)
-        seen.animateTo(1f, tween(260))
-    }
+    val reading by rememberUpdatedState(hour)
     val read by rememberUpdatedState(onRead)
     val letters = min(at.lie.letters, 1.4f)
+    val touch = LocalHapticFeedback.current
     val aside = rememberCoroutineScope()
     val sheet = remember { WashSheet(aside) }
     val label = roomStyle(at, Face.HOUR, 14f * letters)
@@ -279,21 +301,40 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
     val value = river.at((hour ?: river.rest).toFloat())?.let { riverWhen(river.subject, hour ?: river.rest, river.now, units, zone) + ", " + river.subject.says(it.value, units) }.orEmpty()
     val peakWord = remember(river, units, zone) { river.peak?.let { "${river.subject.says(it.value, units)} at ${units.hourText(river.now + (it.hour * ENSEMBLE_HOUR).toLong(), zone)}" } }
     Canvas(
-        Modifier.fillMaxSize().clipToBounds().testTag("plume_river")
+        Modifier.fillMaxSize().clipToBounds().then(if (isHere) Modifier.testTag("plume_river") else Modifier)
             .pointerInput(river) {
-                fun at(x: Float) = RiverAxis(size.width / density, river.last, letters).hour(x / density)
+                val axis = RiverAxis(size.width / density, river.last, letters)
+                fun at(x: Float) = axis.hour(x / density)
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    var pulled = false
-                    val slop = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-                        change.consume()
-                        pulled = true
-                        read(at(change.position.x))
+                    val line = reading?.let { axis.x(it.toFloat()) * density }
+                    val grabs = line != null && abs(down.position.x - line) < GRAB * density
+                    // The pages are turned by a swipe. The finger has the hours if it takes hold of the line, or rests before it moves.
+                    var held = false
+                    val moved = try {
+                        withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                            if (grabs) awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } else {
+                                val up = waitForUpOrCancellation()
+                                if (up != null) read(at(up.position.x).takeIf { it > 0 })
+                                null
+                            }
+                        }
+                    } catch (_: PointerEventTimeoutCancellationException) {
+                        held = true
+                        down
                     }
-                    if (slop != null) horizontalDrag(slop.id) {
+                    if (moved == null) {
+                        // A touch on the line itself is a touch.
+                        if (grabs && currentEvent.changes.none { it.pressed }) read(at(down.position.x).takeIf { it > 0 })
+                        return@awaitEachGesture
+                    }
+                    if (held) touch.performHapticFeedback(HapticFeedbackType.LongPress)
+                    read(at(moved.position.x))
+                    // What is read is taken from the pages, up and down too.
+                    drag(moved.id) {
                         it.consume()
                         read(at(it.position.x))
-                    } else if (!pulled && currentEvent.changes.none { it.pressed }) read(at(down.position.x).takeIf { it > 0 })
+                    }
                 }
             }
             .onKeyEvent { e ->
@@ -308,13 +349,13 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                 }
                 true
             }
-            .focusable()
+            .focusable(isHere)
             .clearAndSetSemantics {
+                if (!isHere) return@clearAndSetSemantics
                 contentDescription = "Hour"
                 stateDescription = value
                 progressBarRangeInfo = ProgressBarRangeInfo((hour ?: 0).toFloat(), 0f..river.last.toFloat())
                 setProgress { to -> true.also { read(to.roundToInt().coerceIn(0, river.last).takeIf { h -> h > 0 }) } }
             }
-            .graphicsLayer { alpha = seen.value }
     ) { river(river, RiverInk.of(at.isPale), units, hour, marks.dp.toPx(), low.dp.toPx(), letters, measurer, label, strong, under, sheet, peakWord) }
 }

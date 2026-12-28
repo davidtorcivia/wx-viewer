@@ -32,7 +32,10 @@ class RiverTest {
         assertFalse(EnsembleData(emptyMap(), cycle, "refs").snowAhead(now))
         val snow = runs(1.0) { (it * .1).coerceAtMost(4.0) }
         assertTrue(snow.snowAhead(now))
-        assertTrue("one run is enough", runs(0.0) { 0.0 }.let { dry -> dry.copy(series = dry.series + ("b" to snow.mean)) }.snowAhead(now))
+        // The owner's word: no plume of snow unless there is snow. One stray run of many is none; it was enough before.
+        fun some(white: Int, of: Int) = runs(0.0) { 0.0 }.let { dry -> dry.copy(series = mapOf("Mean" to dry.mean) + (1..of).associate { "m$it" to if (it <= white) snow.mean else dry.mean }) }.snowAhead(now)
+        assertFalse("one run of twelve", some(1, 12))
+        assertTrue("a quarter of the runs", some(3, 12))
         val river = River.of(snow, Subject.Snow, imperial, now)!!
         assertEquals("a total tells its end", river.last, river.rest)
         assertEquals("By Thursday, Dec 24, 5 PM", riverWhen(Subject.Snow, river.rest, now, imperial, zone))
