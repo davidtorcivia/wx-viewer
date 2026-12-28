@@ -68,6 +68,14 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
                     canvas.nativeCanvas.drawCircle(it.x * d, it.y * d, r * d, pen)
                 }
             }
+            fun draw(l: Letter) {
+                val sheet = canvas.nativeCanvas
+                if (l.turn == 0f) return sheet.drawText(l.text, l.x * d, l.y * d, pen)
+                val was = sheet.save()
+                sheet.rotate(l.turn, l.x * d + pen.measureText(l.text) / 2, (l.y - l.size * MIDDLE) * d)
+                sheet.drawText(l.text, l.x * d, l.y * d, pen)
+                sheet.restoreToCount(was)
+            }
             fun set(l: Letter) {
                 pen.typeface = type.of(l.face)
                 pen.textSize = l.size * d
@@ -82,7 +90,7 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
                     pen.color = Halo.PAPER
                     pen.alpha = (l.alpha * thick * 255).toInt()
                     pen.strokeWidth = wide * d
-                    canvas.nativeCanvas.drawText(l.text, l.x * d, l.y * d, pen)
+                    draw(l)
                 }
             }
             for (l in f.letters) {
@@ -92,8 +100,11 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
                 // A breath of weight, as printing gives it.
                 pen.style = Paint.Style.FILL_AND_STROKE
                 pen.strokeWidth = .28f * d
-                canvas.nativeCanvas.drawText(l.text, l.x * d, l.y * d, pen)
+                draw(l)
             }
         }
     }
 }
+
+/** The middle of a figure above its line, in parts of its size. */
+internal const val MIDDLE = .34f

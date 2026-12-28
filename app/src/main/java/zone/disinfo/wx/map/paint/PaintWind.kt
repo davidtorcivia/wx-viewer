@@ -16,7 +16,7 @@ import zone.disinfo.wx.ui.RadarGrid
  * corner: its place and the way across the stroke, dp from the middle of the ground; half the width, below 0 on the left side; dp from the tail;
  * miles an hour; and the dice of the stroke, by which it comes and goes. [gusty]: where the wind is strongest for some way round, see [Peak].
  */
-internal class PaintStrokes(val ground: AirGround, val data: FloatArray, val corners: Int, val count: Int, val gusty: List<Peak>) {
+internal class PaintStrokes(override val ground: AirGround, val data: FloatArray, val corners: Int, val count: Int, val gusty: List<Peak>) : AirPicture {
     /** Web mercator, 0 to 1, and miles an hour. */
     class Peak(val x: Double, val y: Double, val mph: Float)
 

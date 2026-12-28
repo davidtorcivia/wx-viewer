@@ -28,7 +28,7 @@ class PaintShadersTest {
 
     @Test
     fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
-        assertEquals(14, shaders.size)
+        assertEquals(15, shaders.size)
         for ((name, text) in shaders) {
             assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
             assertEquals(name, text.count { it == '{' }, text.count { it == '}' })
@@ -55,6 +55,17 @@ class PaintShadersTest {
         // Over a city its ink steps back behind streets and names.
         assertEquals(.90f, PaintPalette.windStrength(6.0), 1e-4f)
         assertEquals(.56f, PaintPalette.windStrength(10.5), 1e-4f)
+    }
+
+    /** The warmth: four cells an hour, and only while it goes over into another a second one. */
+    @Test
+    fun theWarmthReadsFourCells() {
+        val wash = shaders.getValue("warmth.frag")
+        assertEquals(4, Regex("""\btexelFetch\(""").findAll(wash).count())
+        assertEquals(6, Regex("""\btexture\(""").findAll(wash).count())
+        assertEquals(1, Regex("""\bcell\(u_here""").findAll(wash).count())
+        assertTrue(wash.lines().single { "cell(u_next" in it }.trim().startsWith("if (u_cells.w > 0.)"))
+        assertTrue("uniform vec3 u_tints[${Ladder.WASHES}];" in wash)
     }
 
     /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */

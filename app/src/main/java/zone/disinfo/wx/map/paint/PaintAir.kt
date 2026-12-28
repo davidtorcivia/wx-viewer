@@ -21,8 +21,16 @@ internal class PaintAir(
     val strokes: List<Pair<PaintStrokes, Float>> = emptyList(),
     /** It moves by itself; else it stands like an engraving. */
     val blows: Boolean = false,
+    /** The warmth: one minute of it, and while another comes that one upon it with how much of it is there. */
+    val warm: List<Pair<Warm, Float>> = emptyList(),
+    val celsius: Boolean = false,
 ) {
-    enum class Kind { WIND }
+    enum class Kind { WIND, WARMTH }
+}
+
+/** What was worked out of one hour for one piece of ground. */
+internal interface AirPicture {
+    val ground: AirGround
 }
 
 /**

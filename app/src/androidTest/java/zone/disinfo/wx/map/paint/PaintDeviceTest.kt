@@ -144,6 +144,27 @@ class PaintDeviceTest {
         assertTrue("wet $wet, dry $dry", dry > 215 && wet < dry - 40)
     }
 
+    /** Colder than freezing in the west, warm in the east, and none known in the south: ash, ochre, bare paper. */
+    @Test
+    fun theChipWashesTheWarmthInItsColours() {
+        val m = RadarGridMeta(-88.0, 37.0, .1, 71, 71, 1.0, "°", false, false)
+        val grid = RadarGrid(m, ByteArray(m.nx * m.ny) { i -> if (i / m.nx > 33) -128 else (65 + (i % m.nx - 36) * 8).coerceIn(12, 72).toByte() })
+        val hour = PaintWarmth.of(AirGround.around(PaintCamera.at(33.9, -84.4, 9.0, 412f, 700f)), grid)
+        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WARMTH, warm = listOf(Warm(hour, null, 0f) to 1f))))
+        save(b, "warmth")
+        /** Middle red less blue of a square of dots: above nothing where it is warm. */
+        fun warm(x: Int, y: Int): Double {
+            var sum = 0.0
+            for (v in y until y + 40) for (u in x until x + 40) sum += b.getPixel(u, v).let { android.graphics.Color.red(it) - android.graphics.Color.blue(it) }
+            return sum / 1600
+        }
+        val cold = warm(20, 500)
+        val mild = warm(740, 500)
+        val paper = warm(400, 1330)
+        assertTrue("cold $cold, paper $paper, warm $mild", cold < paper - 8 && mild > paper + 25)
+        assertEquals("paper where nothing is known", 24.0, paper, 6.0)
+    }
+
     /** Wind from the west over all of it, and none known in the south: strokes that lie across, bare paper, and an end. */
     @Test
     fun theChipDrawsTheWindAlongItsWay() {

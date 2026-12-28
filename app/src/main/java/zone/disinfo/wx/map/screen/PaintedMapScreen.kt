@@ -194,7 +194,7 @@ internal fun PaintedMapScreen(
             val whole = with(density) {
                 MapFrame(
                     maxWidth.value, maxHeight.value, bars.getTop(this).toDp().value, WindowInsets.navigationBars.getBottom(this).toDp().value,
-                    bars.getLeft(this, LayoutDirection.Ltr).toDp().value, bars.getRight(this, LayoutDirection.Ltr).toDp().value, fontScale,
+                    bars.getLeft(this, LayoutDirection.Ltr).toDp().value, bars.getRight(this, LayoutDirection.Ltr).toDp().value, fontScale, letters = maxOf(5, host.layer.word.length),
                 )
             }
             val notice = MapSayings.notice(host.troubles(offline, zone)).takeIf { late || !host.waiting }

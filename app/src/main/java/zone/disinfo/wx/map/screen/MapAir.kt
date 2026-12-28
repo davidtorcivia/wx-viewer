@@ -16,7 +16,8 @@ import zone.disinfo.wx.ui.RadarGrid
 /** What the map can show, in the order in which it is offered. [word]: on the glass; [field]: the server's name for it, null for the rain. */
 internal enum class MapLayer(val word: String, val field: String?, val beside: String?) {
     RAIN("Rain", null, null),
-    WIND("Wind", "wind", "gust");
+    WIND("Wind", "wind", "gust"),
+    TEMPERATURE("Temperature", "temp", "dewpoint");
 
     /** In a sentence. */
     val said get() = word.lowercase()
@@ -101,6 +102,17 @@ internal data class WindAt(val east: Double, val north: Double, val gust: Double
 
     private companion object {
         val WAYS = listOf("North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest")
+    }
+}
+
+/** Degrees Fahrenheit at one spot, and those at which its air would turn to dew. */
+internal data class WarmthAt(val degrees: Double, val dew: Double?) {
+    /** "41°", and below it "dew point 30°". */
+    fun words(units: DisplayUnits) = "${said(units, degrees)}" to dew?.let { "dew point ${said(units, it)}" }
+
+    companion object {
+        /** Never "-0°". */
+        fun said(units: DisplayUnits, f: Double) = "${units.toTemp(f).roundToInt()}°"
     }
 }
 
@@ -253,6 +265,17 @@ internal class MapAir(
         val east = read(row, lon, lat, time) { it.value(lon, lat, 0) } ?: return null
         val north = read(row, lon, lat, time) { it.value(lon, lat, 1) } ?: return null
         return WindAt(east * STEP, north * STEP, read(beside, lon, lat, time) { it.scalar(lon, lat) })
+    }
+
+    /** The warmth at a spot; null where the server's sheet does not reach, or is not here. */
+    fun warmth(lon: Double, lat: Double, time: Double): WarmthAt? =
+        read(row, lon, lat, time) { it.scalar(lon, lat) }?.let { WarmthAt(it, read(beside, lon, lat, time) { b -> b.scalar(lon, lat) }) }
+
+    /** What the layer says of a spot, in a word and a smaller one below it. */
+    fun words(lon: Double, lat: Double, time: Double, units: DisplayUnits): Pair<String, String?>? = when (layer) {
+        MapLayer.RAIN -> null
+        MapLayer.WIND -> wind(lon, lat, time)?.words(units)
+        MapLayer.TEMPERATURE -> warmth(lon, lat, time)?.words(units)
     }
 
     fun close() {

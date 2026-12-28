@@ -45,6 +45,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.sheet.SheetPressDeviceTest#memoryStaysUnderTheLimit',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipPaintsWetWhereTheReaderSaysWet',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipDrawsTheWindAlongItsWay',
+    'zone.disinfo.wx.map.paint.PaintDeviceTest#theChipWashesTheWarmthInItsColours',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#landAndPaintComeInOnePictureAndComeBackFromTheBackground',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#aGlassThatStaysEmptyIsPartedAndTheMapIsStillThere',
     'zone.disinfo.wx.map.paint.PaintDeviceTest#underAFastFingerAThrowAndAPinchThePaintStaysOnItsLand',
@@ -54,6 +55,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#fromAfarThePlayGoesOnAndBeginsAgain',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#closeByTheEdgeOfTheRainIsClearAndNoStormRuns',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake',
+    'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#theTemperatureIsAWashWithItsDegrees',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#theWindIsInkOnBarePaperAndTheChoiceIsKept',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns',
     # The weather page of a place with a city, and of one with a land, in the app itself.

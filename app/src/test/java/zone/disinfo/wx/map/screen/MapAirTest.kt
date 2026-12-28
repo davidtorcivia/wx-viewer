@@ -9,10 +9,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.data.WindUnit
+import zone.disinfo.wx.map.paint.AirGround
+import zone.disinfo.wx.map.paint.PaintCamera
+import zone.disinfo.wx.map.paint.PaintWarmth
+import zone.disinfo.wx.map.paint.Warm
+import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.JvmMeasure
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarFrames
 import zone.disinfo.wx.ui.RadarGrid
@@ -81,6 +88,70 @@ class MapAirTest {
         assertEquals("Calm" to "gusts 6 mph", WindAt(.2, .1, 6.0).words(UnitPreferences()))
         val ways = listOf(0.0 to -1.0, -1.0 to -1.0, -1.0 to 0.0, -1.0 to 1.0, 0.0 to 1.0, 1.0 to 1.0, 1.0 to 0.0, 1.0 to -1.0)
         assertEquals(listOf("North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"), ways.map { (u, v) -> WindAt(u * 9, v * 9, null).from })
+    }
+
+    @Test
+    fun theWarmthIsToldInFewWords() {
+        assertEquals("41°" to "dew point 30°", WarmthAt(41.2, 29.8).words(UnitPreferences()))
+        assertEquals("5°" to null, WarmthAt(41.0, null).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
+        assertEquals("0°" to null, WarmthAt(31.8, null).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
+        assertEquals("Freezing", WarmWords.text(32f, UnitPreferences()))
+        assertEquals("-4°", WarmWords.text(24.8f, UnitPreferences(temperatureUnit = TemperatureUnit.C)))
+        assertEquals(MapLayer.TEMPERATURE, MapLayer.of("TEMPERATURE"))
+    }
+
+    @Test
+    fun theLinesWanderAndAnotherMinuteIsLaidUponThem() {
+        val ground = AirGround.around(PaintCamera.at(37.0, -84.0, 6.0, 40f, 40f))
+        fun hour(g: AirGround = ground) = PaintWarmth(g, FloatArray(g.columns * g.rows * 4))
+        val a = hour()
+        val b = hour()
+        val tide = WarmTide()
+        assertFalse(tide.step(null, .1f, false))
+        assertTrue(tide.step(Warm(a, b, .1f), .1f, false))
+        repeat(8) { tide.step(Warm(a, b, .1f), .1f, false) }
+        // On the same way nothing is laid over: the numbers themselves go on, also into the next hour.
+        assertFalse(tide.step(Warm(a, b, .2f), .1f, false))
+        assertEquals(listOf(Warm(a, b, .2f) to 1f), tide.shown)
+        assertEquals(0f, Warm(a, b, 1f).apart(Warm(b, a, 0f)), 1e-6f)
+        // A leap in time, and another piece of ground.
+        for (to in listOf(Warm(a, b, .9f), Warm(hour(ground.copy(left = ground.left + 9)), null, 0f))) {
+            assertTrue(tide.step(to, .1f, false))
+            assertEquals(2, tide.shown.size)
+            assertEquals(1f, tide.shown.first().second, 0f)
+            var steps = 0
+            while (tide.step(to, .1f, false)) steps++
+            assertTrue("$steps", steps in 3..6)
+            assertEquals(listOf(to to 1f), tide.shown)
+        }
+        // Without motion it is there at once.
+        assertFalse(tide.step(Warm(a, b, .5f), .1f, true))
+        assertEquals(listOf(Warm(a, b, .5f) to 1f), tide.shown)
+    }
+
+    @Test
+    fun aNumberStandsOnItsLineOrNowhere() {
+        val camera = Camera(.27, .39, 9.4, 412f, 892f)
+        val words = AirWords(JvmMeasure)
+        fun spot(x: Float, y: Float, level: Float, turn: Float = 0f) = Warm.Spot(camera.worldX(x, y), camera.worldY(x, y), turn, level)
+        val sign = Box(0f, 0f, 140f, 60f)
+        val name = Box(180f, 380f, 240f, 402f)
+        val lines = listOf(
+            listOf(spot(70f, 40f, 32f), spot(210f, 390f, 32f), spot(300f, 200f, 32f, 60f)),
+            listOf(spot(310f, 190f, 34f), spot(100f, 600f, 34f)),
+            listOf(spot(250f, 700f, 36f)),
+        )
+        fun set(roads: (Box) -> Int) = WarmWords.place(lines, camera, words, 1f, UnitPreferences(), listOf(sign), listOf(name), roads)
+        val free = set { 0 }
+        assertEquals(listOf("Freezing", "34°", "36°"), free.map { it.text })
+        assertEquals(60f, free.first().turn, 0f)
+        val all = lines.flatten().map { it.x to it.y }
+        assertTrue(free.all { (it.x to it.y) in all })
+        // Roads: one may be crossed where there would be no numbers, two meet nowhere under one.
+        assertEquals(3, set { 1 }.size)
+        assertTrue(set { 2 }.isEmpty())
+        assertEquals(-60f, AirWords.upright(120f), 0f)
+        assertEquals(80f, AirWords.upright(-100f), 0f)
     }
 
     /** [east]: half metres a second in each sheet. */

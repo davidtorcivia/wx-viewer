@@ -192,6 +192,7 @@ internal class PaintPress(private val text: (String) -> String) {
     private lateinit var mark: Program
     private lateinit var print: Program
     private lateinit var bare: Program
+    private lateinit var warmth: Program
     private lateinit var wind: Program
     private lateinit var fine: Texture
     private lateinit var broad: Texture
@@ -205,6 +206,8 @@ internal class PaintPress(private val text: (String) -> String) {
     private var kinds: Pair<PaintKinds, Texture>? = null
     /** The strokes of the wind on the chip, only while they are shown. */
     private val strokes = LinkedHashMap<PaintStrokes, Int>()
+    /** The same for the hours of the warmth. */
+    private val warmths = LinkedHashMap<PaintWarmth, Texture>()
     /** The hatched ground, the older one only while it goes over into the newer. */
     private val hatches = LinkedHashMap<PaintHatch, Texture>()
     private var needed = emptySet<PaintScan>()
@@ -219,7 +222,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + strokes.keys.sumOf { it.data.size * 4 } + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + strokes.keys.sumOf { it.data.size * 4 } + warmths.values.sumOf { it.bytes } + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -246,6 +249,7 @@ internal class PaintPress(private val text: (String) -> String) {
         mark = Program("mark.vert", "mark.frag")
         print = Program("print.vert", "print.frag")
         bare = Program("sheet.vert", "air.frag")
+        warmth = Program("sheet.vert", "warmth.frag")
         wind = Program("wind.vert", "wind.frag")
         broad = paper(256, 1)
         fine = paper(512, 0)
@@ -489,6 +493,7 @@ internal class PaintPress(private val text: (String) -> String) {
         val other = from?.takeIf { over < 1f && it.air?.kind != scene.air?.kind }
         needed = emptySet()
         strokes(listOfNotNull(scene.air, other?.air))
+        warmths(listOfNotNull(scene.air, other?.air))
         when {
             // One layer goes over into another: the one below is whole, and the other lies on it as far as it is there.
             other != null && scene.air == null -> {
@@ -526,7 +531,8 @@ internal class PaintPress(private val text: (String) -> String) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFuncSeparate(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE)
         if (share >= 1f) GLES30.glDisable(GLES30.GL_BLEND)
-        use(bare).run {
+        // A whole wash covers its paper.
+        if (air.warm.firstOrNull()?.second != 1f) use(bare).run {
             texture("u_fine", fine.id)
             put("u_view", *view)
             put("u_turn", *p.turned)
@@ -535,10 +541,38 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_calm", p.calm)
             put("u_share", share)
             put("u_paper", *scene.palette.paper)
+            sheet()
+            GLES30.glEnable(GLES30.GL_BLEND)
         }
-        sheet()
-        GLES30.glEnable(GLES30.GL_BLEND)
         val ring = scene.gaps.firstNotNullOfOrNull { it.on(camera) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)
+        for ((w, there) in air.warm) {
+            val here = warmths[w.a] ?: continue
+            val next = w.b?.let { warmths[it] }
+            val ground = w.a.ground
+            val ladder = Ladder.of(ground.zoom, air.celsius)
+            val first = ladder.wash(min(w.a.least, w.b?.least ?: w.a.least)) - 1
+            use(warmth).run {
+                texture("u_here", here.id)
+                texture("u_next", (next ?: here).id)
+                texture("u_fine", fine.id)
+                texture("u_broad", broad.id)
+                put("u_view", *view)
+                put("u_turn", *p.turned)
+                put("u_sheet", p.paperX, p.paperY)
+                put("u_move", *ground.move(camera))
+                put("u_cells", ground.columns.toFloat(), ground.rows.toFloat(), AirGround.CELL.toFloat(), if (next == null) 0f else w.over)
+                put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, first.toFloat())
+                GLES30.glUniform3fv(at("u_tints"), Ladder.WASHES, ladder.tints(first), 0)
+                put("u_paper", *scene.palette.paper)
+                put("u_pen", *scene.palette.lines)
+                put("u_ring", *ring)
+                put("u_mix", p.between)
+                put("u_near", PaintTimeline.smooth(6f, 9f, camera.zoom.toFloat()))
+                put("u_share", there * share)
+            }
+            sheet()
+            GLES30.glEnable(GLES30.GL_BLEND)
+        }
         for ((set, there) in air.strokes) {
             val buffer = strokes[set] ?: continue
             use(wind).run {
@@ -561,6 +595,21 @@ internal class PaintPress(private val text: (String) -> String) {
             for (i in 0..1) GLES30.glDisableVertexAttribArray(i)
         }
         GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    private fun warmths(airs: List<PaintAir>) {
+        val wanted = airs.flatMap { a -> a.warm.flatMap { (w, _) -> listOfNotNull(w.a, w.b) } }
+        val gone = warmths.filterKeys { k -> wanted.none { it === k } }
+        free(gone.values.toList())
+        warmths.keys.removeAll(gone.keys)
+        for (w in wanted) warmths.getOrPut(w) {
+            val t = texture(w.ground.columns, w.ground.rows, GLES30.GL_RGBA32F, 16, false)
+            val data = ByteBuffer.allocateDirect(w.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(w.data)
+            data.position(0)
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GLES30.GL_RGBA, GLES30.GL_FLOAT, data)
+            check("The warmth of an hour")
+            t
+        }
     }
 
     /** What is shown of the wind goes onto the chip once, and what is not shown any more leaves it. */

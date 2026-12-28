@@ -5,10 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
-/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot. [zoom]: the one for which its place was chosen. */
-data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double)
+/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. */
+data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f)
 
 /**
  * The words of a layer of the air: its numbers, which only fade, and the reading of a touched spot. All in one frame, as those of the rain, so that
@@ -58,14 +60,15 @@ class AirWords(private val measure: Measure) {
             val half = width(m.text, size) / 2
             val x = camera.screenX(m.x, m.y)
             val y = camera.screenY(m.x, m.y)
-            val b = Box.around(x, y, half + 2, size * .42f, size * .42f)
+            val turn = upright(m.turn - camera.bearing.toFloat())
+            val b = slanted(x, y, half + 2, size * .42f, turn)
             var a = ease(s.presence) * calm * ease(b.inside(glass) / 8) * ease((.9f - abs(camera.zoom - m.zoom).toFloat()) / .4f)
             for (f in around.furniture) a *= ease(f.gap(b) / 8)
             for (n in names) a *= ease(n.gap(b) / 3)
             base.reading?.let { a *= ease(it.gap(b) / 8) }
             if (a < .004f) continue
             boxes += b
-            letters += Letter(m.text, x - half, y + size * .34f, size, 0f, Face.SURVEY_ITALIC, m.color, a)
+            letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn)
         }
         val made = base.copy(letters = letters + base.letters, times = boxes, moving = base.moving || shown.any { it.leaving || it.presence < 1f })
         if (made != frame) frame = made
@@ -77,7 +80,20 @@ class AirWords(private val measure: Measure) {
         frame = WordsFrame.NONE
     }
 
-    private companion object {
-        val PLAIN = RainInks().plain
+    companion object {
+        private val PLAIN = RainInks().plain
+
+        /** So that nothing stands on its head, -90 to 90. */
+        fun upright(turn: Float): Float {
+            val t = turn.mod(180f)
+            return if (t > 90) t - 180 else t
+        }
+
+        /** The room of a word that stands aslant. */
+        fun slanted(x: Float, y: Float, half: Float, high: Float, turn: Float): Box {
+            val c = abs(cos(Math.toRadians(turn.toDouble()))).toFloat()
+            val s = abs(sin(Math.toRadians(turn.toDouble()))).toFloat()
+            return Box.around(x, y, half * c + high * s, half * s + high * c, half * s + high * c)
+        }
     }
 }

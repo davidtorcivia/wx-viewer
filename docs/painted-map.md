@@ -9,7 +9,7 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 The map is the whole screen. Land and paint run on behind the status bar, behind the gesture bar and behind every word;
 nothing fades to paper anywhere. The page is always light paper, also in the dark theme. On the map lie:
 
-- top left the word for what is shown, Rain or Wind, which opens the choice ([Layers](#layers));
+- top left the word for what is shown, Rain, Wind or Temperature, which opens the choice ([Layers](#layers));
 - top right a sign for search and one for Settings, each with 48 dp for the finger;
 - at the foot, 76 dp above the system's bar, 81 in the largest type, Play or Pause, one hairline of time with the shown time over its knob,
   and under it the four page words where every other page has them;
@@ -109,13 +109,26 @@ that streets and names stay first.
 - Where the server's numbers end the strokes end here and there, not along a line.
 - A few numerals stand among them, where the wind is strongest round about (`AirSpots`), one of them with its unit. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
-- A touched spot says "West 14 mph", and below it "gusts 21" where the gusts are stronger. Units are those of the settings.
+- A touched spot says "West 14 mph", and below it "gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
+
+**Temperature** is thin washes side by side, each a round number of degrees, with a pen line where one ends (`PaintWarmth`, `warmth.frag`): slate and ash
+below freezing, all but bare paper above it, then ochre and madder; never a green, a blue or a strong red, for these are rain, snow and warnings. From afar
+there is a line for every ten degrees, from zoom 6.75 on for every five, from 8.75 on for every two; in Celsius for every five, two and one (`Ladder`).
+Freezing always has a line, a double one.
+
+- It lies on the same pieces of ground as the wind. From hour to hour the degrees themselves go over into each other, so its lines wander; only a leap in
+  time or another piece of ground is laid over within .6 seconds (`WarmTide`).
+- Where the server's numbers end the wash runs out in uneven tongues over some 50 dp, and its lines with it.
+- Numbers lie on their lines, slanted like them, "Freezing" on that of 32 (`WarmWords`). None lies on a name, a sign or where roads meet; on a single road only
+  where the map would have fewer than three. They are set when the map rests, and go once its minute is five minutes from theirs.
+- The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the lines would be staircases; a touched spot reads the server's number.
+- A touched spot says "41°", and below it "dew point 30°". TalkBack hears "Temperature", the place, these two and the hour.
 
 `MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is not the rain, no scan is fetched. What was
 measured (RTMA, every quarter of an hour, back to two hours ago) comes first and the forecast (RRFS, every hour) goes on from it, on the same scale,
-drawn through until now and dotted after. Sheets come one by one, those around now first: at most 14, 174 KB each for the wind. Data Saver takes every
-second of the measured ones. Gusts come only for the minute that is shown. All goes through the app's own cache, so that what was seen is there without a
+drawn through until now and dotted after. Sheets come one by one, those around now first: at most 14, 174 KB each for the wind and 74 KB for the temperature. Data Saver takes every
+second of the measured ones. Gusts and the dew point come only for the minute that is shown. All goes through the app's own cache, so that what was seen is there without a
 network. The server's cells are a tenth of a degree, a hundred dp over a city: there the wind is smoothed between them (a cubic spline) and small
 winds, such as a sea breeze, are not in it.
 
@@ -196,6 +209,8 @@ window come on top, as with every `TextureView`.
 
 A layer of the air skips all of this: `air.frag` lays bare paper with two reads a dot, then `wind.vert` and `wind.frag` draw the strokes as one strip, with one
 read for a dot of ink. A phone's glass has 300 to 900 strokes, .4 to .8 MB on the chip, twice that while one hour goes over into the next.
+`warmth.frag` lays the temperature in one pass over the glass: ten reads a dot, fourteen between two hours. An hour is .8 MB on the chip; its slopes are worked out once
+in `PaintWarmth`, off the main thread, in 5 to 45 milliseconds on a computer, not on a phone.
 
 ## Calm close by
 

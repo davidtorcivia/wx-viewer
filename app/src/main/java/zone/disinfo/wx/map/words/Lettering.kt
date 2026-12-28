@@ -23,6 +23,8 @@ data class Letter(
     val face: Face,
     val color: Int,
     val alpha: Float,
+    /** Degrees clockwise by which it stands aslant, about its own middle. */
+    val turn: Float = 0f,
 )
 
 /**

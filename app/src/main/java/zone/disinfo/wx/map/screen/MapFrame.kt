@@ -19,9 +19,11 @@ internal data class MapFrame(
     val right: Float = 0f,
     val largeType: Float = 1f,
     val noticeLines: Int = 1,
+    /** Letters of the word top left; a long one costs the largest type a little. */
+    val letters: Int = RAIN,
 ) {
     /** How far all words of the page grow with the person's type, the page words too. */
-    val type: Float = grown(width, height, largeType)
+    val type: Float = grown(width, height, largeType, letters)
     private val floor = height - bottom
     /** Across a wide glass the scale stays as long as a hand is wide. */
     private val margin = maxOf(0f, (width - left - right - WIDEST) / 2)
@@ -54,8 +56,8 @@ internal data class MapFrame(
     val settings = Box(width - right - 54, top, width - right - 6, top + 48)
     val search = Box(settings.left - 48, top, settings.left, top + 48)
 
-    /** The word that says what is shown, top left, in a room for the finger. */
-    val layerSize = LAYER * type
+    /** The word that says what is shown, top left, in a room for the finger. It is large already, so it grows only as far as every glass allows. */
+    val layerSize = LAYER * minOf(type, LEAST)
     val layer = Box(left + 6, top, left + 6 + 12 + LAYER_WIDE * layerSize, top + ROW)
 
     /** Beside it TalkBack finds what the weather does; nothing is seen there. */
@@ -95,7 +97,7 @@ internal data class MapFrame(
         Box((left + right) / 2 - INK, top + middle - INK, (left + right) / 2 + INK, top + middle + INK)
 
     /** The share of the glass that lies under words and signs, with their rims of paper. */
-    fun covered(noticed: Boolean): Float = covered(width - left - right, height, width, type, if (noticed) noticeLines else 0)
+    fun covered(noticed: Boolean): Float = covered(width - left - right, height, width, type, if (noticed) noticeLines else 0, letters)
 
     /** What is left of the fifth for the arrival times: whatever the words of the page and a reading of [reading] leave. */
     fun left(noticed: Boolean, reading: Float = 0f): Float = (FIFTH - covered(noticed) - reading).coerceAtLeast(0f)
@@ -119,6 +121,8 @@ internal data class MapFrame(
         /** The word for what the map shows, how wide the longest may be in parts of its size, and the height of its room for the finger. */
         const val LAYER = 19f
         private const val LAYER_WIDE = 6.4f
+        /** Letters of the word over the rain, and one more: only there arrival times share the glass with it. */
+        private const val RAIN = 5
         const val ROW = 48f
         /** The signs near the foot stand low in their rooms, dp from the top of these. */
         const val LOW = 32f
@@ -143,17 +147,17 @@ internal data class MapFrame(
         private const val LETTER = .56f
 
         /** The one rule by which the words of the map page grow. */
-        fun grown(width: Float, height: Float, largeType: Float): Float {
+        fun grown(width: Float, height: Float, largeType: Float, letters: Int = RAIN): Float {
             var t = largeType.coerceIn(1f, LARGEST)
-            while (t > LEAST && covered(width, height, width, t, 1) > SHARE) t = maxOf(LEAST, t - .05f)
+            while (t > LEAST && covered(width, height, width, t, 1, letters) > SHARE) t = maxOf(LEAST, t - .05f)
             return t
         }
 
-        private fun covered(across: Float, height: Float, width: Float, type: Float, notice: Int): Float {
+        private fun covered(across: Float, height: Float, width: Float, type: Float, notice: Int, letters: Int): Float {
             val rim = 2 * Halo.reach
             fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
             val wide = across.coerceAtMost(WIDEST)
-            val layer = words(5, LAYER * type)
+            val layer = words(letters, LAYER * minOf(type, LEAST))
             val tabs = 5 * (SIGN + rim) * (SIGN + rim)
             val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
             return (tabs + layer + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)

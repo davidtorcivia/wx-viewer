@@ -102,7 +102,7 @@ class PaintedMapDeviceTest {
         DisplayCache.initialize(context)
         // Without any network the page asks only for what was saved.
         runBlocking { DisplayCache.write("radar-frames", "https://$host/api/radar/frames", storm.frames(born).toByteArray()) }
-        saveAir("wind", "gust")
+        saveAir("wind", "gust", "temp", "dewpoint")
         worlds[host] = storm
         answerHere()
         instrumentation.runOnMainSync {
@@ -313,6 +313,34 @@ class PaintedMapDeviceTest {
         look("choice")
         press("map_choice_$layer")
         await("the $layer does not come: ${said("map_layer")}") { said("map_layer") == "Map of the $layer" }
+    }
+
+    /** Middle red less blue between the names and roads: how ochre the paper is. */
+    private fun Bitmap.ochre(): Double {
+        val all = IntArray(width * 3 / 4 * (height * 2 / 5))
+        getPixels(all, 0, width * 3 / 4, width / 8, height / 4, width * 3 / 4, height * 2 / 5)
+        return all.filter { Color.green(it) > 190 }.map { Color.red(it) - Color.blue(it) }.average()
+    }
+
+    @Test
+    fun theTemperatureIsAWashWithItsDegrees() = page {
+        sound("before-temperature")
+        val before = checkNotNull(shot())
+        val paper = before.ochre()
+        choose("temperature")
+        var now = 0.0
+        // Fifty-four degrees are a pale ochre.
+        await("no wash of the temperature: $now, before it $paper", 90) { now = shot()?.ochre() ?: 0.0; now > paper + 12 }
+        await("the page does not say it: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Temperature. Midmap. 54°, dew point 41°.") }
+        tap(before.width * .3f, before.height * .45f)
+        var heard: String? = null
+        await("the touched spot says nothing", 15) { heard = said("map_reading"); heard != null }
+        assertTrue("it says: $heard", heard!!.startsWith("At this spot: 54°. dew point 41°"))
+        assertEquals("Play the temperature", said("map_play"))
+        signs("temperature")
+        choose("rain")
+        sound("after-temperature")
+        sane("temperature")
     }
 
     @Test

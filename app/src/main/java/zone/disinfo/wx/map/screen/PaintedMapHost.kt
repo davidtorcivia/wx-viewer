@@ -42,9 +42,11 @@ import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNowcast
+import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
+import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintArea
 import zone.disinfo.wx.map.paint.PaintCamera
 import zone.disinfo.wx.map.paint.PaintGap
@@ -52,6 +54,7 @@ import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
 import zone.disinfo.wx.map.paint.PaintScene
 import zone.disinfo.wx.map.paint.PaintStage
+import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
@@ -244,6 +247,9 @@ internal class PaintedMapHost(
     /** Where the numbers of the layer stand, and for what they were set there. */
     private var spots = emptyList<Pair<Double, Double>>()
     private var spotsFor: Any? = null
+    /** The numbers on the lines of the warmth, and the minute for which they were set there. */
+    private var numbers = emptyList<AirMark>()
+    private var numbersAt = 0.0
     /** When a finger last asked something of the map: some time after that the wind comes to rest. */
     private var stirred = SystemClock.uptimeMillis()
 
@@ -380,6 +386,7 @@ internal class PaintedMapHost(
         touched = null
         reading?.cancel()
         spots = emptyList()
+        numbers = emptyList()
         spotsFor = null
         airSheet.clear()
         airWords.clear()
@@ -519,11 +526,11 @@ internal class PaintedMapHost(
         val home = LandBox(World.x(place.lon), World.y(place.lat), -MARK, -MARK, MARK, MARK)
         val around = Surroundings(furniture, names + home)
         val rested = stirred + BLOWS - SystemClock.uptimeMillis()
-        val blows = !still && rested > 0
-        val sheet = airSheet.draw(live, time, passed, still, blows)
+        val blows = !still && rested > 0 && layer == MapLayer.WIND
+        val sheet = airSheet.draw(live, time, passed, still, blows, units.temperatureUnit == TemperatureUnit.C)
         settle(camera, around, time)
         val touch = touched?.let { it.words to airWords(it.words, time) }
-        val f = airWords.draw(WindWords.marks(spots, air, time, units, spotsZoom), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
+        val f = airWords.draw(marks(time), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
         if (hadReading != (f.reading != null)) {
             hadReading = f.reading != null
             rooms(true)
@@ -546,32 +553,50 @@ internal class PaintedMapHost(
     private var hadReading = false
     private var spotsZoom = 0.0
 
+    /** The numbers for this minute. Those of the warmth stand on its lines, and go before these have wandered off under them. */
+    private fun marks(time: Double) = when {
+        layer != MapLayer.TEMPERATURE -> WindWords.marks(spots, air, time, units, spotsZoom)
+        abs(time - numbersAt) < STAND -> numbers
+        else -> emptyList()
+    }
+
     /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
     private fun settle(camera: Camera, around: Surroundings, time: Double) {
         val peaks = airSheet.peaks
         if (!settled || clock.playing || clock.leading || airSheet.moving || air.at(time) == null) return
-        val key = listOf(peaks, camera, around, Math.round(time / 1200), units.windLabel, frame.type, air.at(time)?.a?.key)
+        val warm = airSheet.warmth.takeIf { layer == MapLayer.TEMPERATURE }
+        val key = listOf(
+            peaks, camera, around, Math.round(time / if (warm == null) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
+            air.at(time)?.a?.key, warm?.a, warm?.b,
+        )
         if (key == spotsFor) return
         spotsFor = key
         val density = app.resources.displayMetrics.density
         val map = libre
         spotsZoom = camera.zoom
-        spots = AirSpots.place(
-            peaks.map { it.x to it.y }, camera, WindWords.box(airWords, frame.type, units), around.furniture, around.names.map { it.on(camera) },
-        ) { b ->
-            map != null && style != null && runCatching {
-                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads).isNotEmpty()
-            }.getOrDefault(false)
+        val named = around.names.map { it.on(camera) }
+        val crossed = { b: Box ->
+            if (map == null || style == null) 0 else runCatching {
+                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads).size
+            }.getOrDefault(0)
         }
+        if (layer == MapLayer.TEMPERATURE) {
+            numbersAt = time
+            numbers = warm?.let {
+                val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
+                WarmWords.place(it.spots(ladder), camera, airWords, frame.type, units, around.furniture, named, crossed)
+            }.orEmpty()
+            return
+        }
+        spots = AirSpots.place(peaks.map { it.x to it.y }, camera, WindWords.box(airWords, frame.type, units), around.furniture, named) { crossed(it) > 0 }
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
 
-    /** What a layer of the air says of a spot. */
+    /** What a layer of the air says of a spot. There is room for one smaller line, and a warning comes before gusts and dew. */
     private fun airWords(at: Touched, time: Double): SpotWords {
-        val wind = air.wind(World.lon(at.x), World.lat(at.y), time)
-        val (first, second) = wind?.words(units) ?: ((if (air.whole) "No ${layer.said}" else "${layer.word} on its way") to null)
-        return SpotWords(first, listOfNotNull(second, at.warning).joinToString(", ").ifEmpty { null }, 0, PrecipKind.RAIN)
+        val (first, second) = air.words(World.lon(at.x), World.lat(at.y), time, units) ?: ((if (air.whole) "No ${layer.said}" else "On its way") to null)
+        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN)
     }
 
     /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */
@@ -938,6 +963,8 @@ internal class PaintedMapHost(
         const val STANDS = 8_000L
         /** Milliseconds after the last touch for which the wind moves: a map left lying costs nothing. */
         const val BLOWS = 60_000L
+        /** Seconds of weather for which a number stays on its line. */
+        const val STAND = 300.0
         /** Milliseconds after which warnings are no longer today's news. */
         const val OLD = 10 * 60_000L
     }

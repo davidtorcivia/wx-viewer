@@ -146,6 +146,21 @@ class MapFrameTest {
     }
 
     @Test
+    fun `a layer of the air leaves four fifths of the map too`() {
+        val long = SpotWords("Northwest 54 mph", "Flash Flood Warning until 10:15 AM", 0, PrecipKind.RAIN)
+        for (glass in all) for (layer in MapLayer.entries.drop(1)) {
+            val f = glass.copy(letters = layer.word.length)
+            assertTrue("${f.type} of $f", f.type >= minOf(f.largeType, 1.3f))
+            assertTrue("$layer at ${f.layerSize}", 12 + JvmMeasure.page(layer.word, f.layerSize) <= f.layer.right - f.layer.left)
+            val figure = long.figure(f.type, f.width, f.height, JvmMeasure)
+            assertTrue("${figure.halfWidth} on $f", 2 * figure.halfWidth <= f.width - 32)
+            if (f.height < 700) continue
+            val sum = f.covered(noticed = true) + figure.box(0f, 0f).area / (f.width * f.height)
+            assertTrue("$sum of $f", sum <= .2001f)
+        }
+    }
+
+    @Test
     fun `the choice of layers has rooms for the finger and lies on nothing`() {
         for ((w, h, type) in listOf(Triple(360f, 640f, 1f), Triple(360f, 640f, 2f), Triple(412f, 892f, 1f), Triple(412f, 892f, 2f), Triple(892f, 412f, 1f), Triple(892f, 412f, 2f), Triple(800f, 360f, 2f))) {
             val f = MapFrame(w, h, 24f, 24f, largeType = type)
