@@ -12,7 +12,7 @@ void main() {
     float t = fract(u_sway.x + a_pen.z / 254. + .5);
     vec2 p = a_way.xy * (2. * t - 1.) * (t - 1.) + a_way.zw * 4. * t * (1. - t) + a_last * t * (2. * t - 1.);
     vec2 to = a_way.xy * (4. * t - 3.) + a_way.zw * (4. - 8. * t) + a_last * (4. * t - 1.);
-    float half_ = abs(a_pen.x) * (4. / 127.), side = sign(a_pen.x) * (half_ + u_view.x);
+    float half_ = abs(a_pen.x) * (4. / 127.), side = sign(a_pen.x) * (half_ + .5 * u_view.x);
     p /= 16.; to /= max(length(to), 1e-3); p += vec2(-to.y, to.x) * side / length(u_move.xy);
     vec2 s = u_move.zw + vec2(p.x * u_move.x + p.y * u_move.y, p.y * u_move.x - p.x * u_move.y);
     v_pen = vec3(side, half_, a_pen.y / 127. * smoothstep(0., .16, t) * (1. - smoothstep(.84, 1., t)) * u_sway.y);

@@ -220,7 +220,7 @@ window come on top, as with every `TextureView`.
 
 A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`); the print is the same for all. For 412 x 892 dp its
 textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 3.4 MB more for a picture of its hairs and
-1.5 to 7 MB of corners for each hour (`hair.vert`), which read no texture. All of it goes when the rain comes back. How long it takes on a phone is not measured.
+1.5 to 7 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. All of it goes when the rain comes back. How long it takes on a phone is not measured.
 
 ## Calm close by
 
