@@ -71,6 +71,7 @@ import kotlinx.coroutines.launch
 import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
+import zone.disinfo.wx.city.press.AssetStock
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.map.screen.MapDoors
@@ -203,6 +204,8 @@ fun WxApp(
     val cityPage = page == "Weather" && !showSettings && hasCity
     // The other pages in the hand of that page, by the same switch.
     val rooms = paintedMapWanted(state.settings)
+    val stock = LocalContext.current
+    LaunchedEffect(rooms) { if (rooms) AssetStock(stock).prepare() }
     val room = rooms && (showSettings || state.place != null && page in listOf("Plumes", "Alerts"))
     val whole = painted || cityPage || room
     var cityTop by remember { mutableStateOf(true) }

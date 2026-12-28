@@ -151,7 +151,7 @@ Every phone undoes that in its own compiled code. The blocks are read one by one
 - `scripts/places/add` writes it. `QuickPackTest` unpacks every pack and holds each dot against it. By hand: `PLACE_QUICK=<city>`, or `all`, before the test.
 - It weighs two to three times as much as its pack ([app size](app-size.md)). A host needs only the packs: a fetched city is unpacked once and then lies in the cache.
 
-What else the first picture does not wait for: of the finished pictures only the two that are needed are unpacked; the grain of the wood, reckoned once for each phone, is begun when the app opens and made on all cores.
+What else the first picture does not wait for: of the finished pictures only the two that are needed are unpacked; the grain of the wood, reckoned once for each phone, is begun when the app opens with the painted pages on, and made on all cores.
 
 What an engine must keep to:
 
