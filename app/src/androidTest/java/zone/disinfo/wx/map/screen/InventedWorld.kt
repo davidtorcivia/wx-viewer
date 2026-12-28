@@ -118,7 +118,7 @@ internal class InventedStorm(private val lon: Double, private val lat: Double, p
 
 /**
  * Wind over the whole land, as the server's list and its sheets tell it: from the west, 22 miles an hour, gusts of 34, and 54 degrees. Measured
- * until half an hour ago, told for every hour after that.
+ * until half an hour ago, told for every hour after that. The smoke, 80 millionths of a gram a cubic metre, is only told.
  */
 internal object InventedAir {
     private const val ACROSS = 1007
@@ -127,12 +127,14 @@ internal object InventedAir {
     private val east = mapOf("wind" to 20, "gust" to 30)
     /** Degrees Fahrenheit. */
     private val warm = mapOf("temp" to 54)
+    /** Two millionths of a gram a cubic metre in each step. */
+    private val smoke = mapOf("smoke" to 40)
 
     fun list(field: String, mode: String, now: Long): String? {
-        if (field !in east && field !in warm) return null
+        if (field !in east && field !in warm && (field !in smoke || mode == "now")) return null
         val times = if (mode == "now") (0..8).map { now / 900 * 900 - 1800 - it * 900 }.sorted() else (-1..6).map { now / 3600 * 3600 + it * 3600 }
         val source = if (mode == "now") "rtma" else "rrfs"
-        return """{"tile":512,"maxzoom":9,"grid":{"west":-161.6,"north":53,"step":0.1,"nx":$ACROSS,"ny":$DOWN,"fields":{"$field":{"scale":1,"suffix":"${if (field in warm) "°" else " mph"}","peak":false,"uv":${field in east}}}},"frames":[""" +
+        return """{"tile":512,"maxzoom":9,"grid":{"west":-161.6,"north":53,"step":0.1,"nx":$ACROSS,"ny":$DOWN,"fields":{"$field":{"scale":${if (field in smoke) .5 else 1},"suffix":"${if (field in warm) "°" else " mph"}","peak":false,"uv":${field in east}}}},"frames":[""" +
             times.joinToString(",") { """{"time":$it,"src":"$source","date":"${it / 86_400}","cycle":"${it % 86_400 / 60}","fh":0}""" } + "]}"
     }
 
@@ -141,7 +143,7 @@ internal object InventedAir {
         if (path == "/field") return list(query["field"].orEmpty(), query["mode"].orEmpty(), System.currentTimeMillis() / 1000)?.toByteArray()
         val parts = path.split('/')
         if (parts.size < 4 || parts[1] != "field" || parts.last() != "grid.bin") return null
-        val speed = east[parts[2]] ?: warm[parts[2]] ?: return null
+        val speed = east[parts[2]] ?: warm[parts[2]] ?: smoke[parts[2]] ?: return null
         val all = ByteArray((if (parts[2] in east) 2 else 1) * ACROSS * DOWN)
         // Successive differences: the first says the number, and where the second part begins it falls to nothing.
         all[0] = speed.toByte()

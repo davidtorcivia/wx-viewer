@@ -437,7 +437,7 @@ and looks where black squares of the land are: at most 1.5 dots from where the c
 run must begin again and go on, taps nearer, sets large type and turns the phone. With an advisory of 288 made-up islands and a narrow warning in it, it looks for red lines on the land,
 more of them at the border and under the warning, none on the lake and none beyond the border, looks again nearer, and waits until they have run out. It takes the whole screen as the system shows it, looks for rain in the west, dry paper in the east
 and the blue ink of the waters on both. Close by it holds all the weather that went by in half a minute against the pace above, and asks for one clear edge
-between flat paper and the wash. It fails where land and paint do not come in one picture, and the log says it for every page. Its pictures are `map-*.png`. Both run in the
+between flat paper and the wash. It opens with the smoke of last time on a server that has smoke but no cloud, no snow depth and no lightning, and looks that these three are not offered. It fails where land and paint do not come in one picture, and the log says it for every page. Its pictures are `map-*.png`. Both run in the
 press lane (`scripts/run-press-device.sh`), which must pass there.
 
 ## Limits

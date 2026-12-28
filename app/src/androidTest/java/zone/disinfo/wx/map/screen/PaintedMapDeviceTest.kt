@@ -116,6 +116,7 @@ class PaintedMapDeviceTest {
     @After
     fun asBefore() {
         warned.remove(host)
+        smoky.remove(host)
         if (worlds.remove(host) == null) return
         glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
         glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
@@ -129,7 +130,7 @@ class PaintedMapDeviceTest {
     /** Of the air too only what was saved is asked for when the phone has no network. */
     private fun saveAir(vararg fields: String) = runBlocking {
         for (field in fields) for (mode in listOf("now", "hourly")) {
-            val list = checkNotNull(InventedAir.list(field, mode, born))
+            val list = InventedAir.list(field, mode, born) ?: continue
             DisplayCache.write("radar-frames", "https://$host/api/radar/field?mode=$mode&field=$field", list.toByteArray())
             val frames = org.json.JSONObject(list).getJSONArray("frames")
             for (i in 0 until frames.length()) frames.getJSONObject(i).run {
@@ -302,12 +303,12 @@ class PaintedMapDeviceTest {
         return all.count { Color.blue(it) > Color.red(it) + 18 && Color.green(it) > Color.red(it) + 8 }.toDouble() / all.size
     }
 
-    /** The word top left opens the choice; [layer] is chosen, and stands there afterwards. */
-    private fun choose(layer: String) {
+    /** The word top left opens the choice; [layer] is chosen, and stands there afterwards. [shown]: one that is there though not every server has it. */
+    private fun choose(layer: String, shown: String? = null) {
         press("map_layer")
         val finger = 48 * context.resources.displayMetrics.density - 2
         // The others are offered only where the server has something of them.
-        for (one in MapLayer.entries.filter { it.always }) {
+        for (one in MapLayer.entries.filter { it.always || it.name.lowercase() == shown }) {
             val room = Rect().also { need("map_choice_${one.name.lowercase()}").getBoundsInScreen(it) }
             assertTrue("$one at $room is too small", room.width() >= finger && room.height() >= finger)
         }
@@ -342,6 +343,39 @@ class PaintedMapDeviceTest {
         choose("rain")
         sound("after-temperature")
         sane("temperature")
+    }
+
+    /**
+     * Share of the dots, in the middle of the glass, that are of the sepia of the smoke. In pictures of the same shaders, 80 millionths of a gram over Atlanta at this
+     * zoom, it is .83, on bare paper under the same land .01, and under rain up to .14.
+     */
+    private fun Bitmap.sepia(): Double {
+        val all = IntArray(width * 3 / 4 * (height * 2 / 5))
+        getPixels(all, 0, width * 3 / 4, width / 8, height / 4, width * 3 / 4, height * 2 / 5)
+        return all.count { Color.green(it) in 141..214 && Color.red(it) > Color.blue(it) + 28 && Color.red(it) > Color.green(it) + 10 }.toDouble() / all.size
+    }
+
+    /** The smoke was looked at last time. The map opens with it, and beside it stands nothing of which this server has none. */
+    @Test
+    fun theSmokeOfLastTimeIsThereAndWhatTheServerLacksIsNotOffered() {
+        smoky += host
+        saveAir("smoke")
+        MapSeat(context, "https://$host", place).layer = MapLayer.SMOKE
+        page {
+            await("the smoke is forgotten: ${said("map_layer")}") { said("map_layer") == "Map of the smoke" }
+            var sepia = 0.0
+            await("no wash of the smoke: $sepia", 90) { sepia = shot()?.sepia() ?: 0.0; sepia > .5 }
+            await("the page does not say it: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Smoke. Midmap. Unhealthy, 80 micrograms per cubic meter.") }
+            look("smoke")
+            signs("smoke")
+            press("map_layer")
+            need("map_choice_smoke")
+            for (none in listOf("cloud", "snow", "lightning")) assertEquals(null, find("map_choice_$none"))
+            press("map_choice_smoke")
+            choose("rain", shown = "smoke")
+            await("the smoke stays: $sepia") { sepia = shot()?.sepia() ?: 1.0; sepia < .3 }
+            sane("smoke")
+        }
     }
 
     @Test
@@ -736,6 +770,8 @@ class PaintedMapDeviceTest {
             when {
                 path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
                 path == "/alerts" -> body = (warned[url.host] ?: """{"type":"FeatureCollection","features":[]}""").toByteArray()
+                // A server of the time before these layers: it says so, and the map does without them.
+                path == "/cloud/frames" || path == "/strikes" || query["field"] == "snowdep" || query["field"] == "smoke" && url.host !in smoky -> Unit
                 path.startsWith("/field") -> InventedAir.answer(path, query)?.let { body = it } ?: run { strangers += url.toString() }
                 else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
             }
@@ -777,6 +813,8 @@ class PaintedMapDeviceTest {
         val worlds = ConcurrentHashMap<String, InventedStorm>()
         /** The warnings of a server, none unless a test has some. */
         val warned = ConcurrentHashMap<String, String>()
+        /** The servers that have smoke. */
+        val smoky: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** What nobody here could answer. */
         val strangers = CopyOnWriteArrayList<String>()
         private var answers = false

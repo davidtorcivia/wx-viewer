@@ -56,6 +56,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#closeByTheEdgeOfTheRainIsClearAndNoStormRuns',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#anAdvisoryIsRedLinesOnTheLandAndNoneOnTheLake',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#theTemperatureIsAWashWithItsDegrees',
+    'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#theSmokeOfLastTimeIsThereAndWhatTheServerLacksIsNotOffered',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#theWindIsAWashOverAllAndTheChoiceIsKept',
     'zone.disinfo.wx.map.screen.PaintedMapDeviceTest#largeTypeAndAPhoneTurnedSidewaysKeepLandPaintAndSigns',
     # The weather page of a place with a city, and of one with a land, in the app itself.

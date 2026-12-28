@@ -479,7 +479,11 @@ internal class PaintedMapHost(
         else -> MapOffer.NOTHING
     }
 
-    private suspend fun loadStrikes(): Strikes = nativeWeatherJson("$server/api/radar/strikes", 12_000).let { withContext(Dispatchers.Default) { Strikes.parse(it) } }
+    private suspend fun loadStrikes(): Strikes {
+        if (!DisplayCache.isOnline()) throw IOException("Offline")
+        val json = nativeWeatherJson("$server/api/radar/strikes", 12_000)
+        return withContext(Dispatchers.Default) { Strikes.parse(json) }
+    }
 
     private fun struck() {
         if (closed || layer != MapLayer.LIGHTNING) return
