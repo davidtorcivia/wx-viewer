@@ -1,25 +1,29 @@
 # App size
 
-All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 25 December 2026 (version
-0.2.7-preview, `preview` build), with the painted map, the city's weather page, all six cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
+All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 28 December 2026 (version
+0.2.7-preview, `preview` build), with the painted map, the city's weather page, all seven cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
 
-**The app, its cities and its settings are counted apart.** Seven scene packs are built in for now, 5.55 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), and eleven settings
-for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 54.25 now.**
+**The app, its cities and its settings are counted apart.** Eight scene packs are built in for now, 6.05 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), the same cities laid open for a quick first picture, 10.12 MB, and eleven settings
+for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 64.88 now.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| the app without cities and settings | 7.40 | 17.94 | 6.99 | 14.84 | 8 / 20 |
-| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72, Chicago 0.49 (came last, in no other sum on this page yet) | 5.51 | 5.55 | 5.51 | 5.55 | - / 8, and 1 for each |
+| the app without cities and settings | 7.42 | 17.98 | 7.01 | 14.88 | 8 / 20 |
+| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Boston 0.72, San Francisco 0.50, Chicago 0.49 | - | 6.05 | - | 6.05 | - / 8, and 1 for each |
+| the same laid open: Atlanta 2.05, Augusta 1.74, Los Angeles 1.69, New York 1.38, Boston 1.27, San Francisco 1.05, Chicago 0.93 | - | 10.12 | - | 10.12 | - / 16, and 2.5 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 32, and 4 for each |
-| **together** | **43.41** | **54.23** | **43.00** | **51.13** | |
+| **together** | **53.71** | **64.88** | **53.30** | **61.78** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and **8 MB (8,000,000 bytes) for all cities together**; it was 5, over which the sixth city would have gone.
 The point is to keep things small, so whoever adds weight still says what weighs, and a limit is raised only when the owner says so.
 
-**The settings** came the same day: the owner wants them all in the app and lets it grow for them until they are fetched from a server. 4 MB for one and 32 MB for all were then set by whoever directed the work.
+**The open cities** came on 28 December, when the owner asked for a dramatically quicker first picture. They are ten megabytes that say nothing new, and spare each phone seconds of unpacking. 2.5 MB for one and 16 MB for all
+were set by whoever did the work, after the owner's word that limits may be lifted as needed. When the cities are fetched from a host, they can go.
 
-What is left: 1.27 MB for settings, 2.45 MB for more cities, 2.06 MB on the phone for the app, 0.60 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
+**The settings** came the same day as the limits of the cities: the owner wants them all in the app and lets it grow for them until they are fetched from a server. 4 MB for one and 32 MB for all were then set by whoever directed the work.
+
+What is left: 1.27 MB for settings, 1.95 MB for more cities, 5.88 MB for them laid open, 2.02 MB on the phone for the app, 0.58 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
 
 How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
 7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows, 7.31 / 17.78 with the press for land sheets,
@@ -27,7 +31,7 @@ How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 be
 
 ## Which file to install
 
-With all seven packs (six cities and the river) and eleven settings:
+Before the cities lay open, which adds ten megabytes to each file. With all seven packs (six cities and the river) and eleven settings:
 
 | file | for | version code | size of the file, and on the phone | packed, as sent |
 | --- | --- | ---: | ---: | ---: |
@@ -120,7 +124,7 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities and settings, is over 8 MB as sent or
 over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
-together are over 8 MB, or a setting over 4 MB or all settings over 32 MB, and names the heaviest. CI runs it on both ARM files after each build.
+together are over 8 MB, an open city over 2.5 MB or all of them over 16 MB, or a setting over 4 MB or all settings over 32 MB, and names the heaviest. CI runs it on both ARM files after each build.
 
 **Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities and settings is over it:
 23.00 MB; armv7, the file for just these old phones, is not (19.89). The gate shows this in a line of its own and warns, but
