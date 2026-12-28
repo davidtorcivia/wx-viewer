@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.R
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.ui.rooms.snowAhead
 
 /** One place's ensemble charts at its nearest station, with run comparison and readouts. */
 @Composable
@@ -201,7 +202,7 @@ fun PlumeScreen(
         }
     }
     val sections = buildList {
-        if (data[PlumeParameter.SNOW]?.current?.hasSnow() == true) add(PlumeParameter.SNOW)
+        if (data[PlumeParameter.SNOW]?.current?.let { it.snowAhead(if (following) System.currentTimeMillis() else it.cycle.epoch) } == true) add(PlumeParameter.SNOW)
         add(PlumeParameter.TEMPERATURE)
         add(PlumeParameter.PRECIPITATION)
         add(PlumeParameter.WIND)
