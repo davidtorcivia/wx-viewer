@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.longClick
@@ -184,9 +185,10 @@ class SettingsParityIntegrationTest {
 
     @Test
     fun thresholdIsNamedAndShowsItsValueWhileDragging() {
-        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
+        // The head of the page stays: no pulling to reach the way out.
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
         compose.onNodeWithTag("tab_alerts").performClick()
-        compose.onNodeWithTag("alert_page_hot").performScrollTo().performClick()
+        compose.onNodeWithTag("alert_page_hot").broughtIntoView().performClick()
         // The degrees in the sentence are the word that opens the slider.
         compose.onNodeWithTag("alert_sentence").tapWord("95°")
         val slider = compose.onNodeWithContentDescription("Heat: temperature reaches")

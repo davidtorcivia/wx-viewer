@@ -254,7 +254,7 @@ class ScreenBeautyE2eTest {
         minimumTarget("theme_dark")
         assertInsideSheet("theme_dark")
         compose.onNodeWithTag("sheet_done").performClick()
-        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
 
         compose.onNodeWithTag("tab_alerts").performClick()
         screenshot("$prefix-painted-alerts")
