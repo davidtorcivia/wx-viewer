@@ -293,4 +293,44 @@ class LandStyleTest {
         val (r, g, b) = listOf(1, 3, 5).map { colour.substring(it, it + 2).toInt(16) }
         return maxOf(0, minOf(r, g) - b - 4 * maxOf(0, r - g))
     }
+
+    /** The tiles know some bays twice: once with their names in many tongues, once more from a rough outline with a single name. */
+    @Test
+    fun `a bay is named once`() {
+        val sea = layers.single { it.getString("id") == "name-sea" }.getJSONArray("filter")
+        fun named(kind: String, vararg tongues: String): Boolean {
+            fun holds(e: JSONArray): Boolean = when (e.getString(0)) {
+                "any" -> (1 until e.length()).any { holds(e.getJSONArray(it)) }
+                "all" -> (1 until e.length()).all { holds(e.getJSONArray(it)) }
+                "has" -> e.getString(1) in tongues
+                "==" -> kind == e.getString(2)
+                "match" -> e.getJSONArray(2).let { a -> (0 until a.length()).any { a.getString(it) == kind } }
+                else -> error("$e")
+            }
+            return holds(sea)
+        }
+        assertTrue(named("bay", "name", "name:en", "name:de", "name:fr"))
+        assertFalse(named("bay", "name", "name_en", "name_int"))
+        assertTrue(named("sea", "name") && named("ocean", "name"))
+        assertFalse(named("lake", "name", "name:de"))
+    }
+
+    /** Over a state a drowned valley is all shore: its second and third lines would run together into a dark patch. */
+    @Test
+    fun `where shores crowd only one thin line is drawn`() {
+        fun strong(id: String, zoom: Double): Double {
+            val a = layers.single { it.getString("id") == id }.getJSONObject("paint").getJSONArray("line-opacity")
+            val at = (3 until a.length() step 2).map { a.getDouble(it) to a.getDouble(it + 1) }
+            val i = at.indexOfLast { it.first <= zoom }.coerceIn(0, at.size - 2)
+            val (z0, v0) = at[i]
+            val (z1, v1) = at[i + 1]
+            return v0 + (v1 - v0) * ((zoom - z0) / (z1 - z0)).coerceIn(0.0, 1.0)
+        }
+        for (z in listOf(5.7, 6.5, 7.3)) {
+            assertTrue(strong("shore", z) in .7..<.8)
+            assertTrue(strong("shore-2", z) < .15)
+            assertEquals(0.0, strong("shore-3", z), 0.0)
+        }
+        for (z in listOf(3.5, 9.2)) assertTrue(strong("shore-2", z) > .4 && strong("shore-3", z) > .3)
+    }
 }
