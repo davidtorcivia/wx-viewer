@@ -92,7 +92,7 @@ internal class PaintStrokes(override val ground: AirGround, val data: FloatArray
         private var spots = FloatArray(1 shl 15)
         private var points = 0
 
-        private fun apart(mph: Float) = line(mph, APART) * (1 + 1.25f * near)
+        private fun apart(mph: Float) = line(mph, APART) * (1 + 1.25f * near + 1.2f * max(0f, near - .5f))
 
         private fun note(x: Float, y: Float) {
             if (points == next.size) {
@@ -202,7 +202,8 @@ internal class PaintStrokes(override val ground: AirGround, val data: FloatArray
             val n = p.size / 2
             val long = (n - 1) * STEP
             // Close by a stroke lies among streets, so it is broader; and there no two are alike.
-            val head = line(s.mph, WIDE) * (1 + 1.1f * near) * (1 - .5f * near * (s.dice * 7 % 1))
+            // How broad it is follows the wind under each part of it, and not that of the spot where it was begun: a number beside it says the same.
+            val much = (1 + .85f * near) * (1 - .4f * near * (s.dice * 7 % 1))
             val at = ((0 until n - 1 step PACE) + (n - 1)).toList()
             var tx = 1f
             var ty = 0f
@@ -218,11 +219,11 @@ internal class PaintStrokes(override val ground: AirGround, val data: FloatArray
                 val t = i / (n - 1f)
                 mph = net.at(speed, p[2 * i], p[2 * i + 1])
                 val swell = if (t < BELLY) (t / BELLY).pow(.8f) else (1 - (t - BELLY) / (1 - BELLY)).coerceAtLeast(0f).pow(.75f)
-                pair(p[2 * i], p[2 * i + 1], tx, ty, head * swell, i * STEP, mph, s.dice, k == 0, k == at.lastIndex)
+                pair(p[2 * i], p[2 * i + 1], tx, ty, line(mph, WIDE) * much * swell, i * STEP, mph, s.dice, k == 0, k == at.lastIndex)
             }
             // Which way it goes must be seen at a glance: a barb on either side of the head.
-            if (s.mph > 3 && long > 14) for (side in intArrayOf(-1, 1)) {
-                val back = min(min(11f, 4.4f + .15f * s.mph) * (1 + .35f * near), long * .4f)
+            if (mph > 3 && long > 14) for (side in intArrayOf(-1, 1)) {
+                val back = min(min(11f, 4.4f + .15f * mph) * (1 + .35f * near), long * .4f)
                 val c = cos(.46f)
                 val e = side * sin(.46f)
                 val bx = -tx * c - ty * e
@@ -231,7 +232,7 @@ internal class PaintStrokes(override val ground: AirGround, val data: FloatArray
                 val y = p[2 * n - 1]
                 for (k in 0..2) {
                     val t = k / 2f
-                    pair(x + bx * back * t, y + by * back * t, bx, by, max(.55f, head * .8f) * (1 - .8f * t), long, mph, s.dice, k == 0, k == 2)
+                    pair(x + bx * back * t, y + by * back * t, bx, by, max(.55f, line(mph, WIDE) * much * .8f) * (1 - .8f * t), long, mph, s.dice, k == 0, k == 2)
                 }
             }
             count++

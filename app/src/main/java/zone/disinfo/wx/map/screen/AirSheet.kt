@@ -2,6 +2,7 @@ package zone.disinfo.wx.map.screen
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -198,15 +199,18 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
 
 /** Where the numbers of a layer stand. They are set when the map rests, and then lie on the land like soundings on a chart. */
 internal object AirSpots {
-    /** The first stands on the most there is, and so many more round about. */
+    /** The first stands on the most there is, and so many there are at most. */
     const val MOST = 5
-    /** dp from one to the next; farther than [FAR] is no better. */
+    /** dp from one to the next; and from one to another that says all but the same. */
     private const val APART = 104f
     private const val FAR = 230f
     /** dp from one spot that is looked at to the next. */
-    private const val PACE = 16
-    /** dp from a number to the end of what is known. */
-    private const val SHORE = 40f
+    private const val PACE = 12
+    /** Paces from a number to the end of what is known. */
+    private const val SHORE = 3
+    /** How far, in parts of it and at least, a number may be from the middle of those a pace around it. Else it is that of a single peak, and the strokes under it tell another story. */
+    private const val AGREES = .12f
+    private const val LEAST = 1.5f
     /** How often the land may be asked at one time whether a road runs somewhere, and how far, dp, a spot lies from one that was refused. */
     private const val ASKS = 48
     private const val AWAY = 26f
@@ -216,39 +220,47 @@ internal object AirSpots {
 
     /** What there is on the glass, the most first. [value]: null where nothing is known; it is asked a little beyond the glass too. */
     fun soundings(width: Float, height: Float, value: (Float, Float) -> Float?): List<Sounding> {
+        val across = (width / PACE).toInt() + 2 * SHORE
+        val down = (height / PACE).toInt() + 2 * SHORE
+        fun at(i: Int) = (i - SHORE + .5f) * PACE
+        val all = Array(down) { j -> Array(across) { i -> value(at(i), at(j)) } }
         val out = ArrayList<Sounding>()
-        for (y in PACE / 2 until height.toInt() step PACE) for (x in PACE / 2 until width.toInt() step PACE) {
-            val v = value(x.toFloat(), y.toFloat()) ?: continue
-            if (listOf(-SHORE to 0f, SHORE to 0f, 0f to -SHORE, 0f to SHORE).any { (a, b) -> value(x + a, y + b) == null }) continue
-            out += Sounding(x.toFloat(), y.toFloat(), v)
+        for (j in SHORE until down - SHORE) for (i in SHORE until across - SHORE) {
+            val v = all[j][i] ?: continue
+            if (all[j - SHORE][i] == null || all[j + SHORE][i] == null || all[j][i - SHORE] == null || all[j][i + SHORE] == null) continue
+            var sum = -v
+            for (b in -1..1) for (a in -1..1) sum += all[j + b][i + a] ?: Float.NaN
+            if (abs(sum / 8 - v) <= max(LEAST, abs(v) * AGREES)) out += Sounding(at(i), at(j), v)
         }
         return out.sortedByDescending { it.value }
     }
 
     /**
-     * [all]: from [soundings]. [box]: the room of a numeral; [signs], [names]: what stands there already; [road]: whether a road runs through a box,
-     * for a number on a crossing would be read as that of the road. The strongest that finds room comes first; the others lie far from each other,
-     * the strong ones rather than the weak, and none says again what another says. [least]: less is not worth a number.
+     * [all]: from [soundings]. [box]: the room of a numeral; [signs], [names]: what stands there already; [roads]: how many roads run through a box,
+     * for a number on a crossing would be read as that of the road. The strong ones come first, each some way from the others, so that nothing on the
+     * glass is stronger than a number and has none near it; where names lie thick the number moves aside as little as it can. Only the first may lie on
+     * a single road. None says again what another says, nor nearly so close by. [least]: less is not worth a number.
      */
-    fun place(all: List<Sounding>, camera: Camera, box: (Float, Float) -> Box, signs: List<Box>, names: List<Box>, least: Float = 0f, road: (Box) -> Boolean): List<Pair<Double, Double>> {
+    fun place(all: List<Sounding>, camera: Camera, box: (Float, Float) -> Box, signs: List<Box>, names: List<Box>, least: Float = 0f, roads: (Box) -> Int): List<Pair<Double, Double>> {
         val glass = Box(0f, 0f, camera.width, camera.height)
         val free = all.filterTo(ArrayList()) { s ->
             val b = box(s.x, s.y)
-            s.value >= least && b.inside(glass) >= 10 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < 5 }
+            s.value >= least && b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < 4 }
         }
-        val top = free.firstOrNull()?.value ?: return emptyList()
         val set = ArrayList<Sounding>()
         var asks = 0
-        while (set.size < MOST) {
-            var found: Sounding? = null
-            while (found == null && asks < ASKS) {
-                val s = (if (set.isEmpty()) free.firstOrNull() else free.maxByOrNull { s -> set.minOf { hypot(it.x - s.x, it.y - s.y) }.coerceAtMost(FAR) / FAR + .8f * s.value / top }) ?: break
-                asks++
-                if (road(box(s.x, s.y))) free.removeAll { hypot(it.x - s.x, it.y - s.y) < AWAY } else found = s
+        while (set.size < MOST && asks < ASKS) {
+            val s = free.firstOrNull() ?: break
+            asks++
+            if (roads(box(s.x, s.y)) > if (set.isEmpty()) 1 else 0) {
+                free.removeAll { hypot(it.x - s.x, it.y - s.y) < AWAY }
+                continue
             }
-            val s = found ?: break
             set += s
-            free.removeAll { hypot(it.x - s.x, it.y - s.y) < APART || it.value.roundToInt() == s.value.roundToInt() }
+            free.removeAll {
+                val far = hypot(it.x - s.x, it.y - s.y)
+                far < APART || it.value.roundToInt() == s.value.roundToInt() || far < FAR && abs(it.value - s.value) < max(LEAST, s.value * AGREES)
+            }
         }
         return set.map { camera.worldX(it.x, it.y) to camera.worldY(it.x, it.y) }
     }
@@ -262,6 +274,10 @@ internal object WarmWords {
     private const val LEAST = 3
     /** dp from one number to the next. */
     private const val APART = 26f
+    /** dp between two lines of the same degrees that both have their number. */
+    private const val ALIKE = 150f
+    /** And between the two numbers of one line. */
+    private const val AGAIN = 300f
     /** The number of the warmest spot is the largest. */
     const val TOP = 17f
     /** How often the land may be asked for one line, for the warmest spot, and for all. */
@@ -286,8 +302,8 @@ internal object WarmWords {
     /**
      * [lines]: for each line the spots where its number can stand, the best first. A number lies on its line and nowhere beside it, so where a sign, a
      * name or a road is, there is none. [roads] counts them in a box. Only where a map would stay without numbers may one lie on a single road,
-     * and never where two meet. Each line has one number. [most]: the warmest spots of the glass; one of them says how warm it gets, where no line
-     * beside it says the same.
+     * and never where two meet. Each line has one number, a long one a second far from the first, and another line of the same degrees its own where
+     * that is not near. [most]: the warmest spots of the glass; one of them says how warm it gets, where no line beside it says the same.
      */
     fun place(
         lines: List<List<Warm.Spot>>, camera: Camera, words: AirWords, large: Float, units: DisplayUnits, signs: List<Box>, names: List<Box>,
@@ -299,20 +315,30 @@ internal object WarmWords {
         val size = SIZE * large
         var asks = 0
         val halves = HashMap<String, Float>()
-        val left = lines.map { it.toMutableList() }
         val spare = ArrayList<Pair<Box, AirMark>>()
         fun free(b: Box) = boxes.none { it.gap(b) < APART }
-        for (spots in left) {
+        val told = HashSet<Int>()
+        val asked = HashSet<Warm.Spot>()
+        // Freezing, then the longest line of every number of degrees, the one with the fewest places first; other lines of the same degrees last.
+        val longest = lines.withIndex().distinctBy { it.value.first().level }.map { it.index }.toSet()
+        val turns = lines.withIndex().take(MOST).sortedWith(compareBy({ abs(it.value.first().level - 32) > .01f }, { it.index !in longest }, { it.value.size }))
+        // First one for every line; then those that found no room may come closer to a name, and long lines have their second.
+        for (again in listOf(false, true)) for ((line, all) in turns) {
+            val second = line in told
+            val spots = all.toMutableList()
+            spots.removeAll { it in asked }
             var tries = 0
             while (spots.isNotEmpty() && tries < ASKS_LINE && asks < ASKS && out.size < MOST) {
                 val s = spots.removeAt(0)
                 val text = text(s.level, units)
                 val half = halves.getOrPut(text) { words.width(text, size) / 2 + 2 }
                 val b = AirWords.slanted(camera.screenX(s.x, s.y), camera.screenY(s.x, s.y), half, size * .42f, AirWords.upright(s.turn - camera.bearing.toFloat()))
-                if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < 5 }) continue
+                if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < if (again && !second) 1 else 5 }) continue
                 if (!free(b)) continue
+                if (out.any { it.text == text && hypot(camera.screenX(it.x, it.y) - (b.left + b.right) / 2, camera.screenY(it.x, it.y) - (b.top + b.bottom) / 2) < if (second) AGAIN else ALIKE }) continue
                 tries++
                 asks++
+                asked += s
                 val mark = AirMark(s.x, s.y, text, SIZE, INK, camera.zoom, s.turn, ground(s.level))
                 val crossed = roads(b)
                 // Freezing is the line that is looked for: on a single road it may lie at once.
@@ -324,6 +350,7 @@ internal object WarmWords {
                 }
                 boxes += b
                 out += mark
+                told += line
                 break
             }
         }

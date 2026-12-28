@@ -580,7 +580,9 @@ internal class PaintedMapHost(
         val named = around.names.map { it.on(camera) }
         val crossed = { b: Box ->
             if (map == null || style == null) 0 else runCatching {
-                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads).size
+                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads)
+                    // A road is drawn twice, its edges and what lies between.
+                    .distinctBy { it.geometry() }.size
             }.getOrDefault(0)
         }
         fun lon(x: Float, y: Float) = World.lon(camera.worldX(x, y))
@@ -597,7 +599,7 @@ internal class PaintedMapHost(
         }
         // Below that no stroke is drawn to which a number could belong.
         val all = AirSpots.soundings(camera.width, camera.height) { x, y -> air.wind(lon(x, y), lat(x, y), time)?.mph?.toFloat() }
-        spots = AirSpots.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, 3f) { crossed(it) > 0 }
+        spots = AirSpots.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, 3f, crossed)
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }

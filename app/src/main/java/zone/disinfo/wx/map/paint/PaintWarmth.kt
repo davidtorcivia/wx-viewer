@@ -134,7 +134,7 @@ internal data class Warm(val a: PaintWarmth, val b: PaintWarmth?, val over: Floa
     /** A spot on a line, web mercator; which way the line runs there on the ground, degrees clockwise from the east; and its number, Fahrenheit. */
     data class Spot(val x: Double, val y: Double, val turn: Float, val level: Float)
 
-    /** Spots where a number can stand on its line, for each line the best first: where it runs straight, not all but flat, and nearly level. */
+    /** Spots where a number can stand on its line, for each line the best first: where it runs straight, not all but flat, and nearly level. Freezing comes first, then the longest. */
     fun spots(ladder: Ladder): List<List<Spot>> {
         val g = a.ground
         val cell = AirGround.CELL.toFloat()
@@ -144,14 +144,15 @@ internal data class Warm(val a: PaintWarmth, val b: PaintWarmth?, val over: Floa
         }
         class Found(val spot: Spot, val worth: Float, val i: Int, val j: Int)
         val found = HashMap<Float, ArrayList<Found>>()
-        // Every third row to the east, every third column to the south: a line that runs along the one crosses the other.
+        val lines = HashMap<Float, Lines>()
+        // Every row to the east, every column to the south: a line that runs along the one crosses the other. Between close names a few dp decide.
         for (east in listOf(true, false)) for (j in REACH until g.rows - REACH - 1) for (i in REACH until g.columns - REACH - 1) {
-            if ((if (east) j else i) % 3 != 0) continue
             val o = j * g.columns + i
             val t0 = read(o, 0)
             val t1 = read(if (east) o + 1 else o + g.columns, 0)
             val level = ladder.between(t0, t1) ?: continue
             if (read(o, 3) < SHORE) continue
+            lines.getOrPut(level) { Lines() }.add(i, j)
             val sx = read(o, 1)
             val sy = read(o, 2)
             val steep = hypot(sx, sy)
@@ -176,11 +177,58 @@ internal data class Warm(val a: PaintWarmth, val b: PaintWarmth?, val over: Floa
             val worth = bend * 6 + abs(turn) / 90 * .5f + dice(g.left + i, g.top + j, 7) * .3f
             found.getOrPut(level) { ArrayList() } += Found(Spot(x, y, turn, level), worth, i, j)
         }
-        return found.values.map { all ->
-            val kept = ArrayList<Found>()
-            for (f in all.sortedBy { it.worth }) if (kept.size < EACH_LINE && kept.none { hypot((it.i - f.i).toFloat(), (it.j - f.j).toFloat()) * cell < APART }) kept += f
-            kept.map { it.spot }
-        }.sortedBy { abs(it.first().level - Ladder.ICE) }
+        class Line(val spots: List<Spot>, val long: Int)
+        return found.flatMap { (level, all) ->
+            val of = lines.getValue(level)
+            all.groupBy { of.line(it.i, it.j) }.map { (line, some) ->
+                val kept = ArrayList<Found>()
+                for (f in some.sortedBy { it.worth }) if (kept.size < EACH_LINE && kept.none { hypot((it.i - f.i).toFloat(), (it.j - f.j).toFloat()) * cell < APART }) kept += f
+                Line(kept.map { it.spot }, of.long(line))
+            }
+        }.filter { it.long >= LONG }.sortedWith(compareBy({ abs(it.spots.first().level - Ladder.ICE) > .01f }, { -it.long })).map { it.spots }
+    }
+
+    /** Which of the spots of one number of degrees lie on the same line: those that hang together. */
+    private class Lines {
+        private val cells = HashMap<Long, Int>()
+        private val up = ArrayList<Int>()
+        private val count = ArrayList<Int>()
+
+        private fun key(i: Int, j: Int) = i.toLong() shl 32 or j.toLong()
+
+        private fun root(of: Int): Int {
+            var n = of
+            while (up[n] != n) n = up[n]
+            return n
+        }
+
+        fun add(i: Int, j: Int) {
+            var mine = -1
+            // Every row and column was looked at, so the next spot of a line is no farther than this.
+            for (b in -NEXT..NEXT) for (a in -NEXT..NEXT) {
+                val other = root(cells[key(i + a, j + b)] ?: continue)
+                if (mine < 0) mine = other
+                if (other == mine) continue
+                up[other] = mine
+                count[mine] += count[other]
+            }
+            if (mine < 0) {
+                mine = up.size
+                up += mine
+                count += 0
+            }
+            cells[key(i, j)] = mine
+            count[mine]++
+        }
+
+        fun line(i: Int, j: Int) = root(cells.getValue(key(i, j)))
+
+        /** About as many as it has thirds of cells. */
+        fun long(line: Int) = count[line]
+
+        private companion object {
+            const val NEXT = 2
+        }
     }
 
     private companion object {
@@ -189,9 +237,11 @@ internal data class Warm(val a: PaintWarmth, val b: PaintWarmth?, val over: Floa
         const val BESIDE = 60f
         const val SHORE = 60f
         const val FLAT = .01f
-        const val BENT = .14f
-        const val EACH_LINE = 24
-        const val APART = 40f
+        const val BENT = .22f
+        const val EACH_LINE = 200
+        /** A line that crosses fewer rows and columns than this is too short for a number. */
+        const val LONG = 30
+        const val APART = 6f
     }
 }
 

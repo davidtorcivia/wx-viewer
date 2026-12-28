@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -145,7 +146,9 @@ class MapAirTest {
         var warmest = emptyList<AirSpots.Sounding>()
         fun set(roads: (Box) -> Int) = WarmWords.place(lines, camera, words, 1f, UnitPreferences(), listOf(sign), listOf(name), warmest, roads)
         val free = set { 0 }
-        assertEquals(listOf("Freezing", "34°", "36°"), free.map { it.text })
+        // Freezing is set first; the others in the order in which they are hardest to place.
+        assertEquals("Freezing", free.first().text)
+        assertEquals(listOf("34°", "36°", "Freezing"), free.map { it.text }.sorted())
         assertEquals(60f, free.first().turn, 0f)
         val all = lines.flatten().map { it.x to it.y }
         assertTrue(free.all { (it.x to it.y) in all })
@@ -160,8 +163,14 @@ class MapAirTest {
         assertEquals(WarmWords.ground(37.1f), top.ground)
         warmest = listOf(AirSpots.Sounding(200f, 520f, 36.2f))
         assertEquals(3, set { 0 }.size)
-        // A line has one number, however long it is.
-        assertEquals(1, WarmWords.place(listOf(listOf(spot(90f, 200f, 34f), spot(300f, 700f, 34f))), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size)
+        // A line has one number; where it is long a second, far from the first; and another line of the same degrees one of its own.
+        fun numbers(vararg lines: List<Warm.Spot>) = WarmWords.place(lines.toList(), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size
+        assertEquals(1, numbers(listOf(spot(90f, 200f, 34f), spot(300f, 400f, 34f))))
+        assertEquals(2, numbers(listOf(spot(90f, 200f, 34f), spot(120f, 230f, 34f), spot(300f, 700f, 34f))))
+        assertEquals(1, numbers(listOf(spot(90f, 200f, 34f)), listOf(spot(150f, 260f, 34f))))
+        assertEquals(2, numbers(listOf(spot(90f, 200f, 34f)), listOf(spot(300f, 300f, 34f))))
+        // A short line whose only place a long one would like too still has its number.
+        assertTrue(WarmWords.place(listOf(listOf(spot(200f, 500f, 34f), spot(100f, 300f, 34f)), listOf(spot(204f, 504f, 44f))), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.map { it.text }.containsAll(listOf("34°", "44°")))
         // The word of the layer has the ground it stands on, and paper where that ends beside it.
         val room = Box(0f, 40f, 140f, 88f)
         assertEquals(WarmWords.ground(50f), WarmWords.ground(room) { _, _ -> 50.0 })
@@ -247,25 +256,46 @@ class MapAirTest {
         fun value(x: Float, y: Float) = if (x < 20) null else 10 + x / 20 + y / 60
         val all = AirSpots.soundings(412f, 892f, ::value)
         assertTrue(all.all { it.x > 60 } && all.zipWithNext().all { (a, b) -> a.value >= b.value })
-        val set = AirSpots.place(all, camera, ::box, listOf(sign), listOf(name), road = road)
+        val set = AirSpots.place(all, camera, ::box, listOf(sign), listOf(name)) { if (road(it)) 2 else 0 }
         val boxes = set.map { (x, y) -> box(camera.screenX(x, y), camera.screenY(x, y)) }
         assertEquals(AirSpots.MOST, boxes.size)
-        val top = all.first { s -> box(s.x, s.y).let { !road(it) && it.inside(Box(0f, 0f, 412f, 892f)) >= 10 } }
+        val top = all.first { s -> box(s.x, s.y).let { !road(it) && it.inside(Box(0f, 0f, 412f, 892f)) >= 8 } }
         assertEquals(top.x, camera.screenX(set[0].first, set[0].second), .01f)
         assertEquals(top.y, camera.screenY(set[0].first, set[0].second), .01f)
         val says = boxes.map { b -> Math.round(value((b.left + b.right) / 2, (b.top + b.bottom) / 2)!!) }
         for ((i, b) in boxes.withIndex()) {
-            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 4.9f && !road(b))
+            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 3.9f && !road(b))
             for (j in 0 until i) {
                 val far = Math.hypot((b.left - boxes[j].left).toDouble(), (b.top - boxes[j].top).toDouble())
                 assertTrue("$far", far >= 104 && says[i] != says[j])
             }
         }
         // A wind that is hardly one has no number.
-        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList(), least = 99f) { false }.isEmpty())
+        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList(), least = 99f) { 0 }.isEmpty())
         // Where a road is everywhere there is no number, and the land is not asked without end.
         var asks = 0
-        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { asks++; true }.isEmpty())
+        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { asks++; 2 }.isEmpty())
         assertTrue("$asks", asks <= 48)
+        // On a single road only the first may lie.
+        assertEquals(1, AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { 1 }.size)
+    }
+
+    @Test
+    fun nothingStrongerThanANumberIsWithoutOne() {
+        val camera = Camera(.27, .39, 6.0, 412f, 892f)
+        fun box(x: Float, y: Float) = Box(x - 28, y - 9, x + 28, y + 9)
+        fun hill(x: Float, y: Float, x0: Float, y0: Float) = Math.exp(-((x - x0) * (x - x0) + (y - y0) * (y - y0)) / 9000.0).toFloat()
+        // A gale at the right rim, a fresh wind in the lower left, a breeze above; and one lone number that has nothing to do with its neighbours.
+        fun value(x: Float, y: Float) = if (hypot(x - 102, y - 306) < 7) 60f else 6 + 34 * hill(x, y, 400f, 420f) + 20 * hill(x, y, 90f, 700f) + 6 * hill(x, y, 120f, 160f)
+        val all = AirSpots.soundings(412f, 892f, ::value)
+        assertTrue(all.none { it.value > 45 })
+        // Names lie thick where it blows hardest.
+        val names = listOf(Box(330f, 390f, 412f, 440f))
+        val set = AirSpots.place(all, camera, ::box, emptyList(), names) { 0 }.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }
+        assertTrue(hypot(set[0].first - 400, set[0].second - 420) < 70)
+        for (s in all) if (box(s.x, s.y).let { b -> b.inside(Box(0f, 0f, 412f, 892f)) >= 8 && names.none { it.gap(b) < 4 } }) for ((x, y) in set) {
+            if (s.value < value(x, y) * 1.13f + 1.5f) continue
+            assertTrue("${s.value} at ${s.x} ${s.y}, but ${value(x, y)} at $x $y", set.any { (a, b) -> value(a, b) > value(x, y) && hypot(a - s.x, b - s.y) < 230 })
+        }
     }
 }

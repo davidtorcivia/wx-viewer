@@ -108,7 +108,8 @@ wider apart and with rests between them; streets and names are printed over them
 - The swell is drawn thirty times a second, and stops a minute after the last touch: a map left lying costs nothing. With reduced motion the strokes
   stand like an engraving from the start.
 - Where the server's numbers end the strokes end here and there, not along a line.
-- Up to five numerals stand among them (`AirSpots`): the first on the strongest wind that finds room, with its unit, the others far from it and from each other. None stands on a name, a sign or a
+- How broad a stroke is follows the wind under each part of it. Up to five numerals stand among them (`AirSpots`), the strong winds first, so that nothing
+  is stronger than a number and has none near it; the first has the unit. A single number that disagrees with all around it gets none. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
@@ -121,8 +122,9 @@ Freezing always has a line, twice as strong as the others. A patch less than abo
 - It lies on the same pieces of ground as the wind. From hour to hour the degrees themselves go over into each other, so its lines wander; only a leap in
   time or another piece of ground is laid over within .6 seconds (`WarmTide`).
 - Where the server's numbers end the wash is wiped thinner over some 45 dp and then cut: beyond the cut is bare paper, which means nothing else.
-- Each line has one number, slanted like it, "Freezing" on that of 32 (`WarmWords`), and the warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
-  where the map would have fewer than three. They are set when the map rests, and go once its minute is five minutes from theirs.
+- Each line has one number, a long one two far apart, slanted like it, "Freezing" on that of 32 (`WarmWords`). The line with the fewest places
+  chooses first. The warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
+  where the map would have fewer than three, and "Freezing". They are set when the map rests, and go once its minute is five minutes from theirs.
 - The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the lines would be staircases; a touched spot reads the server's number.
 - A touched spot says "41°". TalkBack hears "Temperature", the place, its degrees and the hour.
 

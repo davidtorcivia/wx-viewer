@@ -106,6 +106,17 @@ class PaintWindTest {
     }
 
     @Test
+    fun aStrokeIsAsBroadAsTheWindUnderIt() {
+        // It blows from the west, and harder and harder: a stroke that begins in a breeze ends in a gale.
+        val s = PaintStrokes.of(AirGround.around(camera), wind { lon, _ -> (22 + (lon + 84) * 7).roundToInt().coerceIn(6, 40) to 0 })!!
+        var weak = 0f
+        var strong = 0f
+        s.each { c -> if (c[6] < 11) weak = maxOf(weak, abs(c[4])) else if (c[6] > 34) strong = maxOf(strong, abs(c[4])) }
+        assertTrue("$weak under a breeze", weak in .1f.. .7f)
+        assertTrue("$strong under a gale", strong > 1.3f)
+    }
+
+    @Test
     fun aStrokeWithACornerIsNotDrawn() {
         fun line(bend: Double) = FloatArray(80).also { p ->
             var way = 0.0

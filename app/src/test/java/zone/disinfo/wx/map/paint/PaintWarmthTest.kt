@@ -123,4 +123,13 @@ class PaintWarmthTest {
         val paper = PaintPalette.Approved.paper
         for (t in -40..115) assertTrue("$t", (0..2).any { paper[it] - PaintPalette.warmth(t.toFloat())[it] > .09f })
     }
+
+    @Test
+    fun twoLinesOfTheSameDegreesAreTwoAndFreezingComesFirst() {
+        // Warm in the middle, colder to both sides: 40 twice, 50 twice, and freezing far in the west.
+        val lines = Warm(PaintWarmth.of(AirGround.around(camera), warmth { lon, _ -> 53 - abs(lon + 84) * 8 - (if (lon < -84) 4 * abs(lon + 84) else 0.0) }), null, 0f).spots(Ladder.of(6.0, false))
+        assertEquals(2, lines.count { it.first().level == 40f })
+        assertEquals(1, lines.filter { it.first().level == 40f }.map { l -> l.map { it.x > 96 / 360.0 }.toSet().size }.distinct().single())
+        assertEquals(32f, lines.first().first().level, .01f)
+    }
 }
