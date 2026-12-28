@@ -7,6 +7,7 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.zip.CRC32
+import kotlin.concurrent.thread
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -84,7 +85,22 @@ internal class AssetStock(context: Context) : PressStock {
     private val assets = context.applicationContext.assets
     private val kept = File(context.applicationContext.cacheDir, "press-grain.$TURN")
 
-    override fun grain(): Map<String, Grey> = (read() ?: PressStock.reckoned().also(::keep)) + listOf("tB" to "arcs", "tD" to "breaks", "tG" to "pricks").associate { (tile, file) -> tile to picture(file) }
+    override fun grain(): Map<String, Grey> = tiles() + listOf("tB" to "arcs", "tD" to "breaks", "tG" to "pricks").associate { (tile, file) -> tile to picture(file) }
+
+    /** Read, or reckoned once: whoever comes meanwhile waits for it. */
+    private fun tiles(): Map<String, Grey> = synchronized(ONCE) { read() ?: PressStock.reckoned().also(::keep) }
+
+    /** Reckons the grain now if it has never been, so that the first picture of a city does not wait for it. Takes a while, on a thread of its own. */
+    fun prepare() {
+        if (kept.isFile) return
+        thread(name = "press grain", isDaemon = true) {
+            try {
+                tiles()
+            } catch (e: OutOfMemoryError) {
+                Log.i("CityPress", "The grain has to wait: $e")
+            }
+        }
+    }
 
     override fun clouds() = mapOf("cu" to picture("clouds"), "dk" to picture("cover"))
 
@@ -136,6 +152,7 @@ internal class AssetStock(context: Context) : PressStock {
     private fun crc(all: ByteArray) = CRC32().apply { update(all, 0, SIZE) }.value
 
     private companion object {
+        val ONCE = Any()
         /** Goes up when the tiles are reckoned in another way. */
         const val TURN = 1
         val TILES = listOf("tS" to 4096, "tK" to 512, "tF" to 512, "tQ" to 512)

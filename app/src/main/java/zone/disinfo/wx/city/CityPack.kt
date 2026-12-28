@@ -26,6 +26,8 @@ internal class CityPack private constructor(
     table: Table,
     /** Of the whole file, for whoever has to say which one it was; empty if nobody told it. */
     val sha256: String,
+    /** The same laid open, if it lies beside the pack. */
+    val quick: QuickPack?,
 ) : AutoCloseable {
     val city: String = table.city
     val name: String = table.name
@@ -101,6 +103,8 @@ internal class CityPack private constructor(
     /** The words or numbers of the part [id]. */
     fun text(id: String): String {
         val part = part(id, Kind.Text)
+        open()
+        quick?.text(id)?.let { return it }
         val file = sound(part)
         return reading(part) { utf8(unpacked(file, body + part.at, part.size, part.length) { open() }) }
     }
@@ -286,8 +290,11 @@ internal class CityPack private constructor(
 
         private fun no(why: Refusal, message: String): Nothing = throw PackRefused(why, message)
 
-        /** Opens the file whose bytes these are; they are not copied and must not change. */
-        fun open(bytes: ByteArray, sha256: String = ""): CityPack {
+        /** The first lines of the pack as text, for the tool that lays it open. */
+        fun tableOf(bytes: ByteArray): String = ByteBuffer.wrap(bytes, 0, HEAD).order(ByteOrder.LITTLE_ENDIAN).let { utf8(unpacked(bytes, HEAD, it.getInt(12), it.getInt(16))) }
+
+        /** Opens the file whose bytes these are; they are not copied and must not change. [quick] saves the unpacking of what is in it, and must be of this very file. */
+        fun open(bytes: ByteArray, sha256: String = "", quick: QuickPack? = null): CityPack {
             if (bytes.size < HEAD) no(Refusal.Short, "no head")
             if (MAGIC.indices.any { bytes[it] != MAGIC[it] }) no(Refusal.Magic, "no city pack")
             val head = ByteBuffer.wrap(bytes, 0, HEAD).order(ByteOrder.LITTLE_ENDIAN)
@@ -301,7 +308,7 @@ internal class CityPack private constructor(
             if (bytes.size > MAX_FILE) no(Refusal.Big, "${bytes.size} bytes")
             if (packed > MAX_TABLE || open > MAX_TABLE_OPEN || HEAD + packed > bytes.size) no(Refusal.Head, "table too long")
             if (crc(bytes, HEAD, packed.toInt()) != number(24)) no(Refusal.Head, "damaged table")
-            val text = try {
+            val text = quick?.table() ?: try {
                 utf8(unpacked(bytes, HEAD, packed.toInt(), open.toInt()))
             } catch (e: PlaneCoder.Nonsense) {
                 no(Refusal.Head, "table does not read")
@@ -310,7 +317,7 @@ internal class CityPack private constructor(
             }
             val table = PlainJson.read(text) ?: no(Refusal.Head, "table makes no sense")
             val body = HEAD + packed.toInt()
-            return CityPack(bytes, body, table(table, bytes.size - body), sha256)
+            return CityPack(bytes, body, table(table, bytes.size - body), sha256, quick)
         }
 
         private fun table(o: JSONObject, bytes: Int): Table {

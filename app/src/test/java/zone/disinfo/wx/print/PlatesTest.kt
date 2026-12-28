@@ -46,4 +46,19 @@ class PlatesTest {
         assertTrue(row.asList().zipWithNext().all { (a, b) -> b <= a + 1e-4f })
         assertTrue("the grade as put on is kept beside it", abs(p.grid[(5 * w + 5) * 2 + 1] - 1f) < .01f)
     }
+
+    @Test
+    fun aChanceThatGoesAheadIsTheSameRow() {
+        for (many in listOf(0, 1, 7, 786_432)) {
+            val row = PrintRandom(90211)
+            val split = PrintRandom(90211)
+            val first = split.ahead(many)
+            repeat(many) { assertEquals(row.next(), first.next(), 0.0) }
+            repeat(20) { assertEquals("after $many", row.next(), split.next(), 0.0) }
+        }
+        // And it is the one that the web press has.
+        var z = 90211 * 7919L % 2147483647
+        val row = PrintRandom(90211)
+        repeat(1000) { z = z * 16807 % 2147483647; assertEquals(z / 2147483647.0, row.next(), 0.0) }
+    }
 }

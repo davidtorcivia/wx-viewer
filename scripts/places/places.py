@@ -21,6 +21,9 @@ KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256"
 # Every test that goes through the cities of the catalogue.
 TESTS = ("*.city.CitiesTest", "*.city.CityPackTest", "*.city.press.CityEngineTest", "*.city.press.KitCitiesTest")
 
+# Lays a pack open beside itself, for a quick first picture, and holds the two against each other.
+QUICK_TEST = ("*.city.QuickPackTest",)
+
 # Every test that goes through the regions of the list: which there are, whether each opens and prints, and which place gets which.
 LAND_TESTS = ("*.sheet.SheetsTest", "*.sheet.SheetPacksTest", "*.sheet.SettingChoiceTest")
 
@@ -63,7 +66,7 @@ class App:
         self.golden.write_text("".join(line + "\n" for line in sorted(rest + list(lines), key=lambda line: line.split(" ", 1)[0])))
 
     def files(self, city):
-        return self.catalogue, self.golden, self.assets / f"{city}.pack"
+        return self.catalogue, self.golden, self.assets / f"{city}.pack", self.assets / f"{city}.quick"
 
 
 def kilometres(a, b):
@@ -267,6 +270,8 @@ def put(app, line, data, args, values, test, log):
         app.write({**app.cities(), city: line})
         app.write_golden(city, values(app, args.kit, city))
         log.parent.mkdir(parents=True, exist_ok=True)
+        if line["kind"] == "kit" and test(app.root, QUICK_TEST, log, args.gradle.split(), PLACE_QUICK=city):
+            raise Stop(f"\nIt cannot be laid open, so it was taken out again. More in {log}\n{failures(log)}")
         if test(app.root, TESTS, log, args.gradle.split()):
             raise Stop(f"\nThe tests that go through the cities fail with it, so it was taken out again. More in {log}\n{failures(log)}")
         done = True
@@ -299,7 +304,8 @@ def remove(argv=None, app=None):
     name = cities.pop(args.city)["name"]
     app.write(cities)
     app.write_golden(args.city, [])
-    (app.assets / f"{args.city}.pack").unlink(missing_ok=True)
+    for ending in ("pack", "quick"):
+        (app.assets / f"{args.city}.{ending}").unlink(missing_ok=True)
     print(f"{name} is out: its pack, its line in the catalogue and its check values.")
     word = re.compile(rf"\b{re.escape(args.city)}\.pack\b|\"{re.escape(args.city)}\"|\b{re.escape(name)}\b")
     told = [f for folder in ("app/src", "docs", "scripts") for f in sorted((app.root / folder).rglob("*")) if f.suffix in (".kt", ".md", ".js", ".sh", ".py", ".txt") and word.search(f.read_text(errors="replace"))]

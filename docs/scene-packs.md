@@ -136,11 +136,22 @@ table, before a single part is read.
 - **Another weather, chosen or come,** waits on the old print until its sheets are there, at most .3 s, and then comes over it in .28 s. Whoever is later than that, and every
   figure that arrives while the hand turns the hours slowly, comes in over .15 s.
 - **Rain and snow never stand** while the page is seen. Until the press prints, and where the chip refuses, thin strokes fall over the finished picture, in the box `air`
-  of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 15 ms, else 7 or fewer, always at the same pace. A slow chip first gets
-  a coarser glass (down to .8 dots a dp). It is timed without waiting for it (a fence of OpenGL), only at rest, for each sort of picture on its own (sun, rain, snow, fog), again every 45 s while
+  of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 32 ms, else 7 or fewer, always at the same pace. Only a chip that takes longer than 32 ms gets
+  a coarser glass (down to .8 dots a dp): that is seen in every edge, and a chip with nothing else to do runs slowly and looks worse than it is. Until 28 December the bound was 15 ms, and good phones got soft edges now and then. It is timed without waiting for it (a fence of OpenGL), only at rest, for each sort of picture on its own (sun, rain, snow, fog), again every 45 s while
   something falls, and at once when several pictures in a row come late. No window is printed with more than 2.6 million dots. All else that moves goes in seven steps a second, and a picture in which nothing moves is printed once.
 - With "remove animations" everything stands, strokes too, and a swipe shows whole hours only.
-- Two or three threads read the planes. When the first print is there, the rest is unpacked into the cache (`cacheDir/city`), and then the last print is kept.
+- Two or three threads read the planes. A built-in city lies open beside its pack ([below](#a-city-laid-open)), so nothing is unpacked. Of a fetched one, the rest is unpacked into the cache (`cacheDir/city`) when the first print is there. Then the last print is kept.
+
+### A city laid open
+A pack is as small as it can be, and that costs time: the bits come one by one out of a coder that learns as it goes. To unpack a city took two seconds before its first living picture on the emulator, seven for Los Angeles with its clouds, and a phone
+that has just got the app is slower still, for Android has not yet compiled it. So beside every built-in `<city>.pack` lies `<city>.quick` (`QuickPack.kt`): the table, the words and each block, cut to what holds anything and deflated.
+Every phone undoes that in its own compiled code. The blocks are read one by one, straight out of the app file.
+
+- It belongs to one pack, by its checksum, and is only a short cut. Whatever is missing or damaged in it is read from the pack.
+- `scripts/places/add` writes it. `QuickPackTest` unpacks every pack and holds each dot against it. By hand: `PLACE_QUICK=<city>`, or `all`, before the test.
+- It weighs two to three times as much as its pack ([app size](app-size.md)). A host needs only the packs: a fetched city is unpacked once and then lies in the cache.
+
+What else the first picture does not wait for: of the finished pictures only the two that are needed are unpacked; the grain of the wood, reckoned once for each phone, is begun when the app opens and made on all cores.
 
 What an engine must keep to:
 

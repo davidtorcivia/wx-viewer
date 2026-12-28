@@ -34,6 +34,12 @@ if [ "$(grep -c '^assets/cities/.*\.pack$' <<< "$entries")" != "$(wc -w <<< "$ci
   echo "Preview contains a city that its catalogue does not name" >&2
   exit 1
 fi
+# Every city that the kit drew also lies open beside its pack, or its first picture takes seconds.
+kit=$(unzip -p "$apk" assets/cities/catalogue.json | grep -E '"kind": *"kit"' | grep -oE '"city": *"[a-z0-9_-]+"' | grep -oE '[a-z0-9_-]+"$' | tr -d '"' | sort)
+if [ "$(sed -nE 's#^assets/cities/(.*)\.quick$#\1#p' <<< "$entries" | sort)" != "$kit" ]; then
+  echo "Preview does not carry every city laid open" >&2
+  exit 1
+fi
 # The same for the settings of all other places.
 lands=$(unzip -p "$apk" assets/sheets/catalogue.json | grep -oE '"land": *"[a-z]+"' | grep -oE '[a-z]+"$' | tr -d '"')
 for land in plains $lands; do

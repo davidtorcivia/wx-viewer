@@ -25,14 +25,14 @@ class FirstLookTest {
 
     @Test
     fun `a light that has a finished picture gets that one and no other`() {
-        for ((i, it) in some.withIndex()) assertEquals("$it", i * 30, looks.at(light(it.first, it.second)).dots[0] and 255)
+        for ((i, it) in some.withIndex()) assertEquals("$it", i * 30, looks.at(light(it.first, it.second))!!.dots[0] and 255)
     }
 
     @Test
     fun `between two pictures the nearest two are mixed and nothing jumps`() {
-        val dusk = looks.at(light(Weather.Clear, 18.6)).dots[0] and 255
+        val dusk = looks.at(light(Weather.Clear, 18.6))!!.dots[0] and 255
         assertTrue("$dusk", dusk in 1..59)
-        val grey = (1800..1930).map { looks.at(light(Weather.Clear, it / 100.0)).dots[0] and 255 }
+        val grey = (1800..1930).map { looks.at(light(Weather.Clear, it / 100.0))!!.dots[0] and 255 }
         assertTrue("$grey", grey.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) <= 4 })
         assertEquals("less rain is still rain", 3, looks.nearest(light(Weather.Rain, 12.5, .5)).let { (i, j, t) -> if (t < .5) i else j })
     }

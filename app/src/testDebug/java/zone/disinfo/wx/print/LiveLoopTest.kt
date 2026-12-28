@@ -488,7 +488,7 @@ class LiveLoopTest {
 
     @Test
     fun rainIsPrintedOftenerWhereTheChipHasTimeAndAlwaysAtTheSamePace() {
-        for ((millis, often) in listOf(3 to 24, 12 to 14)) city(millis * 1_000_000L) { chip, shares ->
+        for ((millis, often) in listOf(3 to 24, 12 to 14, 30 to 14)) city(millis * 1_000_000L) { chip, shares ->
             seconds(0, 1)
             chip.steps.clear()
             seconds(1, 3)
@@ -516,8 +516,16 @@ class LiveLoopTest {
         }
     }
 
+    /** A chip that has nothing else to do runs slowly and then takes twice as long: the edges of the picture must not pay for that. */
     @Test
-    fun aSlowChipGetsACoarserGlassAndTheOldPictureStaysMeanwhile() = city(30_000_000) { chip, shares ->
+    fun aChipAtRestKeepsTheFineGlass() = city(30_000_000, Moves.Steps) { chip, shares ->
+        seconds(0, 60)
+        assertTrue(shares.isEmpty())
+        assertTrue("${chip.asked}", chip.asked in 1..2)
+    }
+
+    @Test
+    fun aSlowChipGetsACoarserGlassAndTheOldPictureStaysMeanwhile() = city(64_000_000) { chip, shares ->
         seconds(0, 1)
         assertTrue("a bad reading is asked again first", shares.isEmpty() && chip.asked in 2..4)
         seconds(1, 3)
@@ -562,14 +570,14 @@ class LiveLoopTest {
     }
 
     @Test
-    fun withoutMotionRainStandsAndNobodyTimesTheChip() = city(30_000_000) { chip, _ ->
+    fun withoutMotionRainStandsAndNobodyTimesTheChip() = city(64_000_000) { chip, _ ->
         seconds(0, 3, moving = false)
         assertEquals(listOf(-1.0), chip.steps)
         assertEquals(0, chip.asked)
     }
 
     @Test
-    fun anotherShapeOfWindowIsNoCoarserGlass() = city(30_000_000) { chip, shares ->
+    fun anotherShapeOfWindowIsNoCoarserGlass() = city(64_000_000) { chip, shares ->
         seconds(0, 3)
         assertEquals(1, shares.size)
         chip.answer = Drawn.NotReady
@@ -579,7 +587,7 @@ class LiveLoopTest {
     }
 
     /** The glass becomes coarser, and nothing is laid for it yet. */
-    private fun relay(work: LiveLoop.(CityChip, MutableList<Float>) -> Unit) = city(30_000_000) { chip, shares ->
+    private fun relay(work: LiveLoop.(CityChip, MutableList<Float>) -> Unit) = city(64_000_000) { chip, shares ->
         seconds(0, 3)
         assertEquals(listOf(.65f), shares)
         told.clear()
@@ -608,7 +616,7 @@ class LiveLoopTest {
     }
 
     @Test
-    fun nobodyTimesAChipWhileTheHandIsOnThePage() = city(30_000_000) { chip, shares ->
+    fun nobodyTimesAChipWhileTheHandIsOnThePage() = city(64_000_000) { chip, shares ->
         seconds(0, 1) { 3f }
         val before = chip.asked
         seconds(1, 8) { it / 600f }
@@ -624,7 +632,7 @@ class LiveLoopTest {
     fun rainIsTimedAgainAndAgainForAChipGetsWarm() = city(5_000_000) { chip, shares ->
         seconds(0, 40)
         assertEquals(1, chip.asked)
-        chip.cost = 40_000_000
+        chip.cost = 90_000_000
         seconds(40, 60)
         assertEquals("slow by now, and nobody would have known", listOf(.5f), shares)
         assertTrue(chip.asked >= 5)
@@ -632,7 +640,7 @@ class LiveLoopTest {
 
     @Test
     fun anotherWeatherIsAnotherQuestionAndTheHeaviestSaysHowFine() = city(4_000_000, Moves.Steps) { chip, shares ->
-        chip.costs[1] = 24_000_000
+        chip.costs[1] = 55_000_000
         seconds(0, 3)
         assertEquals(1, chip.asked)
         chip.sort = 1
@@ -667,7 +675,7 @@ class LiveLoopTest {
     }
 
     @Test
-    fun aWindowThatKeepsItsDotsHoldsNothing() = city(30_000_000) { chip, shares ->
+    fun aWindowThatKeepsItsDotsHoldsNothing() = city(64_000_000) { chip, shares ->
         seconds(0, 3)
         assertEquals(1, shares.size)
         // As few dots as it may have already: there will be no other window.

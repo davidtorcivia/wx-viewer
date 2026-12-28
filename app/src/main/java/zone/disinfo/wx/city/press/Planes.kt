@@ -21,7 +21,7 @@ import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.Refusal
 
 /**
- * The blocks of one opened pack. Unpacking a part of a pack takes a good part of a second, and most parts hold several blocks, so whatever has been
+ * The blocks of one opened pack. If the pack lies open beside itself ([CityPack.quick]), they are read there. Unpacking a part of a pack takes a good part of a second, and most parts hold several blocks, so whatever has been
  * unpacked is kept in [root], where the system may throw it away. What lies there belongs to one pack, by its whole
  * checksum; whatever is wrong with it is thrown away and read from the pack again. Without a [root], without a checksum or with a full
  * disk the same bytes stay in memory instead.
@@ -29,7 +29,10 @@ import zone.disinfo.wx.city.Refusal
  * Two or three threads may ask at once ([workers]). A part is only unpacked once, and two at the same time only if both have room. The shelf owns the [pack] and closes it.
  */
 internal class PlaneShelf(private val pack: CityPack, private val numbers: CityNumbers, root: File?, limit: Long = MAX_BYTES, tidy: () -> Unit = System::gc, room: () -> Long = ::spareRoom) : PressPlanes {
-    private val cache = if (root != null && SHA.matches(pack.sha256)) PlaneCache(root, pack.city, pack.sha256, limit) else null
+    private val isOpen = pack.quick != null && pack.parts.all { part -> part.sheets.all { pack.quick.hasBlock(it.name.substringBefore('/')) } }
+    private val cache = if (root != null && !isOpen && SHA.matches(pack.sha256)) PlaneCache(root, pack.city, pack.sha256, limit) else null
+    /** What an earlier version of the app has unpacked of this city. */
+    private val old = root?.takeIf { isOpen }
     private val kept = ConcurrentHashMap<String, ByteArray>()
     private val partOf = HashMap<String, CityPack.Part>()
     private val sizeOf = HashMap<String, CityPack.SheetPlan>()
@@ -106,6 +109,7 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
      * takes a thread for seconds.
      */
     fun fill(goOn: () -> Boolean) {
+        old?.let { PlaneCache.forget(it, pack.city) }
         val cache = cache ?: return
         for (part in pack.parts) {
             val names = part.sheets.map { it.name.substringBefore('/') }.distinct()
@@ -125,7 +129,7 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
     private fun stored(name: String): PressBlock? {
         val sheet = sizeOf.getValue(name)
         val bytes = kept[name]
-        val block = if (bytes != null) PlaneBytes.read(bytes, pack.sha256, name) else cache?.read(name)
+        val block = if (bytes != null) PlaneBytes.read(bytes, pack.sha256, name) else pack.quick?.block(name)?.let { PlaneBytes.read(it, pack.sha256, name) } ?: cache?.read(name)
         if (block == null || block.width != sheet.width || block.height != sheet.height) return null
         fromCache.incrementAndGet()
         return block
@@ -135,6 +139,9 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
         val bytes = PlaneBytes.write(block, pack.sha256)
         if (cache?.write(block.name, bytes) != true) kept[block.name] = bytes
     }
+
+    /** Every block, out of the pack itself: for the tool that lays it open. */
+    fun all(take: (PressBlock) -> Unit) = pack.parts.filter { it.sheets.isNotEmpty() }.forEach { unpack(it, take) }
 
     private fun unpack(part: CityPack.Part, take: (PressBlock) -> Unit) {
         val need = pack.roomFor(listOf(part.id))
@@ -299,6 +306,9 @@ internal class PlaneCache(private val root: File, city: String, private val sha2
         private const val MAX_FILE = 32_000_000L
         const val PART = ".part"
         private val NAME = Regex("[a-z0-9_-]{1,32}\\.[0-9a-f]{64}")
+
+        /** Whatever lies there of [city], whichever pack it came from. */
+        fun forget(root: File, city: String) = root.listFiles().orEmpty().filter { NAME.matches(it.name) && it.name.substringBeforeLast('.') == city }.forEach { it.deleteRecursively() }
     }
 }
 
@@ -325,7 +335,7 @@ internal object PlaneBytes {
     private const val MAX_SIDE = 4096
     private const val MAX_DOTS = 96_000_000L
 
-    fun write(block: PressBlock, sha256: String): ByteArray {
+    fun write(block: PressBlock, sha256: String, level: Int = Deflater.BEST_SPEED): ByteArray {
         val out = ByteArrayOutputStream(1 shl 16)
         val name = block.name.toByteArray()
         fun number(v: Int) = repeat(4) { out.write(v ushr (24 - it * 8)) }
@@ -335,7 +345,7 @@ internal object PlaneBytes {
         number(block.width)
         number(block.height)
         val buffer = ByteArray(1 shl 15)
-        val deflater = Deflater(Deflater.BEST_SPEED, true)
+        val deflater = Deflater(level, true)
         try {
             for (n in PlaneName.entries) {
                 val p = block[n] ?: continue

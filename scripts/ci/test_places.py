@@ -76,6 +76,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(["atl", "augusta", "chicago", "door", "la", "ny", "phl", "river"], list(self.app.cities()))
         self.assertIn("phl numbers 1\nphl looks 2\nriver ", self.app.golden.read_text())
         self.assertIn("app/src/main/assets/cities/phl.pack", self.asked[0], "the tests run with the city in its place")
+        self.assertEqual(2, len(self.asked), "it is laid open before the tests go through the cities")
         self.assertEqual(0, self.remove("phl")[0])
         self.assertEqual(self.before, self.state())
 
@@ -118,7 +119,7 @@ class PlacesTest(unittest.TestCase):
         self.app.write({**cities, "ny": {**cities["ny"], "bytes": 5}})
         self.before = self.state()
         self.refused("belongs to New York", said={**SOUND, "city": "ny"})
-        self.refused("needs a higher version than 12", said={**SOUND, "city": "ny", "name": "New York", "version": 12}, circle=[])
+        self.refused("needs a higher version than 14", said={**SOUND, "city": "ny", "name": "New York", "version": 14}, circle=[])
 
     def test_another_pack_of_a_city_keeps_its_circle_and_brings_its_kind(self):
         code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 35}, circle=[], values=["la numbers 1"])

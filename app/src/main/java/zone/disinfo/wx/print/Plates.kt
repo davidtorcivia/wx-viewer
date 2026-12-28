@@ -26,38 +26,58 @@ class Tiles(
 
         fun make(cutter: Cutter): Tiles {
             val r = PrintRandom(90211)
-            fun white(n: Int) = FloatArray(n) { (r.next() + r.next() + r.next() - 1.5).toFloat() }
+            /** Each noise begins where the one before it ends, so all of them can be made side by side. */
+            fun white(n: Int): () -> FloatArray {
+                val own = r.ahead(n * 3)
+                return { FloatArray(n) { (own.next() + own.next() + own.next() - 1.5).toFloat() } }
+            }
             fun soft(a: FloatArray, w: Int, h: Int, rx: Int, ry: Int, times: Int = 2): FloatArray {
                 var v = a
                 repeat(times) { v = blurDown(blurAcross(v, w, h, rx), w, h, ry) }
                 return v
             }
-            fun brush(rx: Int, ry: Int) = soft(white(N * TALL), N, TALL, rx, ry)
-            fun small(rx: Int, ry: Int, times: Int = 2) = soft(white(N * N), N, N, rx, ry, times)
+            fun brush(rx: Int, ry: Int) = white(N * TALL).let { { soft(it(), N, TALL, rx, ry) } }
+            fun small(rx: Int, ry: Int, times: Int = 2) = white(N * N).let { { soft(it(), N, N, rx, ry, times) } }
 
-            val streak = mix(.62 to brush(80, 7), .70 to brush(34, 3), .80 to brush(13, 1), .72 to brush(5, 0))
-            val fleck = mix(1.0 to small(3, 0), .5 to small(1, 1, 1), .34 to small(9, 1))
-            val teeth = mix(1.0 to small(1, 1, 1), .32 to small(2, 2))
+            // Whoever needs a noise asks for it here, one after the other, for that is their order in the row of chances.
+            val streaks = arrayOf(.62 to brush(80, 7), .70 to brush(34, 3), .80 to brush(13, 1), .72 to brush(5, 0))
+            val flecks = arrayOf(1.0 to small(3, 0), .5 to small(1, 1, 1), .34 to small(9, 1))
+            val toothed = arrayOf(1.0 to small(1, 1, 1), .32 to small(2, 2))
             // Felt: noise smeared a short way along a turning flow.
-            val flow = unit(small(9, 9))
-            val source = white(N * N)
-            val c = FloatArray(N * N) { cos(flow[it] * 1.5).toFloat() }
-            val s = FloatArray(N * N) { sin(flow[it] * 1.5).toFloat() }
-            val smear = FloatArray(N * N) { at ->
-                var t = 0.0
-                for (d in intArrayOf(-1, 1)) {
-                    var u = (at and M).toDouble()
-                    var v = (at / N).toDouble()
-                    repeat(7) {
-                        val k = (v.toInt() and M) * N + (u.toInt() and M)
-                        t += source[k]
-                        u += d * c[k]
-                        v += d * s[k]
+            val flowing = small(9, 9)
+            val sources = white(N * N)
+            val felts = arrayOf(.75 to small(4, 4), .5 to small(10, 8))
+            fun smeared(): FloatArray {
+                val flow = unit(flowing())
+                val source = sources()
+                val c = FloatArray(N * N) { cos(flow[it] * 1.5).toFloat() }
+                val s = FloatArray(N * N) { sin(flow[it] * 1.5).toFloat() }
+                val smear = FloatArray(N * N)
+                inBands(N) { from, to ->
+                    for (at in from * N until to * N) {
+                        var t = 0.0
+                        for (d in intArrayOf(-1, 1)) {
+                            var u = (at and M).toDouble()
+                            var v = (at / N).toDouble()
+                            repeat(7) {
+                                val k = (v.toInt() and M) * N + (u.toInt() and M)
+                                t += source[k]
+                                u += d * c[k]
+                                v += d * s[k]
+                            }
+                        }
+                        smear[at] = t.toFloat()
                     }
                 }
-                t.toFloat()
+                return soft(smear, N, N, 1, 1, 1)
             }
-            val felt = mix(1.0 to soft(smear, N, N, 1, 1, 1), .75 to small(4, 4), .5 to small(10, 8))
+            var streak = FloatArray(0)
+            var fleck = streak
+            var teeth = streak
+            var felt = streak
+            // The tall one needs the most room, so its parts come two at a time; the small ones run beside it.
+            val works = listOf({ streak = mix(*streaks) }, { fleck = mix(*flecks); teeth = mix(*toothed) }, { felt = mix(1.0 to ::smeared, *felts) })
+            inBands(works.size) { from, to -> for (i in from until to) works[i]() }
             return Tiles(streak, fleck, teeth, felt, unit(arcs(r, cutter)), breaks = breaks(r, cutter), pricks = pricks(r, cutter))
         }
 
@@ -106,11 +126,16 @@ class Tiles(
             return a
         }
 
-        private fun mix(vararg parts: Pair<Double, FloatArray>): FloatArray {
-            val o = FloatArray(parts[0].second.size)
-            for ((k, a) in parts) {
-                unit(a)
-                for (i in o.indices) o[i] = (o[i] + k * a[i]).toFloat()
+        private fun mix(vararg parts: Pair<Double, () -> FloatArray>): FloatArray {
+            var o = FloatArray(0)
+            for (two in parts.toList().chunked(2)) {
+                val made = arrayOfNulls<FloatArray>(two.size)
+                inBands(two.size) { from, to -> for (i in from until to) made[i] = unit(two[i].second()) }
+                if (o.isEmpty()) o = FloatArray(made[0]!!.size)
+                two.forEachIndexed { n, (k, _) ->
+                    val a = made[n]!!
+                    for (i in o.indices) o[i] = (o[i] + k * a[i]).toFloat()
+                }
             }
             return unit(o)
         }

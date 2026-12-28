@@ -101,6 +101,9 @@ internal class LiveBeat(private val clock: Clock, private val tick: Tick) {
  * No reading is good for ever: pictures of another sort take another time, and a chip gets slower as it gets warm. So each sort is timed by
  * itself, what falls again and again, and pictures that are late ask by themselves. The dots are those that the heaviest sort leaves time for: else the
  * page would be laid anew at each change of weather.
+ *
+ * A coarse glass is seen at once, in every edge; a chip that is merely at rest says so too: it runs slowly because it has nothing to do. So fewer dots come only where a picture takes [SHARP], and before
+ * that there are fewer steps.
  */
 internal class LivePace {
     /** What is known of one sort of picture. */
@@ -172,35 +175,38 @@ internal class LivePace {
         k.whole = if (k.asked > 0) minOf(k.whole, whole) else whole
         k.last = nanos
         late = 0
-        if (cost > GOOD && ++k.asked < HASTE) {
+        if (cost > SHARP && ++k.asked < HASTE) {
             // On the coarsest glass there is nothing left to win in a hurry: no reading takes away the chip's rest.
             k.next = nanos + if (share == SHARES.last()) maxOf(SOON, least) else SOON
             return false
         }
         k.asked = 0
         val heaviest = sorts.values.maxOf { it.whole }
-        val fits = SHARES.firstOrNull { heaviest * it.toDouble() * it <= GOOD } ?: SHARES.last()
+        val fits = SHARES.firstOrNull { heaviest * it.toDouble() * it <= SHARP } ?: SHARES.last()
         val another = fits != share
         share = fits
-        val slow = k.whole * fits.toDouble() * fits > GOOD || fits < 1
+        val slow = k.whole * fits.toDouble() * fits > SHARP || fits < 1
         k.rounds = if (slow) k.rounds + 1 else 0
         k.next = if (slow && k.rounds <= PATIENCE) nanos + LATER else if (falls) nanos + AGAIN else NOT
         return another
     }
 
     /** Pictures a second of what falls. */
-    val often: Int get() = if (cost <= EASY) 24 else if (cost <= GOOD) 14 else 7
+    val often: Int get() = if (cost <= EASY) 24 else if (cost <= SHARP) 14 else 7
 
     /** The same for a sheet, in which everything moves. */
-    val lively: Int get() = if (least <= THIRTIETH) 30 else 15
+    val lively: Int get() = if (cost * 5 / 2 <= THIRTIETH) 30 else 15
 
-    /** The chip has as much rest again, and half: nanoseconds from one picture to the next at least. */
-    val least: Long get() = cost * 5 / 2
+    /** The chip has as much rest again, and half as much more if it is slow: nanoseconds from one picture to the next at least. */
+    val least: Long get() = if (cost <= SHARP) cost * 2 else cost * 5 / 2
 
     companion object {
         const val NOT = Long.MAX_VALUE
         private const val EASY = 8_000_000L
+        /** What is taken for granted while nobody knows. */
         private const val GOOD = 15_000_000L
+        /** So long a picture may take on the finest glass: half of the time between two steps of what falls. */
+        private const val SHARP = 32_000_000L
         private const val THIRTIETH = 1_000_000_000L / 30
         private const val SOON = 450_000_000L
         private const val LATER = 4_000_000_000L

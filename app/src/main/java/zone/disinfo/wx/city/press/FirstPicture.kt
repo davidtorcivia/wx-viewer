@@ -8,6 +8,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import zone.disinfo.wx.print.inBands
 
 /** A picture as whole numbers, ARGB. */
 internal class Pixels(val width: Int, val height: Int, val dots: IntArray) {
@@ -55,24 +56,56 @@ internal object FirstPicture {
         val w = max(1, (width * dots).roundToInt())
         val h = max(1, (height * dots).roundToInt())
         val out = IntArray(w * h)
-        val blots = blots(picture)
+        val blots by lazy { blots(picture) }
         val dx = picture.width / ((place[2] - place[0]) * dots)
         val dy = picture.height / ((place[3] - place[1]) * dots)
-        for (y in 0 until h) for (x in 0 until w) {
-            // The place in the picture, 0..1 across it.
+        // Where each column falls: its left dot, the share of the right one in 256 parts, and how far it lies beyond the edge.
+        val left = IntArray(w)
+        val share = IntArray(w)
+        val beside = DoubleArray(w)
+        for (x in 0 until w) {
             val u = (x + .5) * dx - place[0] * dots * dx
-            val v = (y + .5) * dy - place[1] * dots * dy
-            val beyond = max(max(-u, u - picture.width), max(-v, v - picture.height)) / picture.width
-            val soft = if (isSoft) 1.0 else clamp((beyond - EDGE) / SOFT, 0.0, 1.0)
-            var c = 255 shl 24
-            for (j in 0..2) {
-                val near = if (soft < 1) at(picture.width, picture.height, u - .5, v - .5) { (picture.dots[it] shr (16 - 8 * j) and 255).toDouble() } else 0.0
-                val far = if (soft > 0) at(COLUMNS, ROWS, u * COLUMNS / picture.width - .5, v * ROWS / picture.height - .5) { blots[it * 3 + j].toDouble() } else 0.0
-                c = c or ((near + (far - near) * soft).roundToInt().coerceIn(0, 255) shl (16 - 8 * j))
-            }
-            out[y * w + x] = c
+            val at = clamp(u - .5, 0.0, picture.width - 1.0)
+            left[x] = at.toInt()
+            share[x] = ((at - at.toInt()) * 256 + .5).toInt()
+            beside[x] = max(-u, u - picture.width)
         }
+        fun row(y: Int) {
+            val v = (y + .5) * dy - place[1] * dots * dy
+            val down = clamp(v - .5, 0.0, picture.height - 1.0)
+            val over = down.toInt() * picture.width
+            val under = min(picture.height - 1, down.toInt() + 1) * picture.width
+            val low = ((down - down.toInt()) * 256 + .5).toInt()
+            val above = max(-v, v - picture.height)
+            for (x in 0 until w) {
+                val beyond = max(beside[x], above) / picture.width
+                if (!isSoft && beyond <= EDGE) {
+                    // Nearly every dot of nearly every page.
+                    val a = left[x]
+                    val b = min(picture.width - 1, a + 1)
+                    out[y * w + x] = 255 shl 24 or between(between(picture.dots[over + a], picture.dots[over + b], share[x]), between(picture.dots[under + a], picture.dots[under + b], share[x]), low)
+                    continue
+                }
+                val u = (x + .5) * dx - place[0] * dots * dx
+                val soft = if (isSoft) 1.0 else clamp((beyond - EDGE) / SOFT, 0.0, 1.0)
+                var c = 255 shl 24
+                for (j in 0..2) {
+                    val near = if (soft < 1) at(picture.width, picture.height, u - .5, v - .5) { (picture.dots[it] shr (16 - 8 * j) and 255).toDouble() } else 0.0
+                    val far = if (soft > 0) at(COLUMNS, ROWS, u * COLUMNS / picture.width - .5, v * ROWS / picture.height - .5) { blots[it * 3 + j].toDouble() } else 0.0
+                    c = c or ((near + (far - near) * soft).roundToInt().coerceIn(0, 255) shl (16 - 8 * j))
+                }
+                out[y * w + x] = c
+            }
+        }
+        inBands(h) { from, to -> for (y in from until to) row(y) }
         return Pixels(w, h, out)
+    }
+
+    /** Between two colours, [part] of 256 of the second; three numbers at once. */
+    private fun between(a: Int, b: Int, part: Int): Int {
+        val far = 256 - part
+        val redBlue = (a and 0xff00ff) * far + (b and 0xff00ff) * part + 0x800080 ushr 8 and 0xff00ff
+        return redBlue or ((a and 0xff00) * far + (b and 0xff00) * part + 0x8000 ushr 8 and 0xff00)
     }
 
     /** Between four dots; beyond the edge the outermost goes on. */

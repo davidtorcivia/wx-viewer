@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import zone.disinfo.wx.city.press.AssetStock
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.ui.WxApp
 import zone.disinfo.wx.widget.WxWidget
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AssetStock(this).prepare()
         pendingBackgroundRequest =
             savedInstanceState?.getBoolean("pending_background_request") ?: false
         hadLocationPermission = LocationAccess.foregroundGranted(this)

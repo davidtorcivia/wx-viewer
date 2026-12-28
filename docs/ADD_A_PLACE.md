@@ -29,7 +29,7 @@ pack is old, or the app's press does something else than the web's. That is a fa
 ```sh
 scripts/places/add <city>.pack --lat 39.95 --lon -75.17 --km 40 --kit <art library>/kit
 ```
-It writes the pack and its line in the catalogue (both in `app/src/main/assets/cities/`) and its check values (`app/src/test/resources/cities-golden.txt`), and runs every test that goes through the cities.
+It writes the pack, the same laid open for a quick first picture (`<city>.quick`) and its line in the catalogue (all in `app/src/main/assets/cities/`) and its check values (`app/src/test/resources/cities-golden.txt`), and runs every test that goes through the cities.
 If one of them fails, all is taken out again and the test is named. `scripts/places/remove <city>` takes a city out at any later time, and lists what else speaks of it.
 
 **4. Write down**, by hand:
@@ -38,7 +38,7 @@ If one of them fails, all is taken out again and the test is named. `scripts/pla
 - `SettingChoiceTest.theCitiesKeepTheirCircles`: the city in both lists, and the land in which it lies.
 - `scripts/ci/test_places.py`: the two lists of all cities.
 - For a city of engine 2 or more, before step 3: `values-<city>.json.gz`, the numbers of the web press ([how](scene-packs.md#a-new-or-changed-city)).
-- [app-size.md](app-size.md): the row of the cities, the sum, and what is left of 8 MB.
+- [app-size.md](app-size.md): the rows of the cities and of the open cities, the sums, and what is left of 8 and 16 MB.
 - [scene-packs.md](scene-packs.md): how many packs there are, and which the press prints.
 
 **5. Test and build** what CI will, as far as a machine without a phone can:

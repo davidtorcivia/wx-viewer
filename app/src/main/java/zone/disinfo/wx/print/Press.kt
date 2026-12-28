@@ -77,9 +77,30 @@ fun interface Grade {
 /** The same small generator everywhere, so one forecast always prints one picture. */
 class PrintRandom(seed: Int) {
     private var z = ((seed * 7919L) % 2147483647L).let { if (it <= 0) 1L else it }
-    fun next(): Double {
-        z = z * 16807 % 2147483647
-        return z / 2147483647.0
+    fun next(): Double = whole() / 2147483647.0
+
+    /** The same number before it is divided. */
+    internal fun whole(): Long {
+        // The rest of a division by 2^31 - 1, without a division.
+        val v = z * 16807
+        val rest = (v and 2147483647) + (v shr 31)
+        z = if (rest >= 2147483647) rest - 2147483647 else rest
+        return z
+    }
+
+    /** One that goes on from here, while this one goes on after the next [many] numbers: so several can make their part at once. */
+    internal fun ahead(many: Int): PrintRandom {
+        val mine = PrintRandom(1).also { it.z = z }
+        var leap = 1L
+        var square = 16807L
+        var left = many
+        while (left > 0) {
+            if (left and 1 == 1) leap = leap * square % 2147483647
+            square = square * square % 2147483647
+            left = left shr 1
+        }
+        z = z * leap % 2147483647
+        return mine
     }
 }
 

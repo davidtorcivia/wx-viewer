@@ -82,7 +82,7 @@ android {
         jniLibs.useLegacyPackaging = false
     }
     // The scenes of the cities and the sheets of the lands are packed as tightly as they can be; packed again they would only open slower.
-    androidResources { noCompress += listOf("pack", "sheets") }
+    androidResources { noCompress += listOf("pack", "quick", "sheets") }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true

@@ -17,11 +17,21 @@ import zone.disinfo.wx.city.CityPack
  * The finished pictures of a city: small, of the whole sheet, with nobody in them, a few hours of each weather. For any other light the two that
  * come nearest together are mixed. How near a picture is, its light says by the same rules by which the press prints.
  */
-internal class FinishedLooks(private val pictures: List<Pixels>, private val lights: List<Light>) {
-    init {
+internal class FinishedLooks private constructor(private val lights: List<Light>, /** The picture of this number, unpacked; null if it cannot be. */ private val read: (Int) -> Pixels?) {
+    constructor(pictures: List<Pixels>, lights: List<Light>) : this(lights, pictures::get) {
         require(pictures.size == lights.size && pictures.isNotEmpty()) { "${pictures.size} pictures, ${lights.size} lights" }
         require(pictures.all { it.width == pictures[0].width && it.height == pictures[0].height }) { "pictures of several sizes" }
     }
+
+    /** A page needs two of them, a wall of days a few more: only those are unpacked, and the last ones stay. */
+    private val lately = object : LinkedHashMap<Int, Pixels>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, Pixels>) = size > KEPT
+    }
+
+    private fun picture(i: Int): Pixels? = synchronized(lately) { lately[i] ?: read(i)?.also { lately[i] = it } }
+
+    /** How many there are that can be unpacked. All of them are, one after the other. */
+    fun readable(): Int = lights.indices.count { read(it) != null }
 
     private val signs = lights.map(::signs)
 
@@ -52,12 +62,13 @@ internal class FinishedLooks(private val pictures: List<Pixels>, private val lig
         return best
     }
 
-    fun at(light: Light): Pixels {
+    /** Null if none of the two can be read. */
+    fun at(light: Light): Pixels? {
         val (i, j, t) = nearest(light)
-        val a = pictures[i]
-        val b = pictures[j]
-        if (t < .004) return a
-        if (t > .996) return b
+        if (t < .004) return picture(i)
+        if (t > .996) return picture(j)
+        val a = picture(i) ?: return picture(j)
+        val b = picture(j) ?: return a
         val part = (t * 256).toInt()
         return Pixels(a.width, a.height, IntArray(a.dots.size) { k ->
             var c = 255 shl 24
@@ -74,25 +85,29 @@ internal class FinishedLooks(private val pictures: List<Pixels>, private val lig
         /** The amount of weather with which they are printed. */
         private const val AMOUNT = .7
         private const val MIXED = .004
+        private const val KEPT = 6
 
         /** Null if the pack has none. */
         fun of(pack: CityPack, numbers: CityNumbers, case: PictureCase): FinishedLooks? {
             if (pack.parts.none { it.id == PART }) return null
             val by = CityLight(numbers)
             val hours = numbers.example()
-            val pictures = ArrayList<Pixels>()
+            val files = ArrayList<ByteArray>()
+            var size: Pair<Int, Int>? = null
             val lights = ArrayList<Light>()
             pack.pictures(PART) { about, file ->
                 // `clear@12`: a weather and a clock.
                 val weather = Weather.entries.find { it.name.equals(about.name.substringBefore('@'), ignoreCase = true) }
                 val clock = about.name.substringAfter('@', "").toDoubleOrNull()?.takeIf { it in 0.0..24.0 }
-                val picture = if (weather == null || clock == null) null else case.read(file)
-                if (picture != null && (pictures.isEmpty() || picture.width == pictures[0].width && picture.height == pictures[0].height)) {
-                    pictures += picture
-                    lights += by.at(hours, 0.0, Wish(weather!!, clock!!, AMOUNT))
+                val mine = about.width to about.height
+                if (weather != null && clock != null && mine == (size ?: mine)) {
+                    size = mine
+                    files += file
+                    lights += by.at(hours, 0.0, Wish(weather, clock, AMOUNT))
                 }
             }
-            return if (pictures.isEmpty()) null else FinishedLooks(pictures, lights)
+            val (w, h) = size ?: return null
+            return FinishedLooks(lights) { i -> case.read(files[i])?.takeIf { it.width == w && it.height == h } }
         }
 
         /** What tells one light from another on the glass, each as strong as it changes a picture. */

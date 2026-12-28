@@ -18,7 +18,7 @@ class AppSizeTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), settings=(), code=300):
+    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), quicks=(), settings=(), code=300):
         path = self.folder / "app.apk"
         with zipfile.ZipFile(path, "w") as out:
             for kind in types:
@@ -28,6 +28,8 @@ class AppSizeTest(unittest.TestCase):
             out.writestr("assets/land.json", b"{}")
             for name, weight in cities:
                 out.writestr(f"assets/cities/{name}.pack", os.urandom(weight), zipfile.ZIP_STORED)
+            for name, weight in quicks:
+                out.writestr(f"assets/cities/{name}.quick", os.urandom(weight), zipfile.ZIP_STORED)
             for name, weight in settings:
                 out.writestr(f"assets/sheets/{name}.sheets", os.urandom(weight), zipfile.ZIP_STORED)
         return path
@@ -62,6 +64,15 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(self.gate(path), 0)
         packed = size.measure(self.app(bytes(1000), packed=True))
         self.assertEqual(packed["installed_8"], packed["installed"])
+
+    def test_open_cities_are_counted_for_themselves_and_have_their_limits(self):
+        app = size.measure(self.app(bytes(1000), quicks=[("a", 2_400_000)]))
+        self.assertLess(app["installed"], 10_000)
+        self.assertEqual({"a": 2_400_000}, app["quicks"])
+        self.assertIn("cities laid open", size.table([app]))
+        self.assertEqual([], size.faults(app))
+        self.assertIn("the open city a", " ".join(size.faults({**app, "quicks": {"a": 2_500_001}})))
+        self.assertIn("all open cities", " ".join(size.faults({**app, "quicks": {str(i): 2_400_000 for i in range(7)}})))
 
     def test_download_over_the_limit_fails(self):
         self.assertEqual(self.gate(self.app(os.urandom(7_900_000))), 0)

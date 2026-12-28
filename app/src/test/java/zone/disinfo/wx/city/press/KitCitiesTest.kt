@@ -119,16 +119,16 @@ class KitCitiesTest {
     /** The finished pictures, one of which is there before the press is. A name or a size that the app does not take is passed over in silence, so it is counted here. */
     private fun Found.looks(pack: CityPack, numbers: CityNumbers) {
         var told = 0
-        var taken = 0
         val case = object : PictureCase {
-            override fun read(file: ByteArray) = CityPack.webpSize(file)?.let { (w, h) -> Pixels(w, h, IntArray(w * h)) }.also { taken++ }
+            override fun read(file: ByteArray) = CityPack.webpSize(file)?.let { (w, h) -> Pixels(w, h, IntArray(w * h)) }
             override fun bitmap(file: ByteArray): Bitmap? = null
             override fun bitmap(picture: Pixels): Bitmap = error("nobody asks for one")
             override fun file(picture: Pixels) = ByteArray(0)
         }
         val part = pack.parts.find { it.id == "looks" } ?: return Unit.also { wrong += "no finished pictures (the part \"looks\"): nothing would be there until the press prints" }
         pack.pictures(part.id) { _, _ -> told++ }
-        if (trying("the finished pictures") { FinishedLooks.of(pack, numbers, case) } == null || taken != told) wrong += "of $told finished pictures the app takes $taken"
+        val taken = trying("the finished pictures") { FinishedLooks.of(pack, numbers, case)?.readable() } ?: 0
+        if (taken != told) wrong += "of $told finished pictures the app takes $taken"
     }
 
     /** Every hour of the two days and every weather by day and by night, on the pages of today's phones: the mind of the press has numbers for all of them, and the number its place. */

@@ -12,6 +12,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.city.press.Pixels
+import zone.disinfo.wx.print.inBands
 
 /**
  * One finished picture without a chip: what [SheetPress] prints at the marked moment, step for step the same reckoning, but nothing falls in it. It stands on the page until the press is ready, on a phone whose chip cannot
@@ -147,67 +148,70 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
         val dark = m.weights.any { it.night > 0 } || (m.front?.night ?: 0.0) > 0
         val glow = if (dark) m.glow?.let { Wood(file.dots(it)) } else null
         val og = m.og.toFloat()
-        val c = FloatArray(4)
-        val d = FloatArray(4)
-        for (j in 0 until h) {
-            val y = y(j)
-            val v = SheetMix.fold(y) / land.height
-            for (i in 0 until w) {
-                val x = x(i)
-                val u = x / land.width
-                val g = if (glow == null) 0f else { glow.at(u, v, d); d[0] }
-                val depth = step(x, y)
-                if (bare != null && depth >= NEAREST) {
-                    // Two lands with a different tree each: 0 both trees stand here, 1 only the old one, 2 only the new one, 3 a narrow ring round both. No tree shows before its time or after it.
-                    val who = (255 - depth) / 3
-                    val e = side(x, y, 2f - (255 - depth - 3 * who))
-                    if (m.stage == 2) {
-                        checkNotNull(front).at(u, v, g, c)
-                        if (e < 1 && (who == 1 || who == 3)) {
-                            checkNotNull(open).at(u, v, g, d)
-                            for (k in 0..2) c[k] = d[k] + (c[k] - d[k]) * e
+        // Each row stands for itself, so all cores print.
+        inBands(h) { from, to ->
+            val c = FloatArray(4)
+            val d = FloatArray(4)
+            for (j in from until to) {
+                val y = y(j)
+                val v = SheetMix.fold(y) / land.height
+                for (i in 0 until w) {
+                    val x = x(i)
+                    val u = x / land.width
+                    val g = if (glow == null) 0f else { glow.at(u, v, d); d[0] }
+                    val depth = step(x, y)
+                    if (bare != null && depth >= NEAREST) {
+                        // Two lands with a different tree each: 0 both trees stand here, 1 only the old one, 2 only the new one, 3 a narrow ring round both. No tree shows before its time or after it.
+                        val who = (255 - depth) / 3
+                        val e = side(x, y, 2f - (255 - depth - 3 * who))
+                        if (m.stage == 2) {
+                            checkNotNull(front).at(u, v, g, c)
+                            if (e < 1 && (who == 1 || who == 3)) {
+                                checkNotNull(open).at(u, v, g, d)
+                                for (k in 0..2) c[k] = d[k] + (c[k] - d[k]) * e
+                            }
+                        } else {
+                            c.fill(0f)
+                            for (l in lights) {
+                                l.at(u, v, g, d)
+                                for (k in 0..2) c[k] += l.share * d[k]
+                            }
+                            if (e > 0 && who >= 2) {
+                                bare.at(u, v, g, d)
+                                for (k in 0..2) c[k] += (d[k] - c[k]) * e
+                            }
                         }
-                    } else {
-                        c.fill(0f)
+                        put(j * w + i, c[0], c[1], c[2])
+                        continue
+                    }
+                    var s = 0f
+                    var gone = false
+                    if (front != null) {
+                        // Where the still tree stood and it has turned one sees the land behind it, at the depth of that.
+                        gone = depth >= NEAREST && m.stage > 0
+                        s = side(x, y, if (gone) (depth - 253).coerceIn(0, 2).toFloat() else depth / 85f)
+                    }
+                    c[0] = 0f
+                    c[1] = 0f
+                    c[2] = 0f
+                    if (gone && open != null) open.at(u, v, g, c)
+                    else if (gone) s = 1f
+                    else if (s < 1) {
                         for (l in lights) {
                             l.at(u, v, g, d)
                             for (k in 0..2) c[k] += l.share * d[k]
                         }
-                        if (e > 0 && who >= 2) {
-                            bare.at(u, v, g, d)
-                            for (k in 0..2) c[k] += (d[k] - c[k]) * e
+                        if (og > 0 && depth < NEAREST) {
+                            checkNotNull(open).at(u, v, g, d)
+                            for (k in 0..2) c[k] += (d[k] - c[k]) * og
                         }
                     }
+                    if (s > 0) {
+                        checkNotNull(front).at(u, v, g, d)
+                        for (k in 0..2) c[k] += (d[k] - c[k]) * s
+                    }
                     put(j * w + i, c[0], c[1], c[2])
-                    continue
                 }
-                var s = 0f
-                var gone = false
-                if (front != null) {
-                    // Where the still tree stood and it has turned one sees the land behind it, at the depth of that.
-                    gone = depth >= NEAREST && m.stage > 0
-                    s = side(x, y, if (gone) (depth - 253).coerceIn(0, 2).toFloat() else depth / 85f)
-                }
-                c[0] = 0f
-                c[1] = 0f
-                c[2] = 0f
-                if (gone && open != null) open.at(u, v, g, c)
-                else if (gone) s = 1f
-                else if (s < 1) {
-                    for (l in lights) {
-                        l.at(u, v, g, d)
-                        for (k in 0..2) c[k] += l.share * d[k]
-                    }
-                    if (og > 0 && depth < NEAREST) {
-                        checkNotNull(open).at(u, v, g, d)
-                        for (k in 0..2) c[k] += (d[k] - c[k]) * og
-                    }
-                }
-                if (s > 0) {
-                    checkNotNull(front).at(u, v, g, d)
-                    for (k in 0..2) c[k] += (d[k] - c[k]) * s
-                }
-                put(j * w + i, c[0], c[1], c[2])
             }
         }
     }
