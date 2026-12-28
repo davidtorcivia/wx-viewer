@@ -24,7 +24,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import zone.disinfo.wx.city.CityPack
+import zone.disinfo.wx.city.CityCatalogue
 import zone.disinfo.wx.city.CityStore
+import zone.disinfo.wx.city.QuickPack
 import zone.disinfo.wx.city.press.AssetStock
 import zone.disinfo.wx.city.press.CameraScene
 import zone.disinfo.wx.city.press.CityMind
@@ -58,7 +60,7 @@ class CityPressDeviceTest {
     fun onlyInThePressLane() = assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
 
     /** One city as an app would hold it. [bare]: 412 x 725 dp from the corner of the drawing with the land so far to the side, without words, as the web press printed every city but Boston. */
-    private inner class Boston(private val workers: ExecutorService, bytes: ByteArray = context.assets.open("cities/door.pack").use { it.readBytes() }, bare: Float? = null) : AutoCloseable {
+    private inner class Boston(private val workers: ExecutorService, bytes: ByteArray = context.assets.open("cities/door.pack").use { it.readBytes() }, bare: Float? = null, quick: QuickPack? = null) : AutoCloseable {
         val pack: CityPack
         val numbers: CityNumbers
         val shelf: PlaneShelf
@@ -66,7 +68,7 @@ class CityPressDeviceTest {
         private var moment = PressMoment(0.0)
 
         init {
-            pack = CityPack.open(bytes, CityStore.sha256(bytes))
+            pack = CityPack.open(bytes, CityStore.sha256(bytes), quick)
             numbers = CityNumbers.of(pack)
             shelf = PlaneShelf(pack, numbers, planes)
             mind = CityMind(numbers, numbers.example(), Company.Story, shelf.weights)
@@ -277,6 +279,46 @@ void main() {
         } finally {
             workers.shutdownNow()
         }
+    }
+
+    /** Every built-in city twice with nothing in the cache: first laid open, as the app reads it, then out of its pack alone. So the open one has no gain from code that the other warmed up. */
+    @Test
+    fun aCityLaidOpenStandsSoonerThanOutOfItsPack() {
+        val assets = context.assets
+        val cities = checkNotNull(CityCatalogue.read(assets.open("cities/catalogue.json").use { it.readBytes().decodeToString() })).entries.filter { it.around != null }
+        assertTrue("no city", cities.isNotEmpty())
+        val workers = PlaneShelf.workers()
+        val sums = DoubleArray(2)
+        try {
+            for (entry in cities) {
+                val took = listOf(true, false).map { open ->
+                    planes.deleteRecursively()
+                    val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2)
+                    val begun = System.nanoTime()
+                    val bytes = assets.open("cities/${entry.city}.pack").use { it.readBytes() }
+                    val quick = if (open) checkNotNull(QuickPack.of(entry.sha256) { assets.open("cities/${entry.city}${QuickPack.ENDING}") }) { "${entry.city} does not lie open" } else null
+                    Boston(workers, bytes, .5f, quick).use { city ->
+                        LiveStage.open { city.press }.use { stage ->
+                            stage.window(reader.surface, W, H)
+                            while (stage.draw(0f, -1) != Drawn.Shown) {
+                                assertTrue("no picture of ${entry.city}", System.nanoTime() - begun < 120e9)
+                                stage.work()
+                                Thread.sleep(1)
+                            }
+                            GLES30.glFinish()
+                            val first = (System.nanoTime() - begun) / 1e6
+                            stage.shown(city, entry.city, reader)
+                            first to (System.nanoTime() - begun) / 1e6
+                        }
+                    }.also { reader.close() }
+                }
+                say("${entry.city}: first living picture %.0f ms laid open, %.0f out of the pack; with everybody in it %.0f and %.0f".format(took[0].first, took[1].first, took[0].second, took[1].second))
+                took.forEachIndexed { i, t -> sums[i] += t.first }
+            }
+        } finally {
+            workers.shutdownNow()
+        }
+        assertTrue("laid open ${sums[0]} ms, out of the packs ${sums[1]} ms", sums[0] < sums[1])
     }
 
     private fun say(what: String) = Log.i("CityPressDeviceTest", what)

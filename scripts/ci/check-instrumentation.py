@@ -34,6 +34,7 @@ PRESS_LANE = {
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsTheLampOfAtlantaAsTheWebPressDoes',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsLosAngelesAsTheWebPressDoes',
     'zone.disinfo.wx.print.CityPressDeviceTest#theTimesOfBostonAreTold',
+    'zone.disinfo.wx.print.CityPressDeviceTest#aCityLaidOpenStandsSoonerThanOutOfItsPack',
     'zone.disinfo.wx.print.CityScreenDeviceTest#bostonComesThroughTheDoorAndRainNeverStands',
     'zone.disinfo.wx.print.CityScreenDeviceTest#aFingerTurnsTheHoursAndEveryWeatherIsPrinted',
     # The settings of places without a city, on the chip.
