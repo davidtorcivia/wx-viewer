@@ -14,9 +14,11 @@ import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.data.WindUnit
 import zone.disinfo.wx.map.paint.AirGround
+import zone.disinfo.wx.map.paint.AirHour
+import zone.disinfo.wx.map.paint.AirInks
+import zone.disinfo.wx.map.paint.AirMinute
 import zone.disinfo.wx.map.paint.PaintCamera
-import zone.disinfo.wx.map.paint.PaintWarmth
-import zone.disinfo.wx.map.paint.Warm
+import zone.disinfo.wx.map.paint.WarmLines
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
@@ -103,21 +105,21 @@ class MapAirTest {
     }
 
     @Test
-    fun theLinesWanderAndAnotherMinuteIsLaidUponThem() {
+    fun theShoresWanderAndAnotherMinuteIsLaidUponThem() {
         val ground = AirGround.around(PaintCamera.at(37.0, -84.0, 6.0, 40f, 40f))
-        fun hour(g: AirGround = ground) = PaintWarmth(g, FloatArray(g.columns * g.rows * 4))
+        fun hour(g: AirGround = ground) = AirHour(g, FloatArray(g.columns * g.rows * 4))
         val a = hour()
         val b = hour()
-        val tide = WarmTide()
+        val tide = AirTide()
         assertFalse(tide.step(null, .1f, false))
-        assertTrue(tide.step(Warm(a, b, .1f), .1f, false))
-        repeat(8) { tide.step(Warm(a, b, .1f), .1f, false) }
+        assertTrue(tide.step(AirMinute(a, b, .1f), .1f, false))
+        repeat(8) { tide.step(AirMinute(a, b, .1f), .1f, false) }
         // On the same way nothing is laid over: the numbers themselves go on, also into the next hour.
-        assertFalse(tide.step(Warm(a, b, .2f), .1f, false))
-        assertEquals(listOf(Warm(a, b, .2f) to 1f), tide.shown)
-        assertEquals(0f, Warm(a, b, 1f).apart(Warm(b, a, 0f)), 1e-6f)
+        assertFalse(tide.step(AirMinute(a, b, .2f), .1f, false))
+        assertEquals(listOf(AirMinute(a, b, .2f) to 1f), tide.shown)
+        assertEquals(0f, AirMinute(a, b, 1f).apart(AirMinute(b, a, 0f)), 1e-6f)
         // A leap in time, and another piece of ground.
-        for (to in listOf(Warm(a, b, .9f), Warm(hour(ground.copy(left = ground.left + 9)), null, 0f))) {
+        for (to in listOf(AirMinute(a, b, .9f), AirMinute(hour(ground.copy(left = ground.left + 9)), null, 0f))) {
             assertTrue(tide.step(to, .1f, false))
             assertEquals(2, tide.shown.size)
             assertEquals(1f, tide.shown.first().second, 0f)
@@ -126,16 +128,20 @@ class MapAirTest {
             assertTrue("$steps", steps in 3..6)
             assertEquals(listOf(to to 1f), tide.shown)
         }
+        // Until the next one is worked out what stands there stays, and it is asked for again.
+        val stands = tide.shown
+        assertFalse(tide.step(null, .1f, false))
+        assertEquals(stands, tide.shown)
         // Without motion it is there at once.
-        assertFalse(tide.step(Warm(a, b, .5f), .1f, true))
-        assertEquals(listOf(Warm(a, b, .5f) to 1f), tide.shown)
+        assertFalse(tide.step(AirMinute(a, b, .5f), .1f, true))
+        assertEquals(listOf(AirMinute(a, b, .5f) to 1f), tide.shown)
     }
 
     @Test
     fun aNumberStandsOnItsLineOrNowhere() {
         val camera = Camera(.27, .39, 9.4, 412f, 892f)
         val words = AirWords(JvmMeasure)
-        fun spot(x: Float, y: Float, level: Float, turn: Float = 0f) = Warm.Spot(camera.worldX(x, y), camera.worldY(x, y), turn, level)
+        fun spot(x: Float, y: Float, level: Float, turn: Float = 0f) = WarmLines.Spot(camera.worldX(x, y), camera.worldY(x, y), turn, level)
         val sign = Box(0f, 0f, 140f, 60f)
         val name = Box(180f, 380f, 240f, 402f)
         val lines = listOf(
@@ -164,7 +170,7 @@ class MapAirTest {
         warmest = listOf(AirSpots.Sounding(200f, 520f, 36.2f))
         assertEquals(3, set { 0 }.size)
         // A line has one number; where it is long a second, far from the first; and another line of the same degrees one of its own.
-        fun numbers(vararg lines: List<Warm.Spot>) = WarmWords.place(lines.toList(), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size
+        fun numbers(vararg lines: List<WarmLines.Spot>) = WarmWords.place(lines.toList(), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size
         assertEquals(1, numbers(listOf(spot(90f, 200f, 34f), spot(300f, 400f, 34f))))
         assertEquals(2, numbers(listOf(spot(90f, 200f, 34f), spot(120f, 230f, 34f), spot(300f, 700f, 34f))))
         assertEquals(1, numbers(listOf(spot(90f, 200f, 34f)), listOf(spot(150f, 260f, 34f))))
@@ -173,8 +179,8 @@ class MapAirTest {
         assertTrue(WarmWords.place(listOf(listOf(spot(200f, 500f, 34f), spot(100f, 300f, 34f)), listOf(spot(204f, 504f, 44f))), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.map { it.text }.containsAll(listOf("34°", "44°")))
         // The word of the layer has the ground it stands on, and paper where that ends beside it.
         val room = Box(0f, 40f, 140f, 88f)
-        assertEquals(WarmWords.ground(50f), WarmWords.ground(room) { _, _ -> 50.0 })
-        assertEquals(Halo.PAPER, WarmWords.ground(room) { _, y -> if (y < 100) 50.0 else null })
+        assertEquals(WarmWords.ground(50f), AirGrounds.under(AirInks.Warmth, room) { _, _ -> 50.0 })
+        assertEquals(Halo.PAPER, AirGrounds.under(AirInks.Warmth, room) { _, y -> if (y < 100) 50.0 else null })
         assertEquals(-60f, AirWords.upright(120f), 0f)
         assertEquals(80f, AirWords.upright(-100f), 0f)
     }
@@ -225,23 +231,6 @@ class MapAirTest {
         assertEquals(MapLayer.RAIN, MapLayer.of("CLOUD"))
         assertEquals(MapLayer.WIND, MapLayer.of("WIND"))
         assertEquals("Rain", MapLayer.entries.first().word)
-    }
-
-    @Test
-    fun oneHourGoesOverIntoTheNext() {
-        val tide = AirTide<String>()
-        val a = "a"
-        val b = "b"
-        assertTrue(tide.step(listOf(a to 1f), .1f, false))
-        assertEquals(1, tide.shown.size)
-        repeat(8) { tide.step(listOf(a to 1f), .1f, false) }
-        assertFalse(tide.step(listOf(a to 1f), .1f, false))
-        assertEquals(listOf(a to 1f), tide.shown)
-        assertTrue(tide.step(listOf(b to 1f), .1f, false))
-        assertEquals(1f, tide.shown.sumOf { it.second.toDouble() }.toFloat(), 1e-5f)
-        // Without motion it is there at once.
-        assertFalse(tide.step(listOf(b to 1f), .1f, true))
-        assertEquals(listOf(b to 1f), tide.shown)
     }
 
     @Test

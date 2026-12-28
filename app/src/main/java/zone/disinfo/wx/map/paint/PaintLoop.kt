@@ -81,7 +81,7 @@ internal class PaintLoop(
     private var inked = 0L
     /** The clock before which no further picture is shown, less a little. */
     private var due = 0L
-    /** Seconds for which the wind has moved, how strongly it does, and when that was last counted and last drawn. */
+    /** How far the wind has gone, in rounds, how fast it goes, 0 to 1, and when that was last counted and last drawn. */
     private var blown = 0f
     private var sway = 0f
     private var counted = 0L
@@ -192,9 +192,9 @@ internal class PaintLoop(
             step(now)
             return FRAME
         }
-        val seen = (steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene).let { if (sways) it.swayed(blown, sway) else it }
+        val seen = (steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene).let { if (sways) it.swayed(blown) else it }
         val soft = over * over * (3 - 2 * over)
-        val old = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown, sway) else seen.of(it.timeline) }
+        val old = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown) else seen.of(it.timeline) }
         return when (chip.draw(seen, camera, pace.density, anew, old, soft, inking)) {
             Drawn.Shown -> {
                 land = false
@@ -272,8 +272,8 @@ internal class PaintLoop(
     }
 
     /**
-     * Counts how long the wind has moved. The swell comes and dies away within a second and a half; where motion is unwelcome it is not there.
-     * False when all stands still: then no picture is wanted for its sake.
+     * Counts how far the wind has gone. Its hairs set off and come to rest within a second and a half and stay where they are; where motion is
+     * unwelcome they do not move at all. False when all stands still: then no picture is wanted for its sake.
      */
     private fun sway(scene: PaintScene, now: Long): Boolean {
         val passed = if (counted == 0L) 0f else ((now - counted) / 1e9f).coerceIn(0f, .1f)
@@ -281,7 +281,7 @@ internal class PaintLoop(
         val blows = scene.air?.blows == true && !scene.still
         val before = sway
         sway = if (scene.still) 0f else if (blows) minOf(1f, sway + passed / 1.5f) else maxOf(0f, sway - passed / 1.5f)
-        if (blows || sway > 0f) blown += passed else blown = 0f
+        blown = (blown + passed * sway / PaintHairs.ROUND).mod(1f)
         // The last step is drawn too, so that it ends at rest.
         return blows || before > 0f
     }

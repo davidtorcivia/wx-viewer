@@ -46,6 +46,7 @@ import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
+import zone.disinfo.wx.map.paint.AirInks
 import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintArea
 import zone.disinfo.wx.map.paint.PaintCamera
@@ -54,6 +55,7 @@ import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
 import zone.disinfo.wx.map.paint.PaintScene
 import zone.disinfo.wx.map.paint.PaintStage
+import zone.disinfo.wx.map.paint.WarmLines
 import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
@@ -567,7 +569,7 @@ internal class PaintedMapHost(
     /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
     private fun settle(camera: Camera, around: Surroundings, time: Double) {
         if (!settled || clock.playing || clock.leading || airSheet.moving || air.at(time) == null) return
-        val warm = airSheet.warmth.takeIf { layer == MapLayer.TEMPERATURE }
+        val warm = airSheet.minute.takeIf { layer == MapLayer.TEMPERATURE }
         val key = listOf(
             camera, around, Math.round(time / if (warm == null) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
             air.at(time)?.a?.key, warm?.a, warm?.b,
@@ -587,13 +589,13 @@ internal class PaintedMapHost(
         }
         fun lon(x: Float, y: Float) = World.lon(camera.worldX(x, y))
         fun lat(x: Float, y: Float) = World.lat(camera.worldY(x, y))
-        under = if (layer != MapLayer.TEMPERATURE) Halo.PAPER else WarmWords.ground(frame.layer) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees }
+        under = inks?.let { AirGrounds.under(it, frame.layer) { x, y -> number(lon(x, y), lat(x, y), time) } } ?: Halo.PAPER
         if (layer == MapLayer.TEMPERATURE) {
             numbersAt = time
             numbers = warm?.let {
                 val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
                 val most = AirSpots.soundings(camera.width, camera.height) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees?.toFloat() }
-                WarmWords.place(it.spots(ladder), camera, airWords, frame.type, units, around.furniture, named, most, crossed)
+                WarmWords.place(WarmLines.spots(it, ladder), camera, airWords, frame.type, units, around.furniture, named, most, crossed)
             }.orEmpty()
             return
         }
@@ -607,9 +609,18 @@ internal class PaintedMapHost(
     /** What a layer of the air says of a spot. There is room for one smaller line, and a warning comes before the way of the wind. */
     private fun airWords(at: Touched, time: Double): SpotWords {
         val (first, second) = air.words(World.lon(at.x), World.lat(at.y), time, units) ?: ((if (air.whole) "No ${layer.said}" else "On its way") to null)
-        val wash = if (layer == MapLayer.TEMPERATURE) air.warmth(World.lon(at.x), World.lat(at.y), time) else null
-        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN, wash?.let { WarmWords.ground(it.degrees.toFloat()) } ?: Halo.PAPER)
+        val here = number(World.lon(at.x), World.lat(at.y), time)
+        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN, here?.let { n -> inks?.let { AirGrounds.at(it, n.toFloat(), maxOf(it.lifted, READ)) } } ?: Halo.PAPER)
     }
+
+    /** The pigments of the layer, null for the rain, and its number at a spot. */
+    private val inks get() = when (layer) {
+        MapLayer.RAIN -> null
+        MapLayer.WIND -> AirInks.Wind
+        MapLayer.TEMPERATURE -> AirInks.Warmth
+    }
+
+    private fun number(lon: Double, lat: Double, time: Double) = if (layer == MapLayer.TEMPERATURE) air.warmth(lon, lat, time)?.degrees else air.wind(lon, lat, time)?.mph
 
     /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */
     private fun tell(time: Double) {
@@ -975,6 +986,8 @@ internal class PaintedMapHost(
         const val STANDS = 8_000L
         /** Milliseconds after the last touch for which the wind moves: a map left lying costs nothing. */
         const val BLOWS = 60_000L
+        /** What is read of a touched spot is small and stands on a rim that is nearer to paper than that of the numbers. */
+        const val READ = .70f
         /** Seconds of weather for which a number stays on its line. */
         const val STAND = 300.0
         /** Milliseconds after which warnings are no longer today's news. */

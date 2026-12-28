@@ -17,6 +17,7 @@ uniform float u_snowAt[6], u_iceAt[6];   // where the levels of snow and of ice 
 uniform int u_gaps;
 uniform vec4 u_gap[12];                  // bare paper: middle and half size, dp from the middle of the map
 out vec4 o;                             // the paint on its paper
+//+ tooth.glsl
 // the level on the scale of what falls: one step of rain is not one step of snow. x level, y how much steeper
 vec2 own(float l, float at[6]) {
     vec2 r = vec2(0);
@@ -29,7 +30,7 @@ void main() {
     vec4 rain = texture(u_rain, uv), was = texture(u_was, uv), wave = texture(u_wave, uv), wash = texture(u_wash, uv);
     float l = rain.x, steep = rain.y, near = u_near, calm = u_law.x, soft = max(smoothstep(.36, .62, wave.y) * (1. - .92 * calm), .22 * calm * u_stray.w), cloud = wash.x * (1. - .66 * calm);
     vec2 q = u_net.xy + g + wave.zw / u_view.w;
-    vec4 a = texture(u_fine, q / 256.), b = texture(u_fine, q / 128.), n = (mix(a, b, u_mix) - .5) / sqrt(u_mix * u_mix + (1. - u_mix) * (1. - u_mix));
+    vec4 n = tooth(q);
     float finger = 1. - 4. * abs(n.r), grain = n.a * .64 * (1. - .62 * calm);
     // What falls, told by the data; its border is fingered like every other.
     float lean = (wave.x * .8 + n.r * .5) * min(1., u_stray.x / 6.);

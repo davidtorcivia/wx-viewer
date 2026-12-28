@@ -14,23 +14,42 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import zone.disinfo.wx.ui.RadarGrid
 
-/** What lies on the paper in place of the rain. Empty until its numbers have come: then the paper is bare. */
+/**
+ * What lies on the paper in place of the rain. A layer is a net of numbers ([AirHour]), a palette ([AirInks]) and at most a few marks of the pen
+ * ([PaintHairs]); the paint is the same for all. [minutes]: one of them, and while another comes that one upon it with how much of it is there.
+ * Empty until its numbers have come: then the paper is bare.
+ */
 internal class PaintAir(
     val kind: Kind,
-    /** The strokes of the wind, each picture of them with how much of it is there. */
-    val strokes: List<Pair<PaintStrokes, Float>> = emptyList(),
-    /** It moves by itself; else it stands like an engraving. */
+    val minutes: List<Pair<AirMinute, Float>> = emptyList(),
+    /** It moves by itself; else it stands still. */
     val blows: Boolean = false,
-    /** The warmth: one minute of it, and while another comes that one upon it with how much of it is there. */
-    val warm: List<Pair<Warm, Float>> = emptyList(),
     val celsius: Boolean = false,
 ) {
-    enum class Kind { WIND, WARMTH }
+    enum class Kind(val inks: AirInks) { WIND(AirInks.Wind), WARMTH(AirInks.Warmth) }
 }
 
-/** What was worked out of one hour for one piece of ground. */
-internal interface AirPicture {
-    val ground: AirGround
+/**
+ * What was worked out of one hour for one piece of [ground], [EACH] numbers a cell: the number itself, dp to where the numbers end, and two of the
+ * layer's own: which way the wind goes, or how the warmth rises to the east and to the south for a dp.
+ */
+internal class AirHour(val ground: AirGround, val data: FloatArray, val hairs: PaintHairs? = null) {
+    companion object {
+        const val EACH = 4
+
+        /** An hour that knows nothing here, and that is known too. */
+        fun nothing(ground: AirGround) = AirHour(ground, FloatArray(ground.columns * ground.rows * EACH) { if (it % EACH == 1) -AirNet.HORIZON else 0f })
+    }
+}
+
+/** One minute of a layer: an hour, the next one on the same ground, and how far it is from the one to the other. */
+internal data class AirMinute(val a: AirHour, val b: AirHour?, val over: Float) {
+    /** How much of this minute another one does not have, 0 to 2. */
+    fun apart(other: AirMinute): Float {
+        if (a.ground != other.a.ground) return 2f
+        fun AirMinute.share(of: AirHour?) = if (of == null) 0f else (if (a === of) 1 - over else 0f) + if (b === of) over else 0f
+        return listOfNotNull(a, b, other.a, other.b).distinct().sumOf { abs(share(it) - other.share(it)).toDouble() }.toFloat()
+    }
 }
 
 /**
@@ -67,6 +86,15 @@ internal data class AirGround(val step: Int, val left: Long, val top: Long, val 
         return floatArrayOf(
             (k * cos(a)).toFloat(), (k * sin(a)).toFloat(),
             (east * cos(a) + south * sin(a)).toFloat(), (south * cos(a) - east * sin(a)).toFloat(),
+        )
+    }
+
+    /** Units of the ground from the corner of the net of [p] -> place in a texture of this ground: xy + units * zw. */
+    fun place(p: PaintPlan): FloatArray {
+        val k = world / p.world / CELL
+        return floatArrayOf(
+            ((short(p.x0 / p.world - left * CELL / world) * world / CELL + .5) / columns).toFloat(), ((p.y0 * k - top + .5) / rows).toFloat(),
+            (k / columns).toFloat(), (k / rows).toFloat(),
         )
     }
 

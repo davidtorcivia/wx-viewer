@@ -10,7 +10,12 @@ import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
 
 class PaintShadersTest {
-    private val shaders = File("src/main/assets/paint").listFiles()!!.associate { it.name to it.readText() }
+    private val files = File("src/main/assets/paint")
+    /** As the chip gets them, with what they share. */
+    private val shaders = files.listFiles()!!.filter { it.extension != "glsl" }.associate { f -> f.name to PaintPress.whole(f.name) { File(files, it).readText() } }
+    /** How often [name] is asked in a text, where [asks] is what one call of a shared piece costs. */
+    private fun reads(text: String, vararg asks: Pair<String, Int>) =
+        Regex("""\btexture\(""").findAll(text).count() + asks.sumOf { (call, n) -> n * Regex("\\b$call\\(").findAll(text).count() }
     private val press = File("src/main/java/zone/disinfo/wx/map/paint/PaintPress.kt").readText()
 
     private fun uniforms(text: String) = Regex("""uniform (?:(?:highp|mediump) )?\w+ ([^;]+);""").findAll(text)
@@ -29,6 +34,7 @@ class PaintShadersTest {
     @Test
     fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
         assertEquals(15, shaders.size)
+        assertTrue("a line that asks for another file is left over", shaders.values.none { "//+" in it })
         for ((name, text) in shaders) {
             assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
             assertEquals(name, text.count { it == '{' }, text.count { it == '}' })
@@ -42,28 +48,35 @@ class PaintShadersTest {
     @Test
     fun aDotReadsFewTextures() {
         val brush = shaders.getValue("paint.frag").substringAfter("void main()")
-        assertEquals(8, Regex("""\btexture\(""").findAll(brush).count())
+        assertEquals(8, reads(brush, "tooth" to 2))
+        assertEquals(2, reads(File(files, "tooth.glsl").readText()))
         assertEquals(2, Regex("""\btexture\(""").findAll(brush.substringAfter("if (u_gaps > 0)")).count())
     }
 
-    /** The wind: bare paper reads its grain twice, and a dot of a stroke once more. */
+    /** A layer of the air is no dearer than the rain: a dot reads the net twice and the paper twice, and its hairs once. */
     @Test
-    fun theWindIsCheap() {
-        assertEquals(2, Regex("""\btexture\(""").findAll(shaders.getValue("air.frag")).count())
-        assertEquals(1, Regex("""\btexture\(""").findAll(shaders.getValue("wind.frag")).count())
-        assertEquals(0, Regex("""\btexture\(""").findAll(shaders.getValue("wind.vert")).count())
-        // Over a city its ink steps back behind streets and names.
+    fun theAirIsCheaperThanTheRain() {
+        val brush = shaders.getValue("air.frag").substringAfter("void main()")
+        assertEquals(5, reads(brush, "tooth" to 2))
+        val hairs = brush.lines().indexOfFirst { "texture(u_hairs" in it }
+        assertTrue("u_thread.x > 0." in brush.lines()[hairs - 2])
+        for (free in listOf("hair.frag", "hair.vert")) assertEquals(0, Regex("""\btexture\w*\(""").findAll(shaders.getValue(free)).count())
+        // Everything broad is done on the net, and there the long way along the air only for a layer that is drawn along it.
+        assertTrue("u_brush.x > 0. ? brushed(" in shaders.getValue("airlay.frag"))
     }
 
-    /** The warmth: four cells an hour, and only while it goes over into another a second one. */
+    /** The paper, its waves and its grain are the same under every layer: one text for all. */
     @Test
-    fun theWarmthReadsFourCells() {
-        val wash = shaders.getValue("warmth.frag")
-        assertEquals(4, Regex("""\btexelFetch\(""").findAll(wash).count())
-        assertEquals(6, Regex("""\btexture\(""").findAll(wash).count())
-        assertEquals(1, Regex("""\bcell\(u_here""").findAll(wash).count())
-        assertTrue(wash.lines().single { "cell(u_next" in it }.trim().startsWith("if (u_cells.w > 0.)"))
-        assertTrue("uniform vec3 u_tints[${Ladder.WASHES}];" in wash)
+    fun theAirLiesOnThePaperOfTheRain() {
+        for ((piece, users) in mapOf("tooth.glsl" to listOf("paint.frag", "air.frag"), "paper.glsl" to listOf("lay.frag", "airlay.frag"))) {
+            val text = File(files, piece).readText().trim()
+            for (u in users) {
+                assertTrue("$u without $piece", text in shaders.getValue(u))
+                assertTrue("$u does not ask for it", "//+ $piece" in File(files, u).readText())
+            }
+        }
+        assertTrue("uniform float u_at[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
+        assertTrue("uniform vec3 u_coats[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
     }
 
     /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */

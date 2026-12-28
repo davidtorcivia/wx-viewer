@@ -96,36 +96,44 @@ is cleared closely in the shape of the letters, in the colour of what lies there
 on a wash. While the choice is closed a small notch cut after the word says that it opens. Another layer comes over
 the one before within .6 seconds. Hatching, land, scale and signs are the same for all.
 
-**Wind** is burnt sienna on bare paper, cut like the currents of an old chart (`PaintStrokes`). Each stroke lies along the wind, thin at its tail,
-broadest at three quarters, with a barb on either side of its head. The stronger the wind, the longer, broader and closer they lie; below 1.2 miles an hour
-there are none. Down each stroke runs a slow swell, as fast as its wind. Over a city the strokes are broader, of many lengths,
-wider apart and with rests between them; streets and names are printed over them. A stroke that would have a corner, in a whirl too small to be drawn, is left out.
+All layers of the air are painted as the rain is, in watercolour on the same paper, by one brush. A layer is no more than a net of numbers for a piece of
+ground (`AirHour`), a table of pigments (`AirInks`), and for the wind a few marks (`PaintHairs`). A new one brings those and no shader.
 
-- They are worked out on a piece of ground that reaches 128 dp beyond the glass (`AirGround`), off the main thread, and painted into the same picture as
-  the rain, so that they move with the land. A piece serves until less than 40 dp of it are left or the zoom is a third of a step away.
-- Between two hours the strokes of one go and those of the next come, each at its own moment (`AirTide`). The same rule leads from one piece of
-  ground to the next.
-- The swell is drawn thirty times a second, and stops a minute after the last touch: a map left lying costs nothing. With reduced motion the strokes
-  stand like an engraving from the start.
-- Where the server's numbers end the strokes end here and there, not along a line.
-- How broad a stroke is follows the wind under each part of it. Up to five numerals stand among them (`AirSpots`), the strong winds first, so that nothing
+- **Once a cell of the net** (`airlay.frag`): the number between two hours, how steep it is, the wash its pigments make, clouds and wetness of the
+  paper, drops of water, and for the wind the unrest of the paper drawn out along the air. **Once a dot** (`air.frag`): the net twice, the paper twice, and
+  the hairs once where there are any. So five reads where the rain has six, and on the net at most 112 where the rain, between two scans, has some 120.
+  While only the hairs drift the net is not laid again.
+- What the rain and the air share stands in one text, `paper.glsl` (the waves) and `tooth.glsl` (the grain): a line `//+ name` in a shader asks for it. Every noise
+  belongs to the ground and two sizes of it are mixed by the zoom, so nothing jumps.
+- A piece of ground reaches 128 dp beyond the glass (`AirGround`) and is worked out off the main thread. It serves until less than 40 dp of it are left or the
+  zoom is a third of a step away. From hour to hour the numbers themselves go over into each other, so the shores wander; only a leap in time or another
+  piece of ground is laid over within .6 seconds (`AirTide`).
+- Where the server's numbers end the wash runs out raggedly, here wet and there dry. Beyond is bare paper.
+
+**Wind** is a thin wash from teal into indigo, deeper the harder it blows, and in it long hairs along the true way of the air: thin at the tail, pressed at the
+head, longer, broader and closer in strong wind; some are ink and some lift the wash. Below about five miles an hour there is only paper. Over a city the
+paint is a quarter thinner, for there the streets come first.
+
+- The hairs are a mesh of 16 bytes a corner, 100,000 corners for the country and 400,000 over a city. A square of the ground always throws the same dice, so the
+  next piece of it has the same hairs. Each knows the whole way it goes in nine seconds, a few dp a second, and fades before it begins again.
+- They drift thirty times a second and come to rest where they are a minute after the last touch: a map left lying costs nothing. With reduced motion
+  they never move.
+- Up to five numerals stand among them on bare paper (`AirSpots`), the strong winds first, so that nothing
   is stronger than a number and has none near it; the first has the unit. A single number that disagrees with all around it gets none. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
 
-**Temperature** is thin washes side by side, each a round number of degrees, with a pen line where one ends (`PaintWarmth`, `warmth.frag`): slate and ash
-below freezing, buff above it, then ochre and madder, and never bare paper; never a green, a blue or a strong red, for these are rain, snow and warnings. From afar
-there is a line for every ten degrees, from zoom 6.75 on for every five, from 8.75 on for every two; in Celsius for every five, two and one (`Ladder`).
-Freezing always has a line, twice as strong as the others. A patch less than about 46 dp across has none: its numbers are filled up to the line.
+**Temperature** is pigments that run into each other: violet and blue in the frost, all but clear above freezing, then green gold, ochre, orange and madder. There are no
+lines. Here and there a wash left a tide mark at a round number of degrees, and at freezing nearly twice as strong. From afar
+that is every ten degrees, from zoom 6.75 on every five, from 8.75 on every two; in Celsius every five, two and one (`Ladder`).
+A patch less than about 46 dp across has none: its numbers are filled up to the next.
 
-- It lies on the same pieces of ground as the wind. From hour to hour the degrees themselves go over into each other, so its lines wander; only a leap in
-  time or another piece of ground is laid over within .6 seconds (`WarmTide`).
-- Where the server's numbers end the wash is wiped thinner over some 45 dp and then cut: beyond the cut is bare paper, which means nothing else.
-- Each line has one number, a long one two far apart, slanted like it, "Freezing" on that of 32 (`WarmWords`). The line with the fewest places
-  chooses first. The warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
-  where the map would have fewer than three, and "Freezing". They are set when the map rests, and go once its minute is five minutes from theirs.
-- The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the lines would be staircases; a touched spot reads the server's number.
+- Each round number of degrees is written once where it is reached, a long stretch of it twice and far apart, slanted along it, "Freezing" at 32 (`WarmWords`). The
+  one with the fewest places chooses first. The warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
+  where the map would have fewer than three, and "Freezing". They are set when the map rests, and go once its minute is five minutes from theirs. Their
+  rim, and that of the word of the layer, is the paint beneath them, 62 percent of the way back to paper.
+- The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the shores would be staircases; a touched spot reads the server's number.
 - A touched spot says "41°". TalkBack hears "Temperature", the place, its degrees and the hour.
 
 `MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is not the rain, no scan is fetched. What was
@@ -210,10 +218,9 @@ A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 read
 6.6 MB, net about 8 MB, paper 1.8 MB, hatched ground .1 to .25 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
 
-A layer of the air skips all of this: `air.frag` lays bare paper with two reads a dot, then `wind.vert` and `wind.frag` draw the strokes as one strip, with one
-read for a dot of ink. A phone's glass has 300 to 900 strokes, .4 to .8 MB on the chip, twice that while one hour goes over into the next.
-`warmth.frag` lays the temperature in one pass over the glass: ten reads a dot, fourteen between two hours. An hour is .8 MB on the chip; its slopes are worked out once
-in `PaintWarmth`, off the main thread, in 5 to 45 milliseconds on a computer, not on a phone.
+A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`); the print is the same for all. For 412 x 892 dp its
+textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 3.4 MB more for a picture of its hairs and
+1.5 to 7 MB of corners for each hour (`hair.vert`), which read no texture. All of it goes when the rain comes back. How long it takes on a phone is not measured.
 
 ## Calm close by
 
@@ -237,7 +244,7 @@ shore lie elsewhere.
 
 All noise is counted in units of the ground: 1 unit is 1 dp at the last whole zoom. Two sizes are mixed by the zoom, so at
 a whole zoom the finer one has quietly become the coarser one. The sheet of noise is 256 dots wide; which part of it is read
-changes from place to place (`part` and `hills` in `lay.frag`), so that no pattern comes back to the eye. Large numbers stay in doubles on the processor
+changes from place to place (`part` and `hills` in `paper.glsl`), so that no pattern comes back to the eye. Large numbers stay in doubles on the processor
 (`PaintPlan`); the chip only gets distances from the corner of the net, and places in the paper after whole rounds of 32768
 units are gone.
 

@@ -144,13 +144,13 @@ class PaintDeviceTest {
         assertTrue("wet $wet, dry $dry", dry > 215 && wet < dry - 40)
     }
 
-    /** Colder than freezing in the west, warm in the east, and none known in the south: ash, ochre, bare paper. */
+    /** Colder than freezing in the west, warm in the east, and none known in the south: blue, orange, bare paper. */
     @Test
     fun theChipWashesTheWarmthInItsColours() {
         val m = RadarGridMeta(-88.0, 37.0, .1, 71, 71, 1.0, "°", false, false)
-        val grid = RadarGrid(m, ByteArray(m.nx * m.ny) { i -> if (i / m.nx > 33) -128 else (65 + (i % m.nx - 36) * 8).coerceIn(12, 72).toByte() })
+        val grid = RadarGrid(m, ByteArray(m.nx * m.ny) { i -> if (i / m.nx > 33) -128 else (45 + (i % m.nx - 36) * 8).coerceIn(12, 72).toByte() })
         val hour = PaintWarmth.of(AirGround.around(PaintCamera.at(33.9, -84.4, 9.0, 412f, 700f)), grid)
-        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WARMTH, warm = listOf(Warm(hour, null, 0f) to 1f))))
+        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WARMTH, listOf(AirMinute(hour, null, 0f) to 1f))))
         save(b, "warmth")
         /** Middle red less blue of a square of dots: above nothing where it is warm. */
         fun warm(x: Int, y: Int): Double {
@@ -165,30 +165,30 @@ class PaintDeviceTest {
         assertEquals("paper where nothing is known", 24.0, paper, 6.0)
     }
 
-    /** Wind from the west over all of it, and none known in the south: strokes that lie across, bare paper, and an end. */
+    /** Wind from the west over all of it, and none known in the south: hairs that lie across, bare paper, and an end. */
     @Test
     fun theChipDrawsTheWindAlongItsWay() {
         val m = RadarGridMeta(-88.0, 37.0, .1, 71, 71, 1.0, " mph", false, true)
         val n = m.nx * m.ny
         val grid = RadarGrid(m, ByteArray(2 * n) { i -> if (i % n / m.nx > 33) -128 else if (i < n) 24 else 0 })
-        val strokes = checkNotNull(PaintStrokes.of(AirGround.around(PaintCamera.at(33.9, -84.4, 9.0, 412f, 700f)), grid))
-        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WIND, listOf(strokes to 1f))))
+        val hour = PaintWind.of(AirGround.around(PaintCamera.at(33.9, -84.4, 9.0, 412f, 700f)), grid)
+        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WIND, listOf(AirMinute(hour, null, 0f) to 1f))))
         save(b, "wind")
-        fun dark(x: Int, y: Int) = android.graphics.Color.blue(b.getPixel(x, y)) < 150
-        // Along the wind the ink goes on, across it it ends at once.
-        var along = 0
-        var across = 0
-        var ink = 0
-        for (y in 100 until 700) for (x in 100 until 700) if (dark(x, y)) {
-            ink++
-            if (dark(x + 8, y)) along++
-            if (dark(x, y + 8)) across++
+        fun red(x: Int, y: Int) = android.graphics.Color.red(b.getPixel(x, y))
+        // Along the wind the paint goes on, across it it is another after a few dots.
+        var along = 0L
+        var across = 0L
+        var sum = 0L
+        for (y in 100 until 700) for (x in 100 until 700) {
+            val here = red(x, y)
+            sum += here
+            along += kotlin.math.abs(red(x + 6, y) - here)
+            across += kotlin.math.abs(red(x, y + 6) - here)
         }
-        val share = ink / 360_000.0
-        assertTrue("$share of it is ink", share in .01..<.25)
-        assertTrue("$along along the wind, $across across it", along > 3 * across)
+        assertTrue("${sum / 360_000} of 244 is left of the paper", sum / 360_000 in 90..190)
+        assertTrue("$along along the wind, $across across it", across > 1.5 * along)
         // 33.6 degrees and below nothing is known.
-        assertTrue("ink where nothing is known", (1250 until 1390).none { y -> (100 until 700).any { x -> dark(x, y) } })
+        assertTrue("paint where nothing is known", (1250 until 1390).none { y -> (100 until 700).any { x -> red(x, y) < 215 } })
     }
 
     /** The land here is one black bar across the middle: it must be seen above paint and paper, whichever way it comes. */

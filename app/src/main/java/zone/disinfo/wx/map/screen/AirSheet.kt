@@ -11,14 +11,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.map.paint.AirGround
-import zone.disinfo.wx.map.paint.AirPicture
+import zone.disinfo.wx.map.paint.AirHour
+import zone.disinfo.wx.map.paint.AirInks
+import zone.disinfo.wx.map.paint.AirMinute
 import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintAir
-import zone.disinfo.wx.map.paint.PaintPalette
 import zone.disinfo.wx.map.paint.PaintCamera
-import zone.disinfo.wx.map.paint.PaintStrokes
 import zone.disinfo.wx.map.paint.PaintWarmth
-import zone.disinfo.wx.map.paint.Warm
+import zone.disinfo.wx.map.paint.PaintWind
+import zone.disinfo.wx.map.paint.WarmLines
 import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
@@ -28,49 +29,16 @@ import zone.disinfo.wx.map.words.World
 import zone.disinfo.wx.ui.RadarFrame
 
 /**
- * How much of each picture of an hour is there. One hour goes over into the next and one piece of ground into another by the same rule: what is
- * wanted comes, what is not goes, and neither faster than the eye follows.
- */
-internal class AirTide<T : Any> {
-    private class Share<T>(val of: T, var here: Float)
-
-    private val all = ArrayList<Share<T>>()
-
-    /** [wanted] with how much of each there shall be. True while something still moves. */
-    fun step(wanted: List<Pair<T, Float>>, seconds: Float, still: Boolean): Boolean {
-        for ((of, _) in wanted) if (all.none { it.of === of }) all += Share(of, 0f)
-        val most = if (still) 1f else seconds.coerceIn(0f, .1f) / LASTS
-        var moves = false
-        for (s in all) {
-            val to = wanted.firstOrNull { it.first === s.of }?.second ?: 0f
-            s.here += (to - s.here).coerceIn(-most, most)
-            if (s.here != to) moves = true
-        }
-        all.removeAll { s -> s.here <= 0f && wanted.none { it.first === s.of } }
-        return moves
-    }
-
-    val shown: List<Pair<T, Float>> get() = all.filter { it.here > 0f }.map { it.of to it.here }
-
-    fun clear() = all.clear()
-
-    private companion object {
-        /** Seconds until one is wholly gone and the other wholly there. */
-        const val LASTS = .6f
-    }
-}
-
-/**
- * Which minute of the warmth is on the paper. From hour to hour the numbers themselves go over into each other, so its lines wander; another piece of
+ * Which minute of a layer is on the paper. From hour to hour the numbers themselves go over into each other, so its shores wander; another piece of
  * ground, or a minute far from the one before, is laid upon what stands there.
  */
-internal class WarmTide {
-    private var now: Warm? = null
-    private var was: Warm? = null
+internal class AirTide {
+    private var now: AirMinute? = null
+    private var was: AirMinute? = null
     private var here = 1f
 
     /** True while something still moves. */
-    fun step(to: Warm?, seconds: Float, still: Boolean): Boolean {
+    fun step(to: AirMinute?, seconds: Float, still: Boolean): Boolean {
         val old = now
         if (to != null) when {
             old != null && old.apart(to) <= NEAR -> now = to
@@ -87,7 +55,7 @@ internal class WarmTide {
         return here < 1f || to != null && now != to
     }
 
-    val shown: List<Pair<Warm, Float>> get() = listOfNotNull(was?.let { it to 1f }, now?.let { it to here * here * (3 - 2 * here) })
+    val shown: List<Pair<AirMinute, Float>> get() = listOfNotNull(was?.let { it to 1f }, now?.let { it to here * here * (3 - 2 * here) })
 
     fun clear() {
         now = null
@@ -97,25 +65,24 @@ internal class WarmTide {
 
     private companion object {
         const val LASTS = .6f
-        /** Lines wander no farther than that in one picture. */
+        /** Shores wander no farther than that in one picture. */
         const val NEAR = .25f
     }
 }
 
 /**
- * Makes of the numbers of [air] what lies on the paper: strokes or washes worked out beside the main thread, one hour and one piece of ground after the
+ * Makes of the numbers of [air] what lies on the paper, worked out beside the main thread, one hour and one piece of ground after the
  * other, and the few numbers that stand among them.
  */
 internal class AirSheet(private val scope: CoroutineScope, private val air: MapAir, private val changed: () -> Unit) {
     private data class Key(val sheet: String, val ground: AirGround, val celsius: Boolean)
 
-    private val made = LinkedHashMap<Key, AirPicture>(8, .75f, true)
+    private val made = LinkedHashMap<Key, AirHour>(8, .75f, true)
     private var job: Job? = null
     /** The piece of ground that is shown, and the one that is being worked out. */
     private var ground: AirGround? = null
     private var working: AirGround? = null
-    private val tide = AirTide<PaintStrokes>()
-    private val warm = WarmTide()
+    private val tide = AirTide()
     private var last: PaintAir? = null
 
     /** What is to be painted for this minute. [moving]: afterwards, whether another picture is wanted at once. */
@@ -132,34 +99,23 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
         val wanted = ground?.takeIf { it.serves(camera) } ?: working?.takeIf { it.serves(camera) } ?: AirGround.around(camera)
         if (m != null) work(listOfNotNull(m.a, m.b).sortedBy { abs(it.time - time) }.map { Key(it.key, wanted, celsius) to it })
         val on = ground ?: wanted
-        if (air.layer == MapLayer.TEMPERATURE) {
-            val a = of(m?.a, on) as? PaintWarmth
-            val b = of(m?.b, on) as? PaintWarmth
-            moving = warm.step(if (m == null || a == null) b?.let { Warm(it, null, 0f) } else Warm(a, b, if (b == null) 0f else m.over), seconds.toFloat(), still)
-            val shown = warm.shown
-            last?.let { if (it.celsius == celsius && it.warm == shown) return it }
-            return PaintAir(PaintAir.Kind.WARMTH, warm = shown, celsius = celsius).also { last = it }
-        }
-        val a = of(m?.a, on) as? PaintStrokes
-        val b = of(m?.b, on) as? PaintStrokes
-        val shares = when {
-            m == null -> emptyList()
-            a != null && b != null -> listOf(a to 1 - m.over, b to m.over)
-            // Until the other hour is worked out this one stands for both; and until any is, what stands there stays.
-            else -> listOfNotNull(a ?: b).map { it to 1f }.ifEmpty { tide.shown.map { it.first to 1f }.takeLast(1) }
-        }
-        moving = tide.step(shares, seconds.toFloat(), still)
+        val a = of(m?.a, on)
+        val b = of(m?.b, on)
+        // Until the other hour is worked out this one stands for both; and until any is, what stands there stays.
+        val to = if (m == null || a == null) b?.let { AirMinute(it, null, 0f) } else AirMinute(a, b, if (b == null) 0f else m.over)
+        moving = tide.step(to, seconds.toFloat(), still)
         val shown = tide.shown
+        val kind = if (air.layer == MapLayer.TEMPERATURE) PaintAir.Kind.WARMTH else PaintAir.Kind.WIND
         // The same picture is the same thing: only another one is painted.
-        last?.let { if (it.blows == blows && it.strokes == shown) return it }
-        return PaintAir(PaintAir.Kind.WIND, shown, blows).also { last = it }
+        last?.let { if (it.kind == kind && it.blows == blows && it.celsius == celsius && it.minutes == shown) return it }
+        return PaintAir(kind, shown, blows, celsius).also { last = it }
     }
 
     var moving = false
         private set
 
-    /** The minute of the warmth that is on the paper. */
-    val warmth: Warm? get() = warm.shown.lastOrNull()?.first
+    /** The minute that is on the paper. */
+    val minute: AirMinute? get() = tide.shown.lastOrNull()?.first
 
     private fun work(keys: List<Pair<Key, RadarFrame>>) {
         if (job?.isActive == true) return
@@ -169,9 +125,7 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
         val warmth = air.layer == MapLayer.TEMPERATURE
         job = scope.launch {
             made[key] = withContext(Dispatchers.Default) {
-                if (warmth) PaintWarmth.of(key.ground, grid, key.celsius)
-                // Where the sheet does not reach there are no strokes, and that is known too.
-                else PaintStrokes.of(key.ground, grid) ?: PaintStrokes(key.ground, FloatArray(0), 0, 0)
+                if (warmth) PaintWarmth.of(key.ground, grid, key.celsius) else PaintWind.of(key.ground, grid)
             }
             while (made.size > ROOM) made.remove(made.keys.first())
             job = null
@@ -185,7 +139,6 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
         job = null
         made.clear()
         tide.clear()
-        warm.clear()
         ground = null
         working = null
         last = null
@@ -266,9 +219,24 @@ internal object AirSpots {
     }
 }
 
+/** The colour round what is written on a layer: the paint beneath it, most of the way back to paper, so that a word is read and yet lies in the paint. */
+internal object AirGrounds {
+    /** dp over which a wash ends. */
+    private const val EDGE = 30f
+
+    fun at(inks: AirInks, number: Float, lifted: Float = inks.lifted): Int = inks.ground(number, lifted).fold(0xff) { c, v -> c shl 8 or (v * 255).roundToInt() }
+
+    /** That of the word of the layer in its room [b]: a wash where one lies under all of it, and else paper. */
+    fun under(inks: AirInks, b: Box, number: (Float, Float) -> Double?): Int {
+        val x = b.left + 60
+        val known = listOf(b.top - EDGE, b.bottom + EDGE).all { number(x, it) != null }
+        return number(x, (b.top + b.bottom) / 2)?.takeIf { known }?.let { at(inks, it.toFloat()) } ?: Halo.PAPER
+    }
+}
+
 /** The numbers on the lines of the warmth. */
 internal object WarmWords {
-    const val INK = 0xff33200f.toInt()
+    const val INK = 0xff3a2414.toInt()
     const val SIZE = 14f
     private const val MOST = 14
     private const val LEAST = 3
@@ -283,19 +251,10 @@ internal object WarmWords {
     /** How often the land may be asked for one line, for the warmest spot, and for all. */
     private const val ASKS_LINE = 12
     private const val ASKS_TOP = 60
-    /** dp over which a wash ends. */
-    private const val EDGE = 30f
     private const val ASKS = 48
 
-    /** The ground of the word of the layer in its room [b]: a wash where one lies under all of it, and else paper. */
-    fun ground(b: Box, degrees: (Float, Float) -> Double?): Int {
-        val x = b.left + 60
-        val known = listOf(b.top - EDGE, b.bottom + EDGE).all { degrees(x, it) != null }
-        return degrees(x, (b.top + b.bottom) / 2)?.takeIf { known }?.let { ground(it.toFloat()) } ?: Halo.PAPER
-    }
-
-    /** The wash at so many degrees. */
-    fun ground(degrees: Float): Int = PaintPalette.warmth(degrees).fold(0xff) { c, v -> c shl 8 or (v * 255).roundToInt() }
+    /** The rim of a number at so many degrees. */
+    fun ground(degrees: Float) = AirGrounds.at(AirInks.Warmth, degrees)
 
     fun text(level: Float, units: DisplayUnits) = if (level == Ladder.ICE) "Freezing" else WarmthAt.said(units, level.toDouble())
 
@@ -306,7 +265,7 @@ internal object WarmWords {
      * that is not near. [most]: the warmest spots of the glass; one of them says how warm it gets, where no line beside it says the same.
      */
     fun place(
-        lines: List<List<Warm.Spot>>, camera: Camera, words: AirWords, large: Float, units: DisplayUnits, signs: List<Box>, names: List<Box>,
+        lines: List<List<WarmLines.Spot>>, camera: Camera, words: AirWords, large: Float, units: DisplayUnits, signs: List<Box>, names: List<Box>,
         most: List<AirSpots.Sounding> = emptyList(), roads: (Box) -> Int,
     ): List<AirMark> {
         val glass = Box(0f, 0f, camera.width, camera.height)
@@ -318,7 +277,7 @@ internal object WarmWords {
         val spare = ArrayList<Pair<Box, AirMark>>()
         fun free(b: Box) = boxes.none { it.gap(b) < APART }
         val told = HashSet<Int>()
-        val asked = HashSet<Warm.Spot>()
+        val asked = HashSet<WarmLines.Spot>()
         // Freezing, then the longest line of every number of degrees, the one with the fewest places first; other lines of the same degrees last.
         val longest = lines.withIndex().distinctBy { it.value.first().level }.map { it.index }.toSet()
         val turns = lines.withIndex().take(MOST).sortedWith(compareBy({ abs(it.value.first().level - 32) > .01f }, { it.index !in longest }, { it.value.size }))
@@ -375,15 +334,18 @@ internal object WarmWords {
 
 /** The words of the wind on the map: a few numerals, and what a touched spot says. */
 internal object WindWords {
-    /** The sienna of its ink, darker, so that figures read well. */
-    const val INK = 0xff4a2c12.toInt()
+    /** The indigo of its ink, darker, so that figures read well. */
+    const val INK = 0xff12303f.toInt()
     const val SIZE = 17f
 
     fun marks(spots: List<Pair<Double, Double>>, air: MapAir, time: Double, units: DisplayUnits, zoom: Double): List<AirMark> {
-        val all = spots.mapNotNull { (x, y) -> air.wind(World.lon(x), World.lat(y), time)?.let { Triple(x, y, units.toWind(it.mph).roundToInt()) } }
+        val all = spots.mapNotNull { (x, y) -> air.wind(World.lon(x), World.lat(y), time)?.let { Triple(x, y, it.mph) } }
         // One of them says in what is counted.
         val most = all.maxByOrNull { it.third }
-        return all.map { AirMark(it.first, it.second, if (it === most) "${it.third} ${units.windLabel}" else "${it.third}", SIZE, INK, zoom) }
+        return all.map {
+            val says = units.toWind(it.third).roundToInt()
+            AirMark(it.first, it.second, if (it === most) "$says ${units.windLabel}" else "$says", SIZE, INK, zoom, ground = AirGrounds.at(AirInks.Wind, it.third.toFloat()))
+        }
     }
 
     fun box(words: AirWords, large: Float, units: DisplayUnits): (Float, Float) -> Box {

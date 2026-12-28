@@ -1,7 +1,9 @@
 package zone.disinfo.wx.map.paint
 
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,123 +30,106 @@ class PaintWindTest {
         return RadarGrid(m, bytes)
     }
 
-    /** Corners of the strokes, one by one. */
-    private fun PaintStrokes.each(what: (FloatArray) -> Unit) {
-        for (i in 0 until corners) what(data.copyOfRange(i * PaintStrokes.EACH, (i + 1) * PaintStrokes.EACH))
+    /** A corner of a hair: its place at first and in the end, dp from the middle of the ground; half its width; strength; dice. */
+    private class Corner(val x: Float, val y: Float, val toX: Float, val toY: Float, val half: Float, val strong: Float, val dice: Int)
+
+    /** The hairs, each as its corners from tail to head. */
+    private fun PaintHairs.each(): List<List<Corner>> {
+        val d = data.duplicate().order(ByteOrder.nativeOrder())
+        val all = (0 until corners).map { i ->
+            val o = i * PaintHairs.EACH
+            Corner(d.getShort(o) / 16f, d.getShort(o + 2) / 16f, d.getShort(o + 8) / 16f, d.getShort(o + 10) / 16f, d.get(o + 12) * 4 / 127f, d.get(o + 13) / 127f, d.get(o + 14).toInt())
+        }
+        // Between two hairs a corner stands twice.
+        val out = ArrayList<List<Corner>>()
+        var from = 0
+        for (i in 1..all.size) if (i == all.size || i > from + 2 && all[i - 1].let { a -> all[i].x == a.x && all[i].y == a.y && all[i].half < 0 && a.half < 0 }) {
+            val end = if (i == all.size) i else i + 1
+            if (end > from) out += all.subList(from, minOf(end, all.size))
+            from = end
+        }
+        return out
     }
 
+    private fun hairs(camera: PaintCamera = this.camera, of: (Double, Double) -> Pair<Int, Int>?) = PaintWind.of(AirGround.around(camera), wind(of)).hairs
+
+    private fun List<Corner>.long() = hypot(last().x - first().x, last().y - first().y)
+
     @Test
-    fun strokesLieAlongTheWindAndSwellToTheirHead() {
+    fun hairsLieAlongTheWindAndArePressedAtTheirHead() {
         // From the west, 20 m/s: to the right on the glass.
-        val s = checkNotNull(PaintStrokes.of(AirGround.around(camera), wind { _, _ -> 40 to 0 }))
-        assertTrue("${s.count}", s.count > 150)
-        assertEquals(s.data.size, s.corners * PaintStrokes.EACH)
-        var broad = 0f
-        s.each { c ->
-            assertEquals(44.7f, c[6], .3f)
-            // The way across a stroke is north and south, but for the barbs.
-            if (abs(c[2]) < .01f) assertEquals(1f, abs(c[3]), .01f)
-            broad = maxOf(broad, abs(c[4]))
+        val h = checkNotNull(hairs { _, _ -> 40 to 0 })
+        assertTrue("${h.count}", h.count > 1500)
+        assertEquals(h.data.capacity(), h.corners * PaintHairs.EACH)
+        val all = h.each()
+        assertEquals(h.count, all.size)
+        for (one in all) {
+            assertTrue(one.first().x < one.last().x)
+            // It lies level and goes level, onwards and never back.
+            for (c in one) assertTrue(abs(c.y - one[0].y) < .2f && abs(c.toY - c.y) < .2f && c.toX > c.x + 2)
+            // A thin pale tail, and the broadest place shortly before the head.
+            assertTrue(abs(one.first().half) < .12f && abs(one.first().strong) < .02f)
+            val broad = one.maxBy { abs(it.half) }
+            assertTrue((broad.x - one.first().x) / one.long() in .7f.. .97f)
+            assertTrue(abs(one.last().half) < .14f)
         }
-        assertEquals(1.75f * (1 + 1.1f * PaintStrokes.near(6.0)), broad, .2f)
-        // Within a stroke the tail comes first, and its thickest place is behind the middle.
-        val one = ArrayList<FloatArray>()
-        s.each { c -> if (c[7] == s.data[7]) one += c }
-        val shaft = one.filter { abs(it[2]) < .01f }
-        assertTrue(shaft.first()[0] < shaft.last()[0])
-        val long = shaft.maxOf { it[5] }
-        val belly = shaft.maxBy { abs(it[4]) }[5] / long
-        assertTrue("$belly", belly in .6f..<.9f)
-        assertEquals(.001f, abs(shaft.first()[4]), .01f)
+        // Ink and light ones, which lift the wash; more of the ink.
+        val light = all.count { it.last().strong < 0 }
+        assertTrue("$light of ${all.size}", light in all.size / 10..all.size / 2)
     }
 
     @Test
     fun aGaleIsLongBroadAndCloseAndACalmIsBare() {
-        fun of(step: Int) = PaintStrokes.of(AirGround.around(camera), wind { _, _ -> 0 to step })!!
-        fun PaintStrokes.ink(): Double {
-            var sum = 0.0
-            each { sum += abs(it[4]) }
-            return sum
-        }
-        val gale = of(36)
+        fun of(step: Int) = hairs { _, _ -> 0 to step }!!
+        fun PaintHairs.ink() = each().sumOf { h -> h.long().toDouble() * h.maxOf { abs(it.half) } * h.maxOf { abs(it.strong) } }
+        val gale = of(34)
         val breeze = of(9)
-        assertTrue(gale.ink() > 3 * breeze.ink())
-        assertEquals(0, of(1).count)
-        // Close by there are fewer, so that the streets stay first.
-        val city = PaintStrokes.of(AirGround.around(camera.copy(zoom = 9.5)), wind { _, _ -> 0 to 18 })!!
-        val land = of(18)
-        assertTrue("${city.count} ${land.count}", city.count < land.count * .6)
+        assertTrue("${gale.ink()} ${breeze.ink()}", gale.ink() > 5 * breeze.ink())
+        assertTrue(gale.each().map { it.long() }.average() > 2 * breeze.each().map { it.long() }.average())
+        assertEquals(0, of(2).count)
+        // The wash grows with it, from bare paper on.
+        assertEquals(0f, AirInks.Wind.coat(3f).max(), 0f)
+        for (mph in 6..44 step 2) assertTrue("$mph", AirInks.Wind.coat(mph + 6f)[0] > AirInks.Wind.coat(mph.toFloat())[0])
+        // And over a city it is thinner, for there the streets come first.
+        assertTrue(AirInks.Wind.thin(9.5) < .8f && AirInks.Wind.thin(3.6) == 1f)
     }
 
     @Test
-    fun strokesKeepTheirDistance() {
-        val s = PaintStrokes.of(AirGround.around(camera), wind { lon, lat -> (20 + 10 * Math.sin(lon)).roundToInt() to (12 * Math.cos(lat * 2)).roundToInt() })!!
-        // Middles of the shafts, one stroke after the other.
-        val seen = HashMap<Float, MutableList<FloatArray>>()
-        s.each { c -> seen.getOrPut(c[7]) { ArrayList() } += c }
-        assertEquals("no two strokes throw the same dice here", s.count, seen.size)
-        val middles = seen.values.map { l -> l[l.size / 2] }
-        var least = 1e9f
-        for (i in middles.indices) for (j in 0 until i) least = minOf(least, hypot(middles[i][0] - middles[j][0], middles[i][1] - middles[j][1]))
-        assertTrue("$least", least > 3.5f)
-    }
-
-    @Test
-    fun whereTheNumbersEndTheStrokesRunOutRagged() {
+    fun whereTheNumbersEndTheHairsEnd() {
         // Nothing is known east of the middle.
-        val s = PaintStrokes.of(AirGround.around(camera), wind { lon, _ -> if (lon > -84.0) null else 0 to 20 })!!
-        val far = FloatArray(12) { -1e9f }
-        val ground = s.ground
-        s.each { c ->
-            assertTrue("a stroke at ${c[0]} where nothing is known", c[0] < 8)
-            val row = ((c[1] / (ground.rows * AirGround.CELL) + .5) * far.size).toInt().coerceIn(0, far.size - 1)
-            far[row] = maxOf(far[row], c[0])
+        val ground = AirGround.around(camera)
+        val h = hairs { lon, _ -> if (lon > -84.0) null else 0 to 20 }!!
+        for (one in h.each()) for (c in one) assertTrue("a hair at ${c.x} where nothing is known", max(c.x, c.toX) < -14)
+        assertNull(PaintWind.of(ground, wind { _, _ -> null }).hairs)
+        val beyond = PaintWind.of(AirGround.around(PaintCamera.at(50.0, 10.0, 6.0, 412f, 892f)), wind { _, _ -> 0 to 20 })
+        assertNull("beyond the sheet", beyond.hairs)
+        assertTrue((beyond.data.indices step AirHour.EACH).all { beyond.data[it + 1] < 0 })
+    }
+
+    /** The next piece of the same ground has the same hairs, so that nothing jumps under the finger. */
+    @Test
+    fun theHairsBelongToTheGround() {
+        val of = { lon: Double, lat: Double -> (20 + 10 * Math.sin(lon)).roundToInt() to (12 * Math.cos(lat * 2)).roundToInt() }
+        val moved = camera.copy(x = camera.x + 90 / camera.scale)
+        fun set(c: PaintCamera): Set<String> {
+            val g = AirGround.around(c)
+            val x = (g.middleX - AirGround.around(camera).middleX).toFloat()
+            // Those well within both pieces.
+            return hairs(c, of)!!.each().filter { h -> h.all { it.x + x in -120f..200f && it.toX + x in -120f..200f && abs(it.y) < 300 && abs(it.toY) < 300 } }
+                .map { h -> "${Math.round((h.last().x + x) * 4)} ${Math.round(h.last().y * 4)} ${h.last().dice}" }.toSet()
         }
-        assertTrue("the end is a straight line: ${far.toList()}", far.max() - far.min() > 6)
-        assertNull(PaintStrokes.of(ground, wind { _, _ -> null }))
-        assertNull("beyond the sheet", PaintStrokes.of(AirGround.around(PaintCamera.at(50.0, 10.0, 6.0, 412f, 892f)), wind { _, _ -> 0 to 20 }))
+        val here = set(camera)
+        val there = set(moved)
+        assertTrue("${here.size}", here.size > 200)
+        assertTrue("${here.intersect(there).size} of ${here.size}", here.intersect(there).size > here.size * .9)
     }
 
     @Test
-    fun aStrokeIsAsBroadAsTheWindUnderIt() {
-        // It blows from the west, and harder and harder: a stroke that begins in a breeze ends in a gale.
-        val s = PaintStrokes.of(AirGround.around(camera), wind { lon, _ -> (22 + (lon + 84) * 7).roundToInt().coerceIn(6, 40) to 0 })!!
-        var weak = 0f
-        var strong = 0f
-        s.each { c -> if (c[6] < 11) weak = maxOf(weak, abs(c[4])) else if (c[6] > 34) strong = maxOf(strong, abs(c[4])) }
-        assertTrue("$weak under a breeze", weak in .1f.. .7f)
-        assertTrue("$strong under a gale", strong > 1.3f)
-    }
-
-    @Test
-    fun aStrokeWithACornerIsNotDrawn() {
-        fun line(bend: Double) = FloatArray(80).also { p ->
-            var way = 0.0
-            for (i in 1 until 40) {
-                if (i == 20) way += bend
-                p[2 * i] = p[2 * i - 2] + (1.5 * Math.cos(way)).toFloat()
-                p[2 * i + 1] = p[2 * i - 1] + (1.5 * Math.sin(way)).toFloat()
-            }
+    fun aHairDriftsAFewDpASecond() {
+        for ((step, least, most) in listOf(Triple(6, .8f, 3f), Triple(34, 3f, 11f))) {
+            val all = hairs { _, _ -> step to 0 }!!.each().map { h -> (h[2].toX - h[2].x) / PaintHairs.ROUND }
+            assertTrue("$step: ${all.min()} to ${all.max()}", all.average() in least.toDouble()..most.toDouble())
         }
-        assertFalse(PaintStrokes.kinked(line(0.0)))
-        assertFalse(PaintStrokes.kinked(line(.4)))
-        assertTrue(PaintStrokes.kinked(line(1.2)) && PaintStrokes.kinked(line(-2.5)))
-        assertFalse("too short to have one", PaintStrokes.kinked(FloatArray(8)))
-    }
-
-    @Test
-    fun overACityNoTwoStrokesAreAlikeAndThereAreRests() {
-        val s = PaintStrokes.of(AirGround.around(camera.copy(zoom = 9.5)), wind { _, _ -> 16 to 16 })!!
-        val long = HashMap<Float, Float>()
-        s.each { c -> long[c[7]] = maxOf(long[c[7]] ?: 0f, c[5]) }
-        val all = long.values.sorted()
-        assertTrue("${all[all.size / 10]} to ${all[all.size * 9 / 10]}", all[all.size * 9 / 10] > 2.2 * all[all.size / 10])
-        // Of squares of 32 dp some have no ink at all.
-        val ground = s.ground
-        val inked = HashSet<Pair<Int, Int>>()
-        s.each { c -> inked += Math.floorDiv(c[0].toInt(), 32) to Math.floorDiv(c[1].toInt(), 32) }
-        val squares = ground.columns * AirGround.CELL * ground.rows * AirGround.CELL / 32 / 32
-        assertTrue("${inked.size} of $squares", inked.size / squares in .45.. .88)
     }
 
     @Test
@@ -171,6 +156,22 @@ class PaintWindTest {
                 val at = PaintGap((g.middleX + ax) / g.world, (g.middleY + ay) / g.world, 1f, 1f).on(c)!!
                 assertEquals(at[0], x, .02f)
                 assertEquals(at[1], y, .02f)
+            }
+        }
+    }
+
+    /** Where the net of the rain and a piece of the air's ground meet: both know the same spot of the world. */
+    @Test
+    fun theNetReadsTheNumbersWhereTheyStand() {
+        for (c in listOf(camera, camera.copy(zoom = 6.2, bearing = 30.0), PaintCamera.at(20.0, 179.9, 5.4, 412f, 892f))) {
+            val g = AirGround.around(c)
+            val p = PaintPlan(c)
+            val at = g.place(p)
+            for ((i, j) in listOf(10 to 20, g.columns / 2 to g.rows / 2, g.columns - 9 to 30)) {
+                val x = ((g.left + i) * AirGround.CELL / g.world * p.world - p.x0).let { it - p.world * Math.rint(it / p.world) }
+                val y = (g.top + j) * AirGround.CELL / g.world * p.world - p.y0
+                assertEquals((i + .5) / g.columns, at[0] + x * at[2], 2e-3 / g.columns * 50)
+                assertEquals((j + .5) / g.rows, at[1] + y * at[3], 2e-3 / g.rows * 50)
             }
         }
     }

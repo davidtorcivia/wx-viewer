@@ -1,266 +1,197 @@
 package zone.disinfo.wx.map.paint
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.sin
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import zone.disinfo.wx.ui.RadarGrid
 
+/** The wind of one hour over a piece of ground: miles an hour, which way it goes, and the hairs that show it. */
+internal object PaintWind {
+    /** The server counts wind in half metres a second. */
+    const val MPH = 2.23694f / 2
+    /** dp over which small unrest is smoothed. */
+    private const val SOFT = 4.0
+
+    /** Some tens of milliseconds of work. */
+    fun of(ground: AirGround, grid: RadarGrid): AirHour {
+        val net = AirNet.of(ground, grid, SOFT) ?: return AirHour.nothing(ground)
+        val (east, north) = net.layers
+        val data = FloatArray(east.size * AirHour.EACH)
+        for (o in east.indices) {
+            val speed = hypot(east[o], north[o])
+            data[o * AirHour.EACH] = speed * MPH
+            data[o * AirHour.EACH + 1] = net.deep[o]
+            // Down the glass is south.
+            data[o * AirHour.EACH + 2] = east[o] / max(speed, 1e-3f)
+            data[o * AirHour.EACH + 3] = -north[o] / max(speed, 1e-3f)
+        }
+        return AirHour(ground, data, PaintHairs.of(ground, data))
+    }
+}
+
 /**
- * The wind of one hour as strokes of the graver over a piece of [ground]: each lies along the wind, thin where it begins and swelling to its
- * head, which is barbed on both sides; the stronger the wind, the longer, broader and closer they lie. [data]: a strip for the chip, [EACH] numbers a
- * corner: its place and the way across the stroke, dp from the middle of the ground; half the width, below 0 on the left side; dp from the tail;
- * miles an hour; and the dice of the stroke, by which it comes and goes.
+ * Long hairs along the wind, as a mesh for the chip: [corners] of them, [EACH] bytes a corner, [count] hairs. Each thins to its tail and is pressed at
+ * its head; where it blows harder they are longer, broader and closer. Some are ink, and some lift the wash. They belong to the ground: the
+ * same square of it always throws the same dice. A hair knows the whole way that it goes in one round, so that it can drift on without new work.
  */
-internal class PaintStrokes(override val ground: AirGround, val data: FloatArray, val corners: Int, val count: Int) : AirPicture {
+internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int) {
     companion object {
-        const val EACH = 8
-        /** The server counts wind in half metres a second. */
-        const val MPH = 2.23694f / 2
-
-        /** dp between two strokes by miles an hour, and how long half of one is. */
-        private val APART = floatArrayOf(0f, 34f, 6f, 26f, 12f, 17f, 20f, 10f, 32f, 7f, 45f, 5.8f)
-        private val HALF = floatArrayOf(0f, 5f, 5f, 11f, 12f, 30f, 25f, 72f, 45f, 120f)
-        /** Half the width at the head, dp. */
-        private val WIDE = floatArrayOf(0f, .30f, 6f, .36f, 12f, .52f, 20f, .80f, 30f, 1.2f, 45f, 1.75f)
-        /** dp of a step along the wind, and steps from corner to corner. */
-        private const val STEP = 1.5f
-        private const val PACE = 3
+        /** Six halves of a word for the places, then width, strength and dice, see hair.vert. */
+        const val EACH = 16
+        /** Seconds of one round. */
+        const val ROUND = 9f
+        /** Of its length and in dp: how far a hair goes in one round. A few dp a second, more where it blows harder. */
+        private const val GOES = .28f
+        private const val AT_LEAST = 5f
+        /** dp of a step along the wind, and about how many from corner to corner. */
+        private const val STEP = 2.5f
+        private const val PACE = 10f
         /** Less is no wind that has a way. */
-        private const val CALM = 1.2f
-        private const val SEED = 5.0
-        private const val BIN = 8f
-        /** Where a stroke is broadest, in parts of its length. */
-        private const val BELLY = .74f
-        /** A stroke that turns by more than this, radians, within [BEND] steps has met a whirl too small to be drawn: it is left out. */
-        private const val KINK = .62f
-        private const val BEND = 6
-        /** dp from one rest of a city's wind to the next, and how much of the ground rests. */
-        private const val REST = 130.0
-        private const val RESTS = .40f
+        private const val CALM = 4f
+        /** dp to the end of what is known. */
+        private const val SHORE = 24f
+        private const val LEAST = 9
+        /** Where the air of two cells goes against each other there is no way. */
+        private const val ASTRAY = .35f
+        private const val PLACE = 16f
+        /** dp of half a width that fill a byte. */
+        private const val BROAD = 4f
 
-        private fun line(x: Float, p: FloatArray): Float {
+        /** dp from one square of the dice to the next. */
+        fun seed(zoom: Double) = line(zoom, 4.0, 5.2, 6.0, 6.6)
+        /** How much longer they are nearer the ground. */
+        fun longer(zoom: Double) = line(zoom, 4.0, 1.0, 6.0, 1.35, 9.0, 1.8).toFloat()
+
+        private fun line(x: Double, vararg p: Double): Double {
             var i = 0
             while (i < p.size - 4 && x > p[i + 2]) i += 2
-            return p[i + 1] + (p[i + 3] - p[i + 1]) * ((x - p[i]) / (p[i + 2] - p[i])).coerceIn(0f, 1f)
+            return p[i + 1] + (p[i + 3] - p[i + 1]) * ((x - p[i]) / (p[i + 2] - p[i])).coerceIn(0.0, 1.0)
         }
 
-        /** Some tens of milliseconds of work; null where no wind is known. */
-        fun of(ground: AirGround, wind: RadarGrid): PaintStrokes? {
-            val net = AirNet.of(ground, wind, 3.0) ?: return null
-            return Graver(net).run { engrave() }
-        }
-
-        /** Near the ground the strokes lie wider apart: there the streets come first. */
-        internal fun near(zoom: Double) = ((zoom - 4.5) / 4.5).coerceIn(0.0, 1.0).toFloat()
-
-        /** Whether a stroke of points [p], x and y in turn, has a corner. */
-        internal fun kinked(p: FloatArray): Boolean {
-            val n = p.size / 2
-            for (i in BEND until n - BEND) {
-                val ax = p[2 * i] - p[2 * (i - BEND)]
-                val ay = p[2 * i + 1] - p[2 * (i - BEND) + 1]
-                val bx = p[2 * (i + BEND)] - p[2 * i]
-                val by = p[2 * (i + BEND) + 1] - p[2 * i + 1]
-                if (abs(atan2(ax * by - ay * bx, ax * bx + ay * by)) > KINK) return true
-            }
-            return false
-        }
+        /** [data]: the hour as in [AirHour], miles an hour and the way of the air. */
+        fun of(ground: AirGround, data: FloatArray) = Hand(ground, data).draw()
     }
 
     /** The work on one piece. Places are dp from its corner. */
-    private class Graver(private val net: AirNet) {
-        private val ground = net.ground
-        private val east = net.layers[0].also { for (o in it.indices) it[o] *= MPH }
-        /** Down the glass is south. */
-        private val south = net.layers[1].also { for (o in it.indices) it[o] *= -MPH }
-        private val speed = FloatArray(east.size) { hypot(east[it], south[it]) }
+    private class Hand(private val ground: AirGround, private val data: FloatArray) {
         private val width = ((ground.columns - 1) * AirGround.CELL).toFloat()
         private val height = ((ground.rows - 1) * AirGround.CELL).toFloat()
-        private val near = near(ground.zoom)
-        private val across = ceil(width / BIN).toInt() + 1
-        private val down = ceil(height / BIN).toInt() + 1
-        /** The points of the strokes that lie already, a chain for each bin. */
-        private val first = IntArray(across * down) { -1 }
-        private var next = IntArray(1 shl 14)
-        private var spots = FloatArray(1 shl 15)
-        private var points = 0
-
-        private fun apart(mph: Float) = line(mph, APART) * (1 + 1.25f * near + 1.2f * max(0f, near - .5f))
-
-        private fun note(x: Float, y: Float) {
-            if (points == next.size) {
-                next = next.copyOf(points * 2)
-                spots = spots.copyOf(points * 4)
-            }
-            val bin = (y / BIN).toInt().coerceIn(0, down - 1) * across + (x / BIN).toInt().coerceIn(0, across - 1)
-            spots[2 * points] = x
-            spots[2 * points + 1] = y
-            next[points] = first[bin]
-            first[bin] = points++
-        }
-
-        private fun crowded(x: Float, y: Float, d: Float): Boolean {
-            val a0 = max(0, ((x - d) / BIN).toInt())
-            val a1 = min(across - 1, ((x + d) / BIN).toInt())
-            val b0 = max(0, ((y - d) / BIN).toInt())
-            val b1 = min(down - 1, ((y + d) / BIN).toInt())
-            for (b in b0..b1) for (a in a0..a1) {
-                var p = first[b * across + a]
-                while (p >= 0) {
-                    val dx = spots[2 * p] - x
-                    val dy = spots[2 * p + 1] - y
-                    if (dx * dx + dy * dy < d * d) return true
-                    p = next[p]
-                }
-            }
-            return false
-        }
-
-        private class Seed(val x: Float, val y: Float, val mph: Float, val dice: Float)
-
-        /** One for each small square of the ground, the strong wind first, so that a gale has the longest strokes and the calm takes what is left. */
-        private fun seeds(): List<Seed> {
-            val x0 = ground.left * AirGround.CELL
-            val y0 = ground.top * AirGround.CELL
-            val out = ArrayList<Seed>()
-            for (b in floor(y0 / SEED).toLong()..floor((y0 + height) / SEED).toLong()) for (a in floor(x0 / SEED).toLong()..floor((x0 + width) / SEED).toLong()) {
-                val x = ((a + dice(a, b, 1)) * SEED - x0).toFloat()
-                val y = ((b + dice(a, b, 2)) * SEED - y0).toFloat()
-                if (x < 0 || y < 0 || x > width || y > height) continue
-                val mph = net.at(speed, x, y)
-                if (mph >= CALM && !rests(ground.left * AirGround.CELL + x, ground.top * AirGround.CELL + y)) out += Seed(x, y, mph, dice(a, b, 3))
-            }
-            return out.sortedWith(compareBy({ -(it.mph / 7).toInt() }, { it.dice }))
-        }
-
-        /** Over a city the wind is the same everywhere, and strokes of one length side by side would be ruled lines: so it has rests, soft patches of bare ground. */
-        private fun rests(x: Double, y: Double): Boolean {
-            if (near < .5f) return false
-            val a = floor(x / REST).toLong()
-            val b = floor(y / REST).toLong()
-            val u = (x / REST - a).let { it * it * (3 - 2 * it) }.toFloat()
-            val v = (y / REST - b).let { it * it * (3 - 2 * it) }.toFloat()
-            val top = dice(a, b, 11) * (1 - u) + dice(a + 1, b, 11) * u
-            val foot = dice(a, b + 1, 11) * (1 - u) + dice(a + 1, b + 1, 11) * u
-            return top * (1 - v) + foot * v < RESTS * (near - .5f) * 2 * 1.2f
-        }
-
-        /** From [s] along the wind, or against it, until [far] is gone, another stroke is near or the numbers end. x and y in turn. */
-        private fun go(s: Seed, way: Int, far: Float, ends: Float): FloatArray {
-            val out = FloatArray((far / STEP).toInt() * 2 + 2)
-            var n = 0
-            var x = s.x
-            var y = s.y
-            while (n + 1 < out.size) {
-                var u = net.at(east, x, y)
-                var v = net.at(south, x, y)
-                var k = hypot(u, v)
-                if (k < 1) break
-                val mx = x + way * u / k * STEP / 2
-                val my = y + way * v / k * STEP / 2
-                u = net.at(east, mx, my)
-                v = net.at(south, mx, my)
-                k = hypot(u, v)
-                if (k < 1) break
-                x += way * u / k * STEP
-                y += way * v / k * STEP
-                if (x < 0 || y < 0 || x > width || y > height || net.at(net.deep, x, y) < ends) break
-                if (crowded(x, y, .62f * apart(net.at(speed, x, y)))) break
-                out[n++] = x
-                out[n++] = y
-            }
-            return out.copyOf(n)
-        }
-
-        private var data = FloatArray(1 shl 16)
-        private var size = 0
+        private val longer = longer(ground.zoom)
+        private val fresh get() = ByteBuffer.allocateDirect(out.capacity() * 2).order(ByteOrder.nativeOrder())
+        private var out = ByteBuffer.allocateDirect(1 shl 20).order(ByteOrder.nativeOrder())
         private var count = 0
+        private val way = FloatArray(2048)
+        private val here = FloatArray(4)
 
-        private fun corner(x: Float, y: Float, nx: Float, ny: Float, half: Float, tail: Float, mph: Float, dice: Float) {
-            if (size + EACH > data.size) data = data.copyOf(data.size * 2)
-            for (v in floatArrayOf(x - width / 2, y - height / 2, nx, ny, half, tail, mph, dice)) data[size++] = v
-        }
-
-        /** Both corners of the strip at a point; [open]: the first of a stroke, to which an unseen thread leads from the one before. */
-        private fun pair(x: Float, y: Float, tx: Float, ty: Float, half: Float, tail: Float, mph: Float, dice: Float, open: Boolean, close: Boolean) {
-            val h = max(half, .001f)
-            val again = size > 0 && open
-            if (again) corner(x, y, -ty, tx, h, tail, mph, dice)
-            corner(x, y, -ty, tx, h, tail, mph, dice)
-            corner(x, y, -ty, tx, -h, tail, mph, dice)
-            if (close) corner(x, y, -ty, tx, -h, tail, mph, dice)
-        }
-
-        private fun stroke(p: FloatArray, s: Seed) {
-            val n = p.size / 2
-            val long = (n - 1) * STEP
-            // Close by a stroke lies among streets, so it is broader; and there no two are alike.
-            // How broad it is follows the wind under each part of it, and not that of the spot where it was begun: a number beside it says the same.
-            val much = (1 + .85f * near) * (1 - .4f * near * (s.dice * 7 % 1))
-            val at = ((0 until n - 1 step PACE) + (n - 1)).toList()
-            var tx = 1f
-            var ty = 0f
-            var mph = s.mph
-            for ((k, i) in at.withIndex()) {
-                val a = max(0, i - 1)
-                val b = min(n - 1, i + 1)
-                val dx = p[2 * b] - p[2 * a]
-                val dy = p[2 * b + 1] - p[2 * a + 1]
-                val d = hypot(dx, dy).coerceAtLeast(1e-3f)
-                tx = dx / d
-                ty = dy / d
-                val t = i / (n - 1f)
-                mph = net.at(speed, p[2 * i], p[2 * i + 1])
-                val swell = if (t < BELLY) (t / BELLY).pow(.8f) else (1 - (t - BELLY) / (1 - BELLY)).coerceAtLeast(0f).pow(.75f)
-                pair(p[2 * i], p[2 * i + 1], tx, ty, line(mph, WIDE) * much * swell, i * STEP, mph, s.dice, k == 0, k == at.lastIndex)
+        private fun read(x: Float, y: Float) {
+            val fx = (x / AirGround.CELL.toFloat()).coerceIn(0f, ground.columns - 1.001f)
+            val fy = (y / AirGround.CELL.toFloat()).coerceIn(0f, ground.rows - 1.001f)
+            val i = fx.toInt()
+            val j = fy.toInt()
+            val u = fx - i
+            val v = fy - j
+            val a = (j * ground.columns + i) * AirHour.EACH
+            val b = a + ground.columns * AirHour.EACH
+            for (n in 0 until 4) {
+                val above = data[a + n] + (data[a + n + 4] - data[a + n]) * u
+                val below = data[b + n] + (data[b + n + 4] - data[b + n]) * u
+                here[n] = above + (below - above) * v
             }
-            // Which way it goes must be seen at a glance: a barb on either side of the head.
-            if (mph > 3 && long > 14) for (side in intArrayOf(-1, 1)) {
-                val back = min(min(11f, 4.4f + .15f * mph) * (1 + .35f * near), long * .4f)
-                val c = cos(.46f)
-                val e = side * sin(.46f)
-                val bx = -tx * c - ty * e
-                val by = -ty * c + tx * e
-                val x = p[2 * n - 2]
-                val y = p[2 * n - 1]
-                for (k in 0..2) {
-                    val t = k / 2f
-                    pair(x + bx * back * t, y + by * back * t, bx, by, max(.55f, line(mph, WIDE) * much * .8f) * (1 - .8f * t), long, mph, s.dice, k == 0, k == 2)
-                }
+        }
+
+        /** From a spot along the air ([side] 1) or against it, [far] dp at most, into [way] from its middle outwards. How many points. */
+        private fun go(x0: Float, y0: Float, side: Int, far: Float): Int {
+            var x = x0
+            var y = y0
+            var n = 0
+            while ((n + 1) * STEP <= far && n < way.size / 4 - 1) {
+                read(x, y)
+                val k = hypot(here[2], here[3])
+                if (k < ASTRAY || here[1] < SHORE - 2) break
+                x += side * here[2] / k * STEP
+                y += side * here[3] / k * STEP
+                if (x < 0 || y < 0 || x > width || y > height) break
+                n++
+                val o = way.size / 2 + side * n * 2
+                way[o] = x
+                way[o + 1] = y
+            }
+            return n
+        }
+
+        private fun corner(first: Int, arc: Float, travel: Float, half: Float, strong: Float, dice: Int) {
+            if (out.remaining() < EACH) out = fresh.also { out.flip(); it.put(out) }
+            for (part in 0..2) {
+                val at = (arc + travel * part / 2) / STEP
+                val i = at.toInt()
+                val o = first + 2 * i
+                val u = at - i
+                out.putShort(((way[o] + (way[o + 2] - way[o]) * u - width / 2) * PLACE).roundToInt().toShort())
+                out.putShort(((way[o + 1] + (way[o + 3] - way[o + 1]) * u - height / 2) * PLACE).roundToInt().toShort())
+            }
+            out.put((half / BROAD * 127).let { if (abs(it) < 1) if (it < 0) -1 else 1 else it.roundToInt() }.coerceIn(-127, 127).toByte())
+            out.put((strong * 127).roundToInt().coerceIn(-127, 127).toByte())
+            out.put(dice.toByte())
+            out.put(0)
+        }
+
+        /** [broad]: dp at its widest; [strong]: of its ink, below 0 where it lifts. */
+        private fun hair(x: Float, y: Float, long: Float, broad: Float, strong: Float, dice: Int) {
+            val travel = long * GOES + AT_LEAST
+            way[way.size / 2] = x
+            way[way.size / 2 + 1] = y
+            val before = go(x, y, -1, (long + travel) / 2)
+            val after = go(x, y, 1, (long + travel) / 2)
+            // Where the way ends early both the hair and what it goes are shorter.
+            val part = (before + after) * STEP / (long + travel)
+            val l = long * part
+            if (l < LEAST * STEP) return
+            val first = way.size / 2 - before * 2
+            val n = (l / PACE).roundToInt().coerceIn(4, 40)
+            for (k in 0..n + 1) {
+                // The head turns within a few dp, so it has corners of its own.
+                val u = if (k == n + 1) 1f else if (k == n) .95f else .88f * k / (n - 1)
+                val half = broad / 2 * u.pow(1.15f) * (if (u > .88f) sqrt((1 - u) / .12f) else 1f) + .10f
+                val ink = strong * if (u < .45f) .55f * u / .45f else .55f + .45f * (u - .45f) / .55f
+                val arc = u * l * .999f
+                if (k == 0) corner(first, arc, travel * part * .999f, half, ink, dice)
+                corner(first, arc, travel * part * .999f, half, ink, dice)
+                corner(first, arc, travel * part * .999f, -half, ink, dice)
+                if (k == n + 1) corner(first, arc, travel * part * .999f, -half, ink, dice)
             }
             count++
         }
 
-        fun engrave(): PaintStrokes {
-            for (s in seeds()) {
-                // Where the numbers end the strokes end here and there, and not along a line.
-                val ends = 6 + 46 * s.dice
-                if (net.at(net.deep, s.x, s.y) < ends || crowded(s.x, s.y, apart(s.mph))) continue
-                val half = line(s.mph, HALF) * ((.75f - .4f * near) + (.5f + .8f * near) * (s.dice * 13 % 1)) * (1 + .45f * near)
-                val before = go(s, -1, half, ends)
-                val after = go(s, 1, half, ends)
-                val n = before.size / 2 + 1 + after.size / 2
-                if (n * STEP < max(6f, half * .5f)) continue
-                val p = FloatArray(2 * n)
-                for (i in 0 until before.size / 2) {
-                    p[before.size - 2 * i - 2] = before[2 * i]
-                    p[before.size - 2 * i - 1] = before[2 * i + 1]
-                }
-                p[before.size] = s.x
-                p[before.size + 1] = s.y
-                after.copyInto(p, before.size + 2)
-                if (kinked(p)) continue
-                for (i in 0 until n step 2) note(p[2 * i], p[2 * i + 1])
-                stroke(p, s)
+        fun draw(): PaintHairs {
+            val seed = seed(ground.zoom)
+            val x0 = ground.left * AirGround.CELL
+            val y0 = ground.top * AirGround.CELL
+            for (b in floor(y0 / seed).toLong()..floor((y0 + height) / seed).toLong()) for (a in floor(x0 / seed).toLong()..floor((x0 + width) / seed).toLong()) {
+                val x = ((a + dice(a, b, 1)) * seed - x0).toFloat()
+                val y = ((b + dice(a, b, 2)) * seed - y0).toFloat()
+                if (x < 0 || y < 0 || x > width || y > height) continue
+                read(x, y)
+                val mph = here[0]
+                if (mph < CALM || here[1] < SHORE) continue
+                val s = min(1f, (mph - 3) / 36)
+                if (dice(a, b, 4) > .24f + .76f * s) continue
+                val long = (26 + 150 * s) * longer * (.55f + .8f * dice(a, b, 5))
+                val big = dice(a, b, 6)
+                val round = (dice(a, b, 8) * 254).toInt() - 127
+                hair(x, y, long, (.55f + s) * (if (big > .93f) 2.6f else if (big > .75f) 1.6f else 1f) * sqrt(longer), (.20f + .42f * s) * (if (big > .93f) 1.2f else 1f), round)
+                if (dice(a, b, 7) < .30f * s + .05f) hair(x + 3, y + 2, long * .9f, (.7f + 1.3f * s) * sqrt(longer), -.75f, round)
             }
-            return PaintStrokes(ground, data.copyOf(size), size / EACH, count)
+            out.flip()
+            val all = ByteBuffer.allocateDirect(out.remaining()).order(ByteOrder.nativeOrder()).put(out)
+            all.flip()
+            return PaintHairs(all, all.capacity() / EACH, count)
         }
     }
 }

@@ -28,39 +28,9 @@ class PaintPalette(
     val rim: FloatArray = floatArrayOf(.52f, .68f, .90f),
     /** The ink of the hatching. It is no coat but covers. */
     val hatch: FloatArray = floatArrayOf(172 / 255f, 28 / 255f, 40 / 255f),
-    /** The burnt sienna of the wind, warmer and lighter than any road; it covers too. */
-    val wind: FloatArray = floatArrayOf(150 / 255f, 78 / 255f, 22 / 255f),
-    /** The pen that draws the lines of the warmth. */
-    val lines: FloatArray = floatArrayOf(77 / 255f, 53 / 255f, 34 / 255f),
 ) {
     companion object {
         val Approved = PaintPalette()
-
-        /** Degrees Fahrenheit and the wash they have, red, green and blue: slate and ash below freezing, buff about it, then ochre and madder. None is bare paper, for that says that nothing is known. */
-        private val WARMTH = floatArrayOf(
-            -30f, 110f, 116f, 119f,
-            -10f, 144f, 149f, 142f,
-            10f, 175f, 179f, 172f,
-            25f, 202f, 203f, 193f,
-            36f, 226f, 218f, 192f,
-            45f, 238f, 217f, 166f,
-            55f, 232f, 200f, 138f,
-            65f, 220f, 185f, 132f,
-            75f, 207f, 160f, 109f,
-            85f, 186f, 127f, 88f,
-            95f, 165f, 86f, 67f,
-            110f, 135f, 61f, 60f,
-        )
-
-        fun warmth(t: Float): FloatArray {
-            var i = 0
-            while (i < WARMTH.size - 8 && t > WARMTH[i + 4]) i += 4
-            val x = ((t - WARMTH[i]) / (WARMTH[i + 4] - WARMTH[i])).coerceIn(0f, 1f)
-            return FloatArray(3) { (WARMTH[i + 1 + it] + (WARMTH[i + 5 + it] - WARMTH[i + 1 + it]) * x) / 255 }
-        }
-
-        /** How strong the ink of the wind is. Streets and names are printed over it, so it need not step back for them. */
-        const val WIND = .92f
     }
 }
 

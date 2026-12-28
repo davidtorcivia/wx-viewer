@@ -384,7 +384,7 @@ class PaintLoopTest {
     }
 
     @Test
-    fun withoutMotionTheWindIsAnEngraving() {
+    fun withoutMotionTheWindStandsStill() {
         val scene = PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = wind)
         loop.resume()
         loop.window(Any(), 100, 100)

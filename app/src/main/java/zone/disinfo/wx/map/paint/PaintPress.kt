@@ -57,14 +57,13 @@ internal class PaintScene(
     val hatch: PaintHatch? = null,
     /** What lies there in place of the rain, null for the rain. */
     val air: PaintAir? = null,
-    /** Seconds for which the air has moved before the eye, and how strongly it does, 0 to 1; [PaintLoop] counts them. */
+    /** How far the hairs of the wind have gone, in rounds; [PaintLoop] counts them. */
     val blown: Float = 0f,
-    val sway: Float = 0f,
 ) {
     /** The same moment as another list of scans tells it. */
-    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar, hatch, air, blown, sway)
+    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar, hatch, air, blown)
 
-    fun swayed(blown: Float, sway: Float) = PaintScene(timeline, time, gaps, kinds, palette, running, still, bar, hatch, air, blown, sway)
+    fun swayed(blown: Float) = PaintScene(timeline, time, gaps, kinds, palette, running, still, bar, hatch, air, blown)
 
     companion object {
         /** Bare paper, until the first scan is there. */
@@ -140,8 +139,8 @@ internal class PaintPress(private val text: (String) -> String) {
         private val units: List<String>
 
         init {
-            val v = text(vertex)
-            val f = text(fragment)
+            val v = whole(vertex, text)
+            val f = whole(fragment, text)
             val parts = listOf(shader(GLES30.GL_VERTEX_SHADER, v, vertex), shader(GLES30.GL_FRAGMENT_SHADER, f, fragment))
             for (p in parts) GLES30.glAttachShader(id, p)
             GLES30.glBindAttribLocation(id, 0, "a_at")
@@ -191,9 +190,9 @@ internal class PaintPress(private val text: (String) -> String) {
     private lateinit var paint: Program
     private lateinit var mark: Program
     private lateinit var print: Program
-    private lateinit var bare: Program
-    private lateinit var warmth: Program
-    private lateinit var wind: Program
+    private lateinit var airLay: Program
+    private lateinit var air: Program
+    private lateinit var hair: Program
     private lateinit var fine: Texture
     private lateinit var broad: Texture
     private lateinit var still: Texture
@@ -204,10 +203,14 @@ internal class PaintPress(private val text: (String) -> String) {
     private var picture: Texture? = null
     private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
     private var kinds: Pair<PaintKinds, Texture>? = null
-    /** The strokes of the wind on the chip, only while they are shown. */
-    private val strokes = LinkedHashMap<PaintStrokes, Int>()
-    /** The same for the hours of the warmth. */
-    private val warmths = LinkedHashMap<PaintWarmth, Texture>()
+    /** The hours of a layer of the air on the chip and the hairs in them, only while they are shown. */
+    private val hours = LinkedHashMap<AirHour, Hour>()
+    private class Hour(val numbers: Texture, val hairs: Int)
+    /** What the brush of the air reads: a net of its own, for the rain is there too while the one goes over into the other. */
+    private var airNet: List<Texture> = emptyList()
+    /** What was laid on it last: while the map rests and only the hairs drift, it is not laid again. */
+    private var laid: Any? = null
+    private var hairs: Texture? = null
     /** The hatched ground, the older one only while it goes over into the newer. */
     private val hatches = LinkedHashMap<PaintHatch, Texture>()
     private var needed = emptySet<PaintScan>()
@@ -222,7 +225,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + strokes.keys.sumOf { it.data.size * 4 } + warmths.values.sumOf { it.bytes } + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.numbers.bytes + (h.hairs?.data?.capacity() ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -248,9 +251,9 @@ internal class PaintPress(private val text: (String) -> String) {
         paint = Program("sheet.vert", "paint.frag")
         mark = Program("mark.vert", "mark.frag")
         print = Program("print.vert", "print.frag")
-        bare = Program("sheet.vert", "air.frag")
-        warmth = Program("sheet.vert", "warmth.frag")
-        wind = Program("wind.vert", "wind.frag")
+        airLay = Program("sheet.vert", "airlay.frag")
+        air = Program("sheet.vert", "air.frag")
+        hair = Program("hair.vert", "hair.frag")
         broad = paper(256, 1)
         fine = paper(512, 0)
         still = texture(1, 1, GLES30.GL_RGB8, 3, true)
@@ -492,8 +495,7 @@ internal class PaintPress(private val text: (String) -> String) {
     fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f) {
         val other = from?.takeIf { over < 1f && it.air?.kind != scene.air?.kind }
         needed = emptySet()
-        strokes(listOfNotNull(scene.air, other?.air))
-        warmths(listOfNotNull(scene.air, other?.air))
+        hours(listOfNotNull(scene.air, other?.air))
         when {
             // One layer goes over into another: the one below is whole, and the other lies on it as far as it is there.
             other != null && scene.air == null -> {
@@ -520,117 +522,156 @@ internal class PaintPress(private val text: (String) -> String) {
         }
     }
 
-    /** A layer of the air, [share] of it over what is there: its paper, then its ink. */
+    /**
+     * A layer of the air, [share] of it over what is there. As with the rain all that is broad is laid once a cell of the net, and the brush reads that:
+     * whatever the layer, only its numbers, its [AirInks] and its hairs differ.
+     */
     private fun air(scene: PaintScene, camera: PaintCamera, density: Float, share: Float) {
-        val air = scene.air ?: return
+        val layer = scene.air ?: return
         val p = PaintPlan(camera)
         val out = canvas(p, density)
-        aim(listOf(out))
-        if (share >= 1f) forget(1)
-        val view = floatArrayOf(p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFuncSeparate(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE)
-        if (share >= 1f) GLES30.glDisable(GLES30.GL_BLEND)
-        // A whole wash covers its paper.
-        if (air.warm.firstOrNull()?.second != 1f) use(bare).run {
+        val net = airNet.firstOrNull()?.takeIf { it.width == p.columns && it.height == p.rows }?.let { airNet } ?: run {
+            free(airNet)
+            laid = null
+            List(2) { texture(p.columns, p.rows, GLES30.GL_RGBA16F, 8, true) }.also { airNet = it }
+        }
+        val minutes = layer.minutes.filter { (m, _) -> m.a in hours }
+        // Until its numbers are there, and beneath the first that come softly, it is paper with the grain it has under the rain.
+        if (minutes.firstOrNull()?.second != 1f) {
+            aim(net)
+            for (i in 0..1) GLES30.glClearBufferfv(GLES30.GL_COLOR, i, FloatArray(4), 0)
+            laid = null
+            brush(scene, layer, null, p, out, net, share)
+        }
+        for ((minute, there) in minutes) {
+            lay(layer, minute, p, net)
+            brush(scene, layer, hairs(scene, minute, p, camera, out), p, out, net, there * share)
+        }
+    }
+
+    /** What is broad in [minute] of a layer, onto the net. */
+    private fun lay(layer: PaintAir, minute: AirMinute, p: PaintPlan, net: List<Texture>) {
+        val key = listOf(minute, layer.kind, layer.celsius, p.camera)
+        if (laid == key) return
+        laid = key
+        val inks = layer.kind.inks
+        val here = hours.getValue(minute.a)
+        val next = minute.b?.takeIf { minute.over > 0f }?.let { hours[it] }
+        val ladder = inks.ladder(minute.a.ground.zoom, layer.celsius)
+        use(airLay).run {
+            texture("u_here", here.numbers.id)
+            texture("u_next", (next ?: here).numbers.id)
+            texture("u_broad", broad.id)
             texture("u_fine", fine.id)
-            put("u_view", *view)
+            put("u_net", p.paperX, p.paperY, PaintPlan.CELL.toFloat(), p.unit.toFloat())
+            put("u_ground", *minute.a.ground.place(p))
+            put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, if (next == null) 0f else minute.over)
+            put("u_mix", p.between)
+            put("u_least", inks.least)
+            put("u_brush", *inks.brush)
+            put("u_thin", inks.thin(p.camera.zoom))
+            row("u_at", inks.at)
+            GLES30.glUniform3fv(at("u_coats"), AirInks.STEPS, inks.coats, 0)
+        }
+        aim(net)
+        forget(2)
+        sheet()
+    }
+
+    /** The hairs of [minute] as large as the picture, null when it has none: ink in red, lifted in green. They lie true to the land and to the dot. */
+    private fun hairs(scene: PaintScene, minute: AirMinute, p: PaintPlan, camera: PaintCamera, out: Texture): Texture? {
+        val sets = listOfNotNull(minute.a to 1 - (if (minute.b == null) 0f else minute.over), minute.b?.let { it to minute.over })
+            .filter { (h, there) -> there > 0f && (h.hairs?.corners ?: 0) > 0 && h in hours }
+        if (sets.isEmpty()) return null
+        val to = hairs?.takeIf { it.width == out.width && it.height == out.height } ?: run {
+            hairs?.let { free(listOf(it)) }
+            texture(out.width, out.height, GLES30.GL_RG8, 2, false).also { hairs = it }
+        }
+        aim(listOf(to))
+        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_COLOR)
+        for ((hour, there) in sets) {
+            use(hair).run {
+                put("u_move", *hour.ground.move(camera))
+                put("u_view", p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
+                put("u_half", p.width / 2, p.height / 2)
+                put("u_sway", scene.blown, there)
+            }
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, hours.getValue(hour).hairs)
+            for ((i, size) in intArrayOf(4, 2, 4).withIndex()) {
+                GLES30.glEnableVertexAttribArray(i)
+                GLES30.glVertexAttribPointer(i, size, if (i == 2) GLES30.GL_BYTE else GLES30.GL_SHORT, false, PaintHairs.EACH, i * 4 + min(i, 1) * 4)
+            }
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, checkNotNull(hour.hairs).corners)
+            for (i in 0..2) GLES30.glDisableVertexAttribArray(i)
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
+        return to
+    }
+
+    private fun brush(scene: PaintScene, layer: PaintAir, hairs: Texture?, p: PaintPlan, out: Texture, net: List<Texture>, share: Float) {
+        val inks = layer.kind.inks
+        val ladder = inks.ladder(layer.minutes.firstOrNull()?.first?.a?.ground?.zoom ?: p.camera.zoom, layer.celsius)
+        use(air).run {
+            texture("u_lie", net[0].id)
+            texture("u_wash", net[1].id)
+            texture("u_hairs", (hairs ?: still).id)
+            texture("u_fine", fine.id)
+            put("u_view", p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
             put("u_turn", *p.turned)
-            put("u_sheet", p.paperX, p.paperY)
+            put("u_net", p.paperX, p.paperY, (1 / (PaintPlan.CELL * p.columns)).toFloat(), (1 / (PaintPlan.CELL * p.rows)).toFloat())
             put("u_mix", p.between)
             put("u_calm", p.calm)
             put("u_share", share)
+            put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, 0f)
+            put("u_rim", *inks.rim)
+            put("u_tex", *inks.tex)
+            put("u_thread", if (hairs == null) 0f else inks.thread[0] * inks.thin(p.camera.zoom), inks.thread[1], inks.thread[2])
+            put("u_pale", *inks.pale)
+            put("u_deep", *inks.deep)
             put("u_paper", *scene.palette.paper)
-            sheet()
+            put("u_ring", *(scene.gaps.firstNotNullOfOrNull { it.on(p.camera) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)))
+        }
+        aim(listOf(out))
+        if (share >= 1f) {
+            forget(1)
+        } else {
             GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFuncSeparate(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE)
         }
-        val ring = scene.gaps.firstNotNullOfOrNull { it.on(camera) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)
-        for ((w, there) in air.warm) {
-            val here = warmths[w.a] ?: continue
-            val next = w.b?.let { warmths[it] }
-            val ground = w.a.ground
-            val ladder = Ladder.of(ground.zoom, air.celsius)
-            val first = ladder.wash(min(w.a.least, w.b?.least ?: w.a.least)) - 1
-            use(warmth).run {
-                texture("u_here", here.id)
-                texture("u_next", (next ?: here).id)
-                texture("u_fine", fine.id)
-                texture("u_broad", broad.id)
-                put("u_view", *view)
-                put("u_turn", *p.turned)
-                put("u_sheet", p.paperX, p.paperY)
-                put("u_move", *ground.move(camera))
-                put("u_cells", ground.columns.toFloat(), ground.rows.toFloat(), AirGround.CELL.toFloat(), if (next == null) 0f else w.over)
-                put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, first.toFloat())
-                GLES30.glUniform3fv(at("u_tints"), Ladder.WASHES, ladder.tints(first), 0)
-                put("u_paper", *scene.palette.paper)
-                put("u_pen", *scene.palette.lines)
-                put("u_ring", *ring)
-                put("u_mix", p.between)
-                put("u_near", PaintTimeline.smooth(6f, 9f, camera.zoom.toFloat()))
-                put("u_share", there * share)
-            }
-            sheet()
-            GLES30.glEnable(GLES30.GL_BLEND)
-        }
-        for ((set, there) in air.strokes) {
-            val buffer = strokes[set] ?: continue
-            use(wind).run {
-                texture("u_fine", fine.id)
-                put("u_move", *set.ground.move(camera))
-                put("u_view", *view)
-                put("u_turn", *p.turned)
-                put("u_sheet", p.paperX, p.paperY)
-                put("u_half", p.width / 2, p.height / 2)
-                put("u_sway", scene.blown, scene.sway, there)
-                put("u_ink", *scene.palette.wind, PaintPalette.WIND * share)
-                put("u_ring", *ring)
-            }
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffer)
-            for (i in 0..1) {
-                GLES30.glEnableVertexAttribArray(i)
-                GLES30.glVertexAttribPointer(i, 4, GLES30.GL_FLOAT, false, PaintStrokes.EACH * 4, i * 16)
-            }
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, set.corners)
-            for (i in 0..1) GLES30.glDisableVertexAttribArray(i)
-        }
+        sheet()
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    private fun warmths(airs: List<PaintAir>) {
-        val wanted = airs.flatMap { a -> a.warm.flatMap { (w, _) -> listOfNotNull(w.a, w.b) } }
-        val gone = warmths.filterKeys { k -> wanted.none { it === k } }
-        free(gone.values.toList())
-        warmths.keys.removeAll(gone.keys)
-        for (w in wanted) warmths.getOrPut(w) {
-            val t = texture(w.ground.columns, w.ground.rows, GLES30.GL_RGBA32F, 16, false)
-            val data = ByteBuffer.allocateDirect(w.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(w.data)
+    /** What is shown of the layers goes onto the chip once, and what is not shown any more leaves it. */
+    private fun hours(airs: List<PaintAir>) {
+        val wanted = airs.flatMap { a -> a.minutes.flatMap { (m, _) -> listOfNotNull(m.a, m.b) } }
+        for ((hour, on) in hours.filterKeys { k -> wanted.none { it === k } }) {
+            free(listOf(on.numbers))
+            if (on.hairs != 0) GLES30.glDeleteBuffers(1, intArrayOf(on.hairs), 0)
+            hours.remove(hour)
+        }
+        if (wanted.isEmpty()) {
+            if (airNet.isNotEmpty()) free(airNet)
+            hairs?.let { free(listOf(it)) }
+            airNet = emptyList()
+            hairs = null
+            laid = null
+        }
+        for (h in wanted) hours.getOrPut(h) {
+            val t = texture(h.ground.columns, h.ground.rows, GLES30.GL_RGBA16F, 8, true)
+            val data = ByteBuffer.allocateDirect(h.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(h.data)
             data.position(0)
             GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GLES30.GL_RGBA, GLES30.GL_FLOAT, data)
-            check("The warmth of an hour")
-            t
-        }
-    }
-
-    /** What is shown of the wind goes onto the chip once, and what is not shown any more leaves it. */
-    private fun strokes(airs: List<PaintAir>) {
-        val wanted = airs.flatMap { a -> a.strokes.map { it.first } }.filter { it.corners > 0 }
-        val all = strokes.entries.iterator()
-        while (all.hasNext()) {
-            val (set, buffer) = all.next()
-            if (wanted.any { it === set }) continue
-            GLES30.glDeleteBuffers(1, intArrayOf(buffer), 0)
-            all.remove()
-        }
-        for (set in wanted) strokes.getOrPut(set) {
             val number = IntArray(1)
-            GLES30.glGenBuffers(1, number, 0)
-            val data = ByteBuffer.allocateDirect(set.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(set.data)
-            data.position(0)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, number[0])
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, set.data.size * 4, data, GLES30.GL_STATIC_DRAW)
-            check("The strokes of the wind")
-            number[0]
+            h.hairs?.takeIf { it.corners > 0 }?.let {
+                GLES30.glGenBuffers(1, number, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, number[0])
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, it.data.capacity(), it.data.duplicate().rewind(), GLES30.GL_STATIC_DRAW)
+            }
+            check("An hour of the air")
+            Hour(t, number[0])
         }
     }
 
@@ -886,6 +927,11 @@ internal class PaintPress(private val text: (String) -> String) {
         private const val NO_NEWS = .10f
         /** Units of the pen's squares: strokes, flecks, ticks. */
         private val SQUARES = doubleArrayOf(16.0, 8.0, 20.0)
+
+        private val SHARED = Regex("(?m)^//\\+ (\\S+)$")
+
+        /** A shader with what it shares with others: each line of it that says `//+ name` stands for that file. */
+        fun whole(name: String, text: (String) -> String) = text(name).replace(SHARED) { text(it.groupValues[1]).trimEnd() }
 
         fun samplers(text: String) = Regex("""uniform (?:highp )?sampler(?:2D|ExternalOES) ([^;]+);""").findAll(text)
             .flatMap { it.groupValues[1].split(",") }.map { it.trim() }.toList()
