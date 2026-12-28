@@ -583,7 +583,7 @@ internal class PaintPress(private val text: (String) -> String) {
                 put("u_sheet", p.paperX, p.paperY)
                 put("u_half", p.width / 2, p.height / 2)
                 put("u_sway", scene.blown, scene.sway, there)
-                put("u_ink", *scene.palette.wind, PaintPalette.windStrength(camera.zoom) * share)
+                put("u_ink", *scene.palette.wind, PaintPalette.WIND * share)
                 put("u_ring", *ring)
             }
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffer)

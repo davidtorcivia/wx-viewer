@@ -12,8 +12,8 @@ data class Touched(
     val warning: String? = null,
 )
 
-/** The words of a reading: [first] in the size of the arrival times, [second] small beneath it. */
-data class SpotWords(val first: String, val second: String?, val step: Int, val kind: PrecipKind) {
+/** The words of a reading: [first] in the size of the arrival times, [second] small beneath it. [ground]: the colour on which they stand. */
+data class SpotWords(val first: String, val second: String?, val step: Int, val kind: PrecipKind, val ground: Int = Halo.PAPER) {
     val spoken get() = listOfNotNull(first, second).joinToString(". ")
 
     /**
@@ -26,7 +26,7 @@ data class SpotWords(val first: String, val second: String?, val step: Int, val 
         while (true) {
             val f = Figure.of(first, second, size, measure)
             val fits = 2 * f.halfWidth <= width - 32
-            if (fits && (f.box(0f, 0f).area <= SHARE * width * height || size <= least) || size < .4f) return f
+            if (fits && (f.box(0f, 0f).area <= SHARE * width * height || size <= least) || size < .4f) return f.copy(ground = ground)
             size = if (size > least) maxOf(least, size * .97f) else size * .97f
         }
     }

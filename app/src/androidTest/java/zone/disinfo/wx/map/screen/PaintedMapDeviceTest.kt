@@ -102,7 +102,7 @@ class PaintedMapDeviceTest {
         DisplayCache.initialize(context)
         // Without any network the page asks only for what was saved.
         runBlocking { DisplayCache.write("radar-frames", "https://$host/api/radar/frames", storm.frames(born).toByteArray()) }
-        saveAir("wind", "gust", "temp", "dewpoint")
+        saveAir("wind", "gust", "temp")
         worlds[host] = storm
         answerHere()
         instrumentation.runOnMainSync {
@@ -331,11 +331,11 @@ class PaintedMapDeviceTest {
         var now = 0.0
         // Fifty-four degrees are a pale ochre.
         await("no wash of the temperature: $now, before it $paper", 90) { now = shot()?.ochre() ?: 0.0; now > paper + 12 }
-        await("the page does not say it: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Temperature. Midmap. 54°, dew point 41°.") }
+        await("the page does not say it: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Temperature. Midmap. 54°.") }
         tap(before.width * .3f, before.height * .45f)
         var heard: String? = null
         await("the touched spot says nothing", 15) { heard = said("map_reading"); heard != null }
-        assertTrue("it says: $heard", heard!!.startsWith("At this spot: 54°. dew point 41°"))
+        assertTrue("it says: $heard", heard!!.startsWith("At this spot: 54°"))
         assertEquals("Play the temperature", said("map_play"))
         signs("temperature")
         choose("rain")
@@ -353,11 +353,11 @@ class PaintedMapDeviceTest {
         await("no strokes of the wind: $ink, before it $none", 90) { ink = shot()?.brown() ?: 0.0; ink > none + .02 }
         val seen = watch("wind") { it.west.painted < .1 && it.west.land > LAND }
         assertTrue("the rain is still there: ${seen.west}, before ${rain.west}", seen.west.painted < rain.west.painted / 2)
-        await("the page does not say the wind: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Wind. Midmap. West 22 mph, gusts 34.") }
+        await("the page does not say the wind: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Wind. Midmap. 22 mph, from the west, gusts 34.") }
         tap(seen.width * .3f, seen.height * .45f)
         var heard: String? = null
         await("the touched spot says nothing", 15) { heard = said("map_reading"); heard != null }
-        assertTrue("it says: $heard", heard!!.startsWith("At this spot: West 22 mph. gusts 34"))
+        assertTrue("it says: $heard", heard!!.startsWith("At this spot: 22 mph. from the west, gusts 34"))
         assertEquals("Play the wind", said("map_play"))
         press("map_play")
         val from = knob()

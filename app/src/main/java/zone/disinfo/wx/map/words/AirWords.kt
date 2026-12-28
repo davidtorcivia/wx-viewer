@@ -9,8 +9,8 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. */
-data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f)
+/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. [ground]: the colour round it. */
+data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f, val ground: Int = Halo.PAPER)
 
 /**
  * The words of a layer of the air: its numbers, which only fade, and the reading of a touched spot. All in one frame, as those of the rain, so that
@@ -68,7 +68,7 @@ class AirWords(private val measure: Measure) {
             base.reading?.let { a *= ease(it.gap(b) / 8) }
             if (a < .004f) continue
             boxes += b
-            letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn)
+            letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn, m.ground)
         }
         val made = base.copy(letters = letters + base.letters, times = boxes, moving = base.moving || shown.any { it.leaving || it.presence < 1f })
         if (made != frame) frame = made

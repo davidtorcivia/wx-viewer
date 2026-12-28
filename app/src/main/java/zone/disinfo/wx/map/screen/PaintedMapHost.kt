@@ -58,6 +58,7 @@ import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.Halo
 import zone.disinfo.wx.map.words.Haste
 import zone.disinfo.wx.map.words.LandBox
 import zone.disinfo.wx.map.words.MapNames
@@ -104,6 +105,9 @@ internal class PaintedMapHost(
 
     /** What the map shows. */
     var layer by mutableStateOf(seat.layer)
+        private set
+    /** The colour on which the word of the layer stands: a wash of the temperature, and else paper. */
+    var under by mutableStateOf(Halo.PAPER)
         private set
     /** The choice of layers stands open. */
     var choosing by mutableStateOf(false)
@@ -562,11 +566,10 @@ internal class PaintedMapHost(
 
     /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
     private fun settle(camera: Camera, around: Surroundings, time: Double) {
-        val peaks = airSheet.peaks
         if (!settled || clock.playing || clock.leading || airSheet.moving || air.at(time) == null) return
         val warm = airSheet.warmth.takeIf { layer == MapLayer.TEMPERATURE }
         val key = listOf(
-            peaks, camera, around, Math.round(time / if (warm == null) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
+            camera, around, Math.round(time / if (warm == null) 1200.0 else STAND), units.windLabel, units.temperatureUnit, frame.type,
             air.at(time)?.a?.key, warm?.a, warm?.b,
         )
         if (key == spotsFor) return
@@ -580,23 +583,30 @@ internal class PaintedMapHost(
                 map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads).size
             }.getOrDefault(0)
         }
+        fun lon(x: Float, y: Float) = World.lon(camera.worldX(x, y))
+        fun lat(x: Float, y: Float) = World.lat(camera.worldY(x, y))
+        under = if (layer != MapLayer.TEMPERATURE) Halo.PAPER else WarmWords.ground(frame.layer) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees }
         if (layer == MapLayer.TEMPERATURE) {
             numbersAt = time
             numbers = warm?.let {
                 val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
-                WarmWords.place(it.spots(ladder), camera, airWords, frame.type, units, around.furniture, named, crossed)
+                val most = AirSpots.soundings(camera.width, camera.height) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees?.toFloat() }
+                WarmWords.place(it.spots(ladder), camera, airWords, frame.type, units, around.furniture, named, most, crossed)
             }.orEmpty()
             return
         }
-        spots = AirSpots.place(peaks.map { it.x to it.y }, camera, WindWords.box(airWords, frame.type, units), around.furniture, named) { crossed(it) > 0 }
+        // Below that no stroke is drawn to which a number could belong.
+        val all = AirSpots.soundings(camera.width, camera.height) { x, y -> air.wind(lon(x, y), lat(x, y), time)?.mph?.toFloat() }
+        spots = AirSpots.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, 3f) { crossed(it) > 0 }
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
 
-    /** What a layer of the air says of a spot. There is room for one smaller line, and a warning comes before gusts and dew. */
+    /** What a layer of the air says of a spot. There is room for one smaller line, and a warning comes before the way of the wind. */
     private fun airWords(at: Touched, time: Double): SpotWords {
         val (first, second) = air.words(World.lon(at.x), World.lat(at.y), time, units) ?: ((if (air.whole) "No ${layer.said}" else "On its way") to null)
-        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN)
+        val wash = if (layer == MapLayer.TEMPERATURE) air.warmth(World.lon(at.x), World.lat(at.y), time) else null
+        return SpotWords(first, at.warning ?: second, 0, PrecipKind.RAIN, wash?.let { WarmWords.ground(it.degrees.toFloat()) } ?: Halo.PAPER)
     }
 
     /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */

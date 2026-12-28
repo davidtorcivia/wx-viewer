@@ -17,7 +17,7 @@ import zone.disinfo.wx.ui.RadarGrid
 internal enum class MapLayer(val word: String, val field: String?, val beside: String?) {
     RAIN("Rain", null, null),
     WIND("Wind", "wind", "gust"),
-    TEMPERATURE("Temperature", "temp", "dewpoint");
+    TEMPERATURE("Temperature", "temp", null);
 
     /** In a sentence. */
     val said get() = word.lowercase()
@@ -93,11 +93,12 @@ internal data class WindAt(val east: Double, val north: Double, val gust: Double
     /** Where it comes from. */
     val from: String get() = WAYS[Math.floorMod(((Math.toDegrees(atan2(-east, -north)) / 45).roundToInt()), 8)]
 
-    /** "West 14 mph", and below it "gusts 21" where they are stronger. */
+    /** "14 mph", and below it "from the west, gusts 21" where they are stronger. */
     fun words(units: DisplayUnits): Pair<String, String?> {
         val speed = units.toWind(mph).roundToInt()
         val most = gust?.let { units.toWind(it).roundToInt() }?.takeIf { it > speed }
-        return (if (speed < 1) "Calm" else "$from $speed ${units.windLabel}") to most?.let { if (speed < 1) "gusts $it ${units.windLabel}" else "gusts $it" }
+        return if (speed < 1) "Calm" to most?.let { "gusts $it ${units.windLabel}" }
+        else "$speed ${units.windLabel}" to listOfNotNull("from the ${from.lowercase()}", most?.let { "gusts $it" }).joinToString(", ")
     }
 
     private companion object {
@@ -105,10 +106,9 @@ internal data class WindAt(val east: Double, val north: Double, val gust: Double
     }
 }
 
-/** Degrees Fahrenheit at one spot, and those at which its air would turn to dew. */
-internal data class WarmthAt(val degrees: Double, val dew: Double?) {
-    /** "41°", and below it "dew point 30°". */
-    fun words(units: DisplayUnits) = "${said(units, degrees)}" to dew?.let { "dew point ${said(units, it)}" }
+/** Degrees Fahrenheit at one spot. */
+internal data class WarmthAt(val degrees: Double) {
+    fun words(units: DisplayUnits) = said(units, degrees) to null
 
     companion object {
         /** Never "-0°". */
@@ -269,7 +269,7 @@ internal class MapAir(
 
     /** The warmth at a spot; null where the server's sheet does not reach, or is not here. */
     fun warmth(lon: Double, lat: Double, time: Double): WarmthAt? =
-        read(row, lon, lat, time) { it.scalar(lon, lat) }?.let { WarmthAt(it, read(beside, lon, lat, time) { b -> b.scalar(lon, lat) }) }
+        read(row, lon, lat, time) { it.scalar(lon, lat) }?.let(::WarmthAt)
 
     /** What the layer says of a spot, in a word and a smaller one below it. */
     fun words(lon: Double, lat: Double, time: Double, units: DisplayUnits): Pair<String, String?>? = when (layer) {

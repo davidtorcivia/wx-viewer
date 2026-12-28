@@ -25,6 +25,8 @@ data class Letter(
     val alpha: Float,
     /** Degrees clockwise by which it stands aslant, about its own middle. */
     val turn: Float = 0f,
+    /** The ground on which it stands: its rim has the colour of that, so that it is no patch of paper on a wash. */
+    val ground: Int = Halo.PAPER,
 )
 
 /**
@@ -42,6 +44,7 @@ data class Figure(
     val halfWidth: Float,
     val up: Float,
     val down: Float,
+    val ground: Int = Halo.PAPER,
 ) {
     /** Under a g, p or y the small word stands a little lower. */
     private val drop get() = if (caption != null && deep(time)) timeSize * .14f else 0f
@@ -59,6 +62,7 @@ data class Figure(
                 Face.SURVEY,
                 color,
                 alpha,
+                ground = ground,
             )
         if (caption != null)
             into +=
@@ -71,6 +75,7 @@ data class Figure(
                     Face.SURVEY_ITALIC,
                     color,
                     alpha,
+                    ground = ground,
                 )
     }
 

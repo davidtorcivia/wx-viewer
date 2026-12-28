@@ -56,17 +56,17 @@ internal fun Density.mapType(size: Float, weight: Int): TextStyle {
 internal fun Modifier.at(b: GlassBox) = absoluteOffset(b.left.dp, b.top.dp).size((b.right - b.left).dp, (b.bottom - b.top).dp)
 
 /** Words on the bare map: first their own thin rim of paper, then the ink. */
-internal fun DrawScope.haloed(text: TextLayoutResult, at: Offset = Offset.Zero, ink: Boolean = true) {
+internal fun DrawScope.haloed(text: TextLayoutResult, at: Offset = Offset.Zero, ink: Boolean = true, ground: Color = Survey.paper) {
     for ((wide, thick) in Halo.rims)
-        drawText(text, Survey.paper, at, thick, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawText(text, ground, at, thick, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     // Said outright: a text keeps the style it was last drawn in, and that was the widest pen.
     if (ink) drawText(text, topLeft = at, drawStyle = Fill)
 }
 
 /** A sign drawn with the pen, and its rim. [thick] 0: filled. */
-internal fun DrawScope.haloed(sign: Path, thick: Float, color: Color = Survey.ink) {
+internal fun DrawScope.haloed(sign: Path, thick: Float, color: Color = Survey.ink, ground: Color = Survey.paper) {
     for ((wide, dense) in Halo.rims)
-        drawPath(sign, Survey.paper, dense, Stroke((thick + wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(sign, ground, dense, Stroke((thick + wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     drawPath(sign, color, style = if (thick == 0f) Fill else Stroke(thick.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
@@ -85,22 +85,24 @@ internal fun HaloText(text: String, style: TextStyle, modifier: Modifier = Modif
 }
 
 /**
- * A word that stands on the land for good. Under it the paper is cleared softly, wider than by the rim of the other words, so that no road and no
- * border of the land runs into its letters; what is cleared has the shape of the letters and no edge. [underlined]: with a stroke of red under it.
+ * A word that stands on the land for good. Its rim is a little wider than that of the other words, so that no road and no border of the land runs
+ * into its letters, and it has the colour of the [ground] it stands on. [underlined]: with a stroke of red under it. [opens]: a small notch cut
+ * after it says that there is more beneath.
  */
 @Composable
-internal fun Clearing(text: String, style: TextStyle, modifier: Modifier = Modifier, underlined: Boolean = false) {
+internal fun Clearing(text: String, style: TextStyle, modifier: Modifier = Modifier, underlined: Boolean = false, opens: Boolean = false, ground: Color = Survey.paper) {
     var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text,
         modifier.clearAndSetSemantics {}.drawBehind {
             val word = laid ?: return@drawBehind
-            for (wide in CLEARED) drawText(word, Survey.paper, Offset.Zero, .20f, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            haloed(word, ink = false)
+            for (wide in CLEARED) drawText(word, ground, Offset.Zero, .30f, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            haloed(word, ink = false, ground = ground)
+            if (opens) translate(size.width + MapFrame.NOTCH_AWAY.dp.toPx(), word.firstBaseline - style.fontSize.toPx() * .24f) { haloed(Signs.notch(1.dp.toPx()), 0f, ground = ground) }
             if (underlined) {
                 val y = word.firstBaseline + 5.dp.toPx()
                 for ((wide, thick) in Halo.rims)
-                    drawLine(Survey.paper, Offset(0f, y), Offset(size.width, y), (wide + 1.4f).dp.toPx(), StrokeCap.Round, alpha = thick)
+                    drawLine(ground, Offset(0f, y), Offset(size.width, y), (wide + 1.4f).dp.toPx(), StrokeCap.Round, alpha = thick)
                 drawLine(Survey.red, Offset(0f, y), Offset(size.width, y), 1.6.dp.toPx(), StrokeCap.Round)
             }
         },
@@ -113,7 +115,7 @@ internal fun Clearing(text: String, style: TextStyle, modifier: Modifier = Modif
 }
 
 /** dp, the widest first: many thin coats of paper, so that no rim of them is seen. */
-private val CLEARED = listOf(30f, 26f, 22f, 18.5f, 15.5f, 13f, 11f, 9f)
+private val CLEARED = listOf(13f, 11.5f, 10f, 8.5f)
 
 /** The signs of the page, drawn about their own middle, dp. */
 internal object Signs {
@@ -124,6 +126,12 @@ internal object Signs {
     private fun Path.way(vararg p: Float) {
         moveTo(p[0], p[1])
         for (i in 2 until p.size step 2) lineTo(p[i], p[i + 1])
+    }
+
+    /** One cut of the knife, open upwards, [MapFrame.NOTCH] wide about its middle; [d]: dots of a dp. */
+    fun notch(d: Float) = Path().apply {
+        way(-3.2f * d, -1.9f * d, 0f, .5f * d, 3.2f * d, -1.9f * d, 0f, 2.9f * d)
+        close()
     }
 
     val search: DrawScope.() -> Unit = {

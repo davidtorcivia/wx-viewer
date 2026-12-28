@@ -45,25 +45,26 @@ void main() {
     if (u_cells.w > 0.) a = mix(a, cell(u_next, i, at - vec2(i)), u_cells.w);
 
     // How steep it is on the glass; where it is all but flat a line has no place to be sure of.
-    float steep = max(length(a.yz) / sqrt(k2), .004), sure = smoothstep(.006, .03, steep);
-    float push = (n.r * 2.2 + v.x * 1.1) * min(1., steep / .03), t = a.x + push * steep;
+    float steep = max(length(a.yz) / sqrt(k2), .0012), sure = smoothstep(.0014, .005, steep);
+    float push = (n.r * 1.6 + v.x * .8) * min(1., steep / .03), t = a.x + clamp(push * steep, -.4, .4);
     float k = floor((t - u_ladder.y) / u_ladder.x);
     if (t < line(k)) k -= 1.;
     float low = t - line(k), high = line(k + 1.) - t, up = step(low, high), value = up > .5 ? line(k) : line(k + 1.);
     float away = (up > .5 ? low : -high) / steep;
-    vec3 wash = mix(tint(k - up), tint(k - up + 1.), smoothstep(-.8, .8, away));
-    // Each wash was laid from the freezing line outwards, so its pigment gathers where it begins.
+    vec3 wash = mix(tint(k - up), tint(k - up + 1.), smoothstep(-.5, .5, away));
+    // Each wash is one flat tone. It was laid from the freezing line outwards, so its pigment stands in a narrow pool where it begins.
     float side = value < 33. ? -away : away, begun = max(side, 0.);
-    float pool = (exp(-begun / 1.6) * .55 + exp(-begun / 7.) * .45) * smoothstep(-.7, .5, side) * sure;
-    float body = 1. + w.y * .34 + v.z * .20 + grain * .42 + n.g * .10;
-    vec3 color = u_paper * pow(max(wash / u_paper, .02), vec3(body + pool * mix(.42, .75, u_near)));
-    bool ice = abs(value - 32.) < .01;
-    float wide = ice ? 1.5 : mix(.62, 1., u_near);
+    float pool = (exp(-begun / 1.4) * .6 + exp(-begun / mix(6., 22., u_near)) * .4) * smoothstep(-.5, .5, side) * sure;
+    float body = 1. + w.y * .12 + v.z * .06 + grain * .30 + n.g * .08;
+    vec3 color = u_paper * pow(max(wash / u_paper, .02), vec3(body + pool * mix(.55, 1.1, u_near)));
+    // One pen for all lines, and one firm line where water freezes.
+    float wide = abs(value - 32.) < .01 ? 2.1 : .95;
     float ink = clamp((wide * .5 - abs(away)) / u_view.x + .5, 0., 1.);
-    if (ice && away < 0.) ink = max(ink, .75 * clamp((.21 - abs(-away - 2.4)) / u_view.x + .5, 0., 1.));
-    color = mix(color, u_pen, clamp(ink * sure * (.80 + n.b * .5), 0., 1.) * .86);
-    // Where the numbers end the brush ran dry: in long uneven tongues, not along a line.
-    float left = smoothstep(4., 52., a.w + w.x * 70. + v.y * 34. + n.r * 9.) * smoothstep(-14., 6., a.w);
+    color = mix(color, u_pen, clamp(ink * sure * (.92 + n.b * .3), 0., 1.) * .88);
+    // Where the numbers end the wash was wiped thinner and then cut: beyond the cut there is nothing.
+    float edge = a.w - 14. + w.x * 22. + v.y * 9. + n.r * 2.;
+    float left = mix(.42, 1., smoothstep(0., 46., edge)) + .34 * exp(-max(edge, 0.) / 1.6);
+    left = min(left, 1.) * clamp(edge / u_view.x + .5, 0., 1.);
     left *= smoothstep(0., 7., length(s - u_ring.xy) - u_ring.z - 1.);
     o = vec4(mix(u_paper, color, left) * (1. + grain * .045 + n.g * .018), u_share);
 }

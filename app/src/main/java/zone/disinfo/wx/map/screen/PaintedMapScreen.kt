@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -236,7 +237,7 @@ internal fun PaintedMapScreen(
                 }
             )
             Heard(host, frame)
-            LayerChoice(host.layer, host.choosing, frame, onOpen = host::choose, onLayer = host::show)
+            LayerChoice(host.layer, host.choosing, frame, host.under, onOpen = host::choose, onLayer = host::show)
             MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
             MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
             if (host.strayed)
@@ -283,7 +284,7 @@ internal fun PaintedMapScreen(
 
 /** What the map shows, as a word on the land; a touch opens the others beneath it. Only while they are open is there more than one. */
 @Composable
-private fun LayerChoice(layer: MapLayer, open: Boolean, frame: MapFrame, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
+private fun LayerChoice(layer: MapLayer, open: Boolean, frame: MapFrame, ground: Int, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
     BackHandler(open) { onOpen(false) }
     val style = with(LocalDensity.current) { mapType(frame.layerSize, 640) }
     val words = if (open) MapLayer.entries else listOf(layer)
@@ -298,7 +299,7 @@ private fun LayerChoice(layer: MapLayer, open: Boolean, frame: MapFrame, onOpen:
                 .semantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
             Alignment.CenterStart,
         ) {
-            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer)
+            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = Color(ground))
         }
 }
 

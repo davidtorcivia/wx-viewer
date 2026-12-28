@@ -29,8 +29,71 @@ internal class PaintWarmth(override val ground: AirGround, val data: FloatArray)
          */
         fun soft(zoom: Double) = (5 * 2.0.pow((zoom - 4) * .45)).coerceIn(5.0, 28.0)
 
+        /** dp: a patch that is less than this wide each way is too small for a line of its own. */
+        private const val ISLAND = 46.0
+        /** How far past the line it is filled, in parts of the way to the next: nearer to it the pen, which is broad on a steep slope, would still blot. */
+        private const val PAST = .42f
+        private const val AROUND = 7
+
+        /**
+         * Small patches on the far side of a line of [ladder] are filled up to it, so that no line runs round a speck: their numbers stay on the
+         * side of all that lies around. What touches the end of the ground may go on beyond it, and stays.
+         */
+        internal fun fill(t: FloatArray, columns: Int, rows: Int, ladder: Ladder) {
+            val most = (ISLAND * ISLAND / (AirGround.CELL * AirGround.CELL)).toInt()
+            var low = Float.MAX_VALUE
+            var high = -Float.MAX_VALUE
+            for (v in t) {
+                low = min(low, v)
+                high = max(high, v)
+            }
+            val queue = IntArray(t.size)
+            for (k in ladder.wash(low) + 1..ladder.wash(high)) {
+                val line = ladder.line(k)
+                val past = PAST * min(ladder.line(k + 1) - line, line - ladder.line(k - 1))
+                val seen = BooleanArray(t.size)
+                for (from in t.indices) {
+                    if (seen[from]) continue
+                    val above = t[from] >= line
+                    var head = 0
+                    var tail = 0
+                    var rim = false
+                    queue[tail++] = from
+                    seen[from] = true
+                    while (head < tail) {
+                        val o = queue[head++]
+                        val i = o % columns
+                        val j = o / columns
+                        if (i == 0 || j == 0 || i == columns - 1 || j == rows - 1) rim = true
+                        fun next(n: Int) {
+                            if (seen[n] || t[n] >= line != above) return
+                            seen[n] = true
+                            queue[tail++] = n
+                        }
+                        if (i > 0) next(o - 1)
+                        if (i < columns - 1) next(o + 1)
+                        if (j > 0) next(o - columns)
+                        if (j < rows - 1) next(o + columns)
+                    }
+                    if (rim || tail >= most) continue
+                    for (n in 0 until tail) t[queue[n]] = if (above) line - past else line + past
+                    // What lay round about was all but on the line, and the tremor of the pen would still find specks of it there: it is
+                    // moved off too, less and less with the distance, so that no new slope stands there.
+                    for (n in 0 until tail) for (j in -AROUND..AROUND) for (i in -AROUND..AROUND) {
+                        val x = queue[n] % columns + i
+                        val y = queue[n] / columns + j
+                        val left = 1 - hypot(i.toFloat(), j.toFloat()) / (AROUND + 1)
+                        if (x !in 0 until columns || y !in 0 until rows || left <= 0) continue
+                        val o = y * columns + x
+                        if (above && t[o] < line) t[o] = min(t[o], line - past * left)
+                        if (!above && t[o] >= line) t[o] = max(t[o], line + past * left)
+                    }
+                }
+            }
+        }
+
         /** Some tens of milliseconds of work; where no number is known, nothing but the end of them. */
-        fun of(ground: AirGround, grid: RadarGrid): PaintWarmth {
+        fun of(ground: AirGround, grid: RadarGrid, celsius: Boolean = false): PaintWarmth {
             val columns = ground.columns
             val rows = ground.rows
             val out = FloatArray(columns * rows * EACH)
@@ -42,6 +105,7 @@ internal class PaintWarmth(override val ground: AirGround, val data: FloatArray)
             val t = net.layers[0]
             val scale = grid.meta.scale.toFloat()
             for (o in t.indices) t[o] /= scale
+            fill(t, columns, rows, Ladder.of(ground.zoom, celsius))
             for (j in 0 until rows) for (i in 0 until columns) {
                 val o = j * columns + i
                 val west = max(i - 1, 0)

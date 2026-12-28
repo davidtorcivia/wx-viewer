@@ -87,7 +87,7 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
                 pen.style = Paint.Style.STROKE
                 pen.strokeJoin = Paint.Join.ROUND
                 for ((wide, thick) in Halo.rims) {
-                    pen.color = Halo.PAPER
+                    pen.color = l.ground
                     pen.alpha = (l.alpha * thick * 255).toInt()
                     pen.strokeWidth = wide * d
                     draw(l)

@@ -58,7 +58,7 @@ internal data class MapFrame(
 
     /** The word that says what is shown, top left, in a room for the finger. It is large already, so it grows only as far as every glass allows. */
     val layerSize = LAYER * minOf(type, LEAST)
-    val layer = Box(left + 6, top, left + 6 + 12 + LAYER_WIDE * layerSize, top + ROW)
+    val layer = Box(left + 6, top, left + 6 + 12 + LAYER_WIDE * layerSize + NOTCH_AWAY, top + ROW)
 
     /** Beside it TalkBack finds what the weather does; nothing is seen there. */
     val spoken = Box(layer.right, top, search.left - 6, top + ROW)
@@ -121,6 +121,9 @@ internal data class MapFrame(
         /** The word for what the map shows, how wide the longest may be in parts of its size, and the height of its room for the finger. */
         const val LAYER = 19f
         private const val LAYER_WIDE = 6.4f
+        /** The notch after it, dp from the last letter to its middle, and its width. */
+        const val NOTCH_AWAY = 8f
+        const val NOTCH = 6.4f
         /** Letters of the word over the rain, and one more: only there arrival times share the glass with it. */
         private const val RAIN = 5
         const val ROW = 48f
@@ -157,7 +160,7 @@ internal data class MapFrame(
             val rim = 2 * Halo.reach
             fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
             val wide = across.coerceAtMost(WIDEST)
-            val layer = words(letters, LAYER * minOf(type, LEAST))
+            val layer = words(letters, LAYER * minOf(type, LEAST)) + (NOTCH_AWAY + NOTCH / 2) * (NOTCH + rim)
             val tabs = 5 * (SIGN + rim) * (SIGN + rim)
             val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
             return (tabs + layer + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)

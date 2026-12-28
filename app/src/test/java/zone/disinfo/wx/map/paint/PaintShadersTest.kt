@@ -53,8 +53,6 @@ class PaintShadersTest {
         assertEquals(1, Regex("""\btexture\(""").findAll(shaders.getValue("wind.frag")).count())
         assertEquals(0, Regex("""\btexture\(""").findAll(shaders.getValue("wind.vert")).count())
         // Over a city its ink steps back behind streets and names.
-        assertEquals(.90f, PaintPalette.windStrength(6.0), 1e-4f)
-        assertEquals(.56f, PaintPalette.windStrength(10.5), 1e-4f)
     }
 
     /** The warmth: four cells an hour, and only while it goes over into another a second one. */

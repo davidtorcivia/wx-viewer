@@ -19,6 +19,7 @@ import zone.disinfo.wx.map.paint.Warm
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.Halo
 import zone.disinfo.wx.map.words.JvmMeasure
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarFrames
@@ -82,9 +83,9 @@ class MapAirTest {
 
     @Test
     fun theWindIsToldInFewWords() {
-        assertEquals("West 14 mph" to "gusts 21", WindAt(14.0, 0.0, 21.2).words(UnitPreferences()))
-        assertEquals("North 23 km/h" to null, WindAt(0.0, -14.0, null).words(UnitPreferences(windUnit = WindUnit.KMH)))
-        assertEquals("Southeast 14 mph" to null, WindAt(-10.0, 10.0, 14.0).words(UnitPreferences()))
+        assertEquals("14 mph" to "from the west, gusts 21", WindAt(14.0, 0.0, 21.2).words(UnitPreferences()))
+        assertEquals("23 km/h" to "from the north", WindAt(0.0, -14.0, null).words(UnitPreferences(windUnit = WindUnit.KMH)))
+        assertEquals("14 mph" to "from the southeast", WindAt(-10.0, 10.0, 14.0).words(UnitPreferences()))
         assertEquals("Calm" to "gusts 6 mph", WindAt(.2, .1, 6.0).words(UnitPreferences()))
         val ways = listOf(0.0 to -1.0, -1.0 to -1.0, -1.0 to 0.0, -1.0 to 1.0, 0.0 to 1.0, 1.0 to 1.0, 1.0 to 0.0, 1.0 to -1.0)
         assertEquals(listOf("North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"), ways.map { (u, v) -> WindAt(u * 9, v * 9, null).from })
@@ -92,9 +93,9 @@ class MapAirTest {
 
     @Test
     fun theWarmthIsToldInFewWords() {
-        assertEquals("41°" to "dew point 30°", WarmthAt(41.2, 29.8).words(UnitPreferences()))
-        assertEquals("5°" to null, WarmthAt(41.0, null).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
-        assertEquals("0°" to null, WarmthAt(31.8, null).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
+        assertEquals("41°" to null, WarmthAt(41.2).words(UnitPreferences()))
+        assertEquals("5°" to null, WarmthAt(41.0).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
+        assertEquals("0°" to null, WarmthAt(31.8).words(UnitPreferences(temperatureUnit = TemperatureUnit.C)))
         assertEquals("Freezing", WarmWords.text(32f, UnitPreferences()))
         assertEquals("-4°", WarmWords.text(24.8f, UnitPreferences(temperatureUnit = TemperatureUnit.C)))
         assertEquals(MapLayer.TEMPERATURE, MapLayer.of("TEMPERATURE"))
@@ -141,7 +142,8 @@ class MapAirTest {
             listOf(spot(310f, 190f, 34f), spot(100f, 600f, 34f)),
             listOf(spot(250f, 700f, 36f)),
         )
-        fun set(roads: (Box) -> Int) = WarmWords.place(lines, camera, words, 1f, UnitPreferences(), listOf(sign), listOf(name), roads)
+        var warmest = emptyList<AirSpots.Sounding>()
+        fun set(roads: (Box) -> Int) = WarmWords.place(lines, camera, words, 1f, UnitPreferences(), listOf(sign), listOf(name), warmest, roads)
         val free = set { 0 }
         assertEquals(listOf("Freezing", "34°", "36°"), free.map { it.text })
         assertEquals(60f, free.first().turn, 0f)
@@ -150,6 +152,20 @@ class MapAirTest {
         // Roads: one may be crossed where there would be no numbers, two meet nowhere under one.
         assertEquals(3, set { 1 }.size)
         assertTrue(set { 2 }.isEmpty())
+        // The warmest spot has its own number, and none where a line says the same already.
+        warmest = listOf(AirSpots.Sounding(60f, 45f, 37.2f), AirSpots.Sounding(200f, 520f, 37.1f), AirSpots.Sounding(300f, 520f, 36.4f))
+        val top = set { 0 }.last()
+        assertEquals("37°", top.text)
+        assertEquals(200f, camera.screenX(top.x, top.y), .01f)
+        assertEquals(WarmWords.ground(37.1f), top.ground)
+        warmest = listOf(AirSpots.Sounding(200f, 520f, 36.2f))
+        assertEquals(3, set { 0 }.size)
+        // A line has one number, however long it is.
+        assertEquals(1, WarmWords.place(listOf(listOf(spot(90f, 200f, 34f), spot(300f, 700f, 34f))), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size)
+        // The word of the layer has the ground it stands on, and paper where that ends beside it.
+        val room = Box(0f, 40f, 140f, 88f)
+        assertEquals(WarmWords.ground(50f), WarmWords.ground(room) { _, _ -> 50.0 })
+        assertEquals(Halo.PAPER, WarmWords.ground(room) { _, y -> if (y < 100) 50.0 else null })
         assertEquals(-60f, AirWords.upright(120f), 0f)
         assertEquals(80f, AirWords.upright(-100f), 0f)
     }
@@ -223,21 +239,33 @@ class MapAirTest {
     fun numbersKeepOffSignsNamesRoadsAndEachOther() {
         val camera = Camera(.27, .39, 9.4, 412f, 892f)
         fun box(x: Float, y: Float) = Box(x - 14, y - 9, x + 14, y + 9)
-        fun at(x: Float, y: Float) = camera.worldX(x, y) to camera.worldY(x, y)
         val sign = Box(0f, 0f, 140f, 60f)
         val name = Box(180f, 380f, 240f, 402f)
         // Roads run along the middle and across it.
         val road = { b: Box -> b.top < 500 && b.bottom > 500 || b.left < 300 && b.right > 300 }
-        val set = AirSpots.place(listOf(at(70f, 40f), at(206f, 392f), at(210f, 384f), at(300f, 500f), at(100f, 700f)), camera, ::box, listOf(sign), listOf(name), road)
+        // Strongest in the lower right, nothing known on the left rim.
+        fun value(x: Float, y: Float) = if (x < 20) null else 10 + x / 20 + y / 60
+        val all = AirSpots.soundings(412f, 892f, ::value)
+        assertTrue(all.all { it.x > 60 } && all.zipWithNext().all { (a, b) -> a.value >= b.value })
+        val set = AirSpots.place(all, camera, ::box, listOf(sign), listOf(name), road = road)
         val boxes = set.map { (x, y) -> box(camera.screenX(x, y), camera.screenY(x, y)) }
-        assertTrue(boxes.size in 3..12)
+        assertEquals(AirSpots.MOST, boxes.size)
+        val top = all.first { s -> box(s.x, s.y).let { !road(it) && it.inside(Box(0f, 0f, 412f, 892f)) >= 10 } }
+        assertEquals(top.x, camera.screenX(set[0].first, set[0].second), .01f)
+        assertEquals(top.y, camera.screenY(set[0].first, set[0].second), .01f)
+        val says = boxes.map { b -> Math.round(value((b.left + b.right) / 2, (b.top + b.bottom) / 2)!!) }
         for ((i, b) in boxes.withIndex()) {
             assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 4.9f && !road(b))
-            for (j in 0 until i) assertTrue(b.gap(boxes[j]) > 30)
+            for (j in 0 until i) {
+                val far = Math.hypot((b.left - boxes[j].left).toDouble(), (b.top - boxes[j].top).toDouble())
+                assertTrue("$far", far >= 104 && says[i] != says[j])
+            }
         }
+        // A wind that is hardly one has no number.
+        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList(), least = 99f) { false }.isEmpty())
         // Where a road is everywhere there is no number, and the land is not asked without end.
         var asks = 0
-        assertTrue(AirSpots.place(List(12) { at(60f + 25 * it, 100f + 50 * it) }, camera, ::box, emptyList(), emptyList()) { asks++; true }.isEmpty())
+        assertTrue(AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { asks++; true }.isEmpty())
         assertTrue("$asks", asks <= 48)
     }
 }

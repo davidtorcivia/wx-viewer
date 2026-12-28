@@ -147,11 +147,11 @@ class MapFrameTest {
 
     @Test
     fun `a layer of the air leaves four fifths of the map too`() {
-        val long = SpotWords("Northwest 54 mph", "Flash Flood Warning until 10:15 AM", 0, PrecipKind.RAIN)
+        val long = SpotWords("54 mph", "Flash Flood Warning until 10:15 AM", 0, PrecipKind.RAIN)
         for (glass in all) for (layer in MapLayer.entries.drop(1)) {
             val f = glass.copy(letters = layer.word.length)
             assertTrue("${f.type} of $f", f.type >= minOf(f.largeType, 1.3f))
-            assertTrue("$layer at ${f.layerSize}", 12 + JvmMeasure.page(layer.word, f.layerSize) <= f.layer.right - f.layer.left)
+            assertTrue("$layer at ${f.layerSize}", 12 + JvmMeasure.page(layer.word, f.layerSize) + MapFrame.NOTCH_AWAY + MapFrame.NOTCH / 2 <= f.layer.right - f.layer.left)
             val figure = long.figure(f.type, f.width, f.height, JvmMeasure)
             assertTrue("${figure.halfWidth} on $f", 2 * figure.halfWidth <= f.width - 32)
             if (f.height < 700) continue

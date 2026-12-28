@@ -42,11 +42,11 @@ class PaintWindTest {
         var broad = 0f
         s.each { c ->
             assertEquals(44.7f, c[6], .3f)
-            // The way across a stroke is north and south, but for the half barb.
+            // The way across a stroke is north and south, but for the barbs.
             if (abs(c[2]) < .01f) assertEquals(1f, abs(c[3]), .01f)
             broad = maxOf(broad, abs(c[4]))
         }
-        assertEquals(1.75f * (1 + .3f * PaintStrokes.near(6.0)), broad, .12f)
+        assertEquals(1.75f * (1 + 1.1f * PaintStrokes.near(6.0)), broad, .2f)
         // Within a stroke the tail comes first, and its thickest place is behind the middle.
         val one = ArrayList<FloatArray>()
         s.each { c -> if (c[7] == s.data[7]) one += c }
@@ -106,12 +106,34 @@ class PaintWindTest {
     }
 
     @Test
-    fun theStrongestSpotsAreKnown() {
-        val s = PaintStrokes.of(AirGround.around(camera), wind { lon, lat -> (10 + 30 * Math.exp(-((lon + 84.5) * (lon + 84.5) + (lat - 38) * (lat - 38)) / .5)).roundToInt() to 0 })!!
-        val top = s.gusty.first()
-        assertEquals(-84.5, top.x * 360 - 180, .12)
-        assertEquals(38.0, PaintCamera.lat(top.y), .12)
-        assertTrue("${top.mph}", top.mph in 38f..45f)
+    fun aStrokeWithACornerIsNotDrawn() {
+        fun line(bend: Double) = FloatArray(80).also { p ->
+            var way = 0.0
+            for (i in 1 until 40) {
+                if (i == 20) way += bend
+                p[2 * i] = p[2 * i - 2] + (1.5 * Math.cos(way)).toFloat()
+                p[2 * i + 1] = p[2 * i - 1] + (1.5 * Math.sin(way)).toFloat()
+            }
+        }
+        assertFalse(PaintStrokes.kinked(line(0.0)))
+        assertFalse(PaintStrokes.kinked(line(.4)))
+        assertTrue(PaintStrokes.kinked(line(1.2)) && PaintStrokes.kinked(line(-2.5)))
+        assertFalse("too short to have one", PaintStrokes.kinked(FloatArray(8)))
+    }
+
+    @Test
+    fun overACityNoTwoStrokesAreAlikeAndThereAreRests() {
+        val s = PaintStrokes.of(AirGround.around(camera.copy(zoom = 9.5)), wind { _, _ -> 16 to 16 })!!
+        val long = HashMap<Float, Float>()
+        s.each { c -> long[c[7]] = maxOf(long[c[7]] ?: 0f, c[5]) }
+        val all = long.values.sorted()
+        assertTrue("${all[all.size / 10]} to ${all[all.size * 9 / 10]}", all[all.size * 9 / 10] > 2.2 * all[all.size / 10])
+        // Of squares of 32 dp some have no ink at all.
+        val ground = s.ground
+        val inked = HashSet<Pair<Int, Int>>()
+        s.each { c -> inked += Math.floorDiv(c[0].toInt(), 32) to Math.floorDiv(c[1].toInt(), 32) }
+        val squares = ground.columns * AirGround.CELL * ground.rows * AirGround.CELL / 32 / 32
+        assertTrue("${inked.size} of $squares", inked.size / squares in .45.. .88)
     }
 
     @Test

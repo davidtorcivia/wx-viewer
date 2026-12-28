@@ -92,13 +92,14 @@ freezing rain, for the radar cannot tell (`MapFrost`).
 The word top left (`MapLayer`) says what lies on the paper. A tap opens the others under it, each with 48 dp for the finger, the one that is
 shown underlined in red; a tap beside them closes the choice. Rain is the first word and what opens at first; after that the last choice is kept,
 for all places alike (`MapSeat.layer`). One layer is shown at a time. The names of the land step aside for these words, and under them the paper
-is cleared in many thin coats in the shape of the letters (`Clearing`), so that no road runs into them and no edge is seen. Another layer comes over
+is cleared closely in the shape of the letters, in the colour of what lies there (`Clearing`), so that no road runs into them and no cloud of paper stands
+on a wash. While the choice is closed a small notch cut after the word says that it opens. Another layer comes over
 the one before within .6 seconds. Hatching, land, scale and signs are the same for all.
 
-**Wind** is brown ink on bare paper, cut like the currents of an old chart (`PaintStrokes`). Each stroke lies along the wind, thin at its tail,
-broadest at three quarters, with half a barb at its head. The stronger the wind, the longer, broader and closer they lie; below 1.2 miles an hour
-there are none. Down each stroke runs a slow swell, as fast as its wind. Over a city the strokes lie wider apart and their ink is a third weaker, so
-that streets and names stay first.
+**Wind** is burnt sienna on bare paper, cut like the currents of an old chart (`PaintStrokes`). Each stroke lies along the wind, thin at its tail,
+broadest at three quarters, with a barb on either side of its head. The stronger the wind, the longer, broader and closer they lie; below 1.2 miles an hour
+there are none. Down each stroke runs a slow swell, as fast as its wind. Over a city the strokes are broader, of many lengths,
+wider apart and with rests between them; streets and names are printed over them. A stroke that would have a corner, in a whirl too small to be drawn, is left out.
 
 - They are worked out on a piece of ground that reaches 128 dp beyond the glass (`AirGround`), off the main thread, and painted into the same picture as
   the rain, so that they move with the land. A piece serves until less than 40 dp of it are left or the zoom is a third of a step away.
@@ -107,23 +108,23 @@ that streets and names stay first.
 - The swell is drawn thirty times a second, and stops a minute after the last touch: a map left lying costs nothing. With reduced motion the strokes
   stand like an engraving from the start.
 - Where the server's numbers end the strokes end here and there, not along a line.
-- A few numerals stand among them, where the wind is strongest round about (`AirSpots`), one of them with its unit. None stands on a name, a sign or a
+- Up to five numerals stand among them (`AirSpots`): the first on the strongest wind that finds room, with its unit, the others far from it and from each other. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
-- A touched spot says "West 14 mph", and below it "gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
+- A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
 
 **Temperature** is thin washes side by side, each a round number of degrees, with a pen line where one ends (`PaintWarmth`, `warmth.frag`): slate and ash
-below freezing, all but bare paper above it, then ochre and madder; never a green, a blue or a strong red, for these are rain, snow and warnings. From afar
+below freezing, buff above it, then ochre and madder, and never bare paper; never a green, a blue or a strong red, for these are rain, snow and warnings. From afar
 there is a line for every ten degrees, from zoom 6.75 on for every five, from 8.75 on for every two; in Celsius for every five, two and one (`Ladder`).
-Freezing always has a line, a double one.
+Freezing always has a line, twice as strong as the others. A patch less than about 46 dp across has none: its numbers are filled up to the line.
 
 - It lies on the same pieces of ground as the wind. From hour to hour the degrees themselves go over into each other, so its lines wander; only a leap in
   time or another piece of ground is laid over within .6 seconds (`WarmTide`).
-- Where the server's numbers end the wash runs out in uneven tongues over some 50 dp, and its lines with it.
-- Numbers lie on their lines, slanted like them, "Freezing" on that of 32 (`WarmWords`). None lies on a name, a sign or where roads meet; on a single road only
+- Where the server's numbers end the wash is wiped thinner over some 45 dp and then cut: beyond the cut is bare paper, which means nothing else.
+- Each line has one number, slanted like it, "Freezing" on that of 32 (`WarmWords`), and the warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
   where the map would have fewer than three. They are set when the map rests, and go once its minute is five minutes from theirs.
 - The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the lines would be staircases; a touched spot reads the server's number.
-- A touched spot says "41°", and below it "dew point 30°". TalkBack hears "Temperature", the place, these two and the hour.
+- A touched spot says "41°". TalkBack hears "Temperature", the place, its degrees and the hour.
 
 `MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is not the rain, no scan is fetched. What was
 measured (RTMA, every quarter of an hour, back to two hours ago) comes first and the forecast (RRFS, every hour) goes on from it, on the same scale,

@@ -117,9 +117,8 @@ internal class InventedStorm(private val lon: Double, private val lat: Double, p
 }
 
 /**
- * Wind over the whole land, as the server's list and its sheets tell it: from the west, 22 miles an hour, gusts of 34, 54 degrees and
- * a dew point of 41. Measured until half an hour
- * ago, told for every hour after that.
+ * Wind over the whole land, as the server's list and its sheets tell it: from the west, 22 miles an hour, gusts of 34, and 54 degrees. Measured
+ * until half an hour ago, told for every hour after that.
  */
 internal object InventedAir {
     private const val ACROSS = 1007
@@ -127,7 +126,7 @@ internal object InventedAir {
     /** Half metres a second. */
     private val east = mapOf("wind" to 20, "gust" to 30)
     /** Degrees Fahrenheit. */
-    private val warm = mapOf("temp" to 54, "dewpoint" to 41)
+    private val warm = mapOf("temp" to 54)
 
     fun list(field: String, mode: String, now: Long): String? {
         if (field !in east && field !in warm) return null

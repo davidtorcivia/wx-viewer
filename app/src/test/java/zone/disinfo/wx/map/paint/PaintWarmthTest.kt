@@ -104,4 +104,23 @@ class PaintWarmthTest {
         val b = PaintWarmth.of(g, warmth { _, lat -> 49 + (37 - lat) * 4 })
         for (s in Warm(a, b, .5f).spots(Ladder.of(6.0, false)).flatten()) assertEquals(s.level.toDouble(), 47 + (37 - PaintCamera.lat(s.y)) * 4, .6)
     }
+
+    @Test
+    fun aSpeckHasNoLineOfItsOwn() {
+        val g = AirGround.around(camera)
+        fun patch(wide: Double) = PaintWarmth.of(g, warmth { lon, lat -> if (abs(lon + 84) < wide && abs(lat - 37) < wide) 26.0 else 38.0 })
+        // A quarter of a degree is 46 dp here; the eighth of one is a speck.
+        assertTrue(Warm(patch(.6), null, 0f).a.least < 30)
+        assertTrue("${patch(.12).least}", patch(.12).least > 32)
+        // What goes on beyond the ground is no speck.
+        val t = FloatArray(400) { if (it % 20 < 2) 20f else 40f }
+        PaintWarmth.fill(t, 20, 20, Ladder.of(6.0, false))
+        assertEquals(20f, t[0], 0f)
+    }
+
+    @Test
+    fun noWashIsBarePaper() {
+        val paper = PaintPalette.Approved.paper
+        for (t in -40..115) assertTrue("$t", (0..2).any { paper[it] - PaintPalette.warmth(t.toFloat())[it] > .09f })
+    }
 }
