@@ -44,6 +44,7 @@ internal fun TimeScale(
     span: MapSpan,
     at: PlaceClock,
     frame: MapFrame,
+    layer: MapLayer,
     onPlay: () -> Unit,
     /** The minute under the finger, and whether the finger has only just come down on it. */
     onSeek: (Double, Boolean) -> Unit,
@@ -58,12 +59,12 @@ internal fun TimeScale(
     val place by rememberUpdatedState(frame)
     // Whole minutes for the ear: the scale itself moves with every picture.
     val minute by remember(clock) { derivedStateOf { Math.floorDiv(clock.shown.toLong(), 60L) * 60 } }
-    val said = MapSayings.spoken(clock.live, minute, span, at)
+    val said = MapSayings.spoken(clock.live, minute, span, at, if (layer == MapLayer.RAIN) "radar" else layer.said)
     fun time(x: Float) =
         now.from + ((x + place.scale.left - place.lineFrom) / (place.lineTo - place.lineFrom)).coerceIn(0f, 1f) * (now.end - now.from)
     MapSign(
         if (clock.playing) Signs.pause else Signs.play,
-        if (clock.playing) "Pause the rain" else "Play the rain",
+        if (clock.playing) "Pause the ${layer.said}" else "Play the ${layer.said}",
         frame.play,
         Modifier.testTag("map_play"),
         middle = frame.line - frame.play.top,

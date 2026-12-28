@@ -53,8 +53,20 @@ internal data class MapFrame(
     val home = Box(west + 4, signs - 48, west + 52, signs)
     val settings = Box(width - right - 54, top, width - right - 6, top + 48)
     val search = Box(settings.left - 48, top, settings.left, top + 48)
-    /** Where TalkBack finds what the rain does; nothing is seen there. */
-    val spoken = Box(left + 6, top, search.left - 6, top + 48)
+
+    /** The word that says what is shown, top left, in a room for the finger. */
+    val layerSize = LAYER * type
+    val layer = Box(left + 6, top, left + 6 + 12 + LAYER_WIDE * layerSize, top + ROW)
+
+    /** Beside it TalkBack finds what the weather does; nothing is seen there. */
+    val spoken = Box(layer.right, top, search.left - 6, top + ROW)
+
+    /** The rooms of [count] words that lead to the other layers: a column that begins under the first, two beside each other where the glass is low. */
+    fun choices(count: Int): List<Box> {
+        val wide = layer.right - layer.left
+        val high = ((signs - layer.top) / ROW).toInt().coerceAtLeast(1)
+        return List(count) { layer.shifted((it / high) * wide, (it % high) * ROW) }
+    }
 
     /** Whose land this is, in full, while the map opens: beside the way back, in as many lines as the glass needs. */
     val ownersSize = OWNERS * type
@@ -65,8 +77,8 @@ internal data class MapFrame(
         Box(credit.right - 6 - wide, foot - ownersLines * ownersSize * LINE, credit.right - 6, foot)
     }
 
-    /** What no name of the land and no arrival time may lie on. [naming]: [owners] stands there. */
-    fun taken(noticed: Boolean, strayed: Boolean, naming: Boolean = false): List<Box> = buildList {
+    /** What no name of the land and no arrival time may lie on. [naming]: [owners] stands there. [open]: so many words of the choice of layers. */
+    fun taken(noticed: Boolean, strayed: Boolean, naming: Boolean = false, open: Int = 0): List<Box> = buildList {
         add(Box(0f, (if (noticed) noticeTop else footTop) - 3, width, height))
         add(search.ink())
         add(settings.ink())
@@ -75,6 +87,7 @@ internal data class MapFrame(
         if (strayed) add(home.ink(LOW))
         // The land runs on behind the system's clock, but no word stands under it.
         if (top > 0) add(Box(0f, 0f, width, top))
+        for (b in if (open > 0) choices(open) else listOf(layer)) add(Box(b.left, (b.top + b.bottom - layerSize * LINE) / 2 - 4, b.right, (b.top + b.bottom + layerSize * LINE) / 2 + 4))
     }
 
     /** The sign that is seen within its room for the finger, its rim included. [middle]: where it is drawn, from the top. */
@@ -103,6 +116,10 @@ internal data class MapFrame(
         const val TIME = 15.5f
         const val NOTICE = 14.5f
         const val KNOB = 5f
+        /** The word for what the map shows, how wide the longest may be in parts of its size, and the height of its room for the finger. */
+        const val LAYER = 19f
+        private const val LAYER_WIDE = 6.4f
+        const val ROW = 48f
         /** The signs near the foot stand low in their rooms, dp from the top of these. */
         const val LOW = 32f
         /** Half a sign with its rim. */
@@ -136,9 +153,10 @@ internal data class MapFrame(
             val rim = 2 * Halo.reach
             fun words(letters: Int, size: Float) = (letters * size * LETTER + rim) * (size * .95f + rim)
             val wide = across.coerceAtMost(WIDEST)
+            val layer = words(5, LAYER * type)
             val tabs = 5 * (SIGN + rim) * (SIGN + rim)
             val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
-            return (tabs + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)
+            return (tabs + layer + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)
         }
     }
 }

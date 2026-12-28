@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -82,6 +83,37 @@ internal fun HaloText(text: String, style: TextStyle, modifier: Modifier = Modif
         onTextLayout = { laid = it },
     )
 }
+
+/**
+ * A word that stands on the land for good. Under it the paper is cleared softly, wider than by the rim of the other words, so that no road and no
+ * border of the land runs into its letters; what is cleared has the shape of the letters and no edge. [underlined]: with a stroke of red under it.
+ */
+@Composable
+internal fun Clearing(text: String, style: TextStyle, modifier: Modifier = Modifier, underlined: Boolean = false) {
+    var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        modifier.clearAndSetSemantics {}.drawBehind {
+            val word = laid ?: return@drawBehind
+            for (wide in CLEARED) drawText(word, Survey.paper, Offset.Zero, .20f, drawStyle = Stroke(wide.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            haloed(word, ink = false)
+            if (underlined) {
+                val y = word.firstBaseline + 5.dp.toPx()
+                for ((wide, thick) in Halo.rims)
+                    drawLine(Survey.paper, Offset(0f, y), Offset(size.width, y), (wide + 1.4f).dp.toPx(), StrokeCap.Round, alpha = thick)
+                drawLine(Survey.red, Offset(0f, y), Offset(size.width, y), 1.6.dp.toPx(), StrokeCap.Round)
+            }
+        },
+        style = style,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Visible,
+        onTextLayout = { laid = it },
+    )
+}
+
+/** dp, the widest first: many thin coats of paper, so that no rim of them is seen. */
+private val CLEARED = listOf(30f, 26f, 22f, 18.5f, 15.5f, 13f, 11f, 9f)
 
 /** The signs of the page, drawn about their own middle, dp. */
 internal object Signs {

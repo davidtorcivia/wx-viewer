@@ -31,13 +31,19 @@ internal class MapSeat(context: Context, server: String, place: Place) {
         get() = prefs.getInt("speed", 0)
         set(value) = prefs.edit().putInt("speed", value).apply()
 
+    /** What the map showed last, wherever it was: it is a habit of the person and not of the place. */
+    var layer: MapLayer
+        get() = MapLayer.of(prefs.getString("layer", null))
+        set(value) = prefs.edit().putString("layer", value.name).apply()
+
     init {
         val order = prefs.getString("order", null)
         val edit = prefs.edit()
         if (order == null) {
             // Until now each position the phone was at left a seat of its own. They go.
             val speed = speed
-            edit.clear().putInt("speed", speed)
+            val layer = layer
+            edit.clear().putInt("speed", speed).putString("layer", layer.name)
         } else {
             zoom = read("zoom", HOME)
             // The map had been left at the person's own place: then it opens where that is now.

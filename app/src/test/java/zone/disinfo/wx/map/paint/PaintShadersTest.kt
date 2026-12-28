@@ -28,7 +28,7 @@ class PaintShadersTest {
 
     @Test
     fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
-        assertEquals(11, shaders.size)
+        assertEquals(14, shaders.size)
         for ((name, text) in shaders) {
             assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
             assertEquals(name, text.count { it == '{' }, text.count { it == '}' })
@@ -44,6 +44,17 @@ class PaintShadersTest {
         val brush = shaders.getValue("paint.frag").substringAfter("void main()")
         assertEquals(8, Regex("""\btexture\(""").findAll(brush).count())
         assertEquals(2, Regex("""\btexture\(""").findAll(brush.substringAfter("if (u_gaps > 0)")).count())
+    }
+
+    /** The wind: bare paper reads its grain twice, and a dot of a stroke once more. */
+    @Test
+    fun theWindIsCheap() {
+        assertEquals(2, Regex("""\btexture\(""").findAll(shaders.getValue("air.frag")).count())
+        assertEquals(1, Regex("""\btexture\(""").findAll(shaders.getValue("wind.frag")).count())
+        assertEquals(0, Regex("""\btexture\(""").findAll(shaders.getValue("wind.vert")).count())
+        // Over a city its ink steps back behind streets and names.
+        assertEquals(.90f, PaintPalette.windStrength(6.0), 1e-4f)
+        assertEquals(.56f, PaintPalette.windStrength(10.5), 1e-4f)
     }
 
     /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */

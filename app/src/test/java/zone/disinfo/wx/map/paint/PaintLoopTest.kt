@@ -357,4 +357,58 @@ class PaintLoopTest {
         assertEquals(1, other.every)
         assertEquals(2f, other.density, 0f)
     }
+
+    private val wind = PaintAir(PaintAir.Kind.WIND, blows = true)
+
+    @Test
+    fun theWindMovesThirtyTimesASecondAndThenRests() {
+        val scene = PaintScene(PaintTimeline(emptyList()), 0.0, air = wind)
+        loop.resume()
+        loop.window(Any(), 100, 100)
+        steps.put(camera(0), 1)
+        tick(scene, false)
+        repeat(20) { tick(scene, false) }
+        val before = chips.single().drawn.size
+        repeat(60) { assertTrue(tick(scene, false) > 0) }
+        val drawn = chips.single().drawn.size - before
+        assertTrue("$drawn in a second", drawn in 27..33)
+        assertTrue(chips.single().drawn.takeLast(drawn).all { it.second })
+        // It dies away and then nothing is drawn any more.
+        val calm = PaintScene(PaintTimeline(emptyList()), 0.0, air = PaintAir(PaintAir.Kind.WIND))
+        var ticks = 0
+        while (tick(calm, false) != PaintLoop.NEVER) assertTrue(ticks++ < 200)
+        assertTrue("$ticks", ticks in 80..110)
+        val rests = chips.single().drawn.size
+        repeat(10) { assertEquals(PaintLoop.NEVER, tick(calm, false)) }
+        assertEquals(rests, chips.single().drawn.size)
+    }
+
+    @Test
+    fun withoutMotionTheWindIsAnEngraving() {
+        val scene = PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = wind)
+        loop.resume()
+        loop.window(Any(), 100, 100)
+        steps.put(camera(0), 1)
+        tick(scene, false)
+        assertEquals(PaintLoop.NEVER, tick(scene, false))
+        assertEquals(1, chips.single().drawn.size)
+    }
+
+    @Test
+    fun anotherLayerComesOverTheOneBefore() {
+        val rain = PaintScene(PaintTimeline(listOf(scan(0))), 0.0)
+        val air = PaintScene(rain.timeline, 0.0, air = PaintAir(PaintAir.Kind.WIND))
+        loop.resume()
+        loop.window(Any(), 100, 100)
+        steps.put(camera(0), 1)
+        tick(rain, false)
+        assertEquals(PaintLoop.NEVER, tick(rain, false))
+        var ticks = 0
+        while (tick(air, false) != PaintLoop.NEVER) assertTrue(ticks++ < 60)
+        assertTrue("$ticks", ticks in 30..45)
+        val chip = chips.single()
+        assertTrue(chip.froms[2]!!.air == null)
+        assertTrue(chip.leads.drop(1).zipWithNext().all { (a, b) -> b >= a })
+        assertEquals(1f, chip.leads.last(), 0f)
+    }
 }

@@ -81,6 +81,11 @@ internal class PaintLoop(
     private var inked = 0L
     /** The clock before which no further picture is shown, less a little. */
     private var due = 0L
+    /** Seconds for which the wind has moved, how strongly it does, and when that was last counted and last drawn. */
+    private var blown = 0f
+    private var sway = 0f
+    private var counted = 0L
+    private var swayed = 0L
 
     /** Whether a picture of the map has come on the present glass. */
     @Volatile
@@ -172,10 +177,11 @@ internal class PaintLoop(
         }
         val moved = camera != shownCamera
         val flows = moved || arriving || scene.running
-        val stale = arriving || scene !== paintedScene || camera != paintedCamera
+        val sways = sway(scene, now)
+        val stale = arriving || scene !== paintedScene || camera != paintedCamera || sways && now - swayed >= BREEZE - EARLY
         val inking = ink(scene, camera, now)
         val inks = inking.old !== inking.new
-        if (!moved && !land && !stale && !inks) return NEVER
+        if (!moved && !land && !stale && !inks) return if (sways) ((BREEZE - (now - swayed)) / 1_000_000).coerceAtLeast(1) else NEVER
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
         // But a map that shows itself does so as often as the glass can, and its paint may not stay behind.
         if (now < due - EARLY && (captures || !moved)) return FRAME
@@ -186,9 +192,9 @@ internal class PaintLoop(
             step(now)
             return FRAME
         }
-        val seen = steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene
+        val seen = (steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene).let { if (sways) it.swayed(blown, sway) else it }
         val soft = over * over * (3 - 2 * over)
-        val old = from?.takeIf { over < 1f }?.let { if (again) it else seen.of(it.timeline) }
+        val old = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown, sway) else seen.of(it.timeline) }
         return when (chip.draw(seen, camera, pace.density, anew, old, soft, inking)) {
             Drawn.Shown -> {
                 land = false
@@ -197,6 +203,7 @@ internal class PaintLoop(
                 if (anew) {
                     paintedScene = scene
                     paintedCamera = camera
+                    swayed = now
                 }
                 shownCamera = camera
                 shown(camera)
@@ -204,11 +211,12 @@ internal class PaintLoop(
                 if (inking.over >= 1f) hatched = hatching
                 if (++good >= STEADY) failures = 0
                 state = State.Live
-                val more = scene.running && chip.ahead(seen)
+                val more = scene.running && scene.air == null && chip.ahead(seen)
                 when {
                     from != null || steady !== scene.timeline || more || hatched !== scene.hatch -> FRAME
                     // A picture that was only moved is not the last word: when the finger rests, it is painted anew.
                     paintedCamera != camera -> SETTLE
+                    sways -> BREEZE / 1_000_000
                     else -> NEVER
                 }
             }
@@ -239,7 +247,15 @@ internal class PaintLoop(
     private fun turn(scene: PaintScene, now: Long) {
         val before = last
         last = scene
-        if (before != null && scene.running && scene.time - before.time !in -BACK..ON && before.timeline.scans.isNotEmpty()) {
+        // Another layer comes over the one before, also where nothing runs.
+        if (before != null && before.air?.kind != scene.air?.kind) {
+            from = before
+            again = true
+            since = now
+            steady = scene.timeline
+            return
+        }
+        if (scene.air == null && before != null && scene.running && scene.time - before.time !in -BACK..ON && before.timeline.scans.isNotEmpty()) {
             from = before
             again = true
             since = now
@@ -253,6 +269,21 @@ internal class PaintLoop(
         from = scene.of(old)
         again = false
         since = now
+    }
+
+    /**
+     * Counts how long the wind has moved. The swell comes and dies away within a second and a half; where motion is unwelcome it is not there.
+     * False when all stands still: then no picture is wanted for its sake.
+     */
+    private fun sway(scene: PaintScene, now: Long): Boolean {
+        val passed = if (counted == 0L) 0f else ((now - counted) / 1e9f).coerceIn(0f, .1f)
+        counted = now
+        val blows = scene.air?.blows == true && !scene.still
+        val before = sway
+        sway = if (scene.still) 0f else if (blows) minOf(1f, sway + passed / 1.5f) else maxOf(0f, sway - passed / 1.5f)
+        if (blows || sway > 0f) blown += passed else blown = 0f
+        // The last step is drawn too, so that it ends at rest.
+        return blows || before > 0f
     }
 
     /**
@@ -311,6 +342,8 @@ internal class PaintLoop(
         /** Nor on, also on a slow phone. */
         private const val ON = 600.0
         private const val SIXTIETH = 16_666_667L
+        /** From one picture of the swelling wind to the next: thirty a second are smooth enough for so slow a thing. */
+        private const val BREEZE = 33_333_333L
         /** A picture may come so much before its time: no clock beats evenly. */
         private const val EARLY = 4_000_000L
     }

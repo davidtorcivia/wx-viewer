@@ -110,6 +110,15 @@ class RainWordsState(private val scope: CoroutineScope, private val measure: Mea
         return f
     }
 
+    /** The map shows something else for a while. */
+    fun clear() {
+        stage.clear()
+        plan = LinesPlan.NONE
+        asked = null
+        waiting.set(null)
+        frame = WordsFrame.NONE
+    }
+
     private fun storyKey(m: RainMoment): Any = listOf(m.rain?.revision, m.placeX, m.placeY)
 
     private fun ask(m: RainMoment, rain: RainOverTime, share: Float) {

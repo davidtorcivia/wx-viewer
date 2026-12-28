@@ -117,6 +117,38 @@ internal class InventedStorm(private val lon: Double, private val lat: Double, p
 }
 
 /**
+ * Wind over the whole land, as the server's list and its sheets tell it: from the west, 22 miles an hour, and gusts of 34. Measured until half an hour
+ * ago, told for every hour after that.
+ */
+internal object InventedAir {
+    private const val ACROSS = 1007
+    private const val DOWN = 351
+    /** Half metres a second. */
+    private val east = mapOf("wind" to 20, "gust" to 30)
+
+    fun list(field: String, mode: String, now: Long): String? {
+        if (field !in east) return null
+        val times = if (mode == "now") (0..8).map { now / 900 * 900 - 1800 - it * 900 }.sorted() else (-1..6).map { now / 3600 * 3600 + it * 3600 }
+        val source = if (mode == "now") "rtma" else "rrfs"
+        return """{"tile":512,"maxzoom":9,"grid":{"west":-161.6,"north":53,"step":0.1,"nx":$ACROSS,"ny":$DOWN,"fields":{"$field":{"scale":1,"suffix":" mph","peak":false,"uv":true}}},"frames":[""" +
+            times.joinToString(",") { """{"time":$it,"src":"$source","date":"${it / 86_400}","cycle":"${it % 86_400 / 60}","fh":0}""" } + "]}"
+    }
+
+    /** The answer to a path below /api/radar, null when it asks for something else. */
+    fun answer(path: String, query: Map<String, String>): ByteArray? {
+        if (path == "/field") return list(query["field"].orEmpty(), query["mode"].orEmpty(), System.currentTimeMillis() / 1000)?.toByteArray()
+        val parts = path.split('/')
+        if (parts.size < 4 || parts[1] != "field" || parts.last() != "grid.bin") return null
+        val speed = east[parts[2]] ?: return null
+        val all = ByteArray(2 * ACROSS * DOWN)
+        // Successive differences: the first says the number, and where the second part begins it falls to nothing.
+        all[0] = speed.toByte()
+        all[ACROSS * DOWN] = (-speed).toByte()
+        return ByteArrayOutputStream().also { out -> java.util.zip.GZIPOutputStream(out).use { it.write(all) } }.toByteArray()
+    }
+}
+
+/**
  * Land for the map without the server of the tiles: roads and streams along the lines of longitude and latitude, a lake and two towns around
  * [lon], [lat]. Vector tiles as the land's style wants them (OpenMapTiles).
  */

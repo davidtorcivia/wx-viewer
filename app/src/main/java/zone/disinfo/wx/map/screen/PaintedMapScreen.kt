@@ -2,6 +2,7 @@ package zone.disinfo.wx.map.screen
 
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -125,6 +127,7 @@ internal fun PaintedMapScreen(
     }
     SideEffect {
         host.zone = zone
+        host.units = units
         host.nowcast = nowcast
         host.still = !motion
     }
@@ -221,7 +224,7 @@ internal fun PaintedMapScreen(
             }
             // Until the first picture stands, the sheet is bare and not black.
             if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(Survey.paper))
-            RainWordsLayer(host.words, host.type, Modifier.fillMaxSize())
+            RainWordsLayer({ if (host.layer == MapLayer.RAIN) host.words.frame else host.airWords.frame }, host.type, Modifier.fillMaxSize())
             // Not to be seen: what the rain does, said to those who cannot see the map. It lets every finger through.
             val spoken by remember(host) { derivedStateOf { host.spoken() } }
             Box(
@@ -233,6 +236,7 @@ internal fun PaintedMapScreen(
                 }
             )
             Heard(host, frame)
+            LayerChoice(host.layer, host.choosing, frame, onOpen = host::choose, onLayer = host::show)
             MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
             MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
             if (host.strayed)
@@ -249,7 +253,7 @@ internal fun PaintedMapScreen(
                         },
                     )
                 }
-            TimeScale(clock, host.span, zone, frame, onPlay = host::play, onSeek = host::seek)
+            TimeScale(clock, host.span, zone, frame, host.layer, onPlay = host::play, onSeek = host::seek)
             if (locating != null) Locating(locating, frame)
         }
     }
@@ -277,11 +281,32 @@ internal fun PaintedMapScreen(
         )
 }
 
+/** What the map shows, as a word on the land; a touch opens the others beneath it. Only while they are open is there more than one. */
+@Composable
+private fun LayerChoice(layer: MapLayer, open: Boolean, frame: MapFrame, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
+    BackHandler(open) { onOpen(false) }
+    val style = with(LocalDensity.current) { mapType(frame.layerSize, 640) }
+    val words = if (open) MapLayer.entries else listOf(layer)
+    for ((one, room) in words.zip(frame.choices(words.size)))
+        Box(
+            Modifier.at(room)
+                .then(
+                    if (open) Modifier.selectable(one == layer, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { onLayer(one) }
+                    else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Choose what the map shows", role = Role.Button) { onOpen(true) }
+                )
+                .testTag(if (open) "map_choice_${one.name.lowercase()}" else "map_layer")
+                .semantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
+            Alignment.CenterStart,
+        ) {
+            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer)
+        }
+}
+
 /** What a touched spot says, in a node of its own: it is told once when it comes, and nothing when it goes. */
 @Composable
 private fun Heard(host: PaintedMapHost, frame: MapFrame) {
     val touched = host.touched ?: return
-    val room = host.words.frame.reading ?: frame.spoken
+    val room = (if (host.layer == MapLayer.RAIN) host.words.frame else host.airWords.frame).reading ?: frame.spoken
     Box(
         Modifier.at(room).testTag("map_reading").semantics {
             contentDescription = touched.heard

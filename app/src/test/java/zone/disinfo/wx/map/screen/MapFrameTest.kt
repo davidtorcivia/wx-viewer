@@ -144,4 +144,23 @@ class MapFrameTest {
         // Behind the scale it cannot be seen either.
         assertTrue(moved(0f, -300f))
     }
+
+    @Test
+    fun `the choice of layers has rooms for the finger and lies on nothing`() {
+        for ((w, h, type) in listOf(Triple(360f, 640f, 1f), Triple(360f, 640f, 2f), Triple(412f, 892f, 1f), Triple(412f, 892f, 2f), Triple(892f, 412f, 1f), Triple(892f, 412f, 2f), Triple(800f, 360f, 2f))) {
+            val f = MapFrame(w, h, 24f, 24f, largeType = type)
+            val rooms = f.choices(MapLayer.entries.size)
+            assertEquals(f.layer, rooms.first())
+            for ((i, r) in rooms.withIndex()) {
+                assertTrue("$w x $h: $r", r.bottom - r.top >= 48 && r.right - r.left >= 48)
+                for (o in listOf(f.search, f.settings, f.play, f.scale, f.home)) assertTrue("$w x $h at $type: $r on $o", r.gap(o) >= 0)
+                for (j in 0 until i) assertTrue(r.gap(rooms[j]) >= 0)
+            }
+            assertTrue("room for the ear", f.spoken.right - f.spoken.left > 20 && f.spoken.gap(f.layer) >= 0)
+            // No name of the land under the word, and none under the open choice.
+            val word = f.layer.let { Box(it.left + 12, (it.top + it.bottom) / 2 - 5, it.right - 4, (it.top + it.bottom) / 2 + 5) }
+            assertTrue(f.taken(false, false).any { word.inside(it) >= 0 })
+            for (r in rooms) assertTrue(f.taken(false, false, open = rooms.size).any { it.gap(Box(r.left + 14, r.top + 20, r.left + 40, r.top + 28)) < 0 })
+        }
+    }
 }

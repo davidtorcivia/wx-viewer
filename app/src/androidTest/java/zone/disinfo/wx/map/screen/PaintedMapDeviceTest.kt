@@ -102,6 +102,7 @@ class PaintedMapDeviceTest {
         DisplayCache.initialize(context)
         // Without any network the page asks only for what was saved.
         runBlocking { DisplayCache.write("radar-frames", "https://$host/api/radar/frames", storm.frames(born).toByteArray()) }
+        saveAir("wind", "gust")
         worlds[host] = storm
         answerHere()
         instrumentation.runOnMainSync {
@@ -122,6 +123,19 @@ class PaintedMapDeviceTest {
         instrumentation.runOnMainSync {
             HttpRequestUtil.setOkHttpClient(null)
             MapLibre.setConnected(null)
+        }
+    }
+
+    /** Of the air too only what was saved is asked for when the phone has no network. */
+    private fun saveAir(vararg fields: String) = runBlocking {
+        for (field in fields) for (mode in listOf("now", "hourly")) {
+            val list = checkNotNull(InventedAir.list(field, mode, born))
+            DisplayCache.write("radar-frames", "https://$host/api/radar/field?mode=$mode&field=$field", list.toByteArray())
+            val frames = org.json.JSONObject(list).getJSONArray("frames")
+            for (i in 0 until frames.length()) frames.getJSONObject(i).run {
+                val path = "/field/$field/${getString("src")}/${getString("date")}/${getString("cycle")}/${getInt("fh")}/grid.bin"
+                DisplayCache.write("radar-assets", "https://$host/api/radar$path?v=3", checkNotNull(InventedAir.answer(path, emptyMap())))
+            }
         }
     }
 
@@ -277,6 +291,59 @@ class PaintedMapDeviceTest {
         await("sideways the scale does not move in play") { abs(knob() - from) > .02 }
         press("map_play")
         sane("sideways")
+    }
+
+    /** Share of the dots, in the middle of the glass, that are of a brown ink. */
+    private fun Bitmap.brown(): Double {
+        val x0 = width / 8
+        val y0 = height / 4
+        val all = IntArray(width * 3 / 4 * (height * 2 / 5))
+        getPixels(all, 0, width * 3 / 4, x0, y0, width * 3 / 4, height * 2 / 5)
+        return all.count { Color.red(it) in 90..205 && Color.red(it) > Color.green(it) + 14 && Color.green(it) > Color.blue(it) + 12 }.toDouble() / all.size
+    }
+
+    /** The word top left opens the choice; [layer] is chosen, and stands there afterwards. */
+    private fun choose(layer: String) {
+        press("map_layer")
+        val finger = 48 * context.resources.displayMetrics.density - 2
+        for (one in MapLayer.entries) {
+            val room = Rect().also { need("map_choice_${one.name.lowercase()}").getBoundsInScreen(it) }
+            assertTrue("$one at $room is too small", room.width() >= finger && room.height() >= finger)
+        }
+        look("choice")
+        press("map_choice_$layer")
+        await("the $layer does not come: ${said("map_layer")}") { said("map_layer") == "Map of the $layer" }
+    }
+
+    @Test
+    fun theWindIsInkOnBarePaperAndTheChoiceIsKept() = page { scenario ->
+        val rain = sound("before-wind")
+        assertEquals("Map of the rain", said("map_layer"))
+        val none = checkNotNull(shot()).brown()
+        choose("wind")
+        var ink = 0.0
+        await("no strokes of the wind: $ink, before it $none", 90) { ink = shot()?.brown() ?: 0.0; ink > none + .02 }
+        val seen = watch("wind") { it.west.painted < .1 && it.west.land > LAND }
+        assertTrue("the rain is still there: ${seen.west}, before ${rain.west}", seen.west.painted < rain.west.painted / 2)
+        await("the page does not say the wind: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Wind. Midmap. West 22 mph, gusts 34.") }
+        tap(seen.width * .3f, seen.height * .45f)
+        var heard: String? = null
+        await("the touched spot says nothing", 15) { heard = said("map_reading"); heard != null }
+        assertTrue("it says: $heard", heard!!.startsWith("At this spot: West 22 mph. gusts 34"))
+        assertEquals("Play the wind", said("map_play"))
+        press("map_play")
+        val from = knob()
+        await("the scale does not move in play") { abs(knob() - from) > .04 }
+        press("map_play")
+        assertEquals(MapLayer.WIND, MapSeat(context, "https://$host", place).layer)
+        // As it was left it opens again.
+        scenario.recreate()
+        show(scenario)
+        await("the wind is forgotten: ${said("map_layer")}") { said("map_layer") == "Map of the wind" }
+        signs("wind")
+        choose("rain")
+        sound("after-wind")
+        sane("wind")
     }
 
     /**
@@ -557,7 +624,7 @@ class PaintedMapDeviceTest {
 
     /** Every sign is on the glass, large enough for a finger, and none lies over another. */
     private fun signs(where: String) {
-        val all = listOf("map_search", "map_settings", "map_play", "map_time", "map_mark").associateWith { tag -> Rect().also { need(tag).getBoundsInScreen(it) } }
+        val all = listOf("map_layer", "map_search", "map_settings", "map_play", "map_time", "map_mark").associateWith { tag -> Rect().also { need(tag).getBoundsInScreen(it) } }
         val screen = checkNotNull(shot()).let { Rect(-2, -2, it.width + 2, it.height + 2) }
         val finger = 48 * context.resources.displayMetrics.density - 2
         for ((tag, room) in all) {
@@ -638,6 +705,7 @@ class PaintedMapDeviceTest {
             when {
                 path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
                 path == "/alerts" -> body = (warned[url.host] ?: """{"type":"FeatureCollection","features":[]}""").toByteArray()
+                path.startsWith("/field") -> InventedAir.answer(path, query)?.let { body = it } ?: run { strangers += url.toString() }
                 else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
             }
         }

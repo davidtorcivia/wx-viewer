@@ -28,9 +28,14 @@ class PaintPalette(
     val rim: FloatArray = floatArrayOf(.52f, .68f, .90f),
     /** The ink of the hatching. It is no coat but covers. */
     val hatch: FloatArray = floatArrayOf(172 / 255f, 28 / 255f, 40 / 255f),
+    /** The brown ink of the wind; it covers too. */
+    val wind: FloatArray = floatArrayOf(106 / 255f, 69 / 255f, 36 / 255f),
 ) {
     companion object {
         val Approved = PaintPalette()
+
+        /** How strong the ink of the wind is: over a city it steps back, for there streets and names come first. */
+        fun windStrength(zoom: Double) = .90f - .34f * PaintTimeline.smooth(7f, 10f, zoom.toFloat())
     }
 }
 

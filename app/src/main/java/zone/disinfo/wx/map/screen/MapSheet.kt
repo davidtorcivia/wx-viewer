@@ -151,6 +151,7 @@ private val credits: AnnotatedString = buildAnnotatedString {
     append("Rain and snow: NOAA MRMS and NEXRAD. Up to the newest scan the map shows what the radar saw, filled in between scans. ")
     append("The dotted hour after it is a forecast from the movement of the rain. Ruled ground has no radar; it may be wet there.\n")
     append("Warnings: National Weather Service. Air near freezing, for the word on sleet: NOAA RTMA.\n")
+    append("Wind: NOAA RTMA until now, RRFS for the dotted hour.\n")
     append("Land: ")
     link("© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright")
     append(", ")

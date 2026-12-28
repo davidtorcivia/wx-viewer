@@ -36,16 +36,16 @@ class SurveyType(context: Context) : Measure {
         runCatching { ResourcesCompat.getFont(context, id) }.getOrNull() ?: instead
 }
 
-/** Lines and times, cut into the map. Drawn from the display list alone. */
+/** Lines, times and numbers, cut into the map. Drawn from the display list alone: [frame] is read only there. */
 @Composable
-fun RainWordsLayer(state: RainWordsState, type: SurveyType, modifier: Modifier = Modifier) {
+fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier = Modifier) {
     val pen = remember {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     }
     val path = remember { Path() }
     // TalkBack hears the same from the sentence of the screen.
     Canvas(modifier.clearAndSetSemantics {}) {
-        val f = state.frame
+        val f = frame()
         val d = density
         for (c in f.cuts) {
             path.rewind()

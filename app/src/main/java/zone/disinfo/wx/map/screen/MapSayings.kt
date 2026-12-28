@@ -18,14 +18,14 @@ internal object MapSayings {
     }
 
     /** The same for the ear, with what is seen and what is told. [minute] in whole minutes. */
-    fun spoken(live: Boolean, minute: Long, span: MapSpan, at: PlaceClock): String {
+    fun spoken(live: Boolean, minute: Long, span: MapSpan, at: PlaceClock, layer: String = "radar"): String {
         val clock = at.full(minute * 1000)
         return when {
-            span.scan == null -> if (live) "Now, no radar" else "$clock, no radar"
+            span.scan == null -> if (live) "Now, no $layer" else "$clock, no $layer"
             live && span.fresh -> "Now, $clock"
-            live -> "Radar at ${at.full(span.scan.toLong() * 1000)}, ${age(span.now - span.scan, true)} old"
+            live -> "${layer.replaceFirstChar(Char::uppercase)} at ${at.full(span.scan.toLong() * 1000)}, ${age(span.now - span.scan, true)} old"
             minute > span.scan -> "$clock, forecast"
-            else -> "$clock, radar"
+            else -> "$clock, $layer"
         }
     }
 
@@ -97,6 +97,8 @@ internal object MapSayings {
         /** The warnings on the map are old: of this time, empty when they never came. */
         val warnings: String? = null,
         val frost: Boolean = false,
+        /** What the map shows, in a sentence. */
+        val layer: String = "radar",
     )
 
     /** One short line. [spoken]: the same without what changes with every minute, so that it is not said again and again. */
@@ -106,19 +108,19 @@ internal object MapSayings {
     fun notice(t: Trouble): Notice? {
         val old = t.aside && t.span.scan != null && !t.span.fresh
         if (old && !t.offline)
-            return Notice("Newest radar ${t.newest}, ${age(t.span.now - t.span.scan!!)} old", "The newest radar is of ${t.newest}")
+            return Notice("Newest ${t.layer} ${t.newest}, ${age(t.span.now - t.span.scan!!)} old", "The newest ${t.layer} is of ${t.newest}")
         return when {
-            t.offline && t.empty && !t.waiting -> "Offline, no radar saved here"
+            t.offline && t.empty && !t.waiting -> "Offline, no ${t.layer} saved here"
             t.offline && t.saved != null -> "Offline, saved ${t.saved}"
-            t.offline && old -> "Offline, newest radar ${t.newest}"
+            t.offline && old -> "Offline, newest ${t.layer} ${t.newest}"
             t.offline -> "Offline"
-            t.server == MapRain.Trouble.OUT_OF_REACH || t.missed -> "The radar cannot be reached"
+            t.server == MapRain.Trouble.OUT_OF_REACH || t.missed -> "The ${t.layer} cannot be reached"
             t.server == MapRain.Trouble.OTHER_SOURCE -> "Only the plain radar can be had, under \u00a9"
-            t.empty -> if (t.waiting) "The radar is on its way" else "No radar picture"
+            t.empty -> if (t.waiting) "The ${t.layer} is on its way" else if (t.layer == "radar") "No radar picture" else "No ${t.layer} to be had"
             t.bare -> "The land could not be loaded"
             t.sight == Sight.BLIND -> "No radar here"
             t.sight == Sight.COMING -> "The radar is on its way"
-            t.span.fresh && !t.span.moves -> "No movement known yet, so no forecast"
+            t.layer == "radar" && t.span.fresh && !t.span.moves -> "No movement known yet, so no forecast"
             t.warnings != null -> if (t.warnings.isEmpty()) "Warnings cannot be had now" else "Warnings as of ${t.warnings}"
             t.frost -> "Some of this may be sleet or freezing rain"
             else -> null

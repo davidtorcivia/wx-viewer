@@ -38,8 +38,11 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import zone.disinfo.wx.data.DisplayCache
+import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNowcast
+import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.paint.PaintArea
@@ -49,6 +52,7 @@ import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
 import zone.disinfo.wx.map.paint.PaintScene
 import zone.disinfo.wx.map.paint.PaintStage
+import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.Haste
@@ -94,6 +98,17 @@ internal class PaintedMapHost(
     private val app = context.applicationContext
     val type = SurveyType(context)
     val words = RainWordsState(scope, type)
+
+    /** What the map shows. */
+    var layer by mutableStateOf(seat.layer)
+        private set
+    /** The choice of layers stands open. */
+    var choosing by mutableStateOf(false)
+        private set
+    /** The words of what lies there in place of the rain. */
+    val airWords = AirWords(type)
+    /** What the layer says of the place, for TalkBack. */
+    private var airTold by mutableStateOf<String?>(null)
 
     var paint by mutableStateOf<PaintLoop.State>(PaintLoop.State.Blank)
         private set
@@ -145,6 +160,7 @@ internal class PaintedMapHost(
 
     // Set by the screen.
     var zone: PlaceClock = PlaceClock(java.time.ZoneId.systemDefault())
+    var units: DisplayUnits = UnitPreferences()
     var nowcast: RainNowcast? = null
     var still = false
     /** Where the words and signs of the page lie. */
@@ -217,6 +233,20 @@ internal class PaintedMapHost(
             { System.currentTimeMillis() / 1000 },
         ) { taken() }
 
+    private val air =
+        MapAir(
+            scope,
+            { field, part, savedOnly -> loadRadarFrames(server, field, part, savedOnly) },
+            { frame -> loadRadarGrid(server, frame) },
+            { System.currentTimeMillis() / 1000 },
+        ) { aired() }
+    private val airSheet = AirSheet(scope, air, ::ask)
+    /** Where the numbers of the layer stand, and for what they were set there. */
+    private var spots = emptyList<Pair<Double, Double>>()
+    private var spotsFor: Any? = null
+    /** When a finger last asked something of the map: some time after that the wind comes to rest. */
+    private var stirred = SystemClock.uptimeMillis()
+
     init {
         MapLibre.getInstance(context)
         RadarMapCache.initialize(context)
@@ -229,6 +259,8 @@ internal class PaintedMapHost(
             }
         words.onChanged = ::ask
         rain.thin = sparing()
+        air.thin = rain.thin
+        air.show(layer)
         // The first is told while the map glides by itself, only the second while a finger drags it.
         map.addOnCameraIsChangingListener(::moves)
         map.addOnCameraDidChangeListener { moves() }
@@ -240,6 +272,7 @@ internal class PaintedMapHost(
             main.post(idling)
         }
         map.setOnTouchListener { _, _ ->
+            stirred = SystemClock.uptimeMillis()
             map.parent?.requestDisallowInterceptTouchEvent(true)
             false
         }
@@ -329,7 +362,54 @@ internal class PaintedMapHost(
         beat.trySend(Unit)
     }
 
+    /** Something of a layer of the air has come. */
+    private fun aired() {
+        if (closed) return
+        savedAt = air.savedAt
+        if (air.row.isNotEmpty() || air.whole) waiting = false
+        ask()
+    }
+
+    /** Another layer: the same ground and the same minute, and something else on it. */
+    fun show(to: MapLayer) {
+        choose(false)
+        stir()
+        if (to == layer) return
+        layer = to
+        seat.layer = to
+        touched = null
+        reading?.cancel()
+        spots = emptyList()
+        spotsFor = null
+        airSheet.clear()
+        airWords.clear()
+        airTold = null
+        waiting = true
+        savedAt = null
+        air.show(to)
+        if (to == MapLayer.RAIN) {
+            words.clear()
+            ground?.let { rain.look(it, seat.zoom) }
+            taken()
+            scope.launch { rain.refresh() }
+        }
+        ask()
+    }
+
+    fun choose(open: Boolean) {
+        if (choosing == open) return
+        choosing = open
+        stir()
+        furnish()
+    }
+
+    private fun stir() {
+        stirred = SystemClock.uptimeMillis()
+        ask()
+    }
+
     private fun taken() {
+        if (layer != MapLayer.RAIN) return
         trouble = rain.trouble
         savedAt = rain.savedAt
         missed = rain.missed
@@ -344,7 +424,8 @@ internal class PaintedMapHost(
         launch {
             while (true) {
                 rain.thin = sparing()
-                rain.refresh()
+                air.thin = rain.thin
+                if (layer == MapLayer.RAIN) rain.refresh() else air.refresh()
                 if (warningsAt == null) warn()
                 fade()
                 delay(60_000)
@@ -360,7 +441,7 @@ internal class PaintedMapHost(
             var quiet = 0
             while (true) {
                 val c = stage.camera()
-                if (!clock.live || rain.rain == null || !span.fresh || still) {
+                if (!clock.live || layer != MapLayer.RAIN || rain.rain == null || !span.fresh || still) {
                     // Nothing creeps; only the words and the scale follow the minute.
                     delay(2_000)
                     if (++quiet < 8) continue
@@ -386,8 +467,9 @@ internal class PaintedMapHost(
         val passed = if (before == 0L) 0.0 else (nanos - before) / 1e9
         before = nanos
         val line = rain.timeline
-        val now = MapSpan(wall(), line.last?.toDouble(), line.first?.toDouble(), rain.whole, rain.moves)
-        clock.tick(passed, now, still, c.zoom, if (clock.playing) drift(c, now) else 0.0)
+        val wet = layer == MapLayer.RAIN
+        val now = if (wet) MapSpan(wall(), line.last?.toDouble(), line.first?.toDouble(), rain.whole, rain.moves) else air.span(wall())
+        clock.tick(passed, now, still, c.zoom, if (clock.playing && wet) drift(c, now) else 0.0)
         rain.shown = clock.shown
         // The scale is drawn anew only when it differs to the eye.
         if (abs(now.now - span.now) > 10 || now.scan != span.scan || now.loaded != span.loaded || now.whole != span.whole || now.moves != span.moves) span = now
@@ -396,6 +478,7 @@ internal class PaintedMapHost(
             rain.know(MapFrost.known(nowcast, place.lon, place.lat), nowcast?.timeMillis ?: 0)
         }
         val calm = haste.of(seen(live), passed)
+        if (!wet) return airy(live, camera, passed, calm)
         val spot = spot()
         val occasion =
             Occasion(
@@ -428,6 +511,76 @@ internal class PaintedMapHost(
         if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
             stage.scene = PaintScene(line, clock.shown, gaps, running = runs, still = still, bar = frame.top, hatch = hatch)
         return clock.playing || clock.leading || f.moving || calm < 1f || stage.behind
+    }
+
+    /** One picture of a layer of the air. */
+    private fun airy(live: PaintCamera, camera: Camera, passed: Double, calm: Float): Boolean {
+        val time = clock.shown
+        val home = LandBox(World.x(place.lon), World.y(place.lat), -MARK, -MARK, MARK, MARK)
+        val around = Surroundings(furniture, names + home)
+        val rested = stirred + BLOWS - SystemClock.uptimeMillis()
+        val blows = !still && rested > 0
+        val sheet = airSheet.draw(live, time, passed, still, blows)
+        settle(camera, around, time)
+        val touch = touched?.let { it.words to airWords(it.words, time) }
+        val f = airWords.draw(WindWords.marks(spots, air, time, units, spotsZoom), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
+        if (hadReading != (f.reading != null)) {
+            hadReading = f.reading != null
+            rooms(true)
+        }
+        air.beside(time)
+        tell(time)
+        val gaps = listOf(PaintGap(home.x, home.y, RING, RING))
+        hatch(live)
+        val old = stage.scene
+        val runs = clock.playing || clock.leading
+        if (old.air !== sheet || old.time != time || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
+            stage.scene = PaintScene(rain.timeline, time, gaps, running = runs, still = still, bar = frame.top, hatch = hatch, air = sheet)
+        // Once more when the wind shall come to rest.
+        main.removeCallbacks(resting)
+        if (blows) main.postDelayed(resting, rested + 1)
+        return runs || f.moving || airSheet.moving || calm < 1f || stage.behind
+    }
+
+    private val resting = Runnable { ask() }
+    private var hadReading = false
+    private var spotsZoom = 0.0
+
+    /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
+    private fun settle(camera: Camera, around: Surroundings, time: Double) {
+        val peaks = airSheet.peaks
+        if (!settled || clock.playing || clock.leading || airSheet.moving || air.at(time) == null) return
+        val key = listOf(peaks, camera, around, Math.round(time / 1200), units.windLabel, frame.type, air.at(time)?.a?.key)
+        if (key == spotsFor) return
+        spotsFor = key
+        val density = app.resources.displayMetrics.density
+        val map = libre
+        spotsZoom = camera.zoom
+        spots = AirSpots.place(
+            peaks.map { it.x to it.y }, camera, WindWords.box(airWords, frame.type, units), around.furniture, around.names.map { it.on(camera) },
+        ) { b ->
+            map != null && style != null && runCatching {
+                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads).isNotEmpty()
+            }.getOrDefault(false)
+        }
+    }
+
+    private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
+
+    /** What a layer of the air says of a spot. */
+    private fun airWords(at: Touched, time: Double): SpotWords {
+        val wind = air.wind(World.lon(at.x), World.lat(at.y), time)
+        val (first, second) = wind?.words(units) ?: ((if (air.whole) "No ${layer.said}" else "${layer.word} on its way") to null)
+        return SpotWords(first, listOfNotNull(second, at.warning).joinToString(", ").ifEmpty { null }, 0, PrecipKind.RAIN)
+    }
+
+    /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */
+    private fun tell(time: Double) {
+        val spot = if (away) Spot("Middle of the map", seat.lon, seat.lat, false) else Spot(place.name.substringBefore(','), place.lon, place.lat, true)
+        val says = airWords(Touched(World.x(spot.lon), World.y(spot.lat)), time)
+        val hour = zone.full(Math.floorDiv(time.toLong(), 900L) * 900_000)
+        val told = "${layer.word}. ${spot.name}. ${listOfNotNull(says.first, says.second).joinToString(", ")}. $hour."
+        if (told != airTold) airTold = told
     }
 
     /**
@@ -470,12 +623,18 @@ internal class PaintedMapHost(
     }
 
     /** What the rain does, for those who cannot see it: another text only when the weather is another. */
-    fun spoken(): String = words.told?.let { "${it.place}. ${it.spoken}" } ?: "The radar is on its way."
+    fun spoken(): String = if (layer != MapLayer.RAIN) airTold ?: "${layer.word}." else words.told?.let { "${it.place}. ${it.spoken}" } ?: "The radar is on its way."
 
     /** All that may be wrong with the map; [MapSayings.notice] makes a line of it. */
     fun troubles(offline: Boolean, zone: PlaceClock): MapSayings.Trouble {
         val now = System.currentTimeMillis()
         fun clock(ms: Long) = MapSayings.clock(ms, now, zone)
+        if (layer != MapLayer.RAIN)
+            return MapSayings.Trouble(
+                offline, savedAt?.let(::clock), missed = air.missed && !span.fresh, newest = span.scan?.let { clock(it.toLong() * 1000) }.orEmpty(), aside = aside,
+                bare = bare, empty = span.scan == null, waiting = waiting, span = span, warnings = if (warningsOld(now)) warnedAt?.let(::clock).orEmpty() else null,
+                layer = layer.said,
+            )
         val scan = span.scan
         val empty = scan == null
         return MapSayings.Trouble(
@@ -492,7 +651,7 @@ internal class PaintedMapHost(
     private val aside by derivedStateOf { !clock.live && span.scan.let { it != null && abs(clock.shown - it) >= 60 } }
 
     private fun furnish() {
-        furniture = frame.taken(noticed, strayed, naming)
+        furniture = frame.taken(noticed, strayed, naming, if (choosing) MapLayer.entries.size else 0)
         ask()
         rooms(true)
     }
@@ -518,7 +677,7 @@ internal class PaintedMapHost(
         val now = SystemClock.uptimeMillis()
         if (style == null || !at && now - lastRooms < 160) return
         val c = camera() ?: return
-        val boxes = furniture + listOfNotNull(words.frame.reading)
+        val boxes = furniture + listOfNotNull(if (layer == MapLayer.RAIN) words.frame.reading else airWords.frame.reading)
         val key = listOf(c, boxes)
         if (key == roomsFor) return
         roomsFor = key
@@ -544,9 +703,11 @@ internal class PaintedMapHost(
             .getOrNull()
             ?.let {
                 ground = it
-                rain.look(it, seat.zoom)
-                chill()
-                look()
+                if (layer == MapLayer.RAIN) {
+                    rain.look(it, seat.zoom)
+                    chill()
+                    look()
+                }
             }
         val last = warningsAt
         if (last == null || abs(last.latitude - seat.lat) > 3 || abs(last.longitude - seat.lon) > 3) warn()
@@ -665,6 +826,9 @@ internal class PaintedMapHost(
 
     /** A finger touched the map: what lies there is told at that very spot, until the next touch or for some seconds. */
     private fun touch(at: LatLng) {
+        // A touch beside the open choice only closes it.
+        if (choosing) return choose(false)
+        stirred = SystemClock.uptimeMillis()
         reading?.cancel()
         val c = camera() ?: return
         val old = touched
@@ -680,7 +844,7 @@ internal class PaintedMapHost(
         val now = System.currentTimeMillis()
         val warning = warnings.at(at.longitude, at.latitude, now / 1000)
         val spot = Touched(World.x(at.longitude), World.y(at.latitude), warning?.let { MapSayings.warning(it.title, it.expires, now, zone) })
-        touched = MapTouch(spot, MapSayings.reading(SpotWords.of(rain.rain, spot, (clock.shown * 1000).toLong())))
+        touched = MapTouch(spot, MapSayings.reading(if (layer == MapLayer.RAIN) SpotWords.of(rain.rain, spot, (clock.shown * 1000).toLong()) else airWords(spot, clock.shown)))
         reading = scope.launch {
             delay(patience())
             touched = null
@@ -701,6 +865,7 @@ internal class PaintedMapHost(
     }
 
     fun play() {
+        stirred = SystemClock.uptimeMillis()
         if (clock.playing) clock.pause() else if (span.scan != null) startPlaying()
         before = 0
         ask()
@@ -713,10 +878,11 @@ internal class PaintedMapHost(
 
     /** dp that the rain goes over the glass in a second of weather. With little motion pictures only follow each other, and nothing runs. */
     private fun drift(c: PaintCamera, span: MapSpan) =
-        if (still) 0.0 else rain.rain?.drift(c, clock.shown.coerceIn(span.first, span.until)) ?: 0.0
+        if (still || layer != MapLayer.RAIN) 0.0 else rain.rain?.drift(c, clock.shown.coerceIn(span.first, span.until)) ?: 0.0
 
     /** [first]: the finger has just come down. Then the mark of now is as wide as a fingertip, afterwards a few dp. */
     fun seek(time: Double, first: Boolean) {
+        stirred = SystemClock.uptimeMillis()
         clock.seek(time, span, if (first) 300.0 else 150.0)
         ask()
     }
@@ -724,7 +890,7 @@ internal class PaintedMapHost(
     /** Back online, or a tap on Try again. */
     fun again() {
         if (bare || style == null) dress()
-        scope.launch { rain.refresh() }
+        if (layer == MapLayer.RAIN) scope.launch { rain.refresh() } else air.refresh(atOnce = true)
         warn()
     }
 
@@ -770,6 +936,8 @@ internal class PaintedMapHost(
         const val NEAR = 40f
         /** Milliseconds for which a reading stands. */
         const val STANDS = 8_000L
+        /** Milliseconds after the last touch for which the wind moves: a map left lying costs nothing. */
+        const val BLOWS = 60_000L
         /** Milliseconds after which warnings are no longer today's news. */
         const val OLD = 10 * 60_000L
     }
@@ -780,6 +948,9 @@ internal class PaintedMapHost(
         stop()
         closed = true
         rain.close()
+        air.close()
+        airSheet.clear()
+        main.removeCallbacks(resting)
         warningsJob?.cancel()
         hatchJob?.cancel()
         frostJob?.cancel()

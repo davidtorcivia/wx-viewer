@@ -117,6 +117,12 @@ internal object LandStyle {
     /** The sign `room` is so large, dp. */
     private const val ROOM = 24f
 
+    /** The layers of the land's roads and railways, on which no number of the weather may stand. */
+    fun roads(style: String): List<String> {
+        val all = JSONObject(style).getJSONArray("layers")
+        return (0 until all.length()).map(all::getJSONObject).filter { it.optString("source-layer") == "transportation" }.map { it.getString("id") }
+    }
+
     /** Ground kept free of names under [boxes]: unseen signs, placed before all names. */
     fun rooms(boxes: List<Box>, camera: Camera): String {
         val out = StringBuilder("""{"type":"FeatureCollection","features":[""")

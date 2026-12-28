@@ -1,0 +1,172 @@
+package zone.disinfo.wx.map.screen
+
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import zone.disinfo.wx.data.UnitPreferences
+import zone.disinfo.wx.data.WindUnit
+import zone.disinfo.wx.map.words.Box
+import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.ui.RadarFrame
+import zone.disinfo.wx.ui.RadarFrames
+import zone.disinfo.wx.ui.RadarGrid
+import zone.disinfo.wx.ui.RadarGridMeta
+
+class MapAirTest {
+    private val now = 1_800_000_000L
+    private val meta = RadarGridMeta(-90.0, 40.0, .1, 11, 11, 1.0, "mph", false, true)
+
+    private fun frame(minutes: Int, src: String = "rtma", field: String = "wind") = RadarFrame(now + minutes * 60, src, field = "$field/$src/$minutes", fieldName = field, grid = meta)
+    private val seen = (-165..-45 step 15).map { frame(it) }
+    private val told = (-60..300 step 60).map { frame(it, "rrfs") }
+
+    @Test
+    fun whatWasMeasuredComesFirstAndTheForecastGoesOnFromIt() {
+        val row = AirPlan.row(seen, told, now)
+        assertEquals(listOf(-120, -105, -90, -75, -60, -45, 0, 60, 120), row.map { ((it.time - now) / 60).toInt() })
+        assertEquals(listOf("rtma", "rrfs"), row.takeLast(4).map { it.source }.distinct())
+        // Data Saver: every second, but always the newest.
+        assertEquals(listOf(-105, -75, -45, 0, 60, 120), AirPlan.row(seen, told, now, thin = true).map { ((it.time - now) / 60).toInt() })
+        // One of the two alone does too.
+        assertEquals(listOf(-60, 0, 60, 120), AirPlan.row(emptyList(), told, now).map { ((it.time - now) / 60).toInt() })
+        assertEquals(-45, ((AirPlan.row(seen, emptyList(), now).last().time - now) / 60).toInt())
+        assertTrue(AirPlan.row(emptyList(), emptyList(), now).isEmpty())
+    }
+
+    @Test
+    fun aMinuteLiesBetweenTwoSheets() {
+        val row = AirPlan.row(seen, told, now)
+        val m = AirPlan.at(row, now + 1800.0)!!
+        assertEquals(now, m.a.time)
+        assertEquals(now + 3600, m.b!!.time)
+        assertEquals(.5f, m.over, 1e-6f)
+        assertNull(AirPlan.at(row, now - 900.0 * 3)!!.b)
+        // Over a long hole nothing is made up, and long after the last sheet nothing is known.
+        val holed = listOf(frame(-120), frame(60))
+        assertEquals(AirMoment(holed[0], null, 0f), AirPlan.at(holed, now - 3600.0))
+        assertEquals(AirMoment(holed[1], null, 0f), AirPlan.at(holed, now.toDouble()))
+        assertNull(AirPlan.at(holed, now + 4 * 3600.0))
+        assertNull(AirPlan.at(emptyList(), now.toDouble()))
+    }
+
+    @Test
+    fun theScaleIsDrawnThroughUntilNowAndDottedAfterIt() {
+        val row = AirPlan.row(seen, told, now)
+        val all = AirPlan.span(row, { true }, now + 20.0, true)
+        assertEquals(now.toDouble(), all.scan!!, 0.0)
+        assertTrue(all.fresh && all.tells)
+        assertEquals(now + 20.0, all.live, 0.0)
+        assertEquals(now + 3600.0, all.until, 0.0)
+        // Only what is here without a hole can be shown.
+        val some = AirPlan.span(row, { it.time >= now - 3600 }, now.toDouble(), false)
+        assertEquals(now - 3600.0, some.first, 0.0)
+        // Without the forecast the last sheet says how old it is.
+        val old = AirPlan.span(AirPlan.row(seen, emptyList(), now), { true }, now.toDouble(), true)
+        assertEquals(now - 2700.0, old.live, 0.0)
+        assertFalse(old.fresh || old.tells)
+        assertNull(AirPlan.span(emptyList(), { true }, now.toDouble(), false).scan)
+    }
+
+    @Test
+    fun theWindIsToldInFewWords() {
+        assertEquals("West 14 mph" to "gusts 21", WindAt(14.0, 0.0, 21.2).words(UnitPreferences()))
+        assertEquals("North 23 km/h" to null, WindAt(0.0, -14.0, null).words(UnitPreferences(windUnit = WindUnit.KMH)))
+        assertEquals("Southeast 14 mph" to null, WindAt(-10.0, 10.0, 14.0).words(UnitPreferences()))
+        assertEquals("Calm" to "gusts 6 mph", WindAt(.2, .1, 6.0).words(UnitPreferences()))
+        val ways = listOf(0.0 to -1.0, -1.0 to -1.0, -1.0 to 0.0, -1.0 to 1.0, 0.0 to 1.0, 1.0 to 1.0, 1.0 to 0.0, 1.0 to -1.0)
+        assertEquals(listOf("North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"), ways.map { (u, v) -> WindAt(u * 9, v * 9, null).from })
+    }
+
+    /** [east]: half metres a second in each sheet. */
+    private fun sheet(east: Int) = RadarGrid(meta, ByteArray(242) { if (it < 121) east.toByte() else 0 })
+
+    @Test
+    fun theNearestSheetsComeFirstAndASpotIsReadBetweenThem() = runBlocking {
+        val asked = ArrayList<RadarFrame>()
+        val air = MapAir(
+            CoroutineScope(Dispatchers.Unconfined),
+            { field, part, _ -> RadarFrames((if (part == "now") seen else told).map { it.copy(field = it.field!!.replace("wind", field), fieldName = field) }) },
+            { f -> asked += f; if (f.time == now - 60 * 60) throw IOException("gone") else sheet(if (f.time >= now + 3600) 20 else 10) },
+            { now }, {},
+        )
+        air.show(MapLayer.WIND)
+        assertEquals(listOf(0, 60, 120, -45), asked.take(4).map { ((it.time - now) / 60).toInt() })
+        assertTrue(asked.all { it.fieldName == "wind" })
+        assertTrue(air.whole && !air.missed)
+        // One that cannot be had is left out.
+        assertTrue(air.row.none { it.time == now - 60 * 60 })
+        assertEquals(15 * 1.11847, air.wind(-89.5, 39.5, now + 1800.0)!!.mph, 1e-3)
+        assertNull(air.wind(-89.5, 39.5, now + 1800.0)!!.gust)
+        assertNull("beyond the sheet", air.wind(-70.0, 39.5, now + 1800.0))
+        air.beside(now + 1800.0)
+        assertEquals(listOf("gust", "gust"), asked.takeLast(2).map { it.fieldName })
+        assertTrue(air.wind(-89.5, 39.5, now + 1800.0)!!.gust != null)
+        air.show(MapLayer.RAIN)
+        assertTrue(air.row.isEmpty())
+    }
+
+    @Test
+    fun withoutTheServerWhatWasSavedIsShown() = runBlocking {
+        val air = MapAir(
+            CoroutineScope(Dispatchers.Unconfined),
+            { _, _, saved -> if (saved) RadarFrames(seen, savedAt = 77) else throw IOException("away") },
+            { sheet(8) }, { now }, {},
+        )
+        air.show(MapLayer.WIND)
+        assertEquals(77L, air.savedAt)
+        assertTrue(air.missed && air.row.isNotEmpty())
+    }
+
+    @Test
+    fun theLastChoiceIsKeptAndTheRainIsTheFirst() {
+        assertEquals(MapLayer.RAIN, MapLayer.of(null))
+        assertEquals(MapLayer.RAIN, MapLayer.of("CLOUD"))
+        assertEquals(MapLayer.WIND, MapLayer.of("WIND"))
+        assertEquals("Rain", MapLayer.entries.first().word)
+    }
+
+    @Test
+    fun oneHourGoesOverIntoTheNext() {
+        val tide = AirTide<String>()
+        val a = "a"
+        val b = "b"
+        assertTrue(tide.step(listOf(a to 1f), .1f, false))
+        assertEquals(1, tide.shown.size)
+        repeat(8) { tide.step(listOf(a to 1f), .1f, false) }
+        assertFalse(tide.step(listOf(a to 1f), .1f, false))
+        assertEquals(listOf(a to 1f), tide.shown)
+        assertTrue(tide.step(listOf(b to 1f), .1f, false))
+        assertEquals(1f, tide.shown.sumOf { it.second.toDouble() }.toFloat(), 1e-5f)
+        // Without motion it is there at once.
+        assertFalse(tide.step(listOf(b to 1f), .1f, true))
+        assertEquals(listOf(b to 1f), tide.shown)
+    }
+
+    @Test
+    fun numbersKeepOffSignsNamesRoadsAndEachOther() {
+        val camera = Camera(.27, .39, 9.4, 412f, 892f)
+        fun box(x: Float, y: Float) = Box(x - 14, y - 9, x + 14, y + 9)
+        fun at(x: Float, y: Float) = camera.worldX(x, y) to camera.worldY(x, y)
+        val sign = Box(0f, 0f, 140f, 60f)
+        val name = Box(180f, 380f, 240f, 402f)
+        // Roads run along the middle and across it.
+        val road = { b: Box -> b.top < 500 && b.bottom > 500 || b.left < 300 && b.right > 300 }
+        val set = AirSpots.place(listOf(at(70f, 40f), at(206f, 392f), at(210f, 384f), at(300f, 500f), at(100f, 700f)), camera, ::box, listOf(sign), listOf(name), road)
+        val boxes = set.map { (x, y) -> box(camera.screenX(x, y), camera.screenY(x, y)) }
+        assertTrue(boxes.size in 3..12)
+        for ((i, b) in boxes.withIndex()) {
+            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 4.9f && !road(b))
+            for (j in 0 until i) assertTrue(b.gap(boxes[j]) > 30)
+        }
+        // Where a road is everywhere there is no number, and the land is not asked without end.
+        var asks = 0
+        assertTrue(AirSpots.place(List(12) { at(60f + 25 * it, 100f + 50 * it) }, camera, ::box, emptyList(), emptyList()) { asks++; true }.isEmpty())
+        assertTrue("$asks", asks <= 48)
+    }
+}

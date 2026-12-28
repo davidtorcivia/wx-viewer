@@ -9,6 +9,7 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 The map is the whole screen. Land and paint run on behind the status bar, behind the gesture bar and behind every word;
 nothing fades to paper anywhere. The page is always light paper, also in the dark theme. On the map lie:
 
+- top left the word for what is shown, Rain or Wind, which opens the choice ([Layers](#layers));
 - top right a sign for search and one for Settings, each with 48 dp for the finger;
 - at the foot, 76 dp above the system's bar, 81 in the largest type, Play or Pause, one hairline of time with the shown time over its knob,
   and under it the four page words where every other page has them;
@@ -86,6 +87,38 @@ Warnings leave the map in the minute they run out (`MapWarnings.at`). When they 
 the page says so. How they look is told under [Warnings](#warnings). Where snow falls and the server's temperatures are near freezing, it says that some of it may be sleet or
 freezing rain, for the radar cannot tell (`MapFrost`).
 
+## Layers
+
+The word top left (`MapLayer`) says what lies on the paper. A tap opens the others under it, each with 48 dp for the finger, the one that is
+shown underlined in red; a tap beside them closes the choice. Rain is the first word and what opens at first; after that the last choice is kept,
+for all places alike (`MapSeat.layer`). One layer is shown at a time. The names of the land step aside for these words, and under them the paper
+is cleared in many thin coats in the shape of the letters (`Clearing`), so that no road runs into them and no edge is seen. Another layer comes over
+the one before within .6 seconds. Hatching, land, scale and signs are the same for all.
+
+**Wind** is brown ink on bare paper, cut like the currents of an old chart (`PaintStrokes`). Each stroke lies along the wind, thin at its tail,
+broadest at three quarters, with half a barb at its head. The stronger the wind, the longer, broader and closer they lie; below 1.2 miles an hour
+there are none. Down each stroke runs a slow swell, as fast as its wind. Over a city the strokes lie wider apart and their ink is a third weaker, so
+that streets and names stay first.
+
+- They are worked out on a piece of ground that reaches 128 dp beyond the glass (`AirGround`), off the main thread, and painted into the same picture as
+  the rain, so that they move with the land. A piece serves until less than 40 dp of it are left or the zoom is a third of a step away.
+- Between two hours the strokes of one go and those of the next come, each at its own moment (`AirTide`). The same rule leads from one piece of
+  ground to the next.
+- The swell is drawn thirty times a second, and stops a minute after the last touch: a map left lying costs nothing. With reduced motion the strokes
+  stand like an engraving from the start.
+- Where the server's numbers end the strokes end here and there, not along a line.
+- A few numerals stand among them, where the wind is strongest round about (`AirSpots`), one of them with its unit. None stands on a name, a sign or a
+  road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
+- A touched spot says "West 14 mph", and below it "gusts 21" where the gusts are stronger. Units are those of the settings.
+- TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
+
+`MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is not the rain, no scan is fetched. What was
+measured (RTMA, every quarter of an hour, back to two hours ago) comes first and the forecast (RRFS, every hour) goes on from it, on the same scale,
+drawn through until now and dotted after. Sheets come one by one, those around now first: at most 14, 174 KB each for the wind. Data Saver takes every
+second of the measured ones. Gusts come only for the minute that is shown. All goes through the app's own cache, so that what was seen is there without a
+network. The server's cells are a tenth of a degree, a hundred dp over a city: there the wind is smoothed between them (a cubic spline) and small
+winds, such as a sea breeze, are not in it.
+
 ## The land
 
 One MapLibre style for the vector tiles of OpenFreeMap. All of it is ink: there is no background, and white means that the
@@ -160,6 +193,9 @@ Extreme Fire Danger, orders to take shelter.
 A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 reads a dot. Textures, for 412 x 892 dp: paint
 6.6 MB, net about 8 MB, paper 1.8 MB, hatched ground .1 to .25 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
 window come on top, as with every `TextureView`.
+
+A layer of the air skips all of this: `air.frag` lays bare paper with two reads a dot, then `wind.vert` and `wind.frag` draw the strokes as one strip, with one
+read for a dot of ink. A phone's glass has 300 to 900 strokes, .4 to .8 MB on the chip, twice that while one hour goes over into the next.
 
 ## Calm close by
 

@@ -45,6 +45,8 @@ import org.maplibre.android.maps.Style
 import zone.disinfo.wx.deviceArtifactDirectory
 import zone.disinfo.wx.print.Drawn
 import zone.disinfo.wx.ui.RadarBounds
+import zone.disinfo.wx.ui.RadarGrid
+import zone.disinfo.wx.ui.RadarGridMeta
 import zone.disinfo.wx.ui.RadarPixels
 
 /**
@@ -92,8 +94,8 @@ class PaintDeviceTest {
     private fun save(b: Bitmap, name: String) =
         File(deviceArtifactDirectory(context), "paint-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
-    @Test
-    fun theChipPaintsWetWhereTheReaderSaysWet() {
+    /** One picture of [scene] from the chip, without any land. */
+    private fun picture(scene: PaintScene): Bitmap {
         val thread = HandlerThread("test").apply { start() }
         val w = 824
         val h = 1400
@@ -130,11 +132,42 @@ class PaintDeviceTest {
         thread.quitSafely()
         reader.close()
         wrong.get()?.let { throw it }
-        val b = checkNotNull(came.get()) { "nothing arrived" }
+        return checkNotNull(came.get()) { "nothing arrived" }
+    }
+
+    @Test
+    fun theChipPaintsWetWhereTheReaderSaysWet() {
+        val b = picture(scene)
         save(b, "chip")
         val wet = light(b, .25f, .4f)
         val dry = light(b, .8f, .4f)
         assertTrue("wet $wet, dry $dry", dry > 215 && wet < dry - 40)
+    }
+
+    /** Wind from the west over all of it, and none known in the south: strokes that lie across, bare paper, and an end. */
+    @Test
+    fun theChipDrawsTheWindAlongItsWay() {
+        val m = RadarGridMeta(-88.0, 37.0, .1, 71, 71, 1.0, " mph", false, true)
+        val n = m.nx * m.ny
+        val grid = RadarGrid(m, ByteArray(2 * n) { i -> if (i % n / m.nx > 33) -128 else if (i < n) 24 else 0 })
+        val strokes = checkNotNull(PaintStrokes.of(AirGround.around(PaintCamera.at(33.9, -84.4, 9.0, 412f, 700f)), grid))
+        val b = picture(PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = PaintAir(PaintAir.Kind.WIND, listOf(strokes to 1f))))
+        save(b, "wind")
+        fun dark(x: Int, y: Int) = android.graphics.Color.blue(b.getPixel(x, y)) < 150
+        // Along the wind the ink goes on, across it it ends at once.
+        var along = 0
+        var across = 0
+        var ink = 0
+        for (y in 100 until 700) for (x in 100 until 700) if (dark(x, y)) {
+            ink++
+            if (dark(x + 8, y)) along++
+            if (dark(x, y + 8)) across++
+        }
+        val share = ink / 360_000.0
+        assertTrue("$share of it is ink", share in .01..<.25)
+        assertTrue("$along along the wind, $across across it", along > 3 * across)
+        // 33.6 degrees and below nothing is known.
+        assertTrue("ink where nothing is known", (1250 until 1390).none { y -> (100 until 700).any { x -> dark(x, y) } })
     }
 
     /** The land here is one black bar across the middle: it must be seen above paint and paper, whichever way it comes. */

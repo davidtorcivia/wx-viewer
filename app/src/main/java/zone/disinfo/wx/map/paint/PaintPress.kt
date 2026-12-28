@@ -55,9 +55,16 @@ internal class PaintScene(
     val bar: Float = 0f,
     /** Ground under a warning, null where there is none. */
     val hatch: PaintHatch? = null,
+    /** What lies there in place of the rain, null for the rain. */
+    val air: PaintAir? = null,
+    /** Seconds for which the air has moved before the eye, and how strongly it does, 0 to 1; [PaintLoop] counts them. */
+    val blown: Float = 0f,
+    val sway: Float = 0f,
 ) {
     /** The same moment as another list of scans tells it. */
-    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar, hatch)
+    fun of(other: PaintTimeline) = PaintScene(other, time, gaps, kinds, palette, running, still, bar, hatch, air, blown, sway)
+
+    fun swayed(blown: Float, sway: Float) = PaintScene(timeline, time, gaps, kinds, palette, running, still, bar, hatch, air, blown, sway)
 
     companion object {
         /** Bare paper, until the first scan is there. */
@@ -184,6 +191,8 @@ internal class PaintPress(private val text: (String) -> String) {
     private lateinit var paint: Program
     private lateinit var mark: Program
     private lateinit var print: Program
+    private lateinit var bare: Program
+    private lateinit var wind: Program
     private lateinit var fine: Texture
     private lateinit var broad: Texture
     private lateinit var still: Texture
@@ -194,6 +203,8 @@ internal class PaintPress(private val text: (String) -> String) {
     private var picture: Texture? = null
     private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
     private var kinds: Pair<PaintKinds, Texture>? = null
+    /** The strokes of the wind on the chip, only while they are shown. */
+    private val strokes = LinkedHashMap<PaintStrokes, Int>()
     /** The hatched ground, the older one only while it goes over into the newer. */
     private val hatches = LinkedHashMap<PaintHatch, Texture>()
     private var needed = emptySet<PaintScan>()
@@ -208,7 +219,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + strokes.keys.sumOf { it.data.size * 4 } + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -234,6 +245,8 @@ internal class PaintPress(private val text: (String) -> String) {
         paint = Program("sheet.vert", "paint.frag")
         mark = Program("mark.vert", "mark.frag")
         print = Program("print.vert", "print.frag")
+        bare = Program("sheet.vert", "air.frag")
+        wind = Program("wind.vert", "wind.frag")
         broad = paper(256, 1)
         fine = paper(512, 0)
         still = texture(1, 1, GLES30.GL_RGB8, 3, true)
@@ -473,6 +486,106 @@ internal class PaintPress(private val text: (String) -> String) {
      * the pen, clouds and earlier shores belong to the nearer one, and the marks are gone in the middle.
      */
     fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f) {
+        val other = from?.takeIf { over < 1f && it.air?.kind != scene.air?.kind }
+        needed = emptySet()
+        strokes(listOfNotNull(scene.air, other?.air))
+        when {
+            // One layer goes over into another: the one below is whole, and the other lies on it as far as it is there.
+            other != null && scene.air == null -> {
+                rain(scene, camera, density, null, 1f)
+                air(other, camera, density, 1 - over)
+            }
+            other != null -> {
+                if (other.air == null) rain(other, camera, density, null, 1f) else air(other, camera, density, 1f)
+                air(scene, camera, density, over)
+            }
+            scene.air != null -> air(scene, camera, density, 1f)
+            else -> rain(scene, camera, density, from, over)
+        }
+        this.camera = camera
+    }
+
+    /** The picture into which everything is painted, as large as the map and its margin. */
+    private fun canvas(p: PaintPlan, density: Float): Texture {
+        val w = (p.width * density).roundToInt()
+        val h = (p.height * density).roundToInt()
+        return picture?.takeIf { it.width == w && it.height == h } ?: run {
+            picture?.let { free(listOf(it)) }
+            texture(w, h, GLES30.GL_RGBA8, 4, true).also { picture = it }
+        }
+    }
+
+    /** A layer of the air, [share] of it over what is there: its paper, then its ink. */
+    private fun air(scene: PaintScene, camera: PaintCamera, density: Float, share: Float) {
+        val air = scene.air ?: return
+        val p = PaintPlan(camera)
+        val out = canvas(p, density)
+        aim(listOf(out))
+        if (share >= 1f) forget(1)
+        val view = floatArrayOf(p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFuncSeparate(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE)
+        if (share >= 1f) GLES30.glDisable(GLES30.GL_BLEND)
+        use(bare).run {
+            texture("u_fine", fine.id)
+            put("u_view", *view)
+            put("u_turn", *p.turned)
+            put("u_sheet", p.paperX, p.paperY)
+            put("u_mix", p.between)
+            put("u_calm", p.calm)
+            put("u_share", share)
+            put("u_paper", *scene.palette.paper)
+        }
+        sheet()
+        GLES30.glEnable(GLES30.GL_BLEND)
+        val ring = scene.gaps.firstNotNullOfOrNull { it.on(camera) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)
+        for ((set, there) in air.strokes) {
+            val buffer = strokes[set] ?: continue
+            use(wind).run {
+                texture("u_fine", fine.id)
+                put("u_move", *set.ground.move(camera))
+                put("u_view", *view)
+                put("u_turn", *p.turned)
+                put("u_sheet", p.paperX, p.paperY)
+                put("u_half", p.width / 2, p.height / 2)
+                put("u_sway", scene.blown, scene.sway, there)
+                put("u_ink", *scene.palette.wind, PaintPalette.windStrength(camera.zoom) * share)
+                put("u_ring", *ring)
+            }
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffer)
+            for (i in 0..1) {
+                GLES30.glEnableVertexAttribArray(i)
+                GLES30.glVertexAttribPointer(i, 4, GLES30.GL_FLOAT, false, PaintStrokes.EACH * 4, i * 16)
+            }
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, set.corners)
+            for (i in 0..1) GLES30.glDisableVertexAttribArray(i)
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /** What is shown of the wind goes onto the chip once, and what is not shown any more leaves it. */
+    private fun strokes(airs: List<PaintAir>) {
+        val wanted = airs.flatMap { a -> a.strokes.map { it.first } }.filter { it.corners > 0 }
+        val all = strokes.entries.iterator()
+        while (all.hasNext()) {
+            val (set, buffer) = all.next()
+            if (wanted.any { it === set }) continue
+            GLES30.glDeleteBuffers(1, intArrayOf(buffer), 0)
+            all.remove()
+        }
+        for (set in wanted) strokes.getOrPut(set) {
+            val number = IntArray(1)
+            GLES30.glGenBuffers(1, number, 0)
+            val data = ByteBuffer.allocateDirect(set.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(set.data)
+            data.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, number[0])
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, set.data.size * 4, data, GLES30.GL_STATIC_DRAW)
+            check("The strokes of the wind")
+            number[0]
+        }
+    }
+
+    private fun rain(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene?, over: Float) {
         val p = PaintPlan(camera)
         val old = net
         val n = net(p)
@@ -532,12 +645,7 @@ internal class PaintPress(private val text: (String) -> String) {
         aim(n.lay)
         forget(4)
         sheet()
-        val w = (p.width * density).roundToInt()
-        val h = (p.height * density).roundToInt()
-        val out = picture?.takeIf { it.width == w && it.height == h } ?: run {
-            picture?.let { free(listOf(it)) }
-            texture(w, h, GLES30.GL_RGBA8, 4, true).also { picture = it }
-        }
+        val out = canvas(p, density)
         val gaps = scene.gaps.mapNotNull { it.on(camera) }.take(GAPS)
         val where = FloatArray(GAPS * 4)
         gaps.forEachIndexed { i, g -> g.copyInto(where, i * 4) }
@@ -548,7 +656,7 @@ internal class PaintPress(private val text: (String) -> String) {
             listOf("u_rain", "u_was", "u_wave", "u_wash").forEachIndexed { i, name -> texture(name, n.lay[i].id) }
             texture("u_fine", fine.id)
             texture("u_broad", broad.id)
-            put("u_view", p.width / w, -p.width / 2, p.height / 2, p.unit.toFloat())
+            put("u_view", p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
             put("u_turn", *p.turned)
             put("u_net", p.paperX, p.paperY, netX, netY)
             put("u_mix", p.between)
@@ -577,7 +685,6 @@ internal class PaintPress(private val text: (String) -> String) {
         forget(1)
         sheet()
         marks(p, n, pal, gaps.size, where, netX, netY, minutes, ahead, stands)
-        this.camera = camera
     }
 
     private fun kinds(k: PaintKinds): Texture {
