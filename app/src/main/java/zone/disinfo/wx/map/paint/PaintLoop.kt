@@ -1,5 +1,6 @@
 package zone.disinfo.wx.map.paint
 
+import kotlin.math.abs
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Drawn
 
@@ -14,7 +15,7 @@ internal interface PaintChip : AutoCloseable {
      * [anew] false: the last paint, moved to where [camera] is. [from]: what was shown, on the way to [scene], [over] of the way. The hatching
      * goes its own way, over old paint as over new.
      */
-    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking = PaintInking.None): Drawn
+    fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking = PaintInking.None, roams: Boolean = false): Drawn
 
     /** Whether the last paint still fills the window for [camera]. */
     fun fills(camera: PaintCamera): Boolean
@@ -177,7 +178,12 @@ internal class PaintLoop(
         }
         val moved = camera != shownCamera
         val flows = moved || arriving || scene.running
-        val sways = sway(scene, now)
+        // A layer of the air lies still on the land: while a finger moves the map the finished picture goes with it. Another one is worth the chip's work
+        // only where this one does not reach to the rim any more, and now and then when there is something else to see on it. The wind holds its breath.
+        val old = paintedScene
+        val news = old == null || scene.air?.tells(old.air) != true || scene.wet && (scene.time != old.time || scene.timeline !== old.timeline) || abs(camera.zoom - (paintedCamera ?: camera).zoom) > BLURS
+        val goes = moved && !arriving && scene.air != null && old?.air?.kind == scene.air.kind && !(news && now - swayed >= DRAGGED) && chip.fills(camera)
+        val sways = sway(scene, now, goes)
         val stale = arriving || scene !== paintedScene || camera != paintedCamera || sways && now - swayed >= BREEZE - EARLY
         val inking = ink(scene, camera, now)
         val inks = inking.old !== inking.new
@@ -185,9 +191,6 @@ internal class PaintLoop(
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
         // But a map that shows itself does so as often as the glass can, and its paint may not stay behind.
         if (now < due - EARLY && (captures || !moved)) return FRAME
-        // A layer of the air lies still on the land: while a finger moves the map the finished picture goes with it, and only now and then, or
-        // where it does not reach to the rim any more, is another one worth the chip's work.
-        val goes = moved && !arriving && scene.air != null && paintedScene?.air?.kind == scene.air.kind && now - swayed < (if (sways) DRAGGED / 2 else DRAGGED) && chip.fills(camera)
         val anew = stale && !goes && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
         count++
         // Every second picture is left out while it plays; there is nothing new to see then.
@@ -197,8 +200,8 @@ internal class PaintLoop(
         }
         val seen = (steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene).let { if (sways) it.swayed(blown) else it }
         val soft = over * over * (3 - 2 * over)
-        val old = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown) else seen.of(it.timeline) }
-        return when (chip.draw(seen, camera, pace.density, anew, old, soft, inking)) {
+        val before = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown) else seen.of(it.timeline) }
+        return when (chip.draw(seen, camera, pace.density, anew, before, soft, inking, roams = scene.air != null && before == null && (moved || !sways && !scene.running))) {
             Drawn.Shown -> {
                 land = false
                 step(now)
@@ -276,15 +279,15 @@ internal class PaintLoop(
 
     /**
      * Counts how far the wind has gone. Its hairs set off and come to rest within a second and a half and stay where they are; where motion is
-     * unwelcome they do not move at all. False when all stands still: then no picture is wanted for its sake.
+     * unwelcome they do not move at all, and while the picture is only moved ([held]) nothing is counted, or they would leap in the next. False when all stands still: then no picture is wanted for its sake.
      */
-    private fun sway(scene: PaintScene, now: Long): Boolean {
+    private fun sway(scene: PaintScene, now: Long, held: Boolean): Boolean {
         val passed = if (counted == 0L) 0f else ((now - counted) / 1e9f).coerceIn(0f, .1f)
         counted = now
         val blows = scene.air?.blows == true && !scene.still
         val before = sway
         sway = if (scene.still) 0f else if (blows) minOf(1f, sway + passed / 1.5f) else maxOf(0f, sway - passed / 1.5f)
-        blown = (blown + passed * sway / PaintHairs.ROUND).mod(1f)
+        if (!held) blown = (blown + passed * sway / PaintHairs.ROUND).mod(1f)
         // The last step is drawn too, so that it ends at rest.
         return blows || before > 0f
     }
@@ -347,8 +350,10 @@ internal class PaintLoop(
         private const val SIXTIETH = 16_666_667L
         /** From one picture of the swelling wind to the next: thirty a second are smooth enough for so slow a thing. */
         private const val BREEZE = 33_333_333L
-        /** The same of a layer of the air while a finger moves the map, and half of it for the wind, which still runs. */
+        /** The same of a layer of the air that has something new to tell while a finger moves the map. */
         private const val DRAGGED = 120_000_000L
+        /** So many zooms from its own a picture that is only moved begins to look soft or crowded. */
+        private const val BLURS = .3
         /** A picture may come so much before its time: no clock beats evenly. */
         private const val EARLY = 4_000_000L
     }

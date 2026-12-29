@@ -186,8 +186,8 @@ class PaintWindTest {
     fun aPieceOfGroundServesUntilTheFingerHasGoneBeyondIt() {
         val g = AirGround.around(camera)
         assertTrue(g.serves(camera))
-        assertTrue(g.serves(camera.copy(x = camera.x + 80 / camera.scale)))
-        assertFalse(g.serves(camera.copy(x = camera.x + 100 / camera.scale)))
+        assertTrue(g.serves(camera.copy(x = camera.x + 100 / camera.scale)))
+        assertFalse(g.serves(camera.copy(x = camera.x + 120 / camera.scale)))
         assertTrue(g.serves(camera.copy(zoom = 6.3)))
         assertFalse(g.serves(camera.copy(zoom = 6.4)))
         assertTrue(AirGround.around(camera.copy(bearing = 40.0)).serves(camera.copy(bearing = 40.0)))

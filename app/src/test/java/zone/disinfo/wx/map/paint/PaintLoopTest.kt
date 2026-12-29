@@ -20,15 +20,18 @@ class PaintLoopTest {
         var closed = false
         override fun window(window: Any?, width: Int, height: Int) = Unit
         override fun land() = pictures.removeFirstOrNull() ?: 0L
-        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): Drawn {
+        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking, roams: Boolean): Drawn {
             if (refuse) throw ChipRefused("no")
             drawn += camera to anew
+            if (anew) lies = camera to if (roams) PaintPlan.ROAM else PaintPlan.MARGIN
             leads += if (from == null) 1f else over
             froms += from
             inkings += inking
             return Drawn.Shown
         }
-        override fun fills(camera: PaintCamera) = true
+        /** Where the picture was laid, and its rim. */
+        private var lies: Pair<PaintCamera, Float>? = null
+        override fun fills(camera: PaintCamera) = lies?.let { (from, rim) -> PaintPlan.fills(PaintPlan.fit(camera, from, rim)) } ?: false
         var parts = 0
         var asks = 0
         var gone = false
@@ -383,25 +386,48 @@ class PaintLoopTest {
         assertEquals(rests, chips.single().drawn.size)
     }
 
-    /** The land goes with the finger in every picture, and the paint upon it is only laid anew now and then. */
+    /**
+     * The land goes with the finger in every picture, and the paint upon it is only laid anew where the finger has gone beyond its rim: at 900 dp a second,
+     * as a thumb goes over a map, some eight times a second, and not at all for the first hundred dp.
+     */
     @Test
     fun underAFingerALayerIsMovedAndSeldomPainted() {
         loop.resume()
         loop.window(Any(), 100, 100)
         var n = 0
-        for ((air, painted) in listOf(PaintAir(PaintAir.Kind.WARMTH) to 6..9, wind to 12..17)) {
+        fun thumb(k: Int) = camera(0).let { it.copy(x = it.x + k * 15 / it.scale) }
+        for (air in listOf(PaintAir(PaintAir.Kind.WARMTH), PaintAir(PaintAir.Kind.SNOW), wind)) {
             val scene = PaintScene(PaintTimeline(emptyList()), 0.0, air = air)
             // Another layer first comes over the one before.
-            repeat(60) { steps.put(camera(++n), n.toLong()); tick(scene, false) }
+            steps.put(thumb(++n), n.toLong())
+            repeat(60) { tick(scene, false) }
             val before = chips.single().drawn.size
-            repeat(60) { steps.put(camera(++n), n.toLong()); tick(scene, false) }
+            repeat(60) { steps.put(thumb(++n), n.toLong()); tick(scene, false) }
             val drawn = chips.single().drawn.drop(before)
             assertEquals("each picture shows where the finger is", 60, drawn.map { it.first }.toSet().size)
-            assertTrue("${air.kind}: ${drawn.count { it.second }}", drawn.count { it.second } in painted)
+            assertTrue("${air.kind}: ${drawn.count { it.second }}", drawn.count { it.second } in 8..11)
+            // The wind blows and has the narrow rim until the finger comes, so its first dp cost a picture.
+            if (air !== wind) assertTrue("${air.kind} holds the finger up", drawn.take(6).none { it.second })
             // And when it rests, all is laid true to the last place.
             repeat(12) { tick(scene, false) }
-            assertEquals(camera(n) to true, chips.single().drawn.last { it.second })
+            assertEquals(thumb(n) to true, chips.single().drawn.last { it.second })
         }
+    }
+
+    /** What is new on a layer is seen under a finger too, but not in every picture. */
+    @Test
+    fun underAFingerNewNumbersComeNowAndThen() {
+        loop.resume()
+        loop.window(Any(), 100, 100)
+        val hour = AirHour.nothing(AirGround.around(camera(0)))
+        var n = 0
+        fun scene(over: Float) = PaintScene(PaintTimeline(emptyList()), 0.0, air = PaintAir(PaintAir.Kind.WARMTH, listOf(AirMinute(hour, hour, over) to 1f)))
+        steps.put(camera(++n), 1)
+        repeat(12) { tick(scene(0f), false) }
+        val before = chips.single().drawn.size
+        repeat(60) { steps.put(camera(++n), n.toLong()); tick(scene(it / 60f), false) }
+        val anew = chips.single().drawn.drop(before).count { it.second }
+        assertTrue("$anew", anew in 6..9)
     }
 
     @Test

@@ -105,12 +105,12 @@ internal class PaintGlass private constructor(
         return l.timestamp
     }
 
-    override fun fills(camera: PaintCamera) = press.camera?.let { PaintPlan.fills(PaintPlan.fit(camera, it)) } ?: false
+    override fun fills(camera: PaintCamera) = press.camera?.let { PaintPlan.fills(PaintPlan.fit(camera, it, press.rim)) } ?: false
 
-    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): Drawn {
+    override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking, roams: Boolean): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
         // Never finer than the window itself.
-        if (anew || press.camera == null) press.paint(scene, camera, minOf(density, width / camera.width), from, over)
+        if (anew || press.camera == null) press.paint(scene, camera, minOf(density, width / camera.width), from, over, if (roams) PaintPlan.ROAM else PaintPlan.MARGIN)
         press.show(camera, width, height, if (there) landId else 0, matrix, scene.palette, scene.bar, inking, from?.let { it.yields + (scene.yields - it.yields) * over } ?: scene.yields)
         if (unchecked > 0) {
             // Asking makes some chips wait, so only the first pictures are asked.

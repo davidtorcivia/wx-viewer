@@ -21,13 +21,13 @@ import zone.disinfo.wx.ui.RadarPixels
 /** Paper that the paint leaves bare, such as under the ring of the place: its middle on the ground (web mercator, 0 to 1), its half size in dp. */
 data class PaintGap(val x: Double, val y: Double, val halfWidth: Float, val halfHeight: Float) {
     /** Middle and half size in dp from the middle of the map; null where it lies beyond the picture. */
-    fun on(c: PaintCamera): FloatArray? {
+    fun on(c: PaintCamera, rim: Float = PaintPlan.MARGIN): FloatArray? {
         val east = (x - c.x).let { it - Math.rint(it) } * c.scale
         val south = (y - c.y) * c.scale
         val a = Math.toRadians(c.bearing)
         val dx = east * cos(a) + south * sin(a)
         val dy = south * cos(a) - east * sin(a)
-        if (abs(dx) > c.width / 2 + PaintPlan.MARGIN + halfWidth + SOFT || abs(dy) > c.height / 2 + PaintPlan.MARGIN + halfHeight + SOFT) return null
+        if (abs(dx) > c.width / 2 + rim + halfWidth + SOFT || abs(dy) > c.height / 2 + rim + halfHeight + SOFT) return null
         return floatArrayOf(dx.toFloat(), dy.toFloat(), max(1f, halfWidth), max(1f, halfHeight))
     }
 
@@ -238,6 +238,9 @@ internal class PaintPress(private val text: (String) -> String) {
 
     /** The camera of the picture that is ready, null before the first. */
     var camera: PaintCamera? = null
+        private set
+    /** dp by which it is larger than the map on each side. */
+    var rim = PaintPlan.MARGIN
         private set
 
     /** Bytes of textures now held. */
@@ -522,7 +525,9 @@ internal class PaintPress(private val text: (String) -> String) {
      * here, [over] of the way: so a new scan flows in and does not jump, and neither does weather that begins anew. Of two minutes the marks of
      * the pen, clouds and earlier shores belong to the nearer one, and the marks are gone in the middle.
      */
-    fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f) {
+    fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f, rim: Float = PaintPlan.MARGIN) {
+        // The rain, and what goes over into it, has the narrow one.
+        this.rim = if (from == null && scene.air != null) rim else PaintPlan.MARGIN
         val other = from?.takeIf { over < 1f && it.air?.kind != scene.air?.kind }
         needed = emptySet()
         hours(listOfNotNull(scene.air, other?.air))
@@ -558,7 +563,7 @@ internal class PaintPress(private val text: (String) -> String) {
      */
     private fun air(scene: PaintScene, camera: PaintCamera, density: Float, share: Float, from: PaintScene? = null, over: Float = 1f) {
         val layer = scene.air ?: return
-        val p = PaintPlan(camera)
+        val p = PaintPlan(camera, rim)
         val out = canvas(p, density)
         val cloudy = layer.kind == PaintAir.Kind.CLOUD
         val net = airNet.firstOrNull()?.takeIf { it.width == p.columns && it.height == p.rows && airNet.size == if (cloudy) 3 else 2 }?.let { airNet } ?: run {
@@ -586,7 +591,7 @@ internal class PaintPress(private val text: (String) -> String) {
 
     /** What is broad in [minute] of a layer, onto the net. */
     private fun lay(layer: PaintAir, minute: AirMinute, p: PaintPlan, net: List<Texture>) {
-        val key = listOf(minute, layer.kind, layer.celsius, p.camera)
+        val key = listOf(minute, layer.kind, layer.celsius, p.camera, p.rim)
         if (laid == key) return
         laid = key
         val here = hours.getValue(minute.a)
@@ -789,7 +794,7 @@ internal class PaintPress(private val text: (String) -> String) {
             }
             put("u_noRadarInk", *scene.palette.noRadar)
             put("u_paper", *scene.palette.paper)
-            put("u_ring", *(scene.gaps.firstNotNullOfOrNull { it.on(p.camera) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)))
+            put("u_ring", *(scene.gaps.firstNotNullOfOrNull { it.on(p.camera, p.rim) } ?: floatArrayOf(1e5f, 1e5f, 1f, 1f)))
         }
         aim(listOf(out))
         if (share >= 1f) {
@@ -991,7 +996,7 @@ internal class PaintPress(private val text: (String) -> String) {
         val dot = height / camera.height
         val lines = PaintLines.of(camera, inking, dot)
         val hatched = hatches(lines)
-        val f = PaintPlan.fit(camera, this.camera ?: camera)
+        val f = PaintPlan.fit(camera, this.camera ?: camera, rim)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
         use(print).run {

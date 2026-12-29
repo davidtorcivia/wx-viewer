@@ -101,6 +101,15 @@ class PaintCameraTest {
             assertEquals(here.second, there.second, .02 / from.scale)
         }
         assertFalse(PaintPlan.fills(PaintPlan.fit(from.copy(x = from.x + 60 / from.scale), from)))
+        // One with a wide rim does so for a good way, and no longer.
+        val upright = from.copy(bearing = 0.0)
+        fun after(dp: Int) = PaintPlan.fills(PaintPlan.fit(upright.copy(x = upright.x + dp / upright.scale), upright, PaintPlan.ROAM))
+        assertTrue(after(100))
+        assertFalse(after(110))
+        assertEquals(412 + 2 * PaintPlan.ROAM, PaintPlan(upright, PaintPlan.ROAM).width, 0f)
+        // And the numbers under it reach as far, wherever a finger has taken the map.
+        val ground = AirGround.around(upright)
+        for (dp in 0..400 step 10) upright.copy(x = upright.x + dp / upright.scale).let { if (ground.serves(it)) assertTrue(ground.beyond(it) >= PaintPlan.ROAM) }
     }
 
     @Test

@@ -127,13 +127,16 @@ paint is a quarter thinner, for there the streets come first.
 - The mesh is the whole way of a hair, 16 bytes a corner, some 100,000 corners for the country and 250,000 over a city, twice that where all of it blows hard: few where the way is straight, more where it bends. It never moves; the hair is a window that `hair.vert`
   slides along it, so it follows every bend. After four seconds it has faded and begins again. A square of the ground always throws the same dice, so the
   next piece of it has the same hairs.
-- While a finger moves the map the finished picture of any layer of the air goes with the land, and is painted anew some fifteen times a second for the wind and eight for the others (`PaintLoop`).
-  Both hours of a minute are worked out beside the main thread, at the same time, for a piece of ground that reaches 160 dp beyond the glass; the next piece is begun when 72 are left.
+- While a finger moves the map the finished picture of any layer of the air goes with the land. It has a rim of 104 dp beyond the glass (`PaintPlan.ROAM`), and is painted anew only where the
+  finger has gone past that, at another zoom, or at most eight times a second when there are new numbers (`PaintLoop`). The wind holds still meanwhile. While it blows its rim is 16 dp, as the rain's.
+  Both hours of a minute are worked out beside the main thread, at the same time, for a piece of ground that reaches 224 dp beyond the glass; the next piece is begun when 120 are left.
 - They run thirty times a second and come to rest where they are a minute after the last touch: a map left lying costs nothing. With reduced motion
   they never move.
 - Numerals stand among them (`AirSpots`): first up to five for the strong winds, so that nothing
   is stronger than a number and has none near it; the first has the unit. A single number that disagrees with all around it gets none. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
+- The numbers find their places beside the main thread (`NumberDesk`). Only the main thread may ask MapLibre whether a road is there, and waits for the answer: so each question is a message of
+  its own, and all of it ends when a finger touches the map.
 - Then the empty parts of the glass are filled (`AirSpots.fill`): the next number always stands where it is farthest from all others, 16 in all and none nearer than 88 dp to another;
   none for a calm. The temperature does the same between its lines, with the degrees of that very spot, upright, 20 in all.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.

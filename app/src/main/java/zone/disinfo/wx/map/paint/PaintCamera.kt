@@ -77,7 +77,7 @@ data class PaintCamera(val x: Double, val y: Double, val zoom: Double, val width
  * The net is a coarse north-up grid nailed to the ground; the rain is worked out on it. All large numbers stay here in
  * doubles: the chip only sees distances from the corner of the net, and places in the paper after whole rounds are gone.
  */
-internal class PaintPlan(val camera: PaintCamera) {
+internal class PaintPlan(val camera: PaintCamera, val rim: Float = MARGIN) {
     val whole = floor(camera.zoom).toInt()
     /** Between two whole zooms, 0 to 1. */
     val between = (camera.zoom - whole).toFloat()
@@ -92,9 +92,9 @@ internal class PaintPlan(val camera: PaintCamera) {
     private val turn = Math.toRadians(camera.bearing)
     val cos = cos(turn)
     val sin = sin(turn)
-    /** The picture is a little larger than the map, so that it can be moved while the next one is painted. */
-    val width = camera.width + 2 * MARGIN
-    val height = camera.height + 2 * MARGIN
+    /** The picture is larger than the map by its [rim] on each side, so that it can be moved while the next one is painted. */
+    val width = camera.width + 2 * rim
+    val height = camera.height + 2 * rim
     private val left: Long
     private val top: Long
     val columns: Int
@@ -178,6 +178,8 @@ internal class PaintPlan(val camera: PaintCamera) {
         /** Units of one cell of the net: 2 to 4 dp. */
         const val CELL = 2.0
         const val MARGIN = 16f
+        /** The rim of a picture that a finger may take along for a good way before another is needed: no wider than an [AirGround] surely reaches. */
+        const val ROAM = 104f
         const val ROUND = 32768.0
         private const val STEP = 16
         private const val BRUSH = 3.0
@@ -233,14 +235,14 @@ internal class PaintPlan(val camera: PaintCamera) {
 
         /**
          * A picture painted for [from] stands in for one of [to]: window (0 to 1, y up) -> picture (0 to 1, y up), as 2 x 2 and
-         * a shift. The picture has its margin.
+         * a shift. The picture has its [rim].
          */
-        fun fit(to: PaintCamera, from: PaintCamera): FloatArray {
+        fun fit(to: PaintCamera, from: PaintCamera, rim: Float = MARGIN): FloatArray {
             val k = from.scale / to.scale
             val a = Math.toRadians(to.bearing - from.bearing)
             val b = Math.toRadians(from.bearing)
-            val w = (from.width + 2 * MARGIN).toDouble()
-            val h = (from.height + 2 * MARGIN).toDouble()
+            val w = (from.width + 2 * rim).toDouble()
+            val h = (from.height + 2 * rim).toDouble()
             var ex = to.x - from.x
             ex -= Math.rint(ex)
             val ey = to.y - from.y

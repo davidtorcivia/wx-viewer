@@ -448,7 +448,7 @@ class PaintFollowTest {
         var drawn = 0
         override fun window(window: Any?, width: Int, height: Int) = Unit
         override fun land() = pictures.removeFirstOrNull() ?: 0L
-        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): zone.disinfo.wx.print.Drawn {
+        override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking, roams: Boolean): zone.disinfo.wx.print.Drawn {
             drawn++
             return zone.disinfo.wx.print.Drawn.Shown
         }
@@ -503,7 +503,7 @@ class PaintFollowTest {
             val chip = object : PaintChip {
                 override fun window(window: Any?, width: Int, height: Int) = Unit
                 override fun land() = pictures.removeFirstOrNull() ?: 0L
-                override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking): zone.disinfo.wx.print.Drawn {
+                override fun draw(scene: PaintScene, camera: PaintCamera, density: Float, anew: Boolean, from: PaintScene?, over: Float, inking: PaintInking, roams: Boolean): zone.disinfo.wx.print.Drawn {
                     drawn++
                     return zone.disinfo.wx.print.Drawn.Shown
                 }

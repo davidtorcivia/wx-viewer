@@ -30,6 +30,9 @@ internal class PaintAir(
     /** Lightning, over a storm that is read from the scans of the radar and not from [minutes]. */
     val strokes: PaintStrokes? = null,
 ) {
+    /** Whether [other] shows the same numbers; one of them may move and the other stand. */
+    fun tells(other: PaintAir?) = other != null && kind == other.kind && celsius == other.celsius && minutes == other.minutes && strokes === other.strokes
+
     enum class Kind(val inks: AirInks) {
         WIND(AirInks.Wind), WARMTH(AirInks.Warmth), CLOUD(AirInks.Cloud), SNOW(AirInks.Snow), SMOKE(AirInks.Smoke), STORM(AirInks.Storm);
 
@@ -138,8 +141,8 @@ internal data class AirGround(val step: Int, val left: Long, val top: Long, val 
     companion object {
         const val CELL = 4.0
         /** dp round the glass, and how much of it may be left when the next piece is begun. */
-        private const val RIM = 160.0
-        private const val GUARD = 72.0
+        private const val RIM = 224.0
+        private const val GUARD = 120.0
         /** Zooms from its own at which it still serves; more than a quarter, so that a hand that trembles there changes nothing. */
         private const val STAYS = .32
 
