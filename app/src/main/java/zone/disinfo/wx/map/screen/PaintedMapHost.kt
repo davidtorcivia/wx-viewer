@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdate
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -724,9 +725,8 @@ internal class PaintedMapHost(
             spots = AirSpots.place(all, camera, box, around.furniture, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
             return
         }
-        // Below that no stroke is drawn to which a number could belong.
         val all = AirSpots.soundings(camera.width, camera.height) { x, y -> air.wind(lon(x, y), lat(x, y), time)?.mph?.toFloat() }
-        spots = AirSpots.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, 3f, crossed)
+        spots = WindWords.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, crossed)
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
@@ -837,7 +837,8 @@ internal class PaintedMapHost(
 
     private fun stray() {
         val c = camera() ?: return
-        val now = frame.lost(c, World.x(place.lon), World.y(place.lat))
+        // To the person's own position another sign leads, which is always there.
+        val now = !place.isCurrent && frame.lost(c, World.x(place.lon), World.y(place.lat))
         if (now == strayed) return
         strayed = now
         furnish()
@@ -1040,8 +1041,15 @@ internal class PaintedMapHost(
             app.getSystemService(AccessibilityManager::class.java)
                 ?.getRecommendedTimeoutMillis(STANDS.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: STANDS
 
-    fun home() {
-        val to = CameraUpdateFactory.newLatLng(LatLng(place.lat, place.lon))
+    fun home() = fly(CameraUpdateFactory.newLatLng(LatLng(place.lat, place.lon)))
+
+    /** Close to where the person is; whoever looks closer already stays as close. */
+    fun here() {
+        val map = libre ?: return seat.closeTo(place)
+        fly(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), maxOf(map.zoom, MapSeat.NEAR)))
+    }
+
+    private fun fly(to: CameraUpdate) {
         if (still) libre?.moveCamera(to) else libre?.animateCamera(to, 600)
     }
 

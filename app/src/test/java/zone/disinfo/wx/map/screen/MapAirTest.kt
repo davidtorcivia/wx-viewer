@@ -163,12 +163,12 @@ class MapAirTest {
         assertTrue(set { 2 }.isEmpty())
         // The warmest spot has its own number, and none where a line says the same already.
         warmest = listOf(AirSpots.Sounding(60f, 45f, 37.2f), AirSpots.Sounding(200f, 520f, 37.1f), AirSpots.Sounding(300f, 520f, 36.4f))
-        val top = set { 0 }.last()
+        val top = set { 0 }.single { it.size == WarmWords.TOP }
         assertEquals("37°", top.text)
         assertEquals(200f, camera.screenX(top.x, top.y), .01f)
         assertEquals(WarmWords.ground(37.1f), top.ground)
         warmest = listOf(AirSpots.Sounding(200f, 520f, 36.2f))
-        assertEquals(3, set { 0 }.size)
+        assertTrue(set { 0 }.none { it.size == WarmWords.TOP })
         // A line has one number; where it is long a second, far from the first; and another line of the same degrees one of its own.
         fun numbers(vararg lines: List<WarmLines.Spot>) = WarmWords.place(lines.toList(), camera, words, 1f, UnitPreferences(), emptyList(), emptyList()) { 0 }.size
         assertEquals(1, numbers(listOf(spot(90f, 200f, 34f), spot(300f, 400f, 34f))))
@@ -269,6 +269,36 @@ class MapAirTest {
         assertTrue("$asks", asks <= 48)
         // On a single road only the first may lie.
         assertEquals(1, AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { 1 }.size)
+        // The wind fills what is left: many more, well apart, on nothing, and the first are the same.
+        val full = WindWords.place(all, camera, ::box, listOf(sign), listOf(name)) { if (road(it)) 2 else 0 }
+        assertEquals(set, full.take(set.size))
+        assertTrue("${full.size}", full.size in 12..AirSpots.FULL)
+        val places = full.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }
+        for ((i, p) in places.withIndex()) {
+            val b = box(p.first, p.second)
+            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 3.9f && !road(b))
+            for (j in 0 until i) assertTrue(hypot(p.first - places[j].first, p.second - places[j].second) >= AirSpots.WIDE - .1f)
+        }
+        // No large part of the glass is without one.
+        for (s in all) if (box(s.x, s.y).let { !road(it) && it.gap(sign) >= 10 && it.gap(name) >= 4 && it.inside(Box(0f, 0f, 412f, 892f)) >= 8 })
+            assertTrue("${s.x} ${s.y}", places.minOf { (x, y) -> hypot(x - s.x, y - s.y) } < 160)
+        asks = 0
+        assertTrue(WindWords.place(all, camera, ::box, emptyList(), emptyList()) { asks++; 2 }.isEmpty())
+        assertTrue("$asks", asks <= 112)
+    }
+
+    @Test
+    fun betweenTheLinesStandsHowWarmItIsThere() {
+        val camera = Camera(.27, .39, 6.0, 412f, 892f)
+        val all = AirSpots.soundings(412f, 892f) { x, y -> 40 + x / 60 + y / 90 }
+        val line = WarmLines.Spot(camera.worldX(200f, 300f), camera.worldY(200f, 300f), 60f, 46f)
+        val out = WarmWords.place(listOf(listOf(line)), camera, AirWords(JvmMeasure), 1f, UnitPreferences(), emptyList(), emptyList(), all) { 1 }
+        assertTrue("${out.size}", out.size in 12..20)
+        for (m in out) {
+            val x = camera.screenX(m.x, m.y)
+            val y = camera.screenY(m.x, m.y)
+            if (m.turn == 0f) assertEquals("at $x $y", WarmthAt((40 + x / 60 + y / 90).toDouble()).words(UnitPreferences()).first, m.text)
+        }
     }
 
     @Test

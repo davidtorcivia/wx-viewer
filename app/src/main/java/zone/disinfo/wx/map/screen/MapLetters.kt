@@ -152,13 +152,26 @@ internal object Signs {
         }, 1.8f)
     }
 
-    /** The ring that marks the place, in the cross of a sight. */
-    val home: DrawScope.() -> Unit = {
+    /** The ring that marks a place, in the cross of a sight: where the person is. */
+    val here: DrawScope.() -> Unit = {
         haloed(path { d ->
             ring(0f, 0f, 5.6f * d)
             for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) way(x * 5.6f * d, y * 5.6f * d, x * 9.4f * d, y * 9.4f * d)
         }, 1.8f)
         drawCircle(Survey.ink, 2.dp.toPx(), Offset.Zero)
+    }
+
+    /** A needle stuck into the map: the place that was chosen. */
+    val home: DrawScope.() -> Unit = {
+        haloed(path { d ->
+            moveTo(0f, 8.8f * d)
+            cubicTo(-1.5f * d, 4.4f * d, -5.7f * d, 1.6f * d, -5.7f * d, -2.9f * d)
+            cubicTo(-5.7f * d, -6.2f * d, -3.2f * d, -8.7f * d, 0f, -8.7f * d)
+            cubicTo(3.2f * d, -8.7f * d, 5.7f * d, -6.2f * d, 5.7f * d, -2.9f * d)
+            cubicTo(5.7f * d, 1.6f * d, 1.5f * d, 4.4f * d, 0f, 8.8f * d)
+            close()
+        }, 1.8f)
+        drawCircle(Survey.ink, 2.dp.toPx(), Offset(0f, -3.dp.toPx()))
     }
 
     val play: DrawScope.() -> Unit = {

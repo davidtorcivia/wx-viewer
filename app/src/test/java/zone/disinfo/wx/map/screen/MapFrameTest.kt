@@ -31,7 +31,7 @@ class MapFrameTest {
     @Test
     fun `every sign has room for a finger, on the glass, off the system's bars and off the others`() {
         for (f in all) {
-            val rooms = listOf(f.search, f.settings, f.credit, f.home, f.play, f.scale)
+            val rooms = listOf(f.search, f.settings, f.credit, f.here, f.home, f.play, f.scale)
             for (r in rooms) {
                 assertTrue("$r", r.right - r.left >= 48 && r.bottom - r.top >= 48)
                 assertTrue("$r in $f", r.inside(Box(f.left, f.top, f.width - f.right, f.height - f.bottom - MapFrame.TABS)) >= 0)
@@ -107,8 +107,8 @@ class MapFrameTest {
 
     @Test
     fun `the room kept free of names is where the sign is drawn`() {
-        for (f in all) for ((room, middle) in listOf(f.credit to MapFrame.LOW, f.home to MapFrame.LOW, f.search to 24f, f.settings to 24f)) {
-            // The way back is the largest: a ring in a cross 9.4 to each side, a pen of 1.8 and the rim.
+        for (f in all) for ((room, middle) in listOf(f.credit to MapFrame.LOW, f.here to MapFrame.LOW, f.home to MapFrame.LOW, f.search to 24f, f.settings to 24f)) {
+            // The sight is the largest: a ring in a cross 9.4 to each side, a pen of 1.8 and the rim.
             val half = 9.4f + .9f + Halo.reach
             val x = (room.left + room.right) / 2
             val y = room.top + middle
@@ -124,6 +124,8 @@ class MapFrameTest {
         val loud = phone.taken(noticed = true, strayed = true)
         assertEquals(quiet.size + 1, loud.size)
         assertTrue(loud.first().top < quiet.first().top)
+        // The way to the person's own position is always there, that back to a chosen place only when it is needed.
+        for (all in listOf(quiet, loud)) assertTrue(all.any { it.gap(phone.here) < 0 && it.right - it.left < 40 })
         assertTrue(loud.any { it.gap(phone.home) < 0 } && quiet.none { it.gap(phone.home) < 0 })
         // Nothing is written under the system's clock.
         assertTrue(quiet.any { Box(0f, 0f, 412f, 24f).inside(it) >= 0 })
@@ -168,7 +170,7 @@ class MapFrameTest {
             assertEquals(f.layer, rooms.first())
             for ((i, r) in rooms.withIndex()) {
                 assertTrue("$w x $h: $r", r.bottom - r.top >= 48 && r.right - r.left >= 48)
-                for (o in listOf(f.search, f.settings, f.play, f.scale, f.home)) assertTrue("$w x $h at $type: $r on $o", r.gap(o) >= 0)
+                for (o in listOf(f.search, f.settings, f.play, f.scale, f.here, f.home)) assertTrue("$w x $h at $type: $r on $o", r.gap(o) >= 0)
                 for (j in 0 until i) assertTrue(r.gap(rooms[j]) >= 0)
             }
             assertTrue("room for the ear", f.spoken.right - f.spoken.left > 20 && f.spoken.gap(f.layer) >= 0)

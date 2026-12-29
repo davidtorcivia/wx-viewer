@@ -7,13 +7,15 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 ## The page
 
 The map is the whole screen. Land and paint run on behind the status bar, behind the gesture bar and behind every word;
-nothing fades to paper anywhere. The page is always light paper, also in the dark theme. On the map lie:
+nothing fades to paper anywhere but under the open choice of layers. The page is always light paper, also in the dark theme. On the map lie:
 
 - top left the word for what is shown, Rain, Wind or Temperature, which opens the choice ([Layers](#layers));
 - top right a sign for search and one for Settings, each with 48 dp for the finger;
 - at the foot, 76 dp above the system's bar, 81 in the largest type, Play or Pause, one hairline of time with the shown time over its knob,
   and under it the four page words where every other page has them;
-- a small ©, and a sign that leads back to the place once its ring has left the glass;
+- a small ©, and lower left the sight that zooms to where the person is (to zoom 12, or as close as the map is already). It is always there. Where that position is not known, or older than
+  five minutes, the phone is asked for it, and what comes of it stands over the sign;
+- over the sight a needle that leads back to a chosen place, once its ring has left the glass; where the glass is low it stands beside it;
 - one short line above the scale, only while something is wrong.
 
 `MapFrame` holds all these places, sizes and rooms for the finger, for every glass and every size of type. Whoever asks for
@@ -90,7 +92,7 @@ freezing rain, for the radar cannot tell (`MapFrost`).
 ## Layers
 
 The word top left (`MapLayer`) says what lies on the paper. A tap opens the others under it, each with 48 dp for the finger, the one that is
-shown underlined in red; a tap beside them closes the choice. Rain is the first word and what opens at first; after that the last choice is kept,
+shown underlined in red. They are written on bare paper, which runs out softly over the map to the right and below, for on paint, roads and names seven words were hard to read. A tap beside them closes the choice. Rain is the first word and what opens at first; after that the last choice is kept,
 for all places alike (`MapSeat.layer`). Rain, wind and temperature are always there; cloud, snow on the ground, smoke and lightning only while the server
 has them and there is something of them (see below). One layer is shown at a time. The names of the land step aside for these words, and under them the paper
 is cleared closely in the shape of the letters, in the colour of what lies there (`Clearing`), so that no road runs into them and no cloud of paper stands
@@ -120,13 +122,18 @@ finer than any net. A new layer brings a net and a table and no shader.
 head, longer, broader and closer in strong wind; some are ink and some lift the wash. Below about five miles an hour there is only paper. Over a city the
 paint is a quarter thinner, for there the streets come first.
 
-- The hairs are a mesh of 16 bytes a corner, 100,000 corners for the country and 400,000 over a city. A square of the ground always throws the same dice, so the
-  next piece of it has the same hairs. Each knows the whole way it goes in nine seconds, a few dp a second, and fades before it begins again.
-- They drift thirty times a second and come to rest where they are a minute after the last touch: a map left lying costs nothing. With reduced motion
+- The hairs run the way the wind goes, head first: some ten dp a second in a breeze, fifty and more in a gale, and one in five, broad and dark, runs ahead as a gust does.
+  Long even strokes that slide along themselves seem to stand still, so a hair is pale at its tail and dark at its head: that is what the eye follows.
+- The mesh is the whole way of a hair, 16 bytes a corner, 130,000 corners for the country and 600,000 over a city. It never moves; the hair is a window that `hair.vert`
+  slides along it, so it follows every bend. After four seconds it has faded and begins again. A square of the ground always throws the same dice, so the
+  next piece of it has the same hairs.
+- They run thirty times a second and come to rest where they are a minute after the last touch: a map left lying costs nothing. With reduced motion
   they never move.
-- Up to five numerals stand among them on bare paper (`AirSpots`), the strong winds first, so that nothing
+- Numerals stand among them (`AirSpots`): first up to five for the strong winds, so that nothing
   is stronger than a number and has none near it; the first has the unit. A single number that disagrees with all around it gets none. None stands on a name, a sign or a
   road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
+- Then the empty parts of the glass are filled (`AirSpots.fill`): the next number always stands where it is farthest from all others, 16 in all and none nearer than 88 dp to another;
+  none for a calm. The temperature does the same between its lines, with the degrees of that very spot, upright, 20 in all.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
 
@@ -260,7 +267,7 @@ window come on top, as with every `TextureView`.
 
 A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`, for cloud `cloud.frag`); the print is the same for all. For 412 x 892 dp its
 textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 3.4 MB more for a picture of its hairs and
-1.5 to 7 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. Altogether, paint and paper included: wind 14 to 19 MB, temperature, snow and smoke 9 to 10, cloud 13 to 19, lightning 19 to 27, the rain with one scan 12 to 19. All of it goes when the rain comes back. How long it takes on a phone is not measured.
+2 to 10 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. Altogether, paint and paper included: wind 15 to 22 MB, temperature, snow and smoke 9 to 10, cloud 13 to 19, lightning 19 to 27, the rain with one scan 12 to 19. All of it goes when the rain comes back. How long it takes on a phone is not measured.
 
 ## Calm close by
 

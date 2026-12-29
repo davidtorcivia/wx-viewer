@@ -88,6 +88,7 @@ class PaintedMapDeviceTest {
     private val storm = InventedStorm(place.lon, place.lat, born)
     private val land = InventedLand(place.lon, place.lat)
     private var scale: String? = null
+    @Volatile private var located = 0
     private var type by mutableFloatStateOf(1f)
     @Volatile private var refused = false
 
@@ -368,6 +369,9 @@ class PaintedMapDeviceTest {
             await("the page does not say it: ${said("map_spoken")}") { said("map_spoken").orEmpty().startsWith("Smoke. Midmap. Unhealthy, 80 micrograms per cubic meter.") }
             look("smoke")
             signs("smoke")
+            // The place is a chosen one: for the person's own position the phone is asked.
+            press("map_here")
+            await("nobody asks where the person is") { located == 1 }
             press("map_layer")
             need("map_choice_smoke")
             for (none in listOf("cloud", "snow", "lightning")) assertEquals(null, find("map_choice_$none"))
@@ -511,7 +515,7 @@ class PaintedMapDeviceTest {
                 Box(Modifier.semantics { testTagsAsResourceId = true }) {
                     PaintedMapScreen(
                         "https://$host", place, "America/New_York", UnitPreferences(), null,
-                        MapDoors(listOf(place), {}, {}, {}, {}, {}), onRefused = { refused = true },
+                        MapDoors(listOf(place), {}, {}, { located++ }, {}, {}), onRefused = { refused = true },
                     )
                 }
             }
@@ -691,7 +695,7 @@ class PaintedMapDeviceTest {
 
     /** Every sign is on the glass, large enough for a finger, and none lies over another. */
     private fun signs(where: String) {
-        val all = listOf("map_layer", "map_search", "map_settings", "map_play", "map_time", "map_mark").associateWith { tag -> Rect().also { need(tag).getBoundsInScreen(it) } }
+        val all = listOf("map_layer", "map_search", "map_settings", "map_play", "map_time", "map_mark", "map_here").associateWith { tag -> Rect().also { need(tag).getBoundsInScreen(it) } }
         val screen = checkNotNull(shot()).let { Rect(-2, -2, it.width + 2, it.height + 2) }
         val finger = 48 * context.resources.displayMetrics.density - 2
         for ((tag, room) in all) {

@@ -57,6 +57,13 @@ internal class MapSeat(context: Context, server: String, place: Place) {
         edit.putString("order", stay.joinToString(",")).apply()
     }
 
+    /** Opens close by the place, wherever it was left. */
+    fun closeTo(place: Place) {
+        lat = place.lat
+        lon = place.lon
+        zoom = maxOf(zoom, NEAR)
+    }
+
     private fun read(what: String, instead: Double) =
         java.lang.Double.longBitsToDouble(prefs.getLong("$name-$what", java.lang.Double.doubleToLongBits(instead)))
 
@@ -74,5 +81,7 @@ internal class MapSeat(context: Context, server: String, place: Place) {
     companion object {
         /** A city and its suburbs. */
         const val HOME = 9.4
+        /** The streets about a person. */
+        const val NEAR = 12.0
     }
 }

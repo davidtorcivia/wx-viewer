@@ -3,6 +3,9 @@ package zone.disinfo.wx.map.screen
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,7 +43,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -74,6 +82,10 @@ import zone.disinfo.wx.map.words.RainWordsLayer
 import zone.disinfo.wx.ui.RadarSessions
 import zone.disinfo.wx.ui.radarRecenterLabel
 import zone.disinfo.wx.ui.skyMotionAllowed
+
+/** So long, in milliseconds, the wish to be shown one's position holds while the phone looks for it, and so long a position counts as today's. */
+private const val ASKED = 120_000L
+private const val FRESH = 300_000L
 
 /** What leads away from the map. */
 internal class MapDoors(
@@ -114,7 +126,11 @@ internal fun PaintedMapScreen(
     val server = remember(serverUrl) { normalizeServerUrl(serverUrl) }
     // The person's own position is one place wherever it is: a new fix must not make a new map.
     val key = "$server|${if (place.isCurrent) "here" else place.id}"
-    val seat = remember(key) { MapSeat(context, server, place) }
+    // The person asked for the map of their position, at this time; it opens or goes there as soon as that is the place.
+    var asked by rememberSaveable { mutableLongStateOf(0L) }
+    val seat = remember(key) {
+        MapSeat(context, server, place).also { if (place.isCurrent && System.currentTimeMillis() - asked in 0..ASKED) it.closeTo(place) }
+    }
     val clock = rememberSaveable(key, saver = ClockSaver) { MapClock(speed = seat.speed) }
     val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat) }
     LaunchedEffect(host, place) { host.moved(place) }
@@ -240,6 +256,12 @@ internal fun PaintedMapScreen(
             LayerChoice(host.layer, host.offered, host.choosing, frame, host.under, onOpen = host::choose, onLayer = host::show)
             MapSign(Signs.search, "Find a place", frame.search, Modifier.testTag("map_search"), onClick = doors.onSearch)
             MapSign(Signs.settings, "Settings", frame.settings, Modifier.testTag("map_settings"), onClick = doors.onSettings)
+            MapSign(Signs.here, "Zoom to your location", frame.here, Modifier.testTag("map_here"), middle = MapFrame.LOW) {
+                asked = System.currentTimeMillis()
+                if (place.isCurrent) host.here()
+                // Where that is not known, or not lately, the phone is asked; what comes of it stands over the sign.
+                if (!place.isCurrent || asked - place.updatedAt !in 0..FRESH) doors.onLocate()
+            }
             if (host.strayed)
                 MapSign(Signs.home, radarRecenterLabel(place), frame.home, Modifier.testTag("map_home"), middle = MapFrame.LOW, onClick = host::home)
             Credit(frame, whole = !credited) { open = true }
@@ -255,7 +277,7 @@ internal fun PaintedMapScreen(
                     )
                 }
             TimeScale(clock, host.span, zone, frame, host.layer, onPlay = host::play, onSeek = host::seek)
-            if (locating != null) Locating(locating, frame)
+            if (locating != null) Locating(locating, frame, if (host.strayed) frame.home.top else frame.here.top)
         }
     }
     if (open)
@@ -284,10 +306,17 @@ internal fun PaintedMapScreen(
 
 /** What the map shows, as a word on the land; a touch opens the others beneath it. Only while they are open is there more than one. */
 @Composable
-private fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean, frame: MapFrame, ground: Int, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
+internal fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean, frame: MapFrame, ground: Int, onOpen: (Boolean) -> Unit, onLayer: (MapLayer) -> Unit) {
     BackHandler(open) { onOpen(false) }
     val style = with(LocalDensity.current) { mapType(frame.layerSize, 640) }
     val words = if (open) offered else listOf(layer)
+    // The open choice is written on bare paper: the paint and the land end in a soft edge before they reach it.
+    val bare by animateFloatAsState(if (open) 1f else 0f, tween(if (skyMotionAllowed()) 180 else 0), label = "bare paper")
+    if (bare > 0f)
+        Canvas(Modifier.fillMaxSize()) {
+            val rooms = frame.choices(offered.size)
+            margin(rooms.maxOf { it.right }.dp.toPx(), rooms.maxOf { it.bottom }.dp.toPx(), bare)
+        }
     for ((one, room) in words.zip(frame.choices(words.size)))
         Box(
             Modifier.at(room)
@@ -300,8 +329,20 @@ private fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean,
                 .clearAndSetSemantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
             Alignment.CenterStart,
         ) {
-            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = Color(ground))
+            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = if (open) Survey.paper else Color(ground))
         }
+}
+
+/** Paper from the upper left corner to [right] and [foot], with an edge that runs out as a wash does. */
+private fun DrawScope.margin(right: Float, foot: Float, there: Float) {
+    val soft = 72.dp.toPx()
+    val far = Size(right + soft, foot + soft)
+    val fade = arrayOf(0f to 1f, .3f to .86f, .65f to .34f, 1f to 0f)
+    val stops = fade.map { (at, much) -> at to Survey.paper.copy(alpha = .98f * there * much) }.toTypedArray()
+    drawRect(Survey.paper, size = Size(right, foot), alpha = .98f * there)
+    drawRect(Brush.horizontalGradient(*stops, startX = right, endX = far.width), Offset(right, 0f), Size(soft, foot))
+    drawRect(Brush.verticalGradient(*stops, startY = foot, endY = far.height), Offset(0f, foot), Size(right, soft))
+    drawRect(Brush.radialGradient(*stops, center = Offset(right, foot), radius = soft), Offset(right, foot), Size(soft, soft))
 }
 
 /** What a touched spot says, in a node of its own: it is told once when it comes, and nothing when it goes. */
@@ -364,11 +405,11 @@ private fun Credit(frame: MapFrame, whole: Boolean, onOpen: () -> Unit) {
 
 /** The person is waiting for it, so it may stand in the way for a while. */
 @Composable
-private fun BoxWithConstraintsScope.Locating(state: MapSearchState, frame: MapFrame) {
+private fun BoxWithConstraintsScope.Locating(state: MapSearchState, frame: MapFrame, over: Float) {
     val style = with(LocalDensity.current) { mapType(frame.noticeSize, 560) }
     Column(
         Modifier.align(Alignment.BottomStart)
-            .absolutePadding(left = frame.notice.left.dp, right = 64.dp, bottom = (frame.height - frame.home.top + 4).dp)
+            .absolutePadding(left = frame.notice.left.dp, right = 64.dp, bottom = (frame.height - over + 4).dp)
             .testTag("location_status"),
     ) {
         HaloText(state.says, style, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 5)

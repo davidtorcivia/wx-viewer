@@ -52,7 +52,9 @@ internal data class MapFrame(
 
     private val signs = minOf(scale.top, noticeTop + 6)
     val credit = Box(east - 52, signs - 48, east - 4, signs)
-    val home = Box(west + 4, signs - 48, west + 52, signs)
+    val here = Box(west + 4, signs - 48, west + 52, signs)
+    /** Over it, or beside it where the glass is low, and only while a chosen place is out of sight, the way back to that. */
+    val home = if (height < LOW_GLASS) here.shifted(48f, 0f) else here.shifted(0f, -48f)
     val settings = Box(width - right - 54, top, width - right - 6, top + 48)
     val search = Box(settings.left - 48, top, settings.left, top + 48)
 
@@ -87,6 +89,7 @@ internal data class MapFrame(
         add(settings.ink())
         add(credit.ink(LOW))
         if (naming) add(Box(owners.left - 3, owners.top - 3, owners.right + 3, owners.bottom + 3))
+        add(here.ink(LOW))
         if (strayed) add(home.ink(LOW))
         // The land runs on behind the system's clock, but no word stands under it.
         if (top > 0) add(Box(0f, 0f, width, top))
@@ -132,6 +135,9 @@ internal data class MapFrame(
         const val LOW = 32f
         /** Half a sign with its rim. */
         const val INK = 14f
+        /** The needle of the way back is slimmer, square dp with its rim. */
+        private const val PIN = 21f * 27f
+        private const val LOW_GLASS = 480f
         /** From line to line, in parts of the type's size. */
         const val LINE = 1.2f
         const val OWNERS = 11.5f
@@ -164,7 +170,7 @@ internal data class MapFrame(
             val layer = words(letters, LAYER * minOf(type, LEAST)) + (NOTCH_AWAY + NOTCH / 2) * (NOTCH + rim)
             val tabs = 5 * (SIGN + rim) * (SIGN + rim)
             val line = if (notice > 0) (wide - 44) * (notice * NOTICE * type * LINE + rim) else 0f
-            return (tabs + layer + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26) / (width * height)
+            return (tabs + layer + words(18, TIME * type) + line + (wide - 87) * 9 + 5 * 26 * 26 + PIN) / (width * height)
         }
     }
 }

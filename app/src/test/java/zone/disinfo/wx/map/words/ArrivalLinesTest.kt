@@ -384,7 +384,8 @@ class ArrivalLinesTest {
             if (free > 24) assertTrue("$x $y ${f.reading}", foot.all { it.gap(f.reading!!) >= 8 })
             if (y > 80 && y < signs) assertTrue("$x $y ${f.reading}", foot.all { it.gap(f.reading!!) >= 0 })
             f.dot?.let { d -> assertTrue("$x $y", foot.none { it.holds(d.x, d.y, 4.9f) }) }
-            if (y in 100..540) assertTrue(f.dot != null)
+            // Under a sign the finger has the sign, and never the map.
+            if (y in 100..540 && free > 5.5f) assertTrue("$x $y", f.dot != null)
         }
     }
 
