@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.sin
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -334,10 +335,20 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
         compose.onNodeWithTag("plume_river").performTouchInput { click(center) }
         compose.onNodeWithTag("plume_now").assertIsDisplayed()
-        // Now the line stands there, and a slide far from it is still its own: the page stays, and another hour is read.
+        // With the line there both still work, and the stroke itself tells which: a quick one turns the page and leaves the hour as it was read,
         fun hour() = compose.onNodeWithTag("plume_river").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         val before = hour()
-        compose.onNodeWithTag("plume_river").performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width * .95f, centerY), androidx.compose.ui.geometry.Offset(width * .2f, centerY), 300) }
+        fun stroke(from: Float, to: Float, ms: Long) = compose.onNodeWithTag("plume_river").performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(width * from, centerY), androidx.compose.ui.geometry.Offset(width * to, centerY), ms)
+        }
+        stroke(.95f, .2f, 200)
+        compose.onNodeWithTag("plume_subject_Total-QPF").assertIsSelected()
+        assertEquals(before, hour(), 0f)
+        stroke(.05f, .8f, 200)
+        compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
+        assertEquals(before, hour(), 0f)
+        // and a slower one, however far from the line, takes the line along and leaves the page.
+        stroke(.95f, .2f, 1500)
         compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
         assertTrue("$before to ${hour()}", hour() < before)
         compose.onNodeWithTag("plume_now").performClick()
