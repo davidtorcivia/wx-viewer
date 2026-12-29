@@ -201,7 +201,9 @@ A road begins, at the zoom where the tiles first hold it, as the thin line it wa
 between grows from nothing. The ink of all roads together changes by at most 20 percent in a tenth of a zoom (83 before).
 
 **Rails and stations.** The tiles do not tell a freight line from a commuter's: all heavy rail is one thin grey line from zoom 10, with ties from 13. What people ride in a city is stronger: subways, light rail and
-trams in ink, lighter where they run under the ground (`transit`, only from zoom 14, for below that the tiles do not have them), and stations as small rings from zoom 12, with their names from 13.2.
+trams in ink, lighter where they run under the ground (`transit`, from zoom 14, for below that the tiles do not have them). From farther out they come from our own
+`assets/land/transit.json`: subways and light rail (`metro`) from zoom 8.6, trams from 11.5, one solid stroke for all tracks of a line, which tells them from the roads' pairs. `scripts/map/transit.py`
+gathers it from the same tiles (OpenStreetMap, by OpenFreeMap) for the cities that stand in it; run it again when a city opens a line. 243 kB, 60 packed. Stations stand as small rings from zoom 12, with their names from 13.2.
 
 The letters are Old Standard (SIL OFL), as signed distance pictures for the ranges we have. MapLibre draws no name of a
 tile while one range is missing, so Gradle's `blankGlyphs` adds an empty file for each of the others. Names are written in

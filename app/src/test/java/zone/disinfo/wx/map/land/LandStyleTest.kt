@@ -258,6 +258,29 @@ class LandStyleTest {
         assertEquals(0, JSONObject(LandStyle.EMPTY).getJSONArray("features").length())
     }
 
+    /** The tiles have subways only from zoom 14; from farther out they are ours, and hand over without a gap. */
+    @Test
+    fun `subways are seen from afar`() {
+        assertEquals("asset://land/transit.json", style.getJSONObject("sources").getJSONObject("transit").getString("data"))
+        val metro = layers.single { it.getString("id") == "metro" }
+        assertTrue(metro.getDouble("minzoom") < 9)
+        for (l in layers.filter { it.getString("source") == "transit" }) assertEquals(14.0, l.getDouble("maxzoom"), 0.0)
+        val file = File(home, "transit.json")
+        assertTrue("${file.length()}", file.length() < 400_000)
+        val lines = JSONObject(file.readText()).getJSONArray("features").let { a -> (0 until a.length()).map(a::getJSONObject) }
+        assertEquals(setOf("metro", "tram"), lines.map { it.getJSONObject("properties").getString("kind") }.toSet())
+        // Every city once, with its lines near its middle.
+        assertEquals(lines.size, lines.map { it.getJSONObject("properties").toString() }.toSet().size)
+        for ((lon, lat) in listOf(-73.99 to 40.75, -71.06 to 42.36, -87.63 to 41.88, -77.03 to 38.9, -84.39 to 33.75, -118.25 to 34.05, -122.41 to 37.78))
+            assertTrue("$lon $lat", lines.any { f ->
+                val strokes = f.getJSONObject("geometry").getJSONArray("coordinates")
+                (0 until strokes.length()).any { i ->
+                    val s = strokes.getJSONArray(i)
+                    (0 until s.length()).any { Math.abs(s.getJSONArray(it).getDouble(0) - lon) < .02 && Math.abs(s.getJSONArray(it).getDouble(1) - lat) < .02 }
+                }
+            })
+    }
+
     /** They are letters of the land and move with it; a name of the land goes before them, and none of them is taken for a name. */
     @Test
     fun `numbers of the weather belong to the land`() {
