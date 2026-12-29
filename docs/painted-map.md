@@ -124,7 +124,7 @@ paint is a quarter thinner, for there the streets come first.
 
 - The hairs run the way the wind goes, head first: some ten dp a second in a breeze, fifty and more in a gale, and one in five, broad and dark, runs ahead as a gust does.
   Long even strokes that slide along themselves seem to stand still, so a hair is pale at its tail and dark at its head: that is what the eye follows.
-- The mesh is the whole way of a hair, 16 bytes a corner, some 100,000 corners for the country and 250,000 over a city: few where the way is straight, more where it bends. It never moves; the hair is a window that `hair.vert`
+- The mesh is the whole way of a hair, 16 bytes a corner, some 100,000 corners for the country and 250,000 over a city, twice that where all of it blows hard: few where the way is straight, more where it bends. It never moves; the hair is a window that `hair.vert`
   slides along it, so it follows every bend. After four seconds it has faded and begins again. A square of the ground always throws the same dice, so the
   next piece of it has the same hairs.
 - While a finger moves the map the finished picture of any layer of the air goes with the land, and is painted anew some fifteen times a second for the wind and eight for the others (`PaintLoop`).

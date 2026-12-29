@@ -81,7 +81,13 @@ class PaintWindTest {
     @Test
     fun aStraightWindIsLittleWork() {
         val h = checkNotNull(PaintWind.of(AirGround.around(PaintCamera.at(40.72, -74.0, 9.45, 412f, 892f)), wind { _, _ -> 20 to 12 }).hairs)
-        assertTrue("${h.count} hairs, ${h.corners} corners", h.count > 5000 && h.corners < 24 * h.count)
+        assertTrue("${h.count}", h.count > 5000)
+        // Two for every whole step from corner to corner of its way, two for its end, and two that part it from the next.
+        val near = PaintHairs.PACE - PaintHairs.step(9.5)
+        for (one in h.each()) assertTrue("${one.size} corners on ${one.last().along} dp", one.size <= 2 * (one.last().along / near + 2) + 2)
+        // Half of what a corner every fourteen dp did cost.
+        val once = h.each().sumOf { 2 * (Math.ceil(it.last().along / 14.0) + 1) + 2 }
+        assertTrue("${h.corners} of $once", h.corners < once / 2)
     }
 
     /** Where winds run against each other, or round a point, the ways end, and no corner is without a number. */
