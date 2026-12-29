@@ -200,8 +200,10 @@ internal object AirSpots {
     private const val ASKS = 48
     private const val AWAY = 26f
     /** Where the map would stay empty more numbers follow, so many in all, none nearer to another than so many dp. */
-    const val FULL = 16
-    const val WIDE = 88f
+    const val FULL = 20
+    const val WIDE = 84f
+    /** dp from a number to a name. The map itself lets no letters stand closer than 4, and measures their room a little larger. */
+    const val CLEAR = 7f
     /** Over a city nearly every spot has a road: then the next try is a good way off. */
     private const val PAST = 40f
     private const val TRIES = 64
@@ -241,7 +243,7 @@ internal object AirSpots {
         val glass = Box(0f, 0f, camera.width, camera.height)
         val free = all.filterTo(ArrayList()) { s ->
             val b = box(s.x, s.y)
-            s.value >= least && b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < 4 }
+            s.value >= least && b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < CLEAR }
         }
         val set = ArrayList<Sounding>()
         var asks = 0
@@ -259,6 +261,12 @@ internal object AirSpots {
             }
         }
         return set.map { camera.worldX(it.x, it.y) to camera.worldY(it.x, it.y) }
+    }
+
+    /** [fill] twice: first only where no more than [crossed] roads run; what is empty after that has its number on a road, for over a city all else would stay without. */
+    fun spread(all: List<Sounding>, taken: List<Pair<Float, Float>>, most: Int, box: (Float, Float) -> Box, free: (Box) -> Boolean, crossed: Int = 0, roads: (Box) -> Int): List<Sounding> {
+        val first = fill(all, taken, most, box, free, crossed, roads)
+        return first + fill(all, taken + first.map { it.x to it.y }, most, box, free) { 0 }
     }
 
     /**
@@ -361,7 +369,7 @@ internal object WarmWords {
                 val text = text(s.level, units)
                 val half = halves.getOrPut(text) { words.width(text, size) / 2 + 2 }
                 val b = AirWords.slanted(camera.screenX(s.x, s.y), camera.screenY(s.x, s.y), half, size * .42f, AirWords.upright(s.turn - camera.bearing.toFloat()))
-                if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < if (again && !second) 1 else 5 }) continue
+                if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < if (again && !second) 4f else AirSpots.CLEAR }) continue
                 if (!free(b)) continue
                 if (out.any { it.text == text && hypot(camera.screenX(it.x, it.y) - (b.left + b.right) / 2, camera.screenY(it.x, it.y) - (b.top + b.bottom) / 2) < if (second) AGAIN else ALIKE }) continue
                 tries++
@@ -389,9 +397,9 @@ internal object WarmWords {
         top(most, camera, words, large, units, glass, signs, names, out, ::free, roads)
         // And between the lines how warm it is there, upright, as the lines' own numbers never are.
         val half = words.width("00°", size) / 2 + 2
-        val between = AirSpots.fill(
+        val between = AirSpots.spread(
             most, out.map { camera.screenX(it.x, it.y) to camera.screenY(it.x, it.y) }, FULL, { x, y -> Box.around(x, y, half, size * .5f, size * .5f) },
-            { b -> b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < 5 } },
+            { b -> b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < AirSpots.CLEAR } },
             // The sign of the degrees says that it is none of the road.
             crossed = 1, roads,
         )
@@ -408,7 +416,7 @@ internal object WarmWords {
         val half = words.width(text, TOP * large) / 2 + 2
         for (s in most.asSequence().takeWhile { WarmthAt.said(units, it.value.toDouble()) == text }.take(ASKS_TOP)) {
             val b = Box.around(s.x, s.y, half, TOP * large * .5f, TOP * large * .5f)
-            if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < 5 } || !free(b)) continue
+            if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < AirSpots.CLEAR } || !free(b)) continue
             if (out.any { it.text == text }) break
             if (roads(b) > 0) continue
             out += AirMark(camera.worldX(s.x, s.y), camera.worldY(s.x, s.y), text, TOP, INK, camera.zoom, 0f, ground(s.value))
@@ -426,32 +434,34 @@ internal object WindWords {
     private const val OTHERS = 15.5f
     /** Miles an hour. Below that no stroke is drawn to which a number could belong. */
     private const val LEAST = 3f
-    /** Nor is a calm on bare paper worth one of those that fill the glass. */
-    private const val AIR = 5f
+    /** But where all is calm that is worth being told too, among those that fill the glass. */
+    private const val AIR = 1f
 
     /** First the strong winds, each with its number, then the parts of the glass that have none. */
-    fun place(all: List<AirSpots.Sounding>, camera: Camera, box: (Float, Float) -> Box, signs: List<Box>, names: List<Box>, roads: (Box) -> Int): List<Pair<Double, Double>> {
+    fun place(all: List<AirSpots.Sounding>, camera: Camera, box: (Float, Float) -> Box, signs: List<Box>, names: List<Box>, plain: (Float, Float) -> Box = box, roads: (Box) -> Int): List<Pair<Double, Double>> {
         val first = AirSpots.place(all, camera, box, signs, names, LEAST, roads)
         val glass = Box(0f, 0f, camera.width, camera.height)
-        val more = AirSpots.fill(
-            all.filter { it.value >= AIR }, first.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }, AirSpots.FULL, box,
-            { b -> b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < 4 } }, roads = roads,
+        // The first has the unit and needs its room.
+        val more = AirSpots.spread(
+            all.filter { it.value >= AIR }, first.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }, AirSpots.FULL, if (first.isEmpty()) box else plain,
+            { b -> b.inside(glass) >= 8 && signs.none { it.gap(b) < 10 } && names.none { it.gap(b) < AirSpots.CLEAR } }, roads = roads,
         )
         return first + more.map { camera.worldX(it.x, it.y) to camera.worldY(it.x, it.y) }
     }
 
     fun marks(spots: List<Pair<Double, Double>>, air: MapAir, time: Double, units: DisplayUnits, zoom: Double): List<AirMark> {
         val all = spots.mapNotNull { (x, y) -> air.wind(World.lon(x), World.lat(y), time)?.let { Triple(x, y, it.mph) } }
-        // One of them says in what is counted.
-        val most = all.maxByOrNull { it.third }
+        // The first, which was the strongest when they were placed, says in what is counted.
+        val most = all.firstOrNull()
         return all.map {
             val says = units.toWind(it.third).roundToInt()
             AirMark(it.first, it.second, if (it === most) "$says ${units.windLabel}" else "$says", if (it === most) SIZE else OTHERS, INK, zoom, ground = AirGrounds.at(AirInks.Wind, it.third.toFloat()))
         }
     }
 
-    fun box(words: AirWords, large: Float, units: DisplayUnits): (Float, Float) -> Box {
-        val half = words.width("00 ${units.windLabel}", SIZE * large) / 2 + 2
+    /** [unit]: with it. */
+    fun box(words: AirWords, large: Float, units: DisplayUnits, unit: Boolean = true): (Float, Float) -> Box {
+        val half = words.width(if (unit) "00 ${units.windLabel}" else "00", SIZE * large) / 2 + 2
         return { x, y -> Box.around(x, y, half, SIZE * large * .5f, SIZE * large * .5f) }
     }
 }

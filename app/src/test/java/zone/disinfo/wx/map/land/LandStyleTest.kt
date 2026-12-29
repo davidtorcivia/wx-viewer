@@ -10,6 +10,7 @@ import org.junit.Test
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.geojson.Point
+import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.JvmMeasure
@@ -63,7 +64,7 @@ class LandStyleTest {
             else assertFalse(l.has("source-layer"))
         }
         assertEquals("https://tiles.openfreemap.org/planet", sources.getJSONObject("land").getString("url"))
-        for (own in listOf(LandStyle.WARNINGS, LandStyle.SPOTS, LandStyle.ROOMS))
+        for (own in listOf(LandStyle.WARNINGS, LandStyle.SPOTS, LandStyle.ROOMS, LandStyle.NUMBERS))
             assertEquals("geojson", sources.getJSONObject(own).getString("type"))
         assertEquals("room", layers.last().getString("id"))
     }
@@ -257,6 +258,40 @@ class LandStyleTest {
         assertEquals(0, JSONObject(LandStyle.EMPTY).getJSONArray("features").length())
     }
 
+    /** They are letters of the land and move with it; a name of the land goes before them, and none of them is taken for a name. */
+    @Test
+    fun `numbers of the weather belong to the land`() {
+        val ids = layers.map { it.getString("id") }
+        val own = layers.filter { it.getString("source") == LandStyle.NUMBERS }.map { it.getString("id") }
+        assertEquals(listOf("number-below", "number-aslant", "number"), own)
+        assertTrue(ids.indexOf("number") < ids.indexOfFirst { it.startsWith("name-") })
+        assertTrue(LandStyle.names(text).none { it.id in own })
+        val marks = listOf(
+            AirMark(World.x(-84.4), World.y(33.8), "42°", 15f, 0xff3a2414.toInt(), 9.0, 80f),
+            AirMark(World.x(-84.2), World.y(33.6), "80", 17f, 0xff2a1c14.toInt(), 9.0, below = "µg/m³"),
+        )
+        val (aslant, plain) = JSONObject(LandStyle.numbers(marks, 2f, 30.0)).getJSONArray("features").let { a -> (0 until a.length()).map(a::getJSONObject) }
+        val at = aslant.getJSONObject("geometry").getJSONArray("coordinates")
+        assertEquals(-84.4, at.getDouble(0), 1e-9)
+        assertEquals(33.8, at.getDouble(1), 1e-9)
+        aslant.getJSONObject("properties").let {
+            assertEquals("42°", it.getString("text"))
+            assertEquals(30.0, it.getDouble("size"), 1e-6)
+            assertEquals("#3a2414", it.getString("ink"))
+            assertEquals(80.0, it.getDouble("turn"), 1e-6)
+            assertFalse(it.has("below"))
+        }
+        plain.getJSONObject("properties").let {
+            assertFalse(it.has("turn"))
+            assertEquals("µg/m³", it.getString("below"))
+            assertEquals(19.2, it.getDouble("small"), 1e-5)
+        }
+        // On a map that is turned far it would stand on its head, and is set the other way round.
+        fun turn(bearing: Double) = JSONObject(LandStyle.numbers(marks.take(1), 1f, bearing)).getJSONArray("features").getJSONObject(0).getJSONObject("properties").getDouble("turn")
+        for (b in listOf(-170.0, -90.0, 0.0, 100.0, 180.0)) assertTrue("$b", turn(b) - b in -90.0..90.0)
+        assertEquals(0, JSONObject(LandStyle.numbers(emptyList(), 1f, 0.0)).getJSONArray("features").length())
+    }
+
     @Test
     fun `apart from the paint white becomes paper`() {
         assertTrue("#ffffff" in text)
@@ -280,8 +315,8 @@ class LandStyleTest {
                 }
             }
         }
-        // Fourteen kinds of names, and five of them once more round the ring.
-        assertEquals(19, names)
+        // Fourteen kinds of names, and five of them once more round the ring; and three of the numbers of the weather.
+        assertEquals(19 + 3, names)
         // Nor does a warning, whose colour comes with it.
         for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText()))
             assertEquals(c.value, 0, rim(c.value))

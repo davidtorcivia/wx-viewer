@@ -3,6 +3,8 @@ package zone.disinfo.wx.map.land
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import zone.disinfo.wx.map.words.AirMark
+import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.NameLayer
@@ -20,6 +22,8 @@ internal object LandStyle {
     const val WARNINGS = "warnings"
     const val SPOTS = "spots"
     const val ROOMS = "rooms"
+    /** The numbers of a layer of the air. They are letters of the land, so that nothing can part them from it. */
+    const val NUMBERS = "numbers"
     /** The rim round every name, a colour that nothing else on the map comes near. */
     const val RIM = "#ffff00"
     private const val PAPER = "\"#f4eddc\""
@@ -58,7 +62,7 @@ internal object LandStyle {
 
     private fun names(layer: JSONObject): List<NameLayer> {
         val o = layer.optJSONObject("layout") ?: return emptyList()
-        if (layer.getString("type") != "symbol" || !o.has("text-field")) return emptyList()
+        if (layer.getString("type") != "symbol" || !o.has("text-field") || layer.optString("source") != "land") return emptyList()
         if (o.optString("symbol-placement") == "line") return emptyList()
         val shift = o.optJSONArray("text-offset")
         val anchor = o.optString("text-anchor", "center")
@@ -144,6 +148,14 @@ internal object LandStyle {
             }
         }
         return out.append("]}").toString()
+    }
+
+    /** [marks] as letters of the land, [large] times their size, for a map turned by [bearing] on which none may stand on its head. */
+    fun numbers(marks: List<AirMark>, large: Float, bearing: Double): String = marks.joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { m ->
+        val says = JSONObject().put("text", m.text).put("size", m.size * large).put("ink", "#%06x".format(java.util.Locale.ROOT, m.color and 0xffffff))
+        if (m.turn != 0f) says.put("turn", AirWords.upright(m.turn - bearing.toFloat()) + bearing)
+        if (m.below != null) says.put("below", m.below).put("small", AirWords.BELOW * large)
+        """{"type":"Feature","properties":$says,"geometry":{"type":"Point","coordinates":[${World.lon(m.x)},${World.lat(m.y)}]}}"""
     }
 
     /** Rings at the places of the map, longitude and latitude. */

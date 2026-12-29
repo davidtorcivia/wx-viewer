@@ -73,7 +73,7 @@ internal object SkyWords {
         for (j in rim until down - rim) for (i in rim until across - rim) {
             val text = said[j][i] ?: continue
             val b = Box.around(at(i), at(j), halves.getOrPut(text) { words.width(text, SIZE * large) / 2 + 2 }, high, high)
-            if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < 4 } || !same(b, text)) continue
+            if (b.inside(glass) < 8 || signs.any { it.gap(b) < 10 } || names.any { it.gap(b) < AirSpots.CLEAR } || !same(b, text)) continue
             var deep = 0
             while (deep < 8 && same(Box(b.left - deep * PACE, b.top - deep * PACE, b.right + deep * PACE, b.bottom + deep * PACE), text)) deep++
             free += Spot(i, j, text, b, deep)

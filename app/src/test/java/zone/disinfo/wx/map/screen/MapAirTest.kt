@@ -269,21 +269,26 @@ class MapAirTest {
         assertTrue("$asks", asks <= 48)
         // On a single road only the first may lie.
         assertEquals(1, AirSpots.place(all, camera, ::box, emptyList(), emptyList()) { 1 }.size)
-        // The wind fills what is left: many more, well apart, on nothing, and the first are the same.
+        // The wind fills what is left: many more, well apart, on no name and no sign, and the first are the same.
         val full = WindWords.place(all, camera, ::box, listOf(sign), listOf(name)) { if (road(it)) 2 else 0 }
         assertEquals(set, full.take(set.size))
-        assertTrue("${full.size}", full.size in 12..AirSpots.FULL)
+        assertTrue("${full.size}", full.size in 14..AirSpots.FULL)
         val places = full.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }
         for ((i, p) in places.withIndex()) {
             val b = box(p.first, p.second)
-            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= 3.9f && !road(b))
+            assertTrue(b.gap(sign) >= 9.9f && b.gap(name) >= AirSpots.CLEAR - .1f)
             for (j in 0 until i) assertTrue(hypot(p.first - places[j].first, p.second - places[j].second) >= AirSpots.WIDE - .1f)
         }
+        // A road is only crossed where there is no other place far and wide: most stand beside them.
+        assertTrue(full.count { (x, y) -> road(box(camera.screenX(x, y), camera.screenY(x, y))) } < full.size / 2)
         // No large part of the glass is without one.
         for (s in all) if (box(s.x, s.y).let { !road(it) && it.gap(sign) >= 10 && it.gap(name) >= 4 && it.inside(Box(0f, 0f, 412f, 892f)) >= 8 })
             assertTrue("${s.x} ${s.y}", places.minOf { (x, y) -> hypot(x - s.x, y - s.y) } < 160)
         asks = 0
-        assertTrue(WindWords.place(all, camera, ::box, emptyList(), emptyList()) { asks++; 2 }.isEmpty())
+        // Over a city, where a road is everywhere, it has its numbers all the same, spread over the glass.
+        val city = WindWords.place(all, camera, ::box, emptyList(), emptyList()) { asks++; 2 }.map { (x, y) -> camera.screenX(x, y) to camera.screenY(x, y) }
+        assertTrue("${city.size}", city.size in 14..AirSpots.FULL)
+        for (left in listOf(true, false)) for (upper in listOf(true, false)) assertTrue("$left $upper", city.count { (x, y) -> (x < 206) == left && (y < 446) == upper } >= 2)
         assertTrue("$asks", asks <= 112)
     }
 

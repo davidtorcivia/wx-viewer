@@ -134,11 +134,12 @@ paint is a quarter thinner, for there the streets come first.
   they never move.
 - Numerals stand among them (`AirSpots`): first up to five for the strong winds, so that nothing
   is stronger than a number and has none near it; the first has the unit. A single number that disagrees with all around it gets none. None stands on a name, a sign or a
-  road: the land itself is asked, at most 48 times when the map comes to rest. They stay on their spot until it rests elsewhere.
+  road: the land itself is asked, at most 48 times when the map comes to rest. They are letters of the land (`LandStyle.numbers`, layers `number*`): MapLibre draws them with its
+  roads and names, so no throw of the map can part them from it, and where a name or a sign needs the room they give way. Their rim is a paper one, as that of the names. They stay on their spot until it rests elsewhere.
 - The numbers find their places beside the main thread (`NumberDesk`). Only the main thread may ask MapLibre whether a road is there, and waits for the answer: so each question is a message of
   its own, and all of it ends when a finger touches the map.
-- Then the empty parts of the glass are filled (`AirSpots.fill`): the next number always stands where it is farthest from all others, 16 in all and none nearer than 88 dp to another;
-  none for a calm. The temperature does the same between its lines, with the degrees of that very spot, upright, 20 in all.
+- Then the empty parts of the glass are filled (`AirSpots.fill`): the next number always stands where it is farthest from all others, 20 in all and none nearer than 84 dp to another;
+  first beside the roads, and then, where the glass is still empty, across them: over a city there is no spot without one. The temperature does the same between its lines, with the degrees of that very spot, upright, 20 in all.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
 

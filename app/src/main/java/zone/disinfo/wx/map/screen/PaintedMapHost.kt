@@ -355,6 +355,8 @@ internal class PaintedMapHost(
         bare = false
         // The new land knows nothing yet of the rooms that were kept free on the old one.
         roomsFor = null
+        written = emptyList()
+        idleAt = null
         ringed = place
         val land = LandStyle.round(sheet, place.lon, place.lat)
         ready.setStyle(Style.Builder().fromJson(if (apart) LandStyle.onPaper(land) else land)) {
@@ -378,6 +380,7 @@ internal class PaintedMapHost(
         val old = ringed
         if (old != null && hypot(place.lat - old.lat, (place.lon - old.lon) * cos(Math.toRadians(place.lat))) * 111_200 < STEP) return
         ringed = place
+        idleAt = null
         for ((layer, filter) in LandStyle.filters(LandStyle.round(sheet, place.lon, place.lat)))
             now.getLayerAs<SymbolLayer>(layer)?.setFilter(Expression.raw(filter))
     }
@@ -425,6 +428,7 @@ internal class PaintedMapHost(
         desk.stop()
         airSheet.clear()
         airWords.clear()
+        write(emptyList(), null)
         airTold = null
         waiting = true
         savedAt = null
@@ -665,7 +669,10 @@ internal class PaintedMapHost(
         val sheet = if (layer == MapLayer.LIGHTNING) airSheet.storm(bolts.strikes?.strokes) else airSheet.draw(live, time, passed, still, blows, units.temperatureUnit == TemperatureUnit.C)
         settle(camera, around, time)
         val touch = touched?.let { it.words to airWords(it.words, time) }
-        val f = airWords.draw(marks(time), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
+        val marks = marks(time)
+        write(marks, live)
+        // Without a land there is nothing on which they could stand.
+        val f = airWords.draw(if (style == null) marks else emptyList(), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
         if (hadReading != (f.reading != null)) {
             hadReading = f.reading != null
             rooms(true)
@@ -683,6 +690,19 @@ internal class PaintedMapHost(
         main.removeCallbacks(resting)
         if (blows) main.postDelayed(resting, rested + 1)
         return runs || f.moving || airSheet.moving || calm < 1f || stage.behind
+    }
+
+    /** The numbers on the land, as they were last given to it. */
+    private var written = emptyList<AirMark>()
+    /** Nothing but numbers has been given to the map since it was idle under [idleAt]: the names stand as they stood and need not be read again. */
+    private var onlyNumbers = false
+    private var idleAt: PaintCamera? = null
+
+    private fun write(marks: List<AirMark>, camera: PaintCamera?) {
+        if (style == null || held || marks == written) return
+        written = marks
+        onlyNumbers = true
+        put(LandStyle.NUMBERS, LandStyle.numbers(marks, frame.type, camera?.bearing ?: 0.0))
     }
 
     private val resting = Runnable { ask() }
@@ -760,7 +780,7 @@ internal class PaintedMapHost(
                 AirSpots.place(all, camera, box, signs, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
             }
             else -> spots { crossed ->
-                WindWords.place(AirSpots.soundings(camera.width, camera.height, ::value), camera, WindWords.box(airWords, large, units), signs, named, crossed)
+                WindWords.place(AirSpots.soundings(camera.width, camera.height, ::value), camera, WindWords.box(airWords, large, units), signs, named, WindWords.box(airWords, large, units, unit = false), crossed)
             }
         }
     }
@@ -912,6 +932,7 @@ internal class PaintedMapHost(
         val key = listOf(c, boxes)
         if (key == roomsFor) return
         roomsFor = key
+        onlyNumbers = false
         lastRooms = now
         put(LandStyle.ROOMS, LandStyle.rooms(boxes, c))
     }
@@ -962,7 +983,10 @@ internal class PaintedMapHost(
             owed = true
             return
         }
+        val at = stage.camera()
+        if (onlyNumbers && settled && at != null && at == idleAt) return
         rooms(true)
+        idleAt = at
         val found = runCatching { MapNames.read(ready, layers, map.width, map.height, app.resources.displayMetrics.density, type) }.getOrDefault(names)
         if (found == names && settled) return
         names = found
