@@ -30,30 +30,30 @@ class PaintWindTest {
         return RadarGrid(m, bytes)
     }
 
-    /** A corner of a hair: its place at first and in the end, dp from the middle of the ground; half its width; strength; dice. */
-    private class Corner(val x: Float, val y: Float, val toX: Float, val toY: Float, val half: Float, val strong: Float, val dice: Int)
+    /** A corner of the way of a hair: its place, dp from the middle of the ground; how far along; how long the hair is and how far it runs, dp; its turn; half its width; strength; dice. */
+    private class Corner(val x: Float, val y: Float, val along: Float, val long: Float, val goes: Float, val turn: Double, val half: Float, val strong: Float, val dice: Int)
 
-    /** The hairs, each as its corners from tail to head. */
+    /** The hairs, each as the corners of its whole way. */
     private fun PaintHairs.each(): List<List<Corner>> {
         val d = data.duplicate().order(ByteOrder.nativeOrder())
         val all = (0 until corners).map { i ->
             val o = i * PaintHairs.EACH
-            Corner(d.getShort(o) / 16f, d.getShort(o + 2) / 16f, d.getShort(o + 8) / 16f, d.getShort(o + 10) / 16f, d.get(o + 12) * 4 / 127f, d.get(o + 13) / 127f, d.get(o + 14).toInt())
+            fun dp(n: Int) = d.getShort(o + 2 * n) / 16f
+            Corner(dp(0), dp(1), dp(2), dp(3), dp(4), d.getShort(o + 10) * Math.PI / 32767, d.get(o + 12) * 4 / 127f, d.get(o + 13) / 127f, d.get(o + 14).toInt())
         }
-        // Between two hairs a corner stands twice.
+        // Between two hairs a corner stands twice, and the next way begins.
         val out = ArrayList<List<Corner>>()
         var from = 0
-        for (i in 1..all.size) if (i == all.size || i > from + 2 && all[i - 1].let { a -> all[i].x == a.x && all[i].y == a.y && all[i].half < 0 && a.half < 0 }) {
-            val end = if (i == all.size) i else i + 1
-            if (end > from) out += all.subList(from, minOf(end, all.size))
-            from = end
+        for (i in 1..all.size) if (i == all.size || all[i].along == 0f && all[i - 1].along > 0f) {
+            out += all.subList(from, i)
+            from = i
         }
         return out
     }
 
     private fun hairs(camera: PaintCamera = this.camera, of: (Double, Double) -> Pair<Int, Int>?) = PaintWind.of(AirGround.around(camera), wind(of)).hairs
 
-    private fun List<Corner>.long() = hypot(last().x - first().x, last().y - first().y)
+    private fun List<Corner>.long() = first().long
 
     @Test
     fun hairsLieAlongTheWindAndArePressedAtTheirHead() {
@@ -64,14 +64,13 @@ class PaintWindTest {
         val all = h.each()
         assertEquals(h.count, all.size)
         for (one in all) {
-            assertTrue(one.first().x < one.last().x)
-            // It lies level and goes level, onwards and never back.
-            for (c in one) assertTrue(abs(c.y - one[0].y) < .2f && abs(c.toY - c.y) < .2f && c.toX > c.x + 2)
-            // A thin pale tail, and the broadest place shortly before the head.
-            assertTrue(abs(one.first().half) < .12f && abs(one.first().strong) < .02f)
-            val broad = one.maxBy { abs(it.half) }
-            assertTrue((broad.x - one.first().x) / one.long() in .7f.. .97f)
-            assertTrue(abs(one.last().half) < .14f)
+            // Its way lies level and leads onwards, never back, and is as long as the hair and all that it runs.
+            for ((a, b) in one.zipWithNext()) assertTrue(b.x >= a.x && b.along >= a.along && b.x - a.x <= PaintHairs.PACE + .1f)
+            for (c in one) assertTrue(abs(c.y - one[0].y) < .2f && abs(c.turn) < .02 && abs(c.x - one[0].x - c.along) < .3f)
+            assertEquals(one.long() + one[0].goes, one.last().along, .5f)
+            // Both sides of it, and one hair is the same all along.
+            assertTrue(one.any { it.half > 0 } && one.any { it.half < 0 })
+            assertEquals(1, one.map { listOf(it.long, it.goes, abs(it.half), it.strong, it.dice) }.toSet().size)
         }
         // Ink and light ones, which lift the wash; more of the ink.
         val light = all.count { it.last().strong < 0 }
@@ -99,7 +98,7 @@ class PaintWindTest {
         // Nothing is known east of the middle.
         val ground = AirGround.around(camera)
         val h = hairs { lon, _ -> if (lon > -84.0) null else 0 to 20 }!!
-        for (one in h.each()) for (c in one) assertTrue("a hair at ${c.x} where nothing is known", max(c.x, c.toX) < -14)
+        for (one in h.each()) for (c in one) assertTrue("a hair at ${c.x} where nothing is known", c.x < -14)
         assertNull(PaintWind.of(ground, wind { _, _ -> null }).hairs)
         val beyond = PaintWind.of(AirGround.around(PaintCamera.at(50.0, 10.0, 6.0, 412f, 892f)), wind { _, _ -> 0 to 20 })
         assertNull("beyond the sheet", beyond.hairs)
@@ -115,7 +114,7 @@ class PaintWindTest {
             val g = AirGround.around(c)
             val x = (g.middleX - AirGround.around(camera).middleX).toFloat()
             // Those well within both pieces.
-            return hairs(c, of)!!.each().filter { h -> h.all { it.x + x in -120f..200f && it.toX + x in -120f..200f && abs(it.y) < 300 && abs(it.toY) < 300 } }
+            return hairs(c, of)!!.each().filter { h -> h.all { it.x + x in -120f..200f && abs(it.y) < 300 } }
                 .map { h -> "${Math.round((h.last().x + x) * 4)} ${Math.round(h.last().y * 4)} ${h.last().dice}" }.toSet()
         }
         val here = set(camera)
@@ -125,10 +124,29 @@ class PaintWindTest {
     }
 
     @Test
-    fun aHairDriftsAFewDpASecond() {
-        for ((step, least, most) in listOf(Triple(6, .8f, 3f), Triple(34, 3f, 11f))) {
-            val all = hairs { _, _ -> step to 0 }!!.each().map { h -> (h[2].toX - h[2].x) / PaintHairs.ROUND }
-            assertTrue("$step: ${all.min()} to ${all.max()}", all.average() in least.toDouble()..most.toDouble())
+    fun aHairRunsAsFastAsTheWindAndGustsRunAhead() {
+        fun paces(step: Int) = hairs { _, _ -> step to 0 }!!.each().map { h -> h[0].goes / PaintHairs.ROUND }
+        for ((step, least, most) in listOf(Triple(6, 8f, 22f), Triple(18, 22f, 50f), Triple(34, 40f, 80f))) {
+            val all = paces(step)
+            assertTrue("$step: ${all.average()}", all.average() in least.toDouble()..most.toDouble())
+            // All of one wind go equally fast, but for one in five that all run ahead; and those whose way ends at the rim of the ground go less far.
+            val most = all.max()
+            val gusts = all.filter { it > most * .9f }
+            val usual = all.filter { it in most / 1.55f..most / 1.2f }
+            assertTrue("$step: ${gusts.size} and ${usual.size} of ${all.size}", gusts.size > all.size / 20 && usual.size > 2 * gusts.size)
+        }
+    }
+
+    /** It turns with the wind: where this goes round, so does the way of a hair, and each corner knows how. */
+    @Test
+    fun aHairRunsRoundTheBend() {
+        val h = hairs { lon, lat -> (-30 * (lat - 34.0)).roundToInt().coerceIn(-90, 90) to (30 * (lon + 84.0)).roundToInt().coerceIn(-90, 90) }!!
+        val bent = h.each().filter { abs(it.first().turn - it.last().turn) > .5 }
+        assertTrue("${bent.size}", bent.size > 50)
+        for (one in bent) for ((a, b) in one.distinctBy { it.along }.zipWithNext()) {
+            if (hypot(b.x - a.x, b.y - a.y) < 4) continue
+            val way = kotlin.math.atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())
+            assertTrue(kotlin.math.cos(way - a.turn) > .8 && kotlin.math.cos(way - b.turn) > .8)
         }
     }
 

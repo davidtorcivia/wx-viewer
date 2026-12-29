@@ -684,7 +684,7 @@ internal class PaintPress(private val text: (String) -> String) {
                 put("u_move", *hour.ground.move(camera))
                 put("u_view", p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
                 put("u_half", p.width / 2, p.height / 2)
-                put("u_sway", scene.blown, there)
+                put("u_sway", scene.blown, there, PaintHairs.PACE)
             }
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, hours.getValue(hour).hairs)
             for ((i, size) in intArrayOf(4, 2, 4).withIndex()) {
