@@ -83,7 +83,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -150,7 +149,7 @@ private fun rememberRuns(server: String, station: String?, network: NetworkAvail
 }
 
 /**
- * Plumes: the runs of the forecast as a river of watercolour on paper. A swipe turns to the next one, a touch reads an hour, and held, the finger travels through the hours. All charts, earlier runs, another station
+ * Plumes: the runs of the forecast as a river of watercolour on paper. A touch reads an hour, and from then on the finger slides the line through the hours; before that, or over the number, a swipe turns to the next river. All charts, earlier runs, another station
  * and the pictures to save are one word away.
  */
 @Composable
@@ -252,9 +251,6 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
 
 private const val NOBODY = -1
 
-/** So near, in dp, a finger has the line of the hour that is read. */
-private const val GRAB = 26f
-
 private fun hourOf(time: Long) = time - Math.floorMod(time, ENSEMBLE_HOUR)
 
 /** Where the big number begins, clear of the line over it. */
@@ -307,9 +303,9 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                 fun at(x: Float) = axis.hour(x / density)
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val line = reading?.let { axis.x(it.toFloat()) * density }
-                    val grabs = line != null && abs(down.position.x - line) < GRAB * density
-                    // The pages are turned by a swipe. The finger has the hours if it takes hold of the line, or rests before it moves.
+                    // While the line of an hour stands there every slide is the line's, wherever the finger comes down, and no page turns under it.
+                    // Without one a swipe turns the pages, and the finger has the hours if it rests before it moves.
+                    val grabs = reading != null
                     var held = false
                     val moved = try {
                         withTimeout(viewConfiguration.longPressTimeoutMillis) {
@@ -324,7 +320,7 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                         down
                     }
                     if (moved == null) {
-                        // A touch on the line itself is a touch.
+                        // It did not slide: a touch.
                         if (grabs && currentEvent.changes.none { it.pressed }) read(at(down.position.x).takeIf { it > 0 })
                         return@awaitEachGesture
                     }
