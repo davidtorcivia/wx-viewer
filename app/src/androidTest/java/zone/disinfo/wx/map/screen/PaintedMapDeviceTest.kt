@@ -102,7 +102,7 @@ class PaintedMapDeviceTest {
         DisplayCache.initialize(context)
         // Without any network the page asks only for what was saved.
         runBlocking { DisplayCache.write("radar-frames", "https://$host/api/radar/frames", storm.frames(born).toByteArray()) }
-        saveAir("wind", "gust", "temp")
+        saveAir("wind", "gust", "tmp")
         worlds[host] = storm
         answerHere()
         instrumentation.runOnMainSync {
@@ -372,6 +372,8 @@ class PaintedMapDeviceTest {
         await("the wind is forgotten: ${said("map_layer")}") { said("map_layer") == "Map of the wind" }
         signs("wind")
         choose("rain")
+        // The play came to rest hours ago, before the storm was here; the rain is looked for now.
+        seek(System.currentTimeMillis() / 1000.0)
         sound("after-wind")
         sane("wind")
     }

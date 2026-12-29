@@ -125,8 +125,8 @@ internal object InventedAir {
     private const val DOWN = 351
     /** Half metres a second. */
     private val east = mapOf("wind" to 20, "gust" to 30)
-    /** Degrees Fahrenheit. */
-    private val warm = mapOf("temp" to 54)
+    /** Degrees Fahrenheit, under the server's own name for them. */
+    private val warm = mapOf("tmp" to 54)
 
     fun list(field: String, mode: String, now: Long): String? {
         if (field !in east && field !in warm) return null
