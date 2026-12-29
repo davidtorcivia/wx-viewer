@@ -1,19 +1,22 @@
 package zone.disinfo.wx.ui.city
 
-import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityService
+import android.app.UiAutomation
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -96,6 +99,9 @@ class CityWeatherDeviceTest {
     fun asBefore() {
         val settings = before ?: return
         glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        // Let go before it stands upright, it stays as it lies, and the next test finds half of its page beyond the glass.
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        await("the glass does not turn back") { display.rotation == Surface.ROTATION_0 }
         glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
         shell("settings put global animator_duration_scale ${scale.toFloatOrNull() ?: 1}")
         SettingsStore(context).save(settings)
