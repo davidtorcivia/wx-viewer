@@ -280,8 +280,8 @@ class LandStyleTest {
                 }
             }
         }
-        // Thirteen kinds of names, and five of them once more round the ring.
-        assertEquals(18, names)
+        // Fourteen kinds of names, and five of them once more round the ring.
+        assertEquals(19, names)
         // Nor does a warning, whose colour comes with it.
         for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText()))
             assertEquals(c.value, 0, rim(c.value))
