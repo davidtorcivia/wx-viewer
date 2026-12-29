@@ -163,9 +163,9 @@ internal object SmokeWords {
     private const val FULL = 253.0
 
     /**
-     * Below which number each word holds. These are said to be the steps of the American index of the air for fine dust as they stand since 2024. They were
-     * NOT compared with the original yet, and they are made for the mean of a day: for a single hour they are only a rough word. Whoever checks them
-     * changes them here and nowhere else.
+     * Below which number each word holds: the steps of the American index of the air for fine dust as they stand since May 2024 (the EPA's table of
+     * breakpoints, aqs.epa.gov, "aqi_breakpoints": 9.0, 35.4, 55.4, 125.4, 225.4), read there in the words of a search and not on the page itself. They
+     * are made for the mean of a day: for a single hour they are only a rough word. Whoever changes them changes them here and nowhere else.
      */
     val steps = listOf(9.05 to "Good", 35.45 to "Moderate", 55.45 to "Unhealthy for some", 125.45 to "Unhealthy", 225.45 to "Very unhealthy")
     const val WORST = "Hazardous"
