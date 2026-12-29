@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.Stable
@@ -237,6 +238,9 @@ internal class PaintedMapHost(
 
     private val main = Handler(context.mainLooper)
     private val idling = Runnable { idle() }
+    /** A finger lies on the map: nothing is begun that could hold it up. [owed]: the names are to be read when it has gone. */
+    private var held = false
+    private var owed = false
     private val beat = Channel<Unit>(Channel.CONFLATED)
     private var before = 0L
 
@@ -267,6 +271,7 @@ internal class PaintedMapHost(
     /** Where the numbers of the layer stand, and for what they were set there. */
     private var spots = emptyList<Pair<Double, Double>>()
     private var spotsFor: Any? = null
+    private val desk = NumberDesk(scope)
     /** The numbers on the lines of the warmth, and the minute for which they were set there. */
     private var numbers = emptyList<AirMark>()
     private var numbersAt = 0.0
@@ -299,8 +304,9 @@ internal class PaintedMapHost(
             main.removeCallbacks(idling)
             main.post(idling)
         }
-        map.setOnTouchListener { _, _ ->
+        map.setOnTouchListener { _, event ->
             stirred = SystemClock.uptimeMillis()
+            hold(event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL)
             map.parent?.requestDisallowInterceptTouchEvent(true)
             false
         }
@@ -416,6 +422,7 @@ internal class PaintedMapHost(
         spots = emptyList()
         numbers = emptyList()
         spotsFor = null
+        desk.stop()
         airSheet.clear()
         airWords.clear()
         airTold = null
@@ -517,6 +524,21 @@ internal class PaintedMapHost(
         if (open) offer.refresh(layer)
         stir()
         furnish()
+    }
+
+    private fun hold(now: Boolean) {
+        if (now == held) return
+        held = now
+        if (now) {
+            if (desk.stop()) spotsFor = null
+            return
+        }
+        if (owed) {
+            owed = false
+            main.removeCallbacks(idling)
+            main.post(idling)
+        }
+        ask()
     }
 
     private fun stir() {
@@ -677,7 +699,7 @@ internal class PaintedMapHost(
 
     /** Chooses anew where numbers stand, when the map rests elsewhere or the hour is another. */
     private fun settle(camera: Camera, around: Surroundings, time: Double) {
-        if (!settled || clock.playing || clock.leading || airSheet.moving) return
+        if (!settled || held || clock.playing || clock.leading || airSheet.moving) return
         val strikes = bolts.strikes.takeIf { layer == MapLayer.LIGHTNING }
         val moment = air.at(time)
         if (moment == null && strikes == null) return
@@ -688,45 +710,71 @@ internal class PaintedMapHost(
         )
         if (key == spotsFor) return
         spotsFor = key
-        val density = app.resources.displayMetrics.density
-        val map = libre
-        spotsZoom = camera.zoom
         val named = around.names.map { it.on(camera) }
-        val crossed = { b: Box ->
-            if (map == null || style == null) 0 else runCatching {
-                map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads)
-                    // A road is drawn twice, its edges and what lies between.
-                    .distinctBy { it.geometry() }.size
-            }.getOrDefault(0)
-        }
+        val signs = around.furniture
+        val large = frame.type
         fun lon(x: Float, y: Float) = World.lon(camera.worldX(x, y))
         fun lat(x: Float, y: Float) = World.lat(camera.worldY(x, y))
+        val inks = inks
         under = inks?.let { AirGrounds.under(it, frame.layer, camera.zoom) { x, y -> number(lon(x, y), lat(x, y), time) } } ?: Halo.PAPER
-        if (layer == MapLayer.TEMPERATURE) {
+        if (strikes != null) {
+            // These stand on their strokes and ask nothing of the land.
             numbersAt = time
-            numbers = warm?.let {
-                val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
-                val most = AirSpots.soundings(camera.width, camera.height) { x, y -> air.warmth(lon(x, y), lat(x, y), time)?.degrees?.toFloat() }
-                WarmWords.place(WarmLines.spots(it, ladder), camera, airWords, frame.type, units, around.furniture, named, most, crossed)
-            }.orEmpty()
+            numbers = StrikeWords.place(strikes, time, camera, airWords, large, signs, named) { x, y ->
+                number(lon(x, y), lat(x, y), time)?.let { AirGrounds.at(checkNotNull(inks), it.toFloat(), zoom = camera.zoom) } ?: Halo.PAPER
+            }
             return
         }
-        fun rim(x: Float, y: Float) = number(lon(x, y), lat(x, y), time)?.let { AirGrounds.at(checkNotNull(inks), it.toFloat(), zoom = camera.zoom) } ?: Halo.PAPER
-        if (layer == MapLayer.CLOUD || strikes != null) {
+        // From here on only of what cannot change any more: it is read beside the main thread.
+        val of = layer
+        val units = units
+        val here = air.look(time) ?: return
+        fun value(x: Float, y: Float) = here.value(lon(x, y), lat(x, y))?.toFloat()
+        fun marks(work: ((Box) -> Int) -> List<AirMark>) = desk.start(::crossed, { roads.size; work(it) }) {
             numbersAt = time
-            numbers = if (strikes != null) StrikeWords.place(strikes, time, camera, airWords, frame.type, around.furniture, named, ::rim)
-            else SkyWords.place(camera, airWords, frame.type, around.furniture, named, { x, y -> air.cloud(lon(x, y), lat(x, y), time) }, crossed, ::rim)
-            return
+            numbers = it
+            ask()
         }
-        if (layer == MapLayer.SNOW || layer == MapLayer.SMOKE) {
-            val snow = layer == MapLayer.SNOW
-            val all = AirSpots.soundings(camera.width, camera.height, if (snow) SnowWords.AGREES else SmokeWords.AGREES) { x, y -> air.much(lon(x, y), lat(x, y), time)?.toFloat() }
-            val box = Soundings.box(airWords, frame.type, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", AirWords.BELOW)
-            spots = AirSpots.place(all, camera, box, around.furniture, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
-            return
+        fun spots(work: ((Box) -> Int) -> List<Pair<Double, Double>>) = desk.start(::crossed, { roads.size; work(it) }) {
+            spotsZoom = camera.zoom
+            spots = it
+            ask()
         }
-        val all = AirSpots.soundings(camera.width, camera.height) { x, y -> air.wind(lon(x, y), lat(x, y), time)?.mph?.toFloat() }
-        spots = WindWords.place(all, camera, WindWords.box(airWords, frame.type, units), around.furniture, named, crossed)
+        when (of) {
+            MapLayer.TEMPERATURE -> marks { crossed ->
+                warm?.let {
+                    val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
+                    val most = AirSpots.soundings(camera.width, camera.height, ::value)
+                    WarmWords.place(WarmLines.spots(it, ladder), camera, airWords, large, units, signs, named, most, crossed)
+                }.orEmpty()
+            }
+            MapLayer.CLOUD -> marks { crossed ->
+                SkyWords.place(camera, airWords, large, signs, named, { x, y -> here.value(lon(x, y), lat(x, y)) }, crossed) { x, y ->
+                    here.number(lon(x, y), lat(x, y))?.let { AirGrounds.at(AirInks.Cloud, it.toFloat(), zoom = camera.zoom) } ?: Halo.PAPER
+                }
+            }
+            MapLayer.SNOW, MapLayer.SMOKE -> spots { crossed ->
+                val snow = of == MapLayer.SNOW
+                val all = AirSpots.soundings(camera.width, camera.height, if (snow) SnowWords.AGREES else SmokeWords.AGREES, ::value)
+                val box = Soundings.box(airWords, large, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", AirWords.BELOW)
+                AirSpots.place(all, camera, box, signs, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
+            }
+            else -> spots { crossed ->
+                WindWords.place(AirSpots.soundings(camera.width, camera.height, ::value), camera, WindWords.box(airWords, large, units), signs, named, crossed)
+            }
+        }
+    }
+
+    /** How many roads run through a box of the glass. MapLibre answers only on the main thread. */
+    private fun crossed(b: Box): Int {
+        val map = libre
+        if (closed || map == null || style == null) return 0
+        val density = app.resources.displayMetrics.density
+        return runCatching {
+            map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads)
+                // A road is drawn twice, its edges and what lies between.
+                .distinctBy { it.geometry() }.size
+        }.getOrDefault(0)
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
@@ -910,6 +958,10 @@ internal class PaintedMapHost(
     private fun idle() {
         val ready = libre ?: return
         if (closed || style == null) return
+        if (held) {
+            owed = true
+            return
+        }
         rooms(true)
         val found = runCatching { MapNames.read(ready, layers, map.width, map.height, app.resources.displayMetrics.density, type) }.getOrDefault(names)
         if (found == names && settled) return

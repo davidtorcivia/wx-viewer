@@ -65,6 +65,39 @@ internal data class AirArea(val bounds: RadarBounds, val step: Double)
 /** What is here of one hour: a sheet of the whole country and [near] a finer one of a part of it, or the clouds over [area], null where no satellite looks. */
 internal class AirPiece(val grid: RadarGrid? = null, val near: RadarGrid? = null, val clouds: CloudSheet? = null, val area: AirArea? = null)
 
+/** What is here of one minute of [layer]. Nothing that comes later changes it, so it may be read beside the main thread. */
+internal class AirLook(private val layer: MapLayer, private val a: AirPiece?, private val b: AirPiece?, private val over: Float) {
+    private fun between(a: Double?, b: Double?) = if (a != null && b != null) a + (b - a) * over else a ?: b
+
+    fun read(of: (RadarGrid) -> Double?): Double? {
+        fun told(p: AirPiece?) = p?.near?.let(of) ?: p?.grid?.let(of)
+        return between(told(a), told(b))
+    }
+
+    fun sky(of: (CloudSheet) -> Double?): Double? = between(a?.clouds?.let(of), b?.clouds?.let(of))
+
+    /** The number of the layer: miles an hour, degrees, percent of the sky, inches, or millionths of a gram. */
+    fun value(lon: Double, lat: Double): Double? = when (layer) {
+        MapLayer.WIND -> read { it.value(lon, lat, 0) }?.let { east -> read { it.value(lon, lat, 1) }?.let { north -> hypot(east, north) * STEP } }
+        MapLayer.TEMPERATURE, MapLayer.SNOW, MapLayer.SMOKE -> read { it.scalar(lon, lat) }
+        MapLayer.CLOUD -> sky { it.share(lon, lat) }
+        MapLayer.RAIN, MapLayer.LIGHTNING -> null
+    }
+
+    /** The same as the pigments of the layer count it. */
+    fun number(lon: Double, lat: Double): Double? = when (layer) {
+        MapLayer.CLOUD -> sky { it.ink(lon, lat) }
+        MapLayer.SNOW -> value(lon, lat)?.let { checkNotNull(AirInks.Snow.shores).number(it.toFloat()).toDouble() }
+        MapLayer.SMOKE -> value(lon, lat)?.let { checkNotNull(AirInks.Smoke.shores).number(it.toFloat()).toDouble() }
+        else -> value(lon, lat)
+    }
+
+    companion object {
+        /** Miles an hour in one step of the server's. */
+        const val STEP = 2.23694 / 2
+    }
+}
+
 /** What to fetch and which of it to show, without fetching. */
 internal object AirPlan {
     /** Longer than that nothing is made up between two sheets. */
@@ -456,48 +489,31 @@ internal class MapAir(
         }
     }
 
-    private fun read(row: List<RadarFrame>, lon: Double, lat: Double, time: Double, of: (RadarGrid) -> Double?): Double? {
-        val m = AirPlan.at(row, time) ?: return null
-        fun told(f: RadarFrame) = piece(f)?.let { p -> p.near?.let(of) ?: p.grid?.let(of) }
-        val a = told(m.a)
-        val b = m.b?.let(::told)
-        return if (a != null && b != null) a + (b - a) * m.over else a ?: b
-    }
+    /** What is here of a minute, for whoever has many spots to ask about; null where nothing is known of it. */
+    fun look(time: Double): AirLook? = look(row, time)
+
+    private fun look(row: List<RadarFrame>, time: Double) = AirPlan.at(row, time)?.let { AirLook(layer, piece(it.a), it.b?.let(::piece), it.over) }
 
     /** The wind at a spot; null where the server's sheet does not reach, or is not here. */
     fun wind(lon: Double, lat: Double, time: Double): WindAt? {
+        val here = look(time) ?: return null
         // Two parts of one wind come from one sheet.
-        val east = read(row, lon, lat, time) { it.value(lon, lat, 0) } ?: return null
-        val north = read(row, lon, lat, time) { it.value(lon, lat, 1) } ?: return null
-        return WindAt(east * STEP, north * STEP, read(beside, lon, lat, time) { it.scalar(lon, lat) })
+        val east = here.read { it.value(lon, lat, 0) } ?: return null
+        val north = here.read { it.value(lon, lat, 1) } ?: return null
+        return WindAt(east * AirLook.STEP, north * AirLook.STEP, look(beside, time)?.read { it.scalar(lon, lat) })
     }
 
     /** The warmth at a spot; null where the server's sheet does not reach, or is not here. */
-    fun warmth(lon: Double, lat: Double, time: Double): WarmthAt? =
-        read(row, lon, lat, time) { it.scalar(lon, lat) }?.let(::WarmthAt)
+    fun warmth(lon: Double, lat: Double, time: Double): WarmthAt? = look(time)?.read { it.scalar(lon, lat) }?.let(::WarmthAt)
 
     /** Snow on the ground in inches, or smoke in millionths of a gram a cubic metre. */
-    fun much(lon: Double, lat: Double, time: Double): Double? = read(row, lon, lat, time) { it.scalar(lon, lat) }
-
-    private fun sky(time: Double, of: (CloudSheet) -> Double?): Double? {
-        val m = AirPlan.at(row, time) ?: return null
-        val a = piece(m.a)?.clouds?.let(of)
-        val b = m.b?.let(::piece)?.clouds?.let(of)
-        return if (a != null && b != null) a + (b - a) * m.over else a ?: b
-    }
+    fun much(lon: Double, lat: Double, time: Double): Double? = look(time)?.read { it.scalar(lon, lat) }
 
     /** Percent of the sky that is cloud; null where the satellites do not look, or that is not here. */
-    fun cloud(lon: Double, lat: Double, time: Double) = sky(time) { it.share(lon, lat) }
+    fun cloud(lon: Double, lat: Double, time: Double) = look(time)?.sky { it.share(lon, lat) }
 
     /** The number of the layer there as its pigments count it. */
-    fun number(lon: Double, lat: Double, time: Double): Double? = when (layer) {
-        MapLayer.WIND -> wind(lon, lat, time)?.mph
-        MapLayer.TEMPERATURE -> warmth(lon, lat, time)?.degrees
-        MapLayer.CLOUD -> sky(time) { it.ink(lon, lat) }
-        MapLayer.SNOW -> much(lon, lat, time)?.let { checkNotNull(AirInks.Snow.shores).number(it.toFloat()).toDouble() }
-        MapLayer.SMOKE -> much(lon, lat, time)?.let { checkNotNull(AirInks.Smoke.shores).number(it.toFloat()).toDouble() }
-        MapLayer.RAIN, MapLayer.LIGHTNING -> null
-    }
+    fun number(lon: Double, lat: Double, time: Double): Double? = look(time)?.number(lon, lat)
 
     /** What the layer says of a spot, in a word and a smaller one below it. */
     fun words(lon: Double, lat: Double, time: Double, units: DisplayUnits): Pair<String, String?>? = when (layer) {
@@ -524,7 +540,5 @@ internal class MapAir(
         const val AGAIN = 300
         /** Sheets that are kept of a layer that is not shown. */
         const val KEPT = 3
-        /** Miles an hour in one step of the server's. */
-        const val STEP = 2.23694 / 2
     }
 }
