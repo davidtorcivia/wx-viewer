@@ -62,15 +62,29 @@ class AirWords(private val measure: Measure) {
             val y = camera.screenY(m.x, m.y)
             val turn = upright(m.turn - camera.bearing.toFloat())
             val small = BELOW * large
-            val b = slanted(x, y, half + 2, size * .42f, turn).let { b -> if (m.below == null) b else b.copy(bottom = b.bottom + small * 1.2f) }
+            val b = slanted(x, y, half + 2, size * .42f, turn)
             var a = ease(s.presence) * calm * ease(b.inside(glass) / 8) * ease((.9f - abs(camera.zoom - m.zoom).toFloat()) / .4f)
-            for (f in around.furniture) a *= ease(f.gap(b) / 8)
-            for (n in names) a *= ease(n.gap(b) / 3)
-            base.reading?.let { a *= ease(it.gap(b) / 8) }
+            fun free(b: Box): Float {
+                var a = 1f
+                for (f in around.furniture) a *= ease(f.gap(b) / 8)
+                for (n in names) a *= ease(n.gap(b) / 3)
+                base.reading?.let { a *= ease(it.gap(b) / 8) }
+                return a
+            }
+            a *= free(b)
             if (a < .004f) continue
             boxes += b
             letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn, m.ground)
-            if (m.below != null) letters += Letter(m.below, x - width(m.below, small) / 2, y + size * MIDDLE + small * 1.15f, small, 0f, Face.SURVEY_ITALIC, m.color, a, 0f, m.ground)
+            // What stands beneath may be broader than the number: where there is no room for it the number stands alone.
+            if (m.below != null) {
+                val wide = width(m.below, small) / 2
+                val under = Box(x - wide - 2, b.bottom, x + wide + 2, b.bottom + small * 1.2f)
+                val there = a * free(under) * ease(under.inside(glass) / 8)
+                if (there >= .004f) {
+                    boxes += under
+                    letters += Letter(m.below, x - wide, y + size * MIDDLE + small * 1.15f, small, 0f, Face.SURVEY_ITALIC, m.color, there, 0f, m.ground)
+                }
+            }
         }
         val made = base.copy(letters = letters + base.letters, times = boxes, moving = base.moving || shown.any { it.leaving || it.presence < 1f })
         if (made != frame) frame = made

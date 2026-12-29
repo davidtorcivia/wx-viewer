@@ -1,7 +1,11 @@
 package zone.disinfo.wx.map.screen
 
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.math.hypot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
@@ -12,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import zone.disinfo.wx.data.ClockFormat
 import zone.disinfo.wx.data.PrecipitationUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.data.WeatherHttpException
@@ -21,6 +26,7 @@ import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
 import zone.disinfo.wx.map.words.JvmMeasure
+import zone.disinfo.wx.map.words.PlaceClock
 import zone.disinfo.wx.map.words.World
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarFrame
@@ -306,6 +312,56 @@ class MapLayersTest {
         assertEquals("Under 1 in" to null, SnowWords.words(.6, inches))
         assertEquals("2 cm" to null, SnowWords.words(.6, metric))
         assertEquals("No snow" to null, SnowWords.words(.0, inches))
+    }
+
+    /** Until the first sheets are here there is nothing to see: the lists and the two sheets around now come at once, and what is only told of a touched spot after them. */
+    @Test
+    fun theWindIsThereBeforeItsGustsAndStaysWhenItComesBack() {
+        val asked = ArrayList<String>()
+        val wait = LinkedHashMap<String, CompletableDeferred<Unit>>()
+        suspend fun hold(what: String) {
+            asked += what
+            CompletableDeferred<Unit>().also { wait[what] = it }.await()
+        }
+        fun open() = wait.values.toList().also { wait.clear() }.forEach { it.complete(Unit) }
+        val wind = RadarGridMeta(-90.0, 40.0, .1, 101, 101, 1.0, "mph", false, true)
+        val air = MapAir(
+            scope,
+            { field, part, _ -> hold("$field $part"); RadarFrames(if (part == "now") listOf(frame(-15, field)) else listOf(frame(45, field), frame(105, field))) },
+            { f -> hold(f.field!!); RadarGrid(wind, ByteArray(2 * 101 * 101)) },
+            { now }, {},
+        )
+        air.show(MapLayer.WIND)
+        assertEquals(listOf("wind now", "wind hourly"), asked)
+        open()
+        assertEquals(listOf("wind/-15", "wind/45"), asked.drop(2))
+        open()
+        val m = air.at(now.toDouble())!!
+        assertEquals(listOf(-15, 45), listOf(m.a, m.b!!).map { ((it.time - now) / 60).toInt() })
+        assertEquals(listOf("gust now", "gust hourly"), asked.drop(4))
+        while (wait.isNotEmpty()) open()
+        assertTrue(air.whole && "wind/105" in asked)
+        // Another layer and back: what was seen is there at once, and nothing of it is asked for again.
+        air.show(MapLayer.TEMPERATURE)
+        while (wait.isNotEmpty()) open()
+        asked.clear()
+        air.show(MapLayer.WIND)
+        assertNotNull(air.at(now.toDouble())?.b)
+        while (wait.isNotEmpty()) open()
+        assertTrue("$asked", asked.isEmpty())
+        air.close()
+    }
+
+    /** How long it has been snowing is not what is told, but what lies there, and when. */
+    @Test
+    fun snowSaysForWhichHourItLies() {
+        val clock = PlaceClock(ZoneId.of("America/New_York"))
+        fun ms(text: String) = ZonedDateTime.of(LocalDateTime.parse(text), clock.zone).toInstant().toEpochMilli()
+        val now = ms("2026-01-26T14:10")
+        assertEquals("on the ground now", SnowWords.lies(now + 5 * 60_000, now, clock))
+        assertEquals("on the ground at 5 PM", SnowWords.lies(ms("2026-01-26T16:50"), now, clock))
+        assertEquals("on the ground at Tue 6 AM", SnowWords.lies(ms("2026-01-27T06:10"), now, clock))
+        assertEquals("on the ground at 17:00", SnowWords.lies(ms("2026-01-26T17:00"), now, clock.copy(format = ClockFormat.H24)))
     }
 
     /** The one place where the words of the smoke are held to their numbers. */

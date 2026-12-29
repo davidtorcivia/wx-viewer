@@ -124,9 +124,11 @@ paint is a quarter thinner, for there the streets come first.
 
 - The hairs run the way the wind goes, head first: some ten dp a second in a breeze, fifty and more in a gale, and one in five, broad and dark, runs ahead as a gust does.
   Long even strokes that slide along themselves seem to stand still, so a hair is pale at its tail and dark at its head: that is what the eye follows.
-- The mesh is the whole way of a hair, 16 bytes a corner, 130,000 corners for the country and 600,000 over a city. It never moves; the hair is a window that `hair.vert`
+- The mesh is the whole way of a hair, 16 bytes a corner, some 100,000 corners for the country and 250,000 over a city: few where the way is straight, more where it bends. It never moves; the hair is a window that `hair.vert`
   slides along it, so it follows every bend. After four seconds it has faded and begins again. A square of the ground always throws the same dice, so the
   next piece of it has the same hairs.
+- While a finger moves the map the finished picture of any layer of the air goes with the land, and is painted anew some fifteen times a second for the wind and eight for the others (`PaintLoop`).
+  Both hours of a minute are worked out beside the main thread, at the same time, for a piece of ground that reaches 160 dp beyond the glass; the next piece is begun when 72 are left.
 - They run thirty times a second and come to rest where they are a minute after the last touch: a map left lying costs nothing. With reduced motion
   they never move.
 - Numerals stand among them (`AirSpots`): first up to five for the strong winds, so that nothing
@@ -159,6 +161,7 @@ tops come from what is colder or warmer than all about it. The edge is the satel
 
 **Snow depth** is snow that lies on the ground, a blue that deepens at 1, 4, 8, 14, 22 and 36 inches. **Smoke** is sepia near the ground, drawn out in bands, a coat at 4, 12, 35, 75, 150 and 300 µg/m³; over a city it is a veil,
 or the streets would go under. Both are the model's, for now as well as later (`snowdep`, `smoke`), and so there is nothing measured in them.
+It is all the snow that lies there at the minute of the scale, new and old, and not what falls in some hours. Beneath the deepest number, and in the reading of a spot, stands so: "on the ground at 5 PM".
 
 - Up to five numbers stand on each, as on the wind; the strongest smoke has its unit beneath. A touched spot says "7 in" or "18 cm", and "Unhealthy" over "80 µg/m³".
 - The words of the smoke stand in one table (`SmokeWords.steps`) with one test. They have not been compared with their source yet, and are made for the mean of a day.
@@ -178,8 +181,8 @@ holds for ten. With Data Saver they are asked for only when the choice is opened
 
 `MapAir` asks the server for its lists every five minutes, and only for the layer that is shown; while it is neither the rain nor the lightning, no scan is fetched. What was
 measured (RTMA, every quarter of an hour, back to two hours ago) comes first and the forecast (RRFS, every hour) goes on from it, on the same scale,
-drawn through until now and dotted after. Sheets come one by one, those around now first: at most 14, 174 KB each for the wind and 74 KB for the temperature. Data Saver takes every
-second of the measured ones. Gusts and the dew point come only for the minute that is shown. All goes through the app's own cache, so that what was seen is there without a
+drawn through until now and dotted after. Both lists are asked for at once, then the two sheets around now at once, for until they are here there is nothing to see; the others follow one by one: at most 14, 174 KB each for the wind and 74 KB for the temperature. Data Saver takes every
+second of the measured ones. Gusts come only for the minute that is shown, and their lists after the first sheets. The three sheets around now stay when another layer is chosen, so that it is back at once. All goes through the app's own cache, so that what was seen is there without a
 network. The server's cells are a tenth of a degree, a hundred dp over a city: there the wind is smoothed between them (a cubic spline) and small
 winds, such as a sea breeze, are not in it.
 
@@ -193,12 +196,15 @@ and under a reading, placed before all others, so that no name of the land comes
 A road begins, at the zoom where the tiles first hold it, as the thin line it was from afar, and opens into a pair: the paper
 between grows from nothing. The ink of all roads together changes by at most 20 percent in a tenth of a zoom (83 before).
 
+**Rails and stations.** The tiles do not tell a freight line from a commuter's: all heavy rail is one thin grey line from zoom 10, with ties from 13. What people ride in a city is stronger: subways, light rail and
+trams in ink, lighter where they run under the ground (`transit`, only from zoom 14, for below that the tiles do not have them), and stations as small rings from zoom 12, with their names from 13.2.
+
 The letters are Old Standard (SIL OFL), as signed distance pictures for the ranges we have. MapLibre draws no name of a
 tile while one range is missing, so Gradle's `blankGlyphs` adds an empty file for each of the others. Names are written in
 Latin letters where the tiles have them. `LandStyleTest` holds every layer, property, filter and expression against what
 MapLibre Native 11.8 knows.
 
-**The ring of the place stands on no name.** Its room (`ring-room`) is taken before any name is set. Names within reach of it are
+**The ring of the place is a red dot** with a thin rim of ink, the only filled red on the map, and **stands on no name.** Its room (`ring-room`) is taken before any name is set. Names within reach of it are
 in layers of their own (`name-city-near` and so on, chosen by their distance from the ring); there a name on which the ring
 would stand is set below or above its point, or on the other side of its dot. All other names stay where they always were.
 `LandStyle.round` tells the style where the ring is.
@@ -266,8 +272,8 @@ window come on top, as with every `TextureView`.
 | Lightning | 5, and none for the strokes | 38, and the field of the rain |
 
 A layer of the air has a net of its own, laid once (`airlay.frag`), and one brush (`air.frag`, for cloud `cloud.frag`); the print is the same for all. For 412 x 892 dp its
-textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 3.4 MB more for a picture of its hairs and
-2 to 10 MB of corners for each hour (`hair.vert`). These read no texture, but over a windy region they lie some two layers thick. Altogether, paint and paper included: wind 15 to 22 MB, temperature, snow and smoke 9 to 10, cloud 13 to 19, lightning 19 to 27, the rain with one scan 12 to 19. All of it goes when the rain comes back. How long it takes on a phone is not measured.
+textures are the paint and the paper as with the rain, a net of 1.7 MB and an hour of .4 MB; the wind has 1.9 MB more for a picture of its hairs, 1.5 dots a dp, and
+1.5 to 4.5 MB of corners for the hour whose hairs are seen (`hair.vert`), and for the other only while one goes over into the other. These read no texture, but over a windy region they lie some two layers thick. Altogether, paint and paper included: wind 13 to 19 MB, temperature, snow and smoke 9 to 10, cloud 13 to 19, lightning 19 to 27, the rain with one scan 12 to 19. All of it goes when the rain comes back. How long it takes on a phone is not measured.
 
 ## Calm close by
 
@@ -454,7 +460,7 @@ press lane (`scripts/run-press-device.sh`), which must pass there.
   classes.
 - The numbers come from one day of weather, 9 January 2024.
 - Where no radar looks, the grey ruling for that and the red lines slant the same way; only the colour tells them apart there.
-- Cloud, snow depth, smoke and lightning have only been seen in pictures put together by a script, never against a server that has them, and nobody has timed them on a phone.
+- The server has cloud, snow depth, smoke and lightning, and its answers were read and found sound; what the app paints of them has only been seen in pictures put together by a script, and nobody has timed them on a phone.
 - Sleet and freezing rain are painted as rain or snow. Only words speak of them.
 - While another view loads, its ground is paper; there is no coarser picture beneath.
 - Names that step aside for the ring make room for others, and these may take the place of an arrival time.

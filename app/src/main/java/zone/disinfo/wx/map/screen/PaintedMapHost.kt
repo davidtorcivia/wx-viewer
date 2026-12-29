@@ -670,7 +670,7 @@ internal class PaintedMapHost(
     /** The numbers for this minute. Those of the warmth stand on its lines, and go before these have wandered off under them. */
     private fun marks(time: Double) = when (layer) {
         MapLayer.WIND -> WindWords.marks(spots, air, time, units, spotsZoom)
-        MapLayer.SNOW -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Snow, SnowWords.INK, null) { SnowWords.text(it, units) }
+        MapLayer.SNOW -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Snow, SnowWords.INK, lies(time)) { SnowWords.text(it, units) }
         MapLayer.SMOKE -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, SmokeWords::number)
         else -> if (abs(time - numbersAt) < STAND) numbers else emptyList()
     }
@@ -721,7 +721,7 @@ internal class PaintedMapHost(
         if (layer == MapLayer.SNOW || layer == MapLayer.SMOKE) {
             val snow = layer == MapLayer.SNOW
             val all = AirSpots.soundings(camera.width, camera.height, if (snow) SnowWords.AGREES else SmokeWords.AGREES) { x, y -> air.much(lon(x, y), lat(x, y), time)?.toFloat() }
-            val box = Soundings.box(airWords, frame.type, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", if (snow) 0f else AirWords.BELOW)
+            val box = Soundings.box(airWords, frame.type, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", AirWords.BELOW)
             spots = AirSpots.place(all, camera, box, around.furniture, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
             return
         }
@@ -750,7 +750,10 @@ internal class PaintedMapHost(
 
     /** Null where nothing is known. Nothing known is never told as nothing there. */
     private fun said(lon: Double, lat: Double, time: Double) =
-        if (layer == MapLayer.LIGHTNING) bolts.strikes?.near(lon, lat, time)?.let { StrikeWords.words(it, units) } else air.words(lon, lat, time, units)
+        if (layer == MapLayer.LIGHTNING) bolts.strikes?.near(lon, lat, time)?.let { StrikeWords.words(it, units) }
+        else air.words(lon, lat, time, units)?.let { if (layer == MapLayer.SNOW) it.first to lies(time) else it }
+
+    private fun lies(time: Double) = SnowWords.lies((time * 1000).toLong(), System.currentTimeMillis(), zone)
 
     /** For the ear: the layer, the place, what it is there, and the hour. In quarters of an hour, so that it is not said with every minute. */
     private fun tell(time: Double) {

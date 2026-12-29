@@ -1,5 +1,6 @@
 package zone.disinfo.wx.map.screen
 
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import zone.disinfo.wx.data.DisplayUnits
@@ -9,6 +10,7 @@ import zone.disinfo.wx.map.words.AirMark
 import zone.disinfo.wx.map.words.AirWords
 import zone.disinfo.wx.map.words.Box
 import zone.disinfo.wx.map.words.Camera
+import zone.disinfo.wx.map.words.PlaceClock
 import zone.disinfo.wx.map.words.World
 
 /** Where people count snow in centimeters they count miles in kilometers. */
@@ -149,6 +151,13 @@ internal object SnowWords {
         inches < .1 -> "No snow" to null
         (if (units.metric) inches * 2.54 else inches) < 1 -> (if (units.metric) "Under 1 cm" else "Under 1 in") to null
         else -> text(inches, units) to null
+    }
+
+    /** It is all the snow that lies there at one moment, new and old, and not what falls in some hours: so that is said, to the hour. Epoch milliseconds. */
+    fun lies(ms: Long, now: Long, at: PlaceClock): String {
+        if (abs(ms - now) < 30 * PlaceClock.MINUTE) return "on the ground now"
+        val hour = at.floor(ms + 30 * PlaceClock.MINUTE, 60)
+        return "on the ground at ${MapSayings.clock(hour, now, at).replace(":00 ", " ")}"
     }
 }
 
