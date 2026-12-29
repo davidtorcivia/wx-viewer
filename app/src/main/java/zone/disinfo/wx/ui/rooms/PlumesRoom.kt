@@ -7,10 +7,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +58,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,6 +81,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -149,7 +148,7 @@ private fun rememberRuns(server: String, station: String?, network: NetworkAvail
 }
 
 /**
- * Plumes: the runs of the forecast as a river of watercolour on paper. A touch reads an hour, and from then on the finger slides the line through the hours; before that, or over the number, a swipe turns to the next river. All charts, earlier runs, another station
+ * Plumes: the runs of the forecast as a river of watercolour on paper. A touch reads an hour, a slide takes the line through the hours, and a quick stroke turns to the next river ([PlumeHand]). All charts, earlier runs, another station
  * and the pictures to save are one word away.
  */
 @Composable
@@ -181,8 +180,14 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
     val subjects = remember(snows) { Subject.entries.filter { it != Subject.Snow || snows } }
     val all by rememberUpdatedState(subjects)
     val pages = rememberPagerState(subjects.indexOf(wanted).coerceAtLeast(0)) { all.size }
+    // A short stroke is enough: the page need not be pulled over half the glass.
+    val lands = PagerDefaults.flingBehavior(pages, snapPositionalThreshold = .15f)
     val turning = rememberCoroutineScope()
     val motion = rememberMotion()
+    fun turnTo(page: Int) {
+        val to = page.coerceIn(0, all.lastIndex)
+        turning.launch { if (motion) pages.animateScrollToPage(to) else pages.scrollToPage(to) }
+    }
     // Snow comes into the row, or goes out of it, when its runs are there: the chosen one stays.
     LaunchedEffect(subjects) { subjects.indexOf(wanted).takeIf { it >= 0 && it != pages.currentPage }?.let { pages.scrollToPage(it) } }
     LaunchedEffect(pages) { snapshotFlow { pages.settledPage }.drop(1).collect { all.getOrNull(it)?.let { s -> wanted = s } } }
@@ -213,7 +218,7 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 RoomWord("All charts", at, "plume_charts") { charts = true }
             }
         }
-        Row(Modifier.width(lie.room.dp).offset(y = number(lie).dp).scrollable(pages, Orientation.Horizontal, reverseDirection = true, flingBehavior = PagerDefaults.flingBehavior(pages)).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
+        Row(Modifier.width(lie.room.dp).offset(y = number(lie).dp).scrollable(pages, Orientation.Horizontal, reverseDirection = true, flingBehavior = lands).padding(horizontal = lie.left.dp).height((big + 4).dp)) {
             val value = river?.at(shown.toFloat())?.value
             if (value != null) {
                 val figures = subject.figures(value, units)
@@ -229,9 +234,9 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 Modifier.weight(1f).align(Alignment.Bottom).padding(start = if (value == null) 0.dp else 16.dp).testTag(if (river == null) "plume_state" else "plume_saved").semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Subjects(at, Modifier.offset(y = row.dp), subjects, subject) {
+        Subjects(at, Modifier.offset(y = row.dp), subjects, subjects[pages.targetPage.coerceAtMost(subjects.lastIndex)]) {
             wanted = it
-            turning.launch { subjects.indexOf(it).let { to -> if (motion) pages.animateScrollToPage(to) else pages.scrollToPage(to) } }
+            turnTo(subjects.indexOf(it))
         }
         val x = at.panel
         val top = if (x > 0) lie.names else row + max(TAP, 22 * lie.letters) + 8
@@ -240,9 +245,9 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
         val marks = 46 * min(lie.letters, 1.4f) + under
         val foot = if (x > 0) lie.height else at.foot
         Box(Modifier.offset(x.dp, top.dp).width((lie.width - x).dp).height(max(60f, foot - top).dp)) {
-            if (river != null || rivers.values.any { it != null }) HorizontalPager(pages, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { subjects.getOrNull(it) ?: it }) { page ->
+            if (river != null || rivers.values.any { it != null }) HorizontalPager(pages, Modifier.fillMaxSize(), beyondViewportPageCount = 1, flingBehavior = lands, key = { subjects.getOrNull(it) ?: it }) { page ->
                 val its = subjects.getOrNull(page)
-                rivers[its]?.let { r -> RiverView(at, under, r, units, zone, if (read == NOBODY) null else read.coerceAtMost(r.last), marks, isHere = its == subject) { read = it ?: NOBODY } }
+                rivers[its]?.let { r -> RiverView(at, under, r, units, zone, if (read == NOBODY) null else read.coerceAtMost(r.last), marks, isHere = its == subject, onTurn = { turnTo(pages.currentPage + it) }) { read = it ?: NOBODY } }
             }
             else if (station == null) RoomWord("Choose a station", at, "plume_station_missing", Modifier.padding(horizontal = lie.left.dp)) { charts = true }
         }
@@ -283,10 +288,11 @@ private fun Subjects(at: RoomLie, modifier: Modifier, subjects: List<Subject>, c
 
 /** The river itself with the hours under it, and for screen readers and keys one thing with a value: the hour. */
 @Composable
-private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, /** The page that is looked at, not one of its neighbours. */ isHere: Boolean, onRead: (Int?) -> Unit) {
+private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits, zone: String, hour: Int?, marks: Float, /** The page that is looked at, not one of its neighbours. */ isHere: Boolean, onTurn: (Int) -> Unit, onRead: (Int?) -> Unit) {
     val measurer = rememberTextMeasurer(64)
     val reading by rememberUpdatedState(hour)
     val read by rememberUpdatedState(onRead)
+    val turn by rememberUpdatedState(onTurn)
     val letters = min(at.lie.letters, 1.4f)
     val touch = LocalHapticFeedback.current
     val aside = rememberCoroutineScope()
@@ -303,34 +309,47 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                 fun at(x: Float) = axis.hour(x / density)
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    // While the line of an hour stands there every slide is the line's, wherever the finger comes down, and no page turns under it.
-                    // Without one a swipe turns the pages, and the finger has the hours if it rests before it moves.
-                    val grabs = reading != null
+                    val was = reading
+                    val holds = PlumeHand.holds(down.position.x / density, down.position.y / density, was?.let { axis.x(it.toFloat()) }, size.height / density - marks)
+                    // Since when it slides: a finger may rest a while before it sets off.
+                    var since = down.uptimeMillis
                     var held = false
-                    val moved = try {
-                        withTimeout(viewConfiguration.longPressTimeoutMillis) {
-                            if (grabs) awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } else {
-                                val up = waitForUpOrCancellation()
-                                if (up != null) read(at(up.position.x).takeIf { it > 0 })
-                                null
-                            }
+                    var slides: PointerInputChange? = null
+                    while (slides == null) {
+                        val event = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitPointerEvent() }
+                        if (event == null) {
+                            held = true
+                            slides = down
+                            break
                         }
-                    } catch (_: PointerEventTimeoutCancellationException) {
-                        held = true
-                        down
+                        val now = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (now.isConsumed) return@awaitEachGesture
+                        if (!now.pressed) return@awaitEachGesture read(at(down.position.x).takeIf { it > 0 })
+                        val way = now.position - down.position
+                        if (way.getDistance() < 2 * density) since = now.uptimeMillis
+                        if (abs(way.y) > viewConfiguration.touchSlop && abs(way.y) >= abs(way.x)) return@awaitEachGesture
+                        if (abs(way.x) <= viewConfiguration.touchSlop) continue
+                        // Not taken here, the stroke is the pages'.
+                        if (!holds && PlumeHand.turns(way.x / density, now.uptimeMillis - since)) return@awaitEachGesture
+                        now.consume()
+                        slides = now
                     }
-                    if (moved == null) {
-                        // It did not slide: a touch.
-                        if (grabs && currentEvent.changes.none { it.pressed }) read(at(down.position.x).takeIf { it > 0 })
-                        return@awaitEachGesture
-                    }
+                    val first = slides ?: return@awaitEachGesture
                     if (held) touch.performHapticFeedback(HapticFeedbackType.LongPress)
-                    read(at(moved.position.x))
+                    val sure = held || holds
+                    if (sure) read(at(first.position.x))
+                    var last: PointerInputChange = first
                     // What is read is taken from the pages, up and down too.
-                    drag(moved.id) {
+                    val ended = drag(first.id) {
                         it.consume()
-                        read(at(it.position.x))
+                        last = it
+                        if (sure || it.uptimeMillis - since > PlumeHand.WAITS) read(at(it.position.x))
                     }
+                    val flung = if (sure || !ended) 0 else PlumeHand.flung((last.position.x - down.position.x) / density, last.uptimeMillis - since)
+                    if (flung != 0) {
+                        read(was)
+                        turn(flung)
+                    } else read(at(last.position.x))
                 }
             }
             .onKeyEvent { e ->
