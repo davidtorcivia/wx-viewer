@@ -185,7 +185,10 @@ internal class PaintLoop(
         // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
         // But a map that shows itself does so as often as the glass can, and its paint may not stay behind.
         if (now < due - EARLY && (captures || !moved)) return FRAME
-        val anew = stale && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
+        // A layer of the air lies still on the land: while a finger moves the map the finished picture goes with it, and only now and then, or
+        // where it does not reach to the rim any more, is another one worth the chip's work.
+        val goes = moved && !arriving && scene.air != null && paintedScene?.air?.kind == scene.air.kind && now - swayed < (if (sways) DRAGGED / 2 else DRAGGED) && chip.fills(camera)
+        val anew = stale && !goes && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
         count++
         // Every second picture is left out while it plays; there is nothing new to see then.
         if (!anew && !moved && !land && !inks) {
@@ -344,6 +347,8 @@ internal class PaintLoop(
         private const val SIXTIETH = 16_666_667L
         /** From one picture of the swelling wind to the next: thirty a second are smooth enough for so slow a thing. */
         private const val BREEZE = 33_333_333L
+        /** The same of a layer of the air while a finger moves the map, and half of it for the wind, which still runs. */
+        private const val DRAGGED = 120_000_000L
         /** A picture may come so much before its time: no clock beats evenly. */
         private const val EARLY = 4_000_000L
     }

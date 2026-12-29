@@ -12,6 +12,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.map.paint.AirInks
@@ -236,11 +238,22 @@ internal class MapAir(
     private var nearer: Job? = null
     private var beside = emptyList<RadarFrame>()
     private var asked = 0L
+    /** For which list of the layer that beside it was asked for. */
+    private var besideOf = 0L
+
+    /** What is kept of a layer that is not shown, so that it is there at once when it comes back. */
+    private class Left(val row: List<RadarFrame>, val beside: List<RadarFrame>, val sheets: Map<String, AirPiece>, val asked: Long, val besideOf: Long, val savedAt: Long?)
+
+    private val left = HashMap<MapLayer, Left>()
     private var job: Job? = null
     private var side: Job? = null
 
     fun show(to: MapLayer) {
         if (to == layer) return
+        if (row.isNotEmpty() && !missed && !layer.cut) {
+            val near = AirPlan.order(row, now().toDouble()).take(KEPT).map { it.key }
+            left[layer] = Left(row, beside, sheets.filterKeys { it in near }, asked, besideOf, savedAt)
+        }
         layer = to
         job?.cancel()
         side?.cancel()
@@ -257,6 +270,15 @@ internal class MapAir(
         missed = false
         savedAt = null
         asked = 0
+        besideOf = 0
+        left.remove(to)?.takeIf { now() - it.asked < AGAIN }?.let {
+            row = it.row
+            beside = it.beside
+            sheets.putAll(it.sheets)
+            asked = it.asked
+            besideOf = it.besideOf
+            savedAt = it.savedAt
+        }
         refresh()
     }
 
@@ -290,15 +312,21 @@ internal class MapAir(
         val field = of.field ?: return
         if (job?.isActive == true) return
         job = scope.launch {
-            if (atOnce || missed || row.isEmpty() || now() - asked >= AGAIN) lists(of, field, of.beside)
+            if (atOnce || missed || row.isEmpty() || now() - asked >= AGAIN) lists(of, field)
             // Until the map has a size nobody knows what to cut out.
+            if (!of.cut || view != null) {
+                // The two hours about now at once: until they are here there is nothing to see. What is only told of a touched spot comes after them.
+                coroutineScope { for (f in AirPlan.order(row, now().toDouble()).take(2).filter(::lacks)) launch { fetch(f) } }
+            }
+            of.beside?.let { second -> if (besideOf != asked) besides(of, second) }
             if (!of.cut || view != null) while (true) fetch(AirPlan.order(row, now().toDouble()).firstOrNull(::lacks) ?: break)
             whole = true
             changed()
         }
     }
 
-    private suspend fun lists(of: MapLayer, field: String, second: String?) {
+    /** The server's lists of what was measured and of what is told, both at once, as one row. */
+    private suspend fun lists(of: MapLayer, field: String) {
         var old: Long? = null
         var failed = false
         suspend fun list(name: String, part: String): List<RadarFrame> {
@@ -313,18 +341,48 @@ internal class MapAir(
             }
             return emptyList()
         }
-        val new = AirPlan.row(if ("now" in of.parts) list(field, "now") else emptyList(), if ("hourly" in of.parts) list(field, "hourly") else emptyList(), now(), thin)
+        val new = coroutineScope {
+            val seen = async { if ("now" in of.parts) list(field, "now") else emptyList() }
+            val told = async { if ("hourly" in of.parts) list(field, "hourly") else emptyList() }
+            AirPlan.row(seen.await(), told.await(), now(), thin)
+        }
         // What stands is better than nothing.
         if (new.isNotEmpty() || !failed) row = new
-        if (second != null) beside = AirPlan.row(list(second, "now"), list(second, "hourly"), now(), thin).ifEmpty { beside }
         missed = failed
         savedAt = old
         asked = now()
+        known()
+        refused.clear()
+        changed()
+    }
+
+    /** The list of what is told beside the layer's own number. Where it cannot be had the old one serves on, and nothing is said of it. */
+    private suspend fun besides(of: MapLayer, field: String) {
+        suspend fun list(part: String): List<RadarFrame> {
+            for (saved in listOf(false, true)) try {
+                return index(field, part, saved).frames
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                continue
+            }
+            return emptyList()
+        }
+        beside = coroutineScope {
+            val seen = async { list("now") }
+            val told = async { list("hourly") }
+            AirPlan.row(seen.await(), told.await(), now(), thin)
+        }.ifEmpty { beside }
+        besideOf = asked
+        known()
+        changed()
+    }
+
+    /** Sheets of which no list speaks any more go. */
+    private fun known() {
         val known = (row + beside).mapTo(HashSet()) { it.key }
         sheets.keys.retainAll(known)
         close.keys.retainAll(known)
-        refused.clear()
-        changed()
     }
 
     private suspend fun fetch(f: RadarFrame): Boolean {
@@ -464,6 +522,8 @@ internal class MapAir(
         const val CLOSE = 4
         /** Seconds after which the lists are asked for again: the server has a new sheet every quarter of an hour. */
         const val AGAIN = 300
+        /** Sheets that are kept of a layer that is not shown. */
+        const val KEPT = 3
         /** Miles an hour in one step of the server's. */
         const val STEP = 2.23694 / 2
     }

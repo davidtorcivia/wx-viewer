@@ -5,9 +5,7 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -28,7 +26,7 @@ internal object PaintWind {
         val (east, north) = net.layers
         val data = FloatArray(east.size * AirHour.EACH)
         for (o in east.indices) {
-            val speed = hypot(east[o], north[o])
+            val speed = sqrt(east[o] * east[o] + north[o] * north[o])
             data[o * AirHour.EACH] = speed * MPH
             data[o * AirHour.EACH + 1] = net.deep[o]
             // Down the glass is south.
@@ -47,6 +45,9 @@ internal object PaintWind {
  */
 internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int) {
     companion object {
+        private val SIDES = intArrayOf(1, -1)
+        private val STARTS = intArrayOf(1, 1, -1)
+        private val ENDS = intArrayOf(1, -1, -1)
         /** Place, how far along the way, how long the hair, how far it runs, its turn; then width, strength and dice, see hair.vert. */
         const val EACH = 16
         /** Seconds of one round. */
@@ -58,14 +59,17 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
         private const val GOES = 1.1f
         private const val GUST = 1.5f
         private const val AT_LEAST = 10f
-        /** dp of a step along the wind, and how many at most from corner to corner. */
-        private const val STEP = 2.5f
-        const val PACE = 14f
+        /**
+         * dp from corner to corner: at most, for a hair between two of them is drawn a little too broad for the chip's work; and less wherever the way
+         * bends by [BEND], sines. So the straight winds over a city cost hardly more corners than those of the country.
+         */
+        const val PACE = 40f
+        private const val BEND = .20f
         /** Less is no wind that has a way. */
         private const val CALM = 4f
         /** dp to the end of what is known. */
         private const val SHORE = 24f
-        private const val LEAST = 9
+        private const val LEAST = 22f
         /** Where the air of two cells goes against each other there is no way. */
         private const val ASTRAY = .35f
         private const val PLACE = 16f
@@ -76,6 +80,9 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
         fun seed(zoom: Double) = line(zoom, 4.0, 5.2, 6.0, 6.6)
         /** How much longer they are nearer the ground. */
         fun longer(zoom: Double) = line(zoom, 4.0, 1.0, 6.0, 1.35, 9.0, 1.8).toFloat()
+
+        /** dp of a step along the wind. From afar it turns within a few dp, and near the ground not for a hundred. */
+        fun step(zoom: Double) = line(zoom, 4.0, 3.0, 9.0, 8.0).toFloat()
 
         private fun line(x: Double, vararg p: Double): Double {
             var i = 0
@@ -92,8 +99,10 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
         private val width = ((ground.columns - 1) * AirGround.CELL).toFloat()
         private val height = ((ground.rows - 1) * AirGround.CELL).toFloat()
         private val longer = longer(ground.zoom)
-        private val fresh get() = ByteBuffer.allocateDirect(out.capacity() * 2).order(ByteOrder.nativeOrder())
-        private var out = ByteBuffer.allocateDirect(1 shl 20).order(ByteOrder.nativeOrder())
+        private val step = step(ground.zoom)
+        /** Eight halves of a word a corner. */
+        private var out = ShortArray(1 shl 18)
+        private var at = 0
         private var count = 0
         private val way = FloatArray(2048)
         private val here = FloatArray(4)
@@ -114,43 +123,41 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
             }
         }
 
-        /** From a spot along the air ([side] 1) or against it, [far] dp at most, into [way] from its middle outwards. How many points. */
+        /**
+         * From a spot along the air ([side] 1) or against it, [far] dp at most, into [way] from its middle outwards. How many points. Each step goes the
+         * way that the air has in its middle.
+         */
         private fun go(x0: Float, y0: Float, side: Int, far: Float): Int {
             var x = x0
             var y = y0
             var n = 0
-            while ((n + 1) * STEP <= far && n < way.size / 4 - 1) {
-                read(x, y)
-                val k = hypot(here[2], here[3])
+            var lx = 0f
+            var ly = 0f
+            val most = min((far / step).toInt(), way.size / 4 - 1)
+            read(x, y)
+            while (n < most) {
+                var k = sqrt(here[2] * here[2] + here[3] * here[3])
                 if (k < ASTRAY || here[1] < SHORE - 2) break
-                x += side * here[2] / k * STEP
-                y += side * here[3] / k * STEP
+                val half = side * step / 2 / k
+                read(x + here[2] * half, y + here[3] * half)
+                k = sqrt(here[2] * here[2] + here[3] * here[3])
+                if (k < ASTRAY) break
+                val wx = here[2] / k
+                val wy = here[3] / k
+                // Where two winds meet head on the way would go to and fro on one spot: there it ends.
+                if (n > 0 && wx * lx + wy * ly < 0) break
+                lx = wx
+                ly = wy
+                x += side * wx * step
+                y += side * wy * step
                 if (x < 0 || y < 0 || x > width || y > height) break
                 n++
                 val o = way.size / 2 + side * n * 2
                 way[o] = x
                 way[o + 1] = y
+                read(x, y)
             }
             return n
-        }
-
-        private fun corner(first: Int, last: Int, arc: Float, long: Float, travel: Float, half: Float, strong: Float, dice: Int) {
-            if (out.remaining() < EACH) out = fresh.also { out.flip(); it.put(out) }
-            val at = arc / STEP
-            val i = at.toInt()
-            val o = first + 2 * i
-            val u = at - i
-            out.putShort(((way[o] + (way[o + 2] - way[o]) * u - width / 2) * PLACE).roundToInt().toShort())
-            out.putShort(((way[o + 1] + (way[o + 3] - way[o + 1]) * u - height / 2) * PLACE).roundToInt().toShort())
-            for (dp in floatArrayOf(arc, long, travel)) out.putShort((dp * PLACE).roundToInt().toShort())
-            // The way at a corner is that from the point before it to the one after.
-            val a = max(first, o - 2)
-            val b = min(last, o + 4)
-            out.putShort((atan2(way[b + 1] - way[a + 1], way[b] - way[a]) / PI.toFloat() * 32767).roundToInt().toShort())
-            out.put((half / BROAD * 127).let { if (abs(it) < 1) if (it < 0) -1 else 1 else it.roundToInt() }.coerceIn(-127, 127).toByte())
-            out.put((strong * 127).roundToInt().coerceIn(-127, 127).toByte())
-            out.put(dice.toByte())
-            out.put(0)
         }
 
         /** [goes]: dp in a round; [broad]: dp at its widest; [strong]: of its ink, below 0 where it lifts. */
@@ -160,19 +167,49 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
             val before = go(x, y, -1, (long + goes) / 2)
             val after = go(x, y, 1, (long + goes) / 2)
             // Where the way ends early both the hair and what it goes are shorter.
-            val all = (before + after) * STEP
+            val all = (before + after) * step
             val part = all / (long + goes)
             val l = long * part
-            if (l < LEAST * STEP) return
+            if (l < LEAST) return
+            if (out.size < at + (before + after + 3) * 16) out = out.copyOf(out.size * 2)
             val first = way.size / 2 - before * 2
             val last = way.size / 2 + after * 2
-            val n = ceil(all / PACE).toInt()
-            for (k in 0..n) {
-                val arc = k * all / n * .9999f
-                if (k == 0) corner(first, last, arc, l, goes * part, broad / 2, strong, dice)
-                corner(first, last, arc, l, goes * part, broad / 2, strong, dice)
-                corner(first, last, arc, l, goes * part, -broad / 2, strong, dice)
-                if (k == n) corner(first, last, arc, l, goes * part, -broad / 2, strong, dice)
+            val length = (l * PLACE).roundToInt().toShort()
+            val run = (goes * part * PLACE).roundToInt().toShort()
+            val half = max(1, (broad / 2 / BROAD * 127).roundToInt()).coerceAtMost(127)
+            val ink = (strong * 127).roundToInt().coerceIn(-127, 127) shl 8
+            var cx = 0f
+            var cy = 0f
+            var laid = first
+            for (o in first..last step 2) {
+                // The way at a corner is that from the point before it to the one after.
+                val a = max(first, o - 2)
+                val b = min(last, o + 2)
+                var wx = way[b] - way[a]
+                var wy = way[b + 1] - way[a + 1]
+                val k = max(sqrt(wx * wx + wy * wy), 1e-3f)
+                wx /= k
+                wy /= k
+                if (o != first && o != last && abs(cx * wy - cy * wx) < BEND && (o - laid + 2) / 2 * step <= PACE) continue
+                cx = wx
+                cy = wy
+                laid = o
+                val px = ((way[o] - width / 2) * PLACE).roundToInt().toShort()
+                val py = ((way[o + 1] - height / 2) * PLACE).roundToInt().toShort()
+                val arc = ((o - first) / 2 * step * PLACE).roundToInt().toShort()
+                val turn = (atan2(wy, wx) / PI.toFloat() * 32767).roundToInt().toShort()
+                // Two sides, and at both ends of a hair one of them again, so that nothing is drawn from hair to hair.
+                for (side in if (o == first) STARTS else if (o == last) ENDS else SIDES) {
+                    out[at] = px
+                    out[at + 1] = py
+                    out[at + 2] = arc
+                    out[at + 3] = length
+                    out[at + 4] = run
+                    out[at + 5] = turn
+                    out[at + 6] = (side * half and 255 or ink).toShort()
+                    out[at + 7] = (dice and 255).toShort()
+                    at += 8
+                }
             }
             count++
         }
@@ -199,9 +236,8 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
                 hair(x, y, long, goes, (.55f + s) * (if (big > .93f) 2.6f else if (gust) 1.7f else 1f) * sqrt(longer), (.20f + .42f * s) * (if (gust) 1.35f else 1f), round)
                 if (dice(a, b, 7) < .30f * s + .05f) hair(x + 3, y + 2, long * .9f, goes, (.7f + 1.3f * s) * sqrt(longer), -.75f, round)
             }
-            out.flip()
-            val all = ByteBuffer.allocateDirect(out.remaining()).order(ByteOrder.nativeOrder()).put(out)
-            all.flip()
+            val all = ByteBuffer.allocateDirect(at * 2).order(ByteOrder.LITTLE_ENDIAN)
+            all.asShortBuffer().put(out, 0, at)
             return PaintHairs(all, all.capacity() / EACH, count)
         }
     }

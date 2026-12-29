@@ -383,6 +383,27 @@ class PaintLoopTest {
         assertEquals(rests, chips.single().drawn.size)
     }
 
+    /** The land goes with the finger in every picture, and the paint upon it is only laid anew now and then. */
+    @Test
+    fun underAFingerALayerIsMovedAndSeldomPainted() {
+        loop.resume()
+        loop.window(Any(), 100, 100)
+        var n = 0
+        for ((air, painted) in listOf(PaintAir(PaintAir.Kind.WARMTH) to 6..9, wind to 12..17)) {
+            val scene = PaintScene(PaintTimeline(emptyList()), 0.0, air = air)
+            // Another layer first comes over the one before.
+            repeat(60) { steps.put(camera(++n), n.toLong()); tick(scene, false) }
+            val before = chips.single().drawn.size
+            repeat(60) { steps.put(camera(++n), n.toLong()); tick(scene, false) }
+            val drawn = chips.single().drawn.drop(before)
+            assertEquals("each picture shows where the finger is", 60, drawn.map { it.first }.toSet().size)
+            assertTrue("${air.kind}: ${drawn.count { it.second }}", drawn.count { it.second } in painted)
+            // And when it rests, all is laid true to the last place.
+            repeat(12) { tick(scene, false) }
+            assertEquals(camera(n) to true, chips.single().drawn.last { it.second })
+        }
+    }
+
     @Test
     fun withoutMotionTheWindStandsStill() {
         val scene = PaintScene(PaintTimeline(emptyList()), 0.0, still = true, air = wind)

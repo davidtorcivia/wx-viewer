@@ -8,6 +8,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.data.DisplayUnits
@@ -133,14 +134,20 @@ internal class AirSheet(private val scope: CoroutineScope, private val air: MapA
 
     private fun work(keys: List<Pair<Key, RadarFrame>>) {
         if (job?.isActive == true) return
-        val (key, frame) = keys.firstOrNull { (k, f) -> air.piece(f).let { it != null && made[k]?.piece !== it } } ?: return
-        val piece = air.piece(frame) ?: return
-        working = key.ground
+        val new = keys.mapNotNull { (k, f) -> air.piece(f)?.takeIf { made[k]?.piece !== it }?.let { k to it } }
+        if (new.isEmpty()) return
+        working = new[0].first.ground
         val layer = air.layer
         job = scope.launch {
-            val hour = withContext(Dispatchers.Default) { hour(layer, key.ground, piece, key.celsius) }
-            made[key] = Made(piece, hour)
-            while (made.size > ROOM) made.remove(made.keys.first())
+            // Both hours of the minute at once; whichever is ready first is shown.
+            coroutineScope {
+                for ((key, piece) in new) launch {
+                    val hour = withContext(Dispatchers.Default) { hour(layer, key.ground, piece, key.celsius).also { it.packed } }
+                    made[key] = Made(piece, hour)
+                    while (made.size > ROOM) made.remove(made.keys.first())
+                    changed()
+                }
+            }
             job = null
             working = null
             changed()

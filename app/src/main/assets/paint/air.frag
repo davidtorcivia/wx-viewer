@@ -7,6 +7,7 @@ uniform vec4 u_view, u_turn, u_net;     // as in paint.frag
 uniform float u_mix, u_calm, u_share;   // between two whole zooms; how calm; how much of this layer is there
 uniform vec4 u_ladder;                  // as in airlay.frag
 uniform vec4 u_rim;                     // tide marks: the narrow one, the broad one, how much stronger that of freezing is; from which number on they lie on the higher side
+uniform vec2 u_dots;                    // one by the dots of the picture
 uniform vec2 u_tex;                     // how much the grain and the drops of water show
 uniform vec3 u_thread;                  // of the hairs: how thick their ink is, and between which numbers it goes from the pale into the deep. 0: none
 uniform vec3 u_pale, u_deep, u_paper, u_noRadarInk;
@@ -34,7 +35,7 @@ void main() {
     vec4 hair = vec4(0.);
     if (u_thread.x > 0.) {
         // Hairs of ink drawn into it, and light ones that lifted it. Or the strokes of lightning.
-        hair = texture(u_hairs, gl_FragCoord.xy / vec2(textureSize(u_hairs, 0)));
+        hair = texture(u_hairs, gl_FragCoord.xy * u_dots);
     }
     if (u_shores > 0) {
         // Coat upon coat, as the rain: on dry paper each has a crisp shore, a dark foot and a thinner field behind it, on wet paper none of these.

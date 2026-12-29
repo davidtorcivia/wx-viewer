@@ -1,5 +1,7 @@
 package zone.disinfo.wx.map.paint
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -51,7 +53,25 @@ internal class PaintStrokes(val x: Double, val y: Double, val time: Long, val da
  * [sky]: the picture of a satellite, which is finer than any net.
  */
 internal class AirHour(val ground: AirGround, val data: FloatArray, val hairs: PaintHairs? = null, val sky: PaintSky? = null) {
+    /** [data] as the chip keeps it. Whoever works out the hour reads it once, so that the thread that paints finds it ready. */
+    val packed: ByteBuffer by lazy {
+        val halves = ShortArray(data.size) { half(data[it]) }
+        ByteBuffer.allocateDirect(data.size * 2).order(ByteOrder.nativeOrder()).also { it.asShortBuffer().put(halves) }
+    }
+
     companion object {
+        /** A number in sixteen bits: the nearest there is, the largest where it is larger, and 0 for what is smaller than a 16,000th. */
+        fun half(v: Float): Short {
+            val bits = v.toRawBits()
+            val sign = bits ushr 16 and 0x8000
+            val size = (bits and 0x7fffffff) + 0x1000
+            return when {
+                size < 0x38800000 -> sign
+                size >= 0x47800000 -> sign or 0x7bff
+                else -> sign or (size - 0x38000000 ushr 13)
+            }.toShort()
+        }
+
         const val EACH = 4
 
         /** An hour that knows nothing here, and that is known too. */
@@ -118,8 +138,8 @@ internal data class AirGround(val step: Int, val left: Long, val top: Long, val 
     companion object {
         const val CELL = 4.0
         /** dp round the glass, and how much of it may be left when the next piece is begun. */
-        private const val RIM = 128.0
-        private const val GUARD = 40.0
+        private const val RIM = 160.0
+        private const val GUARD = 72.0
         /** Zooms from its own at which it still serves; more than a quarter, so that a hand that trembles there changes nothing. */
         private const val STAYS = .32
 

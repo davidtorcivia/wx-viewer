@@ -77,6 +77,32 @@ class PaintWindTest {
         assertTrue("$light of ${all.size}", light in all.size / 10..all.size / 2)
     }
 
+    /** The chip gets few corners where the way is straight, and the thread that paints gets little to carry: it did stutter with 600,000. */
+    @Test
+    fun aStraightWindIsLittleWork() {
+        val h = checkNotNull(PaintWind.of(AirGround.around(PaintCamera.at(40.72, -74.0, 9.45, 412f, 892f)), wind { _, _ -> 20 to 12 }).hairs)
+        assertTrue("${h.count} hairs, ${h.corners} corners", h.count > 5000 && h.corners < 24 * h.count)
+    }
+
+    /** Where winds run against each other, or round a point, the ways end, and no corner is without a number. */
+    @Test
+    fun windsThatMeetHeadOnEndTheHairs() {
+        for (of in listOf<(Double, Double) -> Pair<Int, Int>>({ lon, _ -> (if (lon < -84.0) 30 else -30) to 0 }, { lon, lat -> (-8 * (lon + 84)).roundToInt() to (-8 * (lat - 37)).roundToInt() }, { lon, lat -> ((lon * 97 + lat * 31).toInt() % 60 - 30) to ((lon * 13 - lat * 71).toInt() % 60 - 30) })) {
+            val h = checkNotNull(hairs(of = of))
+            assertTrue(h.count > 100)
+            for (one in h.each()) for ((a, b) in one.zipWithNext()) assertTrue(b.along >= a.along && hypot(b.x - a.x, b.y - a.y) <= PaintHairs.PACE + 1)
+        }
+    }
+
+    @Test
+    fun halfNumbersAreNearEnough() {
+        fun whole(h: Short): Float {
+            val size = Math.scalb(1f + (h.toInt() and 0x3ff) / 1024f, (h.toInt() shr 10 and 31) - 15)
+            return if (h.toInt() and 0x7fff == 0) 0f else if (h < 0) -size else size
+        }
+        for (v in listOf(0f, 1f, -1f, 32f, 103.7f, -40.2f, .013f, 2048f, 65504f)) assertEquals(v, whole(AirHour.half(v)), abs(v) / 1500)
+    }
+
     @Test
     fun aGaleIsLongBroadAndCloseAndACalmIsBare() {
         fun of(step: Int) = hairs { _, _ -> 0 to step }!!

@@ -214,7 +214,9 @@ internal class PaintPress(private val text: (String) -> String) {
     private var kinds: Pair<PaintKinds, Texture>? = null
     /** The hours of a layer of the air on the chip and the hairs in them, only while they are shown. */
     private val hours = LinkedHashMap<AirHour, Hour>()
-    private class Hour(val numbers: Texture, val hairs: Int, val sky: Texture?, val way: Texture?) {
+    private class Hour(val numbers: Texture, val sky: Texture?, val way: Texture?) {
+        /** Its hairs, 0 until they are first drawn: most minutes show those of one hour only. */
+        var hairs = 0
         val all = listOfNotNull(numbers, sky, way)
     }
     /** What the brush of the air reads: a net of its own, for the rain is there too while the one goes over into the other. */
@@ -239,7 +241,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity() ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity()?.takeIf { on.hairs != 0 } ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -666,14 +668,22 @@ internal class PaintPress(private val text: (String) -> String) {
         GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
     }
 
-    /** The hairs of [minute] as large as the picture, null when it has none: ink in red, lifted in green. They lie true to the land and to the dot. */
+    /**
+     * The hairs of [minute] over the whole picture, null when it has none: ink in red, lifted in green. They are soft enough that [HAIR] dots a dp
+     * show all of them, which costs the chip little more than half. From one hour to the next they change over in the middle of it, for in most minutes one
+     * set of them is all the chip should have to draw.
+     */
     private fun hairs(scene: PaintScene, minute: AirMinute, p: PaintPlan, camera: PaintCamera, out: Texture): Texture? {
-        val sets = listOfNotNull(minute.a to 1 - (if (minute.b == null) 0f else minute.over), minute.b?.let { it to minute.over })
+        val next = if (minute.b == null) 0f else PaintTimeline.smooth(.35f, .65f, minute.over)
+        val sets = listOfNotNull(minute.a to 1 - next, minute.b?.let { it to next })
             .filter { (h, there) -> there > 0f && (h.hairs?.corners ?: 0) > 0 && h in hours }
         if (sets.isEmpty()) return null
-        val to = hairs?.takeIf { it.width == out.width && it.height == out.height } ?: run {
+        val part = min(1f, HAIR * p.width / out.width)
+        val wide = (out.width * part).roundToInt()
+        val high = (out.height * part).roundToInt()
+        val to = hairs?.takeIf { it.width == wide && it.height == high } ?: run {
             hairs?.let { free(listOf(it)) }
-            texture(out.width, out.height, GLES30.GL_RG8, 2, false).also { hairs = it }
+            texture(wide, high, GLES30.GL_RG8, 2, true).also { hairs = it }
         }
         aim(listOf(to))
         GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
@@ -682,11 +692,19 @@ internal class PaintPress(private val text: (String) -> String) {
         for ((hour, there) in sets) {
             use(hair).run {
                 put("u_move", *hour.ground.move(camera))
-                put("u_view", p.width / out.width, -p.width / 2, p.height / 2, p.unit.toFloat())
+                put("u_view", p.width / wide, -p.width / 2, p.height / 2, p.unit.toFloat())
                 put("u_half", p.width / 2, p.height / 2)
                 put("u_sway", scene.blown, there, PaintHairs.PACE)
             }
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, hours.getValue(hour).hairs)
+            val on = hours.getValue(hour)
+            if (on.hairs == 0) {
+                val number = IntArray(1)
+                GLES30.glGenBuffers(1, number, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, number[0])
+                val data = checkNotNull(hour.hairs).data
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.capacity(), data.duplicate().rewind(), GLES30.GL_STATIC_DRAW)
+                on.hairs = number[0]
+            } else GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, on.hairs)
             for ((i, size) in intArrayOf(4, 2, 4).withIndex()) {
                 GLES30.glEnableVertexAttribArray(i)
                 GLES30.glVertexAttribPointer(i, size, if (i == 2) GLES30.GL_BYTE else GLES30.GL_SHORT, false, PaintHairs.EACH, i * 4 + min(i, 1) * 4)
@@ -763,6 +781,7 @@ internal class PaintPress(private val text: (String) -> String) {
                 put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, 0f)
                 put("u_rim", *inks.rim)
                 put("u_tex", *inks.tex)
+                put("u_dots", 1f / out.width, 1f / out.height)
                 whole("u_shores", shores?.coats?.size ?: 0)
                 fours("u_shore", FloatArray(AirInks.COATS * 4) { shores?.coats?.getOrNull(it / 4)?.get(it % 4) ?: 0f })
                 put("u_widest", *(shores?.widest ?: FloatArray(2)))
@@ -806,17 +825,9 @@ internal class PaintPress(private val text: (String) -> String) {
         }
         for (h in wanted) hours.getOrPut(h) {
             val t = texture(h.ground.columns, h.ground.rows, GLES30.GL_RGBA16F, 8, true)
-            val data = ByteBuffer.allocateDirect(h.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(h.data)
-            data.position(0)
-            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GLES30.GL_RGBA, GLES30.GL_FLOAT, data)
-            val number = IntArray(1)
-            h.hairs?.takeIf { it.corners > 0 }?.let {
-                GLES30.glGenBuffers(1, number, 0)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, number[0])
-                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, it.data.capacity(), it.data.duplicate().rewind(), GLES30.GL_STATIC_DRAW)
-            }
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, h.packed.duplicate().rewind())
             check("An hour of the air")
-            Hour(t, number[0], h.sky?.let(::raw), h.sky?.way?.let { raw(it, true) })
+            Hour(t, h.sky?.let(::raw), h.sky?.way?.let { raw(it, true) })
         }
     }
 
@@ -1052,6 +1063,8 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     companion object {
+        /** Dots for a dp in the picture of the hairs. */
+        private const val HAIR = 1.5f
         private const val LEVELS = 6
         /** Degrees over which the near picture fades into the national one, as in [PaintReader]. */
         private const val RIM = .06
