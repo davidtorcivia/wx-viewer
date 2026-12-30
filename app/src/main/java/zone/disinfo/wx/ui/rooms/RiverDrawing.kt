@@ -79,6 +79,39 @@ internal class RiverPlace(river: River, size: Size, marks: Float, letters: Float
     fun line(hours: List<Pair<Float, Double>>) = hours.map { (h, v) -> Offset(x(h), y(v)) }
 }
 
+/**
+ * Where the numbers of a read hour stand, beside the two cuts that end its range: the upper one over its cut and the lower one under it, on the right
+ * of the line at [x], or on its left where there is water on the right or the page ends. In a deep trough or under a steep crest both sides are water:
+ * there it stands in the line itself, which leaves it room. All in pixels, [dp] of them to one dp.
+ */
+internal object RiverRange {
+    /** dp from the line: past the cut, which reaches 5. */
+    private const val ASIDE = 9f
+    /** dp from the estimate to a cut that is seen as one of its own. */
+    const val LEAST = 9f
+
+    fun upper(x: Float, y: Float, words: Size, dp: Float, end: Float, bank: (Float) -> Float): Rect =
+        place(x, y - words.height * .5f - 5 * dp, words, dp, end) { box -> reach(box).maxOf { box.bottom - bank(it) } }
+
+    fun lower(x: Float, y: Float, words: Size, dp: Float, end: Float, foot: Float, bank: (Float) -> Float): Rect =
+        place(x, minOf(y + words.height * .5f + 5 * dp, foot - words.height * .5f - dp), words, dp, end) { box -> reach(box).maxOf { bank(it) - box.top } }
+
+    private fun reach(box: Rect) = List(5) { box.left + box.width * it / 4 }
+
+    /** [wet]: how deep a box stands in the water. */
+    private fun place(x: Float, middle: Float, words: Size, dp: Float, end: Float, wet: (Rect) -> Float): Rect {
+        val top = middle - words.height / 2
+        val right = Rect(Offset(x + ASIDE * dp, top), words)
+        val left = Rect(Offset(x - ASIDE * dp - words.width, top), words)
+        if (right.right > end) return left
+        if (left.left < 4 * dp) return right
+        val there = wet(right)
+        val here = wet(left)
+        val middle = Rect(Offset(x - words.width / 2, top), words)
+        return if (minOf(there, here) > 3 * dp && wet(middle) < minOf(there, here)) middle else if (there > 0 && here < there) left else right
+    }
+}
+
 /** [river] with its scale, the numbers of its last hour, the hours under it, and the hour that is [read]. */
 internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, read: Int?, marks: Float, /** Of the height of the [marks] this belongs to the bar of the system. */ low: Float, letters: Float, measurer: TextMeasurer, label: TextStyle, strong: TextStyle, under: List<Triple<Int, String, String>>, sheet: WashSheet, /** The strongest hour in words. */ peakWord: String?) {
     val at = RiverPlace(river, size, marks, letters, density)
@@ -91,6 +124,19 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
     }
     val right = river.subject == Subject.Wind
     val estimate = at.line(river.hours.map { it.hour to it.value })
+    // How warm, wet or windy it may be at the hour that is read, at either end; a number that says the same as the large one is left out, and one whose cut lies under the ring.
+    val range = read?.let { h -> river.at(h.toFloat()) }?.let { now ->
+        val x = at.x(read.toFloat())
+        fun words(value: Double) = (river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "")
+            .takeIf { river.subject.figures(value, units) != river.subject.figures(now.value, units) && abs(at.y(value) - at.y(now.value)) >= RiverRange.LEAST * dp }
+            ?.let { measurer.measure(it, label.copy(color = ink.word), softWrap = false, maxLines = 1) }
+        val high = at.line(river.hours.map { it.hour to it.high })
+        val low = at.line(river.hours.map { it.hour to it.low })
+        listOfNotNull(
+            words(now.high)?.let { it to RiverRange.upper(x, at.y(now.high), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp) { px -> heightAt(high, px, flat) } },
+            words(now.low)?.let { it to RiverRange.lower(x, at.y(now.low), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp, size.height - marks) { px -> heightAt(low, px, flat) } },
+        )
+    }.orEmpty()
     // The scale: thin cuts in the land with one number each, but none where the estimate runs.
     // A total is a wash: it stands on one line and tells its range at its end.
     for (tick in river.ticks) {
@@ -101,7 +147,9 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
         // Nor does its number where the water is.
         val number = y - 20 * dp..y + 2 * dp
         val isFree = river.hours.none { at.x(it.hour) in from - 6 * dp..from + 44 * dp && at.y(it.high) < number.endInclusive && at.y(it.low) > number.start }
-        if (tick != 0.0 && isFree) put(tickWord(river, tick, units), label, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f)
+        // Nor under those of the hour that is read.
+        val isTaken = range.any { (_, box) -> box.top < number.endInclusive && box.bottom > number.start && box.left < from + 60 * dp && box.right > from - 6 * dp }
+        if (tick != 0.0 && isFree && !isTaken) put(tickWord(river, tick, units), label, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f)
     }
     if (!river.isDry) clipRect(right = end + 6 * dp) { if (flat) total(river, at, ink, estimate, sheet) else water(river, at, ink, units, estimate, sheet) }
     // The last hour, each number at its own height; where they would touch only the estimate is said.
@@ -133,10 +181,17 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
     }
     if (read != null) river.at(read.toFloat())?.let { now ->
         val x = at.x(read.toFloat())
-        drawLine(ink.word, Offset(x, 0f), Offset(x, at.y(now.high)), 1.2f * dp)
+        // The line leaves out a number that stands in it.
+        fun line(from: Float, to: Float) {
+            val gap = range.firstOrNull { (_, box) -> x in box.left..box.right && box.center.y in from..to }?.second ?: return drawLine(ink.word, Offset(x, from), Offset(x, to), 1.2f * dp)
+            if (gap.top > from) drawLine(ink.word, Offset(x, from), Offset(x, gap.top), 1.2f * dp)
+            if (gap.bottom < to) drawLine(ink.word, Offset(x, gap.bottom), Offset(x, to), 1.2f * dp)
+        }
+        line(0f, at.y(now.high))
         drawLine(RiverInk.estimate, Offset(x, at.y(now.high)), Offset(x, at.y(now.low)), 1.2f * dp)
-        drawLine(ink.word, Offset(x, at.y(now.low)), Offset(x, foot), 1.2f * dp)
+        line(at.y(now.low), foot)
         for (y in listOf(at.y(now.high), at.y(now.low))) drawLine(ink.word, Offset(x - 5 * dp, y), Offset(x + 5 * dp, y), 1.6f * dp)
+        for ((words, box) in range) drawText(words, topLeft = box.topLeft)
         drawCircle(RiverInk.estimate, 5.4f * dp, Offset(x, at.y(now.value)))
         drawCircle(RiverInk.of(false).stroke, 5.4f * dp, Offset(x, at.y(now.value)), style = Stroke(1.6f * dp))
     }

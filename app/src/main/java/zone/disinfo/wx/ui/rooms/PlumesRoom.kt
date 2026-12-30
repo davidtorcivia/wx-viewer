@@ -300,7 +300,7 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
     val label = roomStyle(at, Face.HOUR, 14f * letters)
     val strong = roomStyle(at, Face.TEMPERATURE, 16f * letters)
     val under = remember(river, units, zone) { riverMarks(river.now, river.last, units, zone).map { (h, word) -> Triple(h, word, river.at(h.toFloat())?.let { river.subject.says(it.value, units) }.orEmpty()) } }
-    val value = river.at((hour ?: river.rest).toFloat())?.let { riverWhen(river.subject, hour ?: river.rest, river.now, units, zone) + ", " + river.subject.says(it.value, units) }.orEmpty()
+    val value = river.at((hour ?: river.rest).toFloat())?.let { riverWhen(river.subject, hour ?: river.rest, river.now, units, zone) + ", " + river.subject.says(it.value, units) + if (hour == null) "" else ", ${river.subject.says(it.low, units)} to ${river.subject.says(it.high, units)}" }.orEmpty()
     val peakWord = remember(river, units, zone) { river.peak?.let { "${river.subject.says(it.value, units)} at ${units.hourText(river.now + (it.hour * ENSEMBLE_HOUR).toLong(), zone)}" } }
     Canvas(
         Modifier.fillMaxSize().clipToBounds().then(if (isHere) Modifier.testTag("plume_river") else Modifier)

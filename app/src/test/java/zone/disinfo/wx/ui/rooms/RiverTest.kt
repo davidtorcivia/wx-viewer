@@ -124,4 +124,25 @@ class RiverTest {
         val all = (0..80).map { heightAt(points, it / 2f) }
         for ((a, b) in all.zipWithNext()) assertTrue(b <= a + .001f)
     }
+
+    @Test
+    fun theRangeOfTheHourStandsBesideItsCutsAndOutOfTheWater() {
+        val words = androidx.compose.ui.geometry.Size(26f, 18f)
+        // The water climbs to the right: over its upper bank there is paper on the left, under its lower one on the right.
+        val upper = RiverRange.upper(200f, 100f, words, 1f, 340f) { 100f - (it - 200) }
+        assertTrue("$upper", upper.right <= 191f && upper.bottom <= 100f)
+        val lower = RiverRange.lower(200f, 160f, words, 1f, 340f, 500f) { 160f - (it - 200) }
+        assertTrue("$lower", lower.left >= 209f && lower.top >= 160f)
+        // And the other way round where it falls.
+        assertTrue(RiverRange.upper(200f, 100f, words, 1f, 340f) { 100f + (it - 200) }.left >= 209f)
+        assertTrue(RiverRange.lower(200f, 160f, words, 1f, 340f, 500f) { 160f + (it - 200) }.right <= 191f)
+        // On flat water on the right, but never beyond an edge of the page or on the hours.
+        assertTrue(RiverRange.upper(200f, 100f, words, 1f, 340f) { 100f }.left >= 209f)
+        assertTrue(RiverRange.upper(320f, 100f, words, 1f, 340f) { 100f }.right <= 311f)
+        assertTrue(RiverRange.upper(26f, 100f, words, 1f, 340f) { 100f - (it - 26) }.left >= 35f)
+        // In a trough, where the water climbs on both sides, it stands in the line.
+        assertEquals(200f, RiverRange.upper(200f, 100f, words, 1f, 340f) { 100f - 2 * kotlin.math.abs(it - 200) }.center.x, .01f)
+        assertEquals(200f, RiverRange.lower(200f, 160f, words, 1f, 340f, 500f) { 160f + 2 * kotlin.math.abs(it - 200) }.center.x, .01f)
+        assertTrue(RiverRange.lower(200f, 495f, words, 1f, 340f, 500f) { 495f }.bottom <= 500f)
+    }
 }
