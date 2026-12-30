@@ -382,7 +382,7 @@ class MapLayersTest {
     fun theStrongestSmokeSaysInWhatItIsCounted() {
         val air = air(MapLayer.SMOKE, null)
         val spots = listOf(World.x(-85.0) to World.y(35.0), World.x(-84.0) to World.y(35.0), World.x(-50.0) to World.y(35.0))
-        val marks = Soundings.marks(spots, air, now.toDouble(), 6.0, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, SmokeWords::number)
+        val marks = Soundings.marks(spots, air, now.toDouble(), 6.0, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, null, SmokeWords::number)
         assertEquals(listOf("5", "5"), marks.map { it.text })
         assertEquals(1, marks.count { it.below == SmokeWords.UNIT })
     }

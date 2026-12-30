@@ -312,7 +312,7 @@ internal object AirGrounds {
 /** The numbers on the lines of the warmth. */
 internal object WarmWords {
     const val INK = 0xff3a2414.toInt()
-    const val SIZE = 15f
+    const val SIZE = 16.8f
     private const val MOST = 14
     private const val LEAST = 3
     /** With those between the lines. */
@@ -324,7 +324,7 @@ internal object WarmWords {
     /** And between the two numbers of one line. */
     private const val AGAIN = 300f
     /** The number of the warmest spot is the largest. */
-    const val TOP = 17f
+    const val TOP = 21f
     /** How often the land may be asked for one line, for the warmest spot, and for all. */
     private const val ASKS_LINE = 12
     private const val ASKS_TOP = 60
@@ -429,9 +429,9 @@ internal object WarmWords {
 internal object WindWords {
     /** The indigo of its ink, darker, so that figures read well. */
     const val INK = 0xff12303f.toInt()
-    const val SIZE = 17f
+    const val SIZE = 21f
     /** All but the strongest are a little smaller. */
-    private const val OTHERS = 15.5f
+    private const val OTHERS = 17.4f
     /** Miles an hour. Below that no stroke is drawn to which a number could belong. */
     private const val LEAST = 3f
     /** But where all is calm that is worth being told too, among those that fill the glass. */
@@ -455,13 +455,14 @@ internal object WindWords {
         val most = all.firstOrNull()
         return all.map {
             val says = units.toWind(it.third).roundToInt()
-            AirMark(it.first, it.second, if (it === most) "$says ${units.windLabel}" else "$says", if (it === most) SIZE else OTHERS, INK, zoom, ground = AirGrounds.at(AirInks.Wind, it.third.toFloat()))
+            AirMark(it.first, it.second, "$says", if (it === most) SIZE else OTHERS, INK, zoom, ground = AirGrounds.at(AirInks.Wind, it.third.toFloat()), unit = units.windLabel.takeIf { _ -> it === most })
         }
     }
 
     /** [unit]: with it. */
     fun box(words: AirWords, large: Float, units: DisplayUnits, unit: Boolean = true): (Float, Float) -> Box {
-        val half = words.width(if (unit) "00 ${units.windLabel}" else "00", SIZE * large) / 2 + 2
-        return { x, y -> Box.around(x, y, half, SIZE * large * .5f, SIZE * large * .5f) }
+        val size = (if (unit) SIZE else OTHERS) * large
+        val half = words.width("00", units.windLabel.takeIf { unit }, size) / 2 + 2
+        return { x, y -> Box.around(x, y, half, size * .5f, size * .5f) }
     }
 }

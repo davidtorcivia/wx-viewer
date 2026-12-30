@@ -110,6 +110,9 @@ internal object WarmLines {
     /** A spot on a line, web mercator; which way the line runs there on the ground, degrees clockwise from the east; and its number, Fahrenheit. */
     data class Spot(val x: Double, val y: Double, val turn: Float, val level: Float)
 
+    /** Those on which it freezes, and no others: every other number of degrees stands on the ground of which it tells, upright. */
+    fun freezing(minute: AirMinute) = spots(minute, Ladder(1000f, Ladder.ICE, false))
+
     /** Spots where a number can stand on its line, for each line the best first: where it runs straight, not all but flat, and nearly level. Freezing comes first, then the longest. */
     fun spots(minute: AirMinute, ladder: Ladder): List<List<Spot>> {
         val (a, b, over) = minute

@@ -73,13 +73,22 @@ class LandStyleTest {
     fun `expressions use only words that the native map understands`() {
         val words = setOf(
             "!", "!=", "<", "<=", "==", ">=", "all", "any", "case", "coalesce", "get", "has", "in", "interpolate",
-            "linear", "exponential", "literal", "match", "step", "upcase", "zoom", "geometry-type", "distance",
+            "linear", "exponential", "literal", "match", "step", "upcase", "zoom", "geometry-type", "distance", "format",
         )
         fun walk(id: String, e: Any?) {
             if (e !is JSONArray) return
             val head = e.get(0) as? String
             assertTrue("$id: $e", head != null && head in words)
             if (head == "literal") return
+            // Every piece of a text has its own way of being set beside it, in a list of names.
+            if (head == "format") {
+                assertEquals("$id: $e", 1, e.length() % 2)
+                for (i in 1 until e.length() step 2) {
+                    walk(id, e.get(i))
+                    assertTrue("$id: $e", e.getJSONObject(i + 1).words().all { it == "font-scale" })
+                }
+                return
+            }
             for (i in 1 until e.length()) {
                 // The branches of a match name values, not expressions.
                 if (head == "match" && i >= 2 && i < e.length() - 1 && i % 2 == 0) continue
@@ -105,7 +114,7 @@ class LandStyleTest {
                 val o = l.optJSONObject(part) ?: continue
                 for (key in o.words()) {
                     val v = o.get(key)
-                    if (key !in lists || (v as? JSONArray)?.opt(0) in listOf("interpolate", "step")) walk("$id $key", v)
+                    if (key !in lists || (v as? JSONArray)?.opt(0) in listOf("interpolate", "step", "case")) walk("$id $key", v)
                     if (key in flat) assertFalse("$id $key", "\"get\"" in v.toString())
                 }
             }
@@ -138,15 +147,19 @@ class LandStyleTest {
         // Streets and creeks follow their lines and have no box.
         assertTrue(names.none { it.id in listOf("name-street", "name-creek", "room", "ring-room") })
         val (great, small) = names.filter { it.id == "name-city" }
-        assertEquals(21f, great.size(9.4), .01f)
-        assertEquals(16f, small.size(9.4), .01f)
+        assertEquals(19f, great.size(9.4), .01f)
+        assertEquals(15f, small.size(9.4), .01f)
         assertTrue(great.capitals && !small.capitals)
-        assertEquals(.24f, great.tracking, 1e-4f)
+        assertEquals(.30f, great.tracking, 1e-4f)
         assertEquals(0..4, great.ranks)
         val town = names.single { it.id == "name-town" }
         assertEquals(13.4f, town.size(9.4), .01f)
         assertEquals(14.2f, town.size(10.2), .01f)
         assertTrue(names.first { it.id == "name-far" }.left)
+        // From afar the great places are capitals of their own, and only the small ones are written.
+        assertTrue(names.first { it.id == "name-great" }.let { it.left && it.capitals } && names.none { it.id == "name-far" && it.capitals })
+        // Only the wide faint names of states and nations make way for a number of the weather.
+        assertEquals(setOf("name-state", "name-nation"), names.filter { it.yields }.map { it.id }.toSet())
         assertTrue(names.single { it.id == "name-lake" }.italic)
         assertTrue(names.single { it.id == "name-quarter" }.capitals)
     }
@@ -165,7 +178,7 @@ class LandStyleTest {
         val ring = layers.single { it.getString("id") == "spot" }.getJSONObject("paint")
         assertTrue("$half", half >= ring.getDouble("circle-radius") + ring.getDouble("circle-stroke-width") - .1)
         // And a name has where to go: wherever the ring lies on it, one of its places is clear.
-        val zooms = mapOf("name-far-near" to 3.0..7.6, "name-lake-near" to 8.0..16.0, "name-village-near" to 9.6..15.0)
+        val zooms = mapOf("name-far-near" to 3.0..7.6, "name-great-near" to 3.0..7.6, "name-lake-near" to 8.0..16.0, "name-village-near" to 9.6..15.0)
         for (layer in near) {
             val words = if (layer.id == "name-lake-near") listOf("West Point Lake", "Lake Lanier") else listOf("New York", "Des Moines", "Atlanta", "Salt Lake City")
             for (name in words) for (zoom in listOf(3.0, 4.7, 7.0, 7.7, 9.4, 11.0, 12.9, 14.0)) {
@@ -207,7 +220,7 @@ class LandStyleTest {
         val round = LandStyle.round(text, -84.37, 33.8)
         assertFalse("[0,-90]" in round)
         val filters = LandStyle.filters(round).toMap()
-        assertEquals(10, filters.size)
+        assertEquals(12, filters.size)
         assertEquals(near.map { it.id }.toSet(), filters.keys.filter { it.endsWith("-near") }.toSet())
         for (id in near.map { it.id }.distinct()) {
             val there = filters.getValue(id)
@@ -281,19 +294,24 @@ class LandStyleTest {
             })
     }
 
-    /** They are letters of the land and move with it; a name of the land goes before them, and none of them is taken for a name. */
+    /**
+     * They are letters of the land and move with it, and none of them is taken for a name. Every name that is looked for goes before them; they go before
+     * the small places seen from afar and before the wide faint names of states and nations.
+     */
     @Test
     fun `numbers of the weather belong to the land`() {
         val ids = layers.map { it.getString("id") }
         val own = layers.filter { it.getString("source") == LandStyle.NUMBERS }.map { it.getString("id") }
-        assertEquals(listOf("number-below", "number-aslant", "number"), own)
-        assertTrue(ids.indexOf("number") < ids.indexOfFirst { it.startsWith("name-") })
+        assertEquals(listOf("number-aslant", "number"), own)
+        assertEquals(setOf("name-far", "name-far-near", "name-state", "name-nation"), ids.take(ids.indexOf("number-aslant")).filter { it.startsWith("name-") }.toSet())
+        assertEquals(ids.indexOf("number-aslant") + 1, ids.indexOf("number"))
         assertTrue(LandStyle.names(text).none { it.id in own })
         val marks = listOf(
             AirMark(World.x(-84.4), World.y(33.8), "42°", 15f, 0xff3a2414.toInt(), 9.0, 80f),
             AirMark(World.x(-84.2), World.y(33.6), "80", 17f, 0xff2a1c14.toInt(), 9.0, below = "µg/m³"),
+            AirMark(World.x(-84.0), World.y(33.4), "12", 21f, 0xff2b3238.toInt(), 9.0, unit = "in"),
         )
-        val (aslant, plain) = JSONObject(LandStyle.numbers(marks, 2f, 30.0)).getJSONArray("features").let { a -> (0 until a.length()).map(a::getJSONObject) }
+        val (aslant, plain, snow) = JSONObject(LandStyle.numbers(marks, 2f, 30.0)).getJSONArray("features").let { a -> (0 until a.length()).map(a::getJSONObject) }
         val at = aslant.getJSONObject("geometry").getJSONArray("coordinates")
         assertEquals(-84.4, at.getDouble(0), 1e-9)
         assertEquals(33.8, at.getDouble(1), 1e-9)
@@ -302,13 +320,19 @@ class LandStyleTest {
             assertEquals(30.0, it.getDouble("size"), 1e-6)
             assertEquals("#3a2414", it.getString("ink"))
             assertEquals(80.0, it.getDouble("turn"), 1e-6)
-            assertFalse(it.has("below"))
+            assertEquals("", it.getString("below") + it.getString("unit"))
         }
         plain.getJSONObject("properties").let {
             assertFalse(it.has("turn"))
-            assertEquals("µg/m³", it.getString("below"))
-            assertEquals(19.2, it.getDouble("small"), 1e-5)
+            // On a line of its own.
+            assertEquals("\nµg/m³", it.getString("below"))
         }
+        assertEquals("12 in", snow.getJSONObject("properties").let { it.getString("text") + it.getString("unit") })
+        // The day has each layer's own ink; by night all are cream, but on the snow, which is light, black.
+        fun inks(of: LandStyle.Figures) = JSONObject(LandStyle.numbers(marks, 1f, 0.0, of)).getJSONArray("features").let { a -> (0 until a.length()).map { a.getJSONObject(it).getJSONObject("properties") } }
+        assertEquals(3, inks(LandStyle.Figures.of(night = false, snow = true)).map { it.getString("ink") }.toSet().size)
+        assertEquals(setOf("#f6edd6" to LandStyle.CLEAR), inks(LandStyle.Figures.of(night = true, snow = false)).map { it.getString("ink") to it.getString("rim") }.toSet())
+        assertEquals(setOf("#181715" to LandStyle.RUB), inks(LandStyle.Figures.of(night = true, snow = true)).map { it.getString("ink") to it.getString("rim") }.toSet())
         // On a map that is turned far it would stand on its head, and is set the other way round.
         fun turn(bearing: Double) = JSONObject(LandStyle.numbers(marks.take(1), 1f, bearing)).getJSONArray("features").getJSONObject(0).getJSONObject("properties").getDouble("turn")
         for (b in listOf(-170.0, -90.0, 0.0, 100.0, 180.0)) assertTrue("$b", turn(b) - b in -90.0..90.0)
@@ -338,8 +362,8 @@ class LandStyleTest {
                 }
             }
         }
-        // Fourteen kinds of names, and five of them once more round the ring; and three of the numbers of the weather.
-        assertEquals(19 + 3, names)
+        // Sixteen kinds of names, and six of them once more round the ring; and two of the numbers of the weather.
+        assertEquals(22 + 2, names)
         // Nor does a warning, whose colour comes with it.
         for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText()))
             assertEquals(c.value, 0, rim(c.value))
@@ -356,12 +380,14 @@ class LandStyleTest {
     @Test
     fun `a bay is named once`() {
         val sea = layers.single { it.getString("id") == "name-sea" }.getJSONArray("filter")
-        fun named(kind: String, vararg tongues: String): Boolean {
+        fun named(kind: String, vararg tongues: String, says: String = "Bay of Fundy"): Boolean {
             fun holds(e: JSONArray): Boolean = when (e.getString(0)) {
                 "any" -> (1 until e.length()).any { holds(e.getJSONArray(it)) }
                 "all" -> (1 until e.length()).all { holds(e.getJSONArray(it)) }
                 "has" -> e.getString(1) in tongues
                 "==" -> kind == e.getString(2)
+                // The one name that is asked for by itself.
+                "!=" -> says != e.getString(2)
                 "match" -> e.getJSONArray(2).let { a -> (0 until a.length()).any { a.getString(it) == kind } }
                 else -> error("$e")
             }
@@ -371,6 +397,65 @@ class LandStyleTest {
         assertFalse(named("bay", "name", "name_en", "name_int"))
         assertTrue(named("sea", "name") && named("ocean", "name"))
         assertFalse(named("lake", "name", "name:de"))
+        // The Chesapeake's name runs along the bay in a layer of its own, and stands nowhere else.
+        assertFalse(named("bay", "name", "name:en", says = "Chesapeake Bay"))
+    }
+
+    /** MapLibre measures a name on a line in the size that it would have at zoom 18, and leaves out one that is longer than its line. */
+    @Test
+    fun `the name of the bay fits on its line`() {
+        val bay = layers.single { it.getString("id") == "name-bay" }
+        val line = style.getJSONObject("sources").getJSONObject("bays").getJSONObject("data").getJSONArray("features").getJSONObject(0)
+        val name = line.getJSONObject("properties").getString("name")
+        val at = line.getJSONObject("geometry").getJSONArray("coordinates").let { a -> (0 until a.length()).map { a.getJSONArray(it).let { p -> World.x(p.getDouble(0)) to World.y(p.getDouble(1)) } } }
+        val sheet = bay.getJSONObject("layout")
+        val size = sheet.getJSONArray("text-size").let { it.getDouble(it.length() - 1) }.toFloat()
+        val wide = JvmMeasure.width(name, zone.disinfo.wx.map.words.Face.SURVEY_ITALIC, size, size * sheet.getDouble("text-letter-spacing").toFloat())
+        val long = at.zipWithNext().sumOf { (a, b) -> Math.hypot(b.first - a.first, b.second - a.second) } * 512 * Math.pow(2.0, bay.getDouble("minzoom"))
+        assertTrue("$name is $wide wide on $long", wide < long)
+        // From the north to the south, always east of where it began to be read: no letter stands on its head.
+        assertTrue(at.zipWithNext().all { (a, b) -> b.second > a.second })
+    }
+
+    private fun code(colour: String): List<Double> {
+        val (r, g, b) = listOf(1, 3, 5).map { colour.substring(it, it + 2).toInt(16) / 255.0 }
+        return listOf(b - .870 * r, g - .963 * r, minOf(r, b) - g)
+    }
+
+    /** What the printer of the night reads out of the land's picture are three colours that no ink comes near. */
+    @Test
+    fun `the land of the night is the same land in other inks`() {
+        val night = JSONObject(LandStyle.night(text))
+        val dark = night.getJSONArray("layers").let { a -> (0 until a.length()).map(a::getJSONObject) }
+        fun bare(l: JSONObject) = JSONObject(l.toString()).apply { remove("paint") }.toString()
+        assertEquals(layers.map(::bare), dark.map(::bare))
+        assertEquals(style.getJSONObject("sources").toString(), night.getJSONObject("sources").toString())
+        val codes = setOf(LandStyle.WATER, LandStyle.CLEAR, LandStyle.RUB)
+        for (l in dark) {
+            val paint = l.optJSONObject("paint") ?: continue
+            // What a match looks for is the name of a warning's ink by day; only what it gives is printed.
+            fun printed(v: Any) = if (v is JSONArray && v.optString(0) == "match") (3 until v.length() step 2).joinToString { v.getString(it) } + v.getString(v.length() - 1) else v.toString()
+            for (k in paint.keys()) if ("color" in k) for (c in Regex("#[0-9a-f]{6}").findAll(printed(paint.get(k))).map { it.value }) {
+                if (c == LandStyle.WATER) assertEquals("water", l.getString("id"))
+                if (c !in codes) assertTrue("${l.getString("id")} $k $c: ${code(c)}", code(c).all { it < .04 })
+            }
+        }
+        for ((c, i) in listOf(LandStyle.WATER to 0, LandStyle.CLEAR to 1)) assertEquals(listOf(i), code(c).indices.filter { code(c)[it] > .9 })
+        // Purple is water too, but for what the printer takes off again.
+        assertTrue(code(LandStyle.RUB).let { it[2] > .9 && it[0] - .13 * it[2] < 1e-9 })
+        for (f in LandStyle.Figures.entries.filter { it.ink != null }) assertTrue(code(checkNotNull(f.ink)).all { it < .04 })
+        // Its signs have the same places on the same sheet.
+        assertEquals("asset://land/night", night.getString("sprite"))
+        for (at in listOf("", "@2x")) {
+            assertEquals(File(home, "marks$at.json").readText(), File(home, "night$at.json").readText())
+            assertTrue(File(home, "night$at.png").length() in 1000..20_000)
+        }
+        // Before the paint is there no colour that is only a word to the printer.
+        val alone = LandStyle.onPaper(LandStyle.night(text))
+        assertTrue(codes.none { it in alone } && "\"rim\"" !in alone && "land/marks" in alone.replace("\\/", "/"))
+        // Every ink of a warning has one for the night.
+        val said = dark.single { it.getString("id") == "warning" }.getJSONObject("paint").get("line-color").toString()
+        for (c in Regex("#[0-9a-f]{6}").findAll(File("src/main/java/zone/disinfo/wx/map/screen/MapWarnings.kt").readText())) assertTrue(c.value, c.value in said)
     }
 
     /** Over a state a drowned valley is all shore: its second and third lines would run together into a dark patch. */

@@ -15,6 +15,9 @@ import zone.disinfo.wx.map.words.World
  * The land under the rain: `assets/land/style.json` and nothing else. White in it is bare paper,
  * for the ink is laid over the paint as a glaze. Pure yellow is the rim round a name: there the printer lifts the
  * paint towards paper (`print.frag`), so that the name can be read in the darkest rain.
+ *
+ * The land of the night is the same style in other inks ([night]). There the printer has to be told more: blue is water, green a rim and whatever by day
+ * is bare paper, purple the rim of a number on snow (`printnight.frag`). So no ink of the night may come near these three.
  */
 internal object LandStyle {
     const val ASSET = "land/style.json"
@@ -27,6 +30,29 @@ internal object LandStyle {
     /** The rim round every name, a colour that nothing else on the map comes near. */
     const val RIM = "#ffff00"
     private const val PAPER = "\"#f4eddc\""
+    /** What the night's printer reads. */
+    const val WATER = "#0000ff"
+    const val CLEAR = "#00ff00"
+    const val RUB = "#ff00ff"
+    private const val CREAM = "#f6edd6"
+    private const val BLACK = "#181715"
+    private const val GREY = "#b8b09c"
+    /** The paper of the night and its water, where the map stands before the paint. */
+    private const val LAND_BY_NIGHT = "\"#2d4d6e\""
+    private const val WATER_BY_NIGHT = "\"#203a59\""
+    private const val OWN_RIM = """["get","rim"]"""
+
+    /** How a number of the weather is lettered: in its own ink or in this one, and its rim. */
+    enum class Figures(val ink: String?, val rim: String, val wide: Double, val soft: Double) {
+        DAY(null, RIM, 1.3, .4),
+        NIGHT(CREAM, CLEAR, 2.0, 1.4),
+        /** By night snow that lies is the one light ground. */
+        ON_SNOW(BLACK, RUB, 4.0, .8);
+
+        companion object {
+            fun of(night: Boolean, snow: Boolean) = if (!night) DAY else if (snow) ON_SNOW else NIGHT
+        }
+    }
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
     fun read(context: Context): String =
@@ -48,8 +74,63 @@ internal object LandStyle {
             .map { it.getString("id") to it.getJSONArray("filter").toString() }
     }
 
-    /** For the map that stands before the paint as a picture of its own: there white would be white. */
-    fun onPaper(style: String): String = style.replace("\"#ffffff\"", PAPER).replace("\"$RIM\"", PAPER)
+    /** For the map that stands before the paint as a picture of its own: there white would be white, and every word to the printer a colour. */
+    fun onPaper(style: String): String =
+        style.replace("\"#ffffff\"", PAPER).replace("\"$RIM\"", PAPER).replace("\"$WATER\"", WATER_BY_NIGHT).replace("\"$CLEAR\"", LAND_BY_NIGHT).replace(OWN_RIM, LAND_BY_NIGHT)
+            .replace(NIGHT_MARKS, MARKS).replace(NIGHT_MARKS.replace("/", "\\/"), MARKS)
+
+    private const val MARKS = "land/marks"
+    private const val NIGHT_MARKS = "land/night"
+
+    /** The inks of the day and what they are by night: the lines a warm black, a little deeper than the paper, and the letters cream. */
+    private val inks = mapOf(
+        RIM to CLEAR, "#ffffff" to CLEAR, "#14110e" to BLACK, "#1a567e" to BLACK, "#0f3f5b" to BLACK, "#4a423a" to "#201f1c", "#857a6b" to "#292723", "#8a7f73" to "#292723",
+        "#5b8199" to "#aca696", "#c8172c" to "#e8583f",
+    )
+    /** The inks of the warnings ([zone.disinfo.wx.map.screen.MapWarnings.ink]), light enough for the night. */
+    private val warnings = mapOf(
+        "#a3122a" to "#e8583f", "#b4560a" to "#e08a3c", "#6d2f8c" to "#c49a9f", "#1f6b3c" to "#bdb583", "#8a6a00" to "#cfa545", "#4a423a" to GREY,
+    )
+    private val quiet = mapOf("name-far" to .86, "name-town" to .8, "name-village" to .8, "name-sea" to .66, "name-bay" to .66)
+
+    /** [style] for the paper of the night: the same land, the same letters in the same places. */
+    fun night(style: String): String {
+        val all = JSONObject(style)
+        all.put("sprite", all.getString("sprite").replace(MARKS, NIGHT_MARKS))
+        val layers = all.getJSONArray("layers")
+        for (i in 0 until layers.length()) {
+            val layer = layers.getJSONObject(i)
+            val id = layer.getString("id")
+            var text = (layer.optJSONObject("paint") ?: continue).toString()
+            if (id == "water") text = text.replace("#ffffff", WATER)
+            for ((day, night) in inks) text = text.replace(day, night)
+            val paint = JSONObject(text)
+            layer.put("paint", paint)
+            when (id) {
+                "creek" -> paint.put("line-color", "rgba(172,166,150,0.72)")
+                // Far out the lines along the coast are pale as chalk; close by they are of the ink of the shore itself.
+                "shore-2", "shore-3" -> paint.put("line-color", JSONArray("""["step",["zoom"],"rgba(172,166,150,0.34)",7,"rgba(26,25,23,0.5)"]"""))
+                "spot" -> paint.put("circle-stroke-color", "#f0e6cd")
+                "warning" -> paint.put("line-color", JSONArray("""["match",["get","ink"]]""").also { a -> for ((day, night) in warnings) a.put(day).put(night) }.put(GREY))
+            }
+            if (layer.optString("source") == NUMBERS) {
+                paint.put("text-halo-color", JSONArray(OWN_RIM)).put("text-halo-width", JSONArray("""["get","wide"]""")).put("text-halo-blur", JSONArray("""["get","soft"]"""))
+            } else if (paint.has("text-color")) {
+                paint.put(
+                    "text-color",
+                    when {
+                        listOf("creek", "lake", "sea", "bay").any { it in id } -> "#d6ceba"
+                        listOf("peak", "landmark", "street", "quarter").any { it in id } -> "#ddd5c0"
+                        else -> CREAM
+                    },
+                )
+                paint.put("text-halo-width", 1.9).put("text-halo-blur", 1.3)
+                // Pale letters on a dark ground come forward: the quiet ones are a little quieter.
+                for ((name, much) in quiet) if (id.startsWith(name)) paint.put("text-opacity", much)
+            }
+        }
+        return all.toString()
+    }
 
     /**
      * How the names that stand at a point are lettered, taken from the style itself, so that the
@@ -82,6 +163,7 @@ internal object LandStyle {
                 ranks = ranks,
                 sides = choice ?: listOf(if (anchor == "left") Side.RIGHT else Side.MIDDLE),
                 reach = stops(o.opt("text-radial-offset") ?: 0, great),
+                yields = layer.getString("id") in listOf("name-state", "name-nation"),
             )
         // The one question the style asks of a town: is its rank among the first four?
         return if ("[\"case\",$GREAT" in o.toString()) listOf(of(true, 0..4), of(false, 5..Int.MAX_VALUE))
@@ -121,10 +203,10 @@ internal object LandStyle {
     /** The sign `room` is so large, dp. */
     private const val ROOM = 24f
 
-    /** The layers of the land's roads and railways, on which no number of the weather may stand. */
+    /** The layers of the land's roads and railways and of the borders of its states, on which no number of the weather may stand. */
     fun roads(style: String): List<String> {
         val all = JSONObject(style).getJSONArray("layers")
-        return (0 until all.length()).map(all::getJSONObject).filter { it.optString("source-layer") == "transportation" }.map { it.getString("id") }
+        return (0 until all.length()).map(all::getJSONObject).filter { it.optString("source-layer") == "transportation" || it.getString("id") in listOf("state", "nation") }.map { it.getString("id") }
     }
 
     /** Ground kept free of names under [boxes]: unseen signs, placed before all names. */
@@ -151,10 +233,10 @@ internal object LandStyle {
     }
 
     /** [marks] as letters of the land, [large] times their size, for a map turned by [bearing] on which none may stand on its head. */
-    fun numbers(marks: List<AirMark>, large: Float, bearing: Double): String = marks.joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { m ->
-        val says = JSONObject().put("text", m.text).put("size", m.size * large).put("ink", "#%06x".format(java.util.Locale.ROOT, m.color and 0xffffff))
+    fun numbers(marks: List<AirMark>, large: Float, bearing: Double, figures: Figures = Figures.DAY): String = marks.joinToString(",", """{"type":"FeatureCollection","features":[""", "]}") { m ->
+        val says = JSONObject().put("text", m.text).put("size", m.size * large).put("ink", figures.ink ?: "#%06x".format(java.util.Locale.ROOT, m.color and 0xffffff))
+            .put("unit", m.unit?.let { " $it" }.orEmpty()).put("below", m.below?.let { "\n$it" }.orEmpty()).put("rim", figures.rim).put("wide", figures.wide).put("soft", figures.soft)
         if (m.turn != 0f) says.put("turn", AirWords.upright(m.turn - bearing.toFloat()) + bearing)
-        if (m.below != null) says.put("below", m.below).put("small", AirWords.BELOW * large)
         """{"type":"Feature","properties":$says,"geometry":{"type":"Point","coordinates":[${World.lon(m.x)},${World.lat(m.y)}]}}"""
     }
 

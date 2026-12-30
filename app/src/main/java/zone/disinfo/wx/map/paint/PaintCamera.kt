@@ -145,6 +145,11 @@ internal class PaintPlan(val camera: PaintCamera, val rim: Float = MARGIN) {
         (cos * camera.width / unit).toFloat(), (sin * camera.height / unit).toFloat(), (sin * camera.width / unit).toFloat(), (-cos * camera.height / unit).toFloat(),
     )
 
+    /** The same for the painted picture with its rim. */
+    val sheet = floatArrayOf(
+        (cos * width / unit).toFloat(), (sin * height / unit).toFloat(), (sin * width / unit).toFloat(), (-cos * height / unit).toFloat(),
+    )
+
     /**
      * Lines that slant up and lines that slant down go over the ground every [gap] units, counted from the corner of the world: how far the
      * middle of the map lies beyond the last of each.

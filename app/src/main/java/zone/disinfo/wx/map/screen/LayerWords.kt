@@ -19,7 +19,7 @@ internal val DisplayUnits.metric get() = precipitationUnit == PrecipitationUnit.
 /** The sky in words: what is under one word here is under one word in every forecast. */
 internal object SkyWords {
     const val INK = 0xff2a1c14.toInt()
-    const val SIZE = 17f
+    const val SIZE = 19f
     private val steps = listOf(88.0 to "Overcast", 60.0 to "Mostly cloudy", 30.0 to "Partly cloudy", 8.0 to "Mostly clear")
     private const val MOST = 6
     /** dp from one spot that is looked at to the next. */
@@ -120,20 +120,20 @@ internal object SkyWords {
 
 /** Numbers of a layer that stand on the land like soundings: snow and smoke. */
 internal object Soundings {
-    const val SIZE = 17f
+    const val SIZE = 19f
 
     /** [under]: dp of what may stand beneath a number. */
-    fun box(words: AirWords, large: Float, widest: String, under: Float = 0f): (Float, Float) -> Box {
-        val half = words.width(widest, SIZE * large) / 2 + 2
+    fun box(words: AirWords, large: Float, widest: String, unit: String? = null, under: Float = 0f): (Float, Float) -> Box {
+        val half = words.width(widest, unit, SIZE * large) / 2 + 2
         return { x, y -> Box.around(x, y, half, SIZE * large * .5f, SIZE * large * .5f + under * large) }
     }
 
     /** [says]: the number, and what stands small beneath the strongest. */
-    fun marks(spots: List<Pair<Double, Double>>, air: MapAir, time: Double, zoom: Double, inks: AirInks, ink: Int, below: String?, says: (Double) -> String): List<AirMark> {
+    fun marks(spots: List<Pair<Double, Double>>, air: MapAir, time: Double, zoom: Double, inks: AirInks, ink: Int, below: String?, unit: String?, says: (Double) -> String): List<AirMark> {
         val all = spots.mapNotNull { (x, y) -> air.much(World.lon(x), World.lat(y), time)?.let { Triple(x, y, it) } }
         val most = all.maxByOrNull { it.third }
         val shores = checkNotNull(inks.shores)
-        return all.map { AirMark(it.first, it.second, says(it.third), SIZE, ink, zoom, ground = AirGrounds.at(inks, shores.number(it.third.toFloat()), zoom = zoom), below = below.takeIf { _ -> it === most }) }
+        return all.map { AirMark(it.first, it.second, says(it.third), SIZE, ink, zoom, ground = AirGrounds.at(inks, shores.number(it.third.toFloat()), zoom = zoom), below = below.takeIf { _ -> it === most }, unit = unit) }
     }
 }
 
@@ -145,7 +145,11 @@ internal object SnowWords {
     /** Snow lies unevenly in the hills, and smoke has steep rims: see [AirSpots.soundings]. */
     const val AGREES = .2f
 
-    fun text(inches: Double, units: DisplayUnits) = if (units.metric) "${(inches * 2.54).roundToInt()} cm" else "${inches.roundToInt()} in"
+    fun unit(units: DisplayUnits) = if (units.metric) "cm" else "in"
+
+    fun number(inches: Double, units: DisplayUnits) = "${(if (units.metric) inches * 2.54 else inches).roundToInt()}"
+
+    fun text(inches: Double, units: DisplayUnits) = "${number(inches, units)} ${unit(units)}"
 
     fun words(inches: Double, units: DisplayUnits): Pair<String, String?> = when {
         inches < .1 -> "No snow" to null
@@ -189,7 +193,7 @@ internal object SmokeWords {
 /** What lightning says: how near it was, and how long ago the storm was where its old strokes lie. */
 internal object StrikeWords {
     const val INK = 0xff2a1a16.toInt()
-    const val SIZE = 15f
+    const val SIZE = 16.8f
     /** Minutes of age, and the word for them. */
     private val ages = listOf(25.0..35.0 to "30 min ago", 55.0..65.0 to "1 hr ago", 100.0..115.0 to "2 hr ago")
     /** dp within which more than [FEW] strokes of one age make a trail that is worth a word. */

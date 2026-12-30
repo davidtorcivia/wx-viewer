@@ -120,6 +120,7 @@ data class RainInks(
     val ice: Int = 0xff5a2a6b.toInt(),
     /** Where nothing falls. */
     val plain: Int = 0xff1b1a18.toInt(),
+    val night: Boolean = false,
 ) {
     fun of(step: Int, kind: PrecipKind): Int =
         when {
@@ -128,6 +129,13 @@ data class RainInks(
             step >= RainSteps.VERY_HEAVY -> veryHeavy
             else -> rain
         }
+
+    companion object {
+        /** On the paper of the night: pale, each with a breath of what falls. */
+        val Night = RainInks(0xfff4b9a4.toInt(), 0xffeef0d2.toInt(), 0xffe9eef0.toInt(), 0xffe9dcef.toInt(), 0xfff6edd6.toInt(), true)
+
+        fun of(night: Boolean) = if (night) Night else RainInks()
+    }
 }
 
 /**
@@ -136,6 +144,9 @@ data class RainInks(
  */
 object Halo {
     const val PAPER = 0xfff4eddc.toInt()
+    /** By night nothing has a rim: the dye of the paper is only a little deeper about a word, without an end that is seen. So wide, dp, and of this colour. */
+    const val DEEP = 6f
+    const val DYE = 0xcc14283e.toInt()
     val rims = listOf(7f to .34f, 5.2f to .62f, 3.4f to 1f)
     /** How far it reaches beyond the ink, dp. */
     val reach = rims.first().first / 2

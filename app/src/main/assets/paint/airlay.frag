@@ -7,7 +7,7 @@ uniform sampler2D u_here, u_next, u_broad, u_fine;   // of a piece of ground: th
 uniform vec4 u_net;                     // as in lay.frag
 uniform vec4 u_ground;                  // units from the net's corner -> place in the piece of ground: xy + p * zw
 uniform vec4 u_ladder;                  // numbers from tide mark to tide mark, one of them, whether 32 stands for 30; how far from the first hour to the next
-uniform float u_mix, u_least;           // as in lay.frag; least steepness
+uniform float u_mix, u_least, u_wander; // as in lay.frag; least steepness; how far the brush follows its own whim
 uniform vec3 u_brush;                   // drawn along the air: dp each way, dp by which that moves a shore, how much it thins and thickens. 0: not at all
 uniform float u_thin;                   // close by the streets come first
 uniform float u_at[11];                 // numbers, and how much of red, green and blue the wash takes away at each
@@ -64,10 +64,10 @@ void main() {
     vec4 a = air(q);
     float steep = max(length(vec2(air(q + e).r - air(q - e).r, air(q + e.yx).r - air(q - e.yx).r)) / 10., u_least);
     float drawn = u_brush.x > 0. ? brushed(at + lead * .15) : 0., number = a.r + (u_tone.z > 0. ? clamp(drawn * u_brush.y, -.35, .35) * smoothstep(.3, 1.2, a.r) : drawn * u_brush.y * steep);
-    float mark = floor((a.r - u_ladder.y) / u_ladder.x + .5), stray = u_ladder.x * .35, coats_ = u_tone.z, torn = b3.g * .25;
+    float mark = floor((a.r - u_ladder.y) / u_ladder.x + .5), stray = u_ladder.x * .35 * u_wander, coats_ = u_tone.z, torn = b3.g * .25;
     float wet = smoothstep(-.10, .13, w(p, .6, coats_ > 0. ? 0. : mod(mark * 79., 256.)).b + torn);
     float cloud = b1.a * 1.5 + b2.r * 1.3 + b3.b * .6, much = 1. + (cloud < 0. ? cloud / (1. - cloud * 1.6) : cloud), drop = w(p + lead * 1.6, .78, 161.).g;
-    much *= 1. + clamp(drawn * u_brush.z, -.5, .8);
+    much = mix(1., much, u_wander) * (1. + clamp(drawn * u_brush.z, -.5, .8));
     // Over the last of what is known the wash runs out, here and there wet and here and there dry.
     float end = min(a.g - 26. + b2.r * 46. + b3.g * 24., (a.g - 8.) * 4.);
     if (coats_ > 0.) {

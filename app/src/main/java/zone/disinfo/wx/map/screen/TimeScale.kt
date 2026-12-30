@@ -52,7 +52,8 @@ internal fun TimeScale(
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val style = remember(density, frame.timeSize) { with(density) { mapType(frame.timeSize, 640) } }
-    Canvas(Modifier.fillMaxSize()) { line(clock, span, at, frame, measurer, style) }
+    val hand = Survey.now
+    Canvas(Modifier.fillMaxSize()) { line(clock, span, at, frame, measurer, style, hand) }
 
     val seek by rememberUpdatedState(onSeek)
     val now by rememberUpdatedState(span)
@@ -102,7 +103,7 @@ internal fun TimeScale(
     )
 }
 
-private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame: MapFrame, measurer: TextMeasurer, style: TextStyle) {
+private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame: MapFrame, measurer: TextMeasurer, style: TextStyle, hand: Survey) {
     val d = 1.dp.toPx()
     fun x(t: Double) = (frame.lineFrom + ((t - span.from) / (span.end - span.from)).toFloat() * (frame.lineTo - frame.lineFrom)) * d
     val y = frame.line * d
@@ -121,27 +122,27 @@ private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame
         .filter { abs(x(it) - x(span.now)) > 3 * d }.map { it to 3f }.toList() + (span.now to 7f)
 
     val end = stretches.maxOfOrNull { it.to } ?: span.now
-    for ((wide, thick) in Halo.rims) {
-        drawLine(Survey.paper, Offset(x(span.from), y), Offset(x(end), y), (wide + 1) * d, StrokeCap.Round, alpha = thick)
+    if (!hand.night) for ((wide, thick) in Halo.rims) {
+        drawLine(hand.paper, Offset(x(span.from), y), Offset(x(end), y), (wide + 1) * d, StrokeCap.Round, alpha = thick)
         for ((t, tall) in marks)
-            drawLine(Survey.paper, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), (wide + 1) * d, StrokeCap.Round, alpha = thick)
+            drawLine(hand.paper, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), (wide + 1) * d, StrokeCap.Round, alpha = thick)
     }
     for (s in stretches)
         drawLine(
-            Survey.ink, Offset(x(s.from), y), Offset(x(s.to), y), (if (s.told) 2.1f else 1.4f) * d,
+            hand.ink, Offset(x(s.from), y), Offset(x(s.to), y), (if (s.told) 2.1f else 1.4f) * d,
             if (s.told) StrokeCap.Round else StrokeCap.Butt,
             if (s.told) PathEffect.dashPathEffect(floatArrayOf(.1f * d, 4.4f * d)) else null, s.alpha,
         )
     for ((t, tall) in marks)
-        drawLine(Survey.ink, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), (if (tall > 3) 1.6f else 1.1f) * d)
+        drawLine(hand.ink, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), (if (tall > 3) 1.6f else 1.1f) * d)
 
     // The minute on the glass, and its time over it.
     val here = x(clock.shown.coerceIn(span.from, span.end))
-    drawCircle(Survey.paper, (MapFrame.KNOB + 1.8f) * d, Offset(here, y))
-    drawCircle(Survey.red, MapFrame.KNOB * d, Offset(here, y))
+    if (!hand.night) drawCircle(hand.paper, (MapFrame.KNOB + 1.8f) * d, Offset(here, y))
+    drawCircle(hand.red, MapFrame.KNOB * d, Offset(here, y))
     if (span.scan == null) return
     val time = measurer.measure(MapSayings.time(clock.shown, span, at), style, softWrap = false, maxLines = 1)
     val left = frame.scale.left * d - 6 * d
     val right = maxOf(left, frame.scale.right * d - 14 * d - time.size.width)
-    haloed(time, Offset((here - time.size.width / 2f).coerceIn(left, right), frame.timeBase * d - time.firstBaseline))
+    haloed(time, hand, Offset((here - time.size.width / 2f).coerceIn(left, right), frame.timeBase * d - time.firstBaseline))
 }

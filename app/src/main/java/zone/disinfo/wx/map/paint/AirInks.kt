@@ -32,6 +32,10 @@ internal class AirInks(
     val shores: Shores? = null,
     /** So much of the paint gives way to paper under the red lines of a warning. */
     val yields: Float = 0f,
+    /** How much the wash thins and thickens, and its shores stray, by the whim of the brush. Where the colour itself is what is read there is little of it. */
+    val wander: Float = 1f,
+    /** What lies there instead for the print of the night, null: the same. */
+    val night: AirInks? = null,
 ) {
     /**
      * Coats that lie on each other. [steps]: what the server's numbers must reach for one step of the layer's own ladder after the other; its number is the
@@ -87,14 +91,21 @@ internal class AirInks(
         /** As many as `air.frag` takes. */
         const val COATS = 6
 
+        private val degrees = floatArrayOf(-15f, 5f, 18f, 30f, 38f, 47f, 56f, 65f, 74f, 84f, 98f)
+
         /** Violet and Prussian blue in the frost, all but clear above freezing, then green gold, ochre, orange and madder: pigments that run into each other. */
         val Warmth = AirInks(
-            floatArrayOf(-15f, 5f, 18f, 30f, 38f, 47f, 56f, 65f, 74f, 84f, 98f),
+            degrees,
             muted(
                 1.25f, 1.20f, .50f, 1.12f, .72f, .26f, .78f, .40f, .14f, .44f, .19f, .09f, .16f, .07f, .12f, .03f, .08f, .34f,
                 .03f, .17f, .66f, .05f, .36f, .98f, .10f, .66f, 1.16f, .20f, 1.05f, 1.12f, .42f, 1.45f, 1.02f,
             ),
             least = .02f, rim = floatArrayOf(.42f, .20f, 1.9f, 33f), tex = floatArrayOf(.75f, .8f), lifted = .62f, ladder = Ladder::of,
+            // A cipher and no colour: green says how much of the wash lies there, and red, of that, how far up the ladder it is. `printnight.frag` reads it.
+            night = AirInks(
+                degrees, FloatArray(STEPS * 3) { i -> 1.2f * floatArrayOf(i / 3 / (STEPS - 1f), 1f, .5f)[i % 3] },
+                least = .02f, rim = floatArrayOf(.42f, .20f, 1.9f, 33f), tex = floatArrayOf(.75f, .6f), ladder = Ladder::of, wander = .7f,
+            ),
         )
 
         /**

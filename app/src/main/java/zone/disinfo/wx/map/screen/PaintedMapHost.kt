@@ -53,13 +53,13 @@ import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.paint.AirInks
 import zone.disinfo.wx.map.paint.CloudSheet
-import zone.disinfo.wx.map.paint.Ladder
 import zone.disinfo.wx.map.paint.PaintArea
 import zone.disinfo.wx.map.paint.PaintCamera
 import zone.disinfo.wx.map.paint.PaintCloud
 import zone.disinfo.wx.map.paint.PaintGap
 import zone.disinfo.wx.map.paint.PaintHatch
 import zone.disinfo.wx.map.paint.PaintLoop
+import zone.disinfo.wx.map.paint.PaintPalette
 import zone.disinfo.wx.map.paint.PaintScene
 import zone.disinfo.wx.map.paint.PaintStage
 import zone.disinfo.wx.map.paint.WarmLines
@@ -73,6 +73,7 @@ import zone.disinfo.wx.map.words.LandBox
 import zone.disinfo.wx.map.words.MapNames
 import zone.disinfo.wx.map.words.Occasion
 import zone.disinfo.wx.map.words.PlaceClock
+import zone.disinfo.wx.map.words.RainInks
 import zone.disinfo.wx.map.words.RainMoment
 import zone.disinfo.wx.map.words.RainWordsState
 import zone.disinfo.wx.map.words.SpotWords
@@ -104,7 +105,18 @@ internal class PaintedMapHost(
     private val server: String,
     place: Place,
     val seat: MapSeat,
+    night: Boolean = false,
 ) {
+    /** The map is printed on the paper of the night. Paint and land change together: when the new land is there. */
+    var night = night
+        set(value) {
+            if (field == value) return
+            field = value
+            if (libre == null) printed() else dress()
+            ask()
+        }
+    private var palette = PaintPalette.Approved
+
     /** For the person's own position it changes while the map lives, see [moved]. */
     var place by mutableStateOf(place)
         private set
@@ -212,6 +224,7 @@ internal class PaintedMapHost(
     private var libre: MapLibreMap? = null
     private var style: Style? = null
     private val sheet = LandStyle.read(context)
+    private val sheetByNight by lazy { LandStyle.night(sheet) }
     private val layers = LandStyle.names(sheet)
     private var names = emptyList<LandBox>()
     private var settled = false
@@ -288,6 +301,7 @@ internal class PaintedMapHost(
                 addView(stage.view, FrameLayout.LayoutParams(-1, -1))
                 addView(map, FrameLayout.LayoutParams(-1, -1))
             }
+        printed()
         words.onChanged = ::ask
         air.cut = ::cut
         near()
@@ -347,6 +361,12 @@ internal class PaintedMapHost(
         rested()
     }
 
+    /** The next pictures are on this paper. */
+    private fun printed() {
+        palette = PaintPalette.of(night)
+        if (stage.scene === PaintScene.Paper) stage.scene = PaintScene.paper(night)
+    }
+
     /** Puts the land's style on, and again when the map had to be parted from the paint or could not be read. */
     fun dress() {
         val ready = libre ?: return
@@ -358,10 +378,11 @@ internal class PaintedMapHost(
         written = emptyList()
         idleAt = null
         ringed = place
-        val land = LandStyle.round(sheet, place.lon, place.lat)
+        val land = LandStyle.round(if (night) sheetByNight else sheet, place.lon, place.lat)
         ready.setStyle(Style.Builder().fromJson(if (apart) LandStyle.onPaper(land) else land)) {
             if (closed) return@setStyle
             style = it
+            printed()
             put(LandStyle.WARNINGS, warnings.geoJson)
             spots()
             rooms(true)
@@ -642,6 +663,7 @@ internal class PaintedMapHost(
                 rain.rain, camera, occasion,
                 World.x(spot.lon), World.y(spot.lat),
                 Surroundings(furniture, names + LandBox(homeX, homeY, -MARK, -MARK, MARK, MARK)),
+                RainInks.of(night),
                 largeType = frame.type, settled = settled, still = still, touched = touched?.words,
                 until = (now.until * 1000).toLong(), room = frame.left(noticed),
             )
@@ -654,8 +676,8 @@ internal class PaintedMapHost(
         hatch(live)
         val old = stage.scene
         val runs = clock.playing || clock.leading
-        if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
-            stage.scene = PaintScene(line, clock.shown, gaps, running = runs, still = still, bar = frame.top, hatch = hatch)
+        if (old.timeline !== line || old.time != clock.shown || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch || old.palette !== palette)
+            stage.scene = PaintScene(line, clock.shown, gaps, palette = palette, running = runs, still = still, bar = frame.top, hatch = hatch)
         return clock.playing || clock.leading || f.moving || calm < 1f || stage.behind
     }
 
@@ -663,7 +685,8 @@ internal class PaintedMapHost(
     private fun airy(live: PaintCamera, camera: Camera, passed: Double, calm: Float): Boolean {
         val time = clock.shown
         val home = LandBox(World.x(place.lon), World.y(place.lat), -MARK, -MARK, MARK, MARK)
-        val around = Surroundings(furniture, names + home)
+        // The faint wide name of a state goes where a number stands. If the numbers went out of its way they would chase each other.
+        val around = Surroundings(furniture, names.filterNot { it.yields } + home)
         val rested = stirred + BLOWS - SystemClock.uptimeMillis()
         val blows = !still && rested > 0 && layer == MapLayer.WIND
         val sheet = if (layer == MapLayer.LIGHTNING) airSheet.storm(bolts.strikes?.strokes) else airSheet.draw(live, time, passed, still, blows, units.temperatureUnit == TemperatureUnit.C)
@@ -672,7 +695,7 @@ internal class PaintedMapHost(
         val marks = marks(time)
         write(marks, live)
         // Without a land there is nothing on which they could stand.
-        val f = airWords.draw(if (style == null) marks else emptyList(), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm)
+        val f = airWords.draw(if (style == null) marks else emptyList(), camera, around, touch, frame.type, SystemClock.uptimeMillis(), still, calm, RainInks.of(night))
         if (hadReading != (f.reading != null)) {
             hadReading = f.reading != null
             rooms(true)
@@ -684,8 +707,8 @@ internal class PaintedMapHost(
         hatch(live)
         val old = stage.scene
         val runs = clock.playing || clock.leading
-        if (old.air !== sheet || old.time != time || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch)
-            stage.scene = PaintScene(rain.timeline, time, gaps, running = runs, still = still, bar = frame.top, hatch = hatch, air = sheet)
+        if (old.air !== sheet || old.time != time || old.gaps != gaps || old.running != runs || old.still != still || old.bar != frame.top || old.hatch !== hatch || old.palette !== palette)
+            stage.scene = PaintScene(rain.timeline, time, gaps, palette = palette, running = runs, still = still, bar = frame.top, hatch = hatch, air = sheet)
         // Once more when the wind shall come to rest.
         main.removeCallbacks(resting)
         if (blows) main.postDelayed(resting, rested + 1)
@@ -702,7 +725,7 @@ internal class PaintedMapHost(
         if (style == null || held || marks == written) return
         written = marks
         onlyNumbers = true
-        put(LandStyle.NUMBERS, LandStyle.numbers(marks, frame.type, camera?.bearing ?: 0.0))
+        put(LandStyle.NUMBERS, LandStyle.numbers(marks, frame.type, camera?.bearing ?: 0.0, LandStyle.Figures.of(night, layer == MapLayer.SNOW)))
     }
 
     private val resting = Runnable { ask() }
@@ -712,8 +735,8 @@ internal class PaintedMapHost(
     /** The numbers for this minute. Those of the warmth stand on its lines, and go before these have wandered off under them. */
     private fun marks(time: Double) = when (layer) {
         MapLayer.WIND -> WindWords.marks(spots, air, time, units, spotsZoom)
-        MapLayer.SNOW -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Snow, SnowWords.INK, lies(time)) { SnowWords.text(it, units) }
-        MapLayer.SMOKE -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, SmokeWords::number)
+        MapLayer.SNOW -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Snow, SnowWords.INK, lies(time), SnowWords.unit(units)) { SnowWords.number(it, units) }
+        MapLayer.SMOKE -> Soundings.marks(spots, air, time, spotsZoom, AirInks.Smoke, SmokeWords.INK, SmokeWords.UNIT, null, SmokeWords::number)
         else -> if (abs(time - numbersAt) < STAND) numbers else emptyList()
     }
 
@@ -763,9 +786,8 @@ internal class PaintedMapHost(
         when (of) {
             MapLayer.TEMPERATURE -> marks { crossed ->
                 warm?.let {
-                    val ladder = Ladder.of(it.a.ground.zoom, units.temperatureUnit == TemperatureUnit.C)
                     val most = AirSpots.soundings(camera.width, camera.height, ::value)
-                    WarmWords.place(WarmLines.spots(it, ladder), camera, airWords, large, units, signs, named, most, crossed)
+                    WarmWords.place(WarmLines.freezing(it), camera, airWords, large, units, signs, named, most, crossed)
                 }.orEmpty()
             }
             MapLayer.CLOUD -> marks { crossed ->
@@ -776,7 +798,7 @@ internal class PaintedMapHost(
             MapLayer.SNOW, MapLayer.SMOKE -> spots { crossed ->
                 val snow = of == MapLayer.SNOW
                 val all = AirSpots.soundings(camera.width, camera.height, if (snow) SnowWords.AGREES else SmokeWords.AGREES, ::value)
-                val box = Soundings.box(airWords, large, if (snow) "00 ${if (units.metric) "cm" else "in"}" else "000", AirWords.BELOW)
+                val box = Soundings.box(airWords, large, if (snow) "00" else "000", SnowWords.unit(units).takeIf { snow }, AirWords.BELOW)
                 AirSpots.place(all, camera, box, signs, named, if (snow) SnowWords.LEAST else SmokeWords.LEAST, crossed)
             }
             else -> spots { crossed ->

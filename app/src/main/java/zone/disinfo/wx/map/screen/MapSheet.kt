@@ -54,11 +54,12 @@ internal fun MapSheet(
     onAgain: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
+    val hand = Survey.now
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Survey.paper,
-        contentColor = Survey.ink,
+        containerColor = hand.paper,
+        contentColor = hand.ink,
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -74,13 +75,13 @@ internal fun MapSheet(
             }
             if (onAgain != null) Door("Try again", onClick = leave(onAgain))
             Head("Sources")
-            Text(credits, style = webTextStyle(14f, BODY_WEIGHT, 20f).copy(color = Survey.soft))
+            Text(credits, style = webTextStyle(14f, BODY_WEIGHT, 20f).copy(color = hand.soft))
             Head("Colors")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((name, color) in colours)
+                for ((name, color) in if (hand.night) coloursByNight else colours)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(18.dp, 13.dp).background(color).border(.7.dp, Survey.soft))
-                        WebText(name, 14f, color = Survey.soft)
+                        Box(Modifier.size(18.dp, 13.dp).background(color).border(.7.dp, hand.soft))
+                        WebText(name, 14f, color = hand.soft)
                     }
             }
             Head("Other maps")
@@ -92,7 +93,7 @@ internal fun MapSheet(
                         onClick = leave { onLayer(id) },
                     )
             }
-            WebText("These also show the numbers, the scales of color, and the next 36 hours and 3½ days.", 14f, color = Survey.soft)
+            WebText("These also show the numbers, the scales of color, and the next 36 hours and 3½ days.", 14f, color = hand.soft)
             Head("Speed of the rain")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 listOf("Full", "Half", "Quarter").forEachIndexed { i, name ->
@@ -115,7 +116,7 @@ internal fun MapSheet(
 
 @Composable
 private fun Head(text: String) =
-    WebText(text, 20f, 600, Modifier.padding(top = 16.dp).semantics { heading() }, Survey.ink)
+    WebText(text, 20f, 600, Modifier.padding(top = 16.dp).semantics { heading() }, Survey.now.ink)
 
 @Composable
 private fun Door(text: String, modifier: Modifier = Modifier, chosen: Boolean? = null, onClick: () -> Unit) {
@@ -126,7 +127,7 @@ private fun Door(text: String, modifier: Modifier = Modifier, chosen: Boolean? =
         Text(
             text,
             style = webTextStyle(17f, if (chosen == true) 640 else BODY_WEIGHT).copy(
-                color = Survey.ink,
+                color = Survey.now.ink,
                 textDecoration = if (chosen == true) TextDecoration.Underline else null,
             ),
         )
@@ -143,6 +144,18 @@ private val colours =
         "Snow" to Color(0xff9fb7ca),
         "Very heavy snow" to Color(0xff5f86b6),
         "Ice" to Color(0xffbc9eb3),
+    )
+
+/** The same steps in the print of the night. */
+private val coloursByNight =
+    listOf(
+        "Light rain" to Color(0xff305165),
+        "Rain" to Color(0xff3e6b6b),
+        "Heavy rain" to Color(0xff51866d),
+        "Very heavy rain" to Color(0xffa92e2a),
+        "Snow" to Color(0xff7c9eb8),
+        "Very heavy snow" to Color(0xffa7b6c2),
+        "Ice" to Color(0xff87789f),
     )
 
 private val credits: AnnotatedString = buildAnnotatedString {

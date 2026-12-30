@@ -7,7 +7,7 @@ Rain, snow and ice as wet paint on paper, on a real map, at every zoom. The pain
 ## The page
 
 The map is the whole screen. Land and paint run on behind the status bar, behind the gesture bar and behind every word;
-nothing fades to paper anywhere but under the open choice of layers. The page is always light paper, also in the dark theme. On the map lie:
+nothing fades to paper anywhere but under the open choice of layers. The paper is light by day, and dark where the setting Dark says so ([The night](#the-night)). On the map lie:
 
 - top left the word for what is shown, Rain, Wind or Temperature, which opens the choice ([Layers](#layers));
 - top right a sign for search and one for Settings, each with 48 dp for the finger;
@@ -138,8 +138,9 @@ paint is a quarter thinner, for there the streets come first.
   roads and names, so no throw of the map can part them from it, and where a name or a sign needs the room they give way. Their rim is a paper one, as that of the names. They stay on their spot until it rests elsewhere.
 - The numbers find their places beside the main thread (`NumberDesk`). Only the main thread may ask MapLibre whether a road is there, and waits for the answer: so each question is a message of
   its own, and all of it ends when a finger touches the map.
+- The unit, and what stands under a number, are one text with it in smaller letters: apart, MapLibre would let the number push its own unit away.
 - Then the empty parts of the glass are filled (`AirSpots.fill`): the next number always stands where it is farthest from all others, 20 in all and none nearer than 84 dp to another;
-  first beside the roads, and then, where the glass is still empty, across them: over a city there is no spot without one. The temperature does the same between its lines, with the degrees of that very spot, upright, 20 in all.
+  first beside the roads, and then, where the glass is still empty, across them: over a city there is no spot without one. The temperature does the same with the degrees of that very spot.
 - A touched spot says "14 mph", and below it "from the west, gusts 21" where the gusts are stronger. Under a warning its name and end stand there instead. Units are those of the settings.
 - TalkBack hears the layer, the place, its wind and the hour in quarters of an hour (`map_spoken`), and Play says "Play the wind".
 
@@ -148,9 +149,9 @@ lines. Here and there a wash left a tide mark at a round number of degrees, and 
 that is every ten degrees, from zoom 6.75 on every five, from 8.75 on every two; in Celsius every five, two and one (`Ladder`).
 A patch less than about 46 dp across has none: its numbers are filled up to the next.
 
-- Each round number of degrees is written once where it is reached, a long stretch of it twice and far apart, slanted along it, "Freezing" at 32 (`WarmWords`). The
-  one with the fewest places chooses first. The warmest spot has its own, level and a little larger. None lies on a name, a sign or where roads meet; on a single road only
-  where the map would have fewer than three, and "Freezing". They are set when the map rests, and go once its minute is five minutes from theirs. Their
+- Every number says how warm it is on the ground where it stands, upright (`WarmWords`); that of the warmest spot is a little larger. Only "Freezing" is written along its line
+  (`WarmLines.freezing`), where 32 is reached, on a long stretch twice. Numbers slanted along the other round degrees stood here too, and two kinds of numbers were one too many to
+  read. None lies on a name, a sign or where roads meet; "Freezing" may cross a single road. They are set when the map rests, and go once its minute is five minutes from theirs. Their
   rim, and that of the word of the layer, is the paint beneath them, 62 percent of the way back to paper.
 - The server tells whole degrees. Close by they are smoothed over up to 28 dp, or the shores would be staircases; a touched spot reads the server's number.
 - A touched spot says "41°". TalkBack hears "Temperature", the place, its degrees and the hour.
@@ -190,12 +191,33 @@ second of the measured ones. Gusts come only for the minute that is shown, and t
 network. The server's cells are a tenth of a degree, a hundred dp over a city: there the wind is smoothed between them (a cubic spline) and small
 winds, such as a sea breeze, are not in it.
 
+## The night
+
+By the setting Dark the same map is printed on paper dyed with indigo, and changes while it is open (`PaintedMapHost.night`). The brush lays the same paint; what differs is the print
+(`printnight.frag`), the inks of the land and the words of the page.
+
+- **The print** asks of every dot what the day's coat lets through, and lays body colour for it: rain green, over ochre into red, falling snow blue into white, ice violet, wind and cloud pale.
+  Nothing shines. A dot that is darker than those about it stays so: every pool, dried edge and grain is kept, by two small blurs of the paint (`hush.frag`), of 4 and of
+  some 20 dp, made after each new painting and not for each picture. The paper has its fibres and clouds nailed to the ground as by day, and is wiped darker at the head
+  and at the foot, where the signs of the page stand.
+- **Snow on the ground** goes in clear steps from a grey blue veil to a warm white. It is the one light ground of the night, so its numbers are black.
+- **Temperature** is painted as a cipher and not as a colour (`AirInks.night`): green says how much of the wash lies there, and red, measured by it, how far up the ladder it is. The print has a colour for each
+  step, violet and blue in the frost, sea green above it, then straw, gold, orange and madder. So the thirties are as painted as all else, and thick or thin, one warmth is one colour.
+- **The land** is the style of the day in other inks (`LandStyle.night`), with nothing moved. Three colours in it are words to the printer: blue is water, green the rim of a name or
+  whatever is bare paper by day, and purple the rim of a number on snow, which takes the lines away and leaves the paint. No ink may come near them; a test holds that. The signs are on a sheet of their own, `land/night`.
+- **The page** has the colours of `Survey.Night`. Its words have no rim: the dye behind them is a little deeper, with no end that is seen (`Halo.DYE`). So have the arrival times, which are pale with a breath of
+  green, blue or violet (`RainInks.Night`).
+
 ## The land
 
 One MapLibre style for the vector tiles of OpenFreeMap. All of it is ink: there is no background, and white means that the
-paint shows. When map and paint are two stacked views, `LandStyle.onPaper` turns that white into paper. Our own sources in
-the style are `warnings`, `spots` and `rooms`. `rooms` are unseen marks under the words and signs of the page
+paint shows. When map and paint are two stacked views, `LandStyle.onPaper` turns that white, and by night the words to the printer, into paper. Our own sources in
+the style are `warnings`, `spots`, `numbers`, `transit`, `bays` and `rooms`. `rooms` are unseen marks under the words and signs of the page
 and under a reading, placed before all others, so that no name of the land comes to stand there.
+
+**Names.** Great places are capitals from afar and small ones are written; states and nations stand wide and faint, below the numbers of the weather, and go where one of these needs
+the room. A number keeps off every other name, off roads and off the borders of states. The Chesapeake's name runs along the bay, on a line of our own (`bays`): the tiles have only a point for it. MapLibre
+measures such a name in the size it would have at zoom 18 and leaves it out where the line is shorter, so it may not grow for ever.
 
 A road begins, at the zoom where the tiles first hold it, as the thin line it was from afar, and opens into a pair: the paper
 between grows from nothing. The ink of all roads together changes by at most 20 percent in a tenth of a zoom (83 before).
@@ -265,6 +287,7 @@ Extreme Fire Danger, orders to take shelter.
 | Field | - | 2 scans of 21 (close) or 4 (afar), and 14 of the motion |
 | Lay | - | 65 |
 | Print | 2 for a dot of the window, 1 more with hatching, 2 while it goes over into another | - |
+| Print by night | 10, and the same for hatching; after each new painting 36 for each dot of two small sheets of together .2 MB | - |
 
 A cell of the net stands for 16 to 64 dots of paint, so the net adds 2 to 7 reads a dot. Textures, for 412 x 892 dp: paint
 6.6 MB, net about 8 MB, paper 1.8 MB, hatched ground .1 to .25 MB, scans at most 34 MB (`PaintPress.SHEETS`). The map's own two or three pictures of the
@@ -464,6 +487,7 @@ press lane (`scripts/run-press-device.sh`), which must pass there.
 - **No phone has shown this yet.** Speed, heat, battery and memory are unknown, and so is whether MapLibre draws on a borrowed
   glass on every phone. The device tests compile and have not run. The steps between the threads were read from MapLibre's
   classes.
+- The night has been seen only as still pictures made on a computer from what the app really tells the chip; nobody has seen it move or on a phone, and what its print costs there is not measured.
 - The numbers come from one day of weather, 9 January 2024.
 - Where no radar looks, the grey ruling for that and the red lines slant the same way; only the colour tells them apart there.
 - The server has cloud, snow depth, smoke and lightning, and its answers were read and found sound; what the app paints of them has only been seen in pictures put together by a script, and nobody has timed them on a phone.

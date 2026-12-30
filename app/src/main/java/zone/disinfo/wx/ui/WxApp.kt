@@ -237,11 +237,11 @@ fun WxApp(
             onDays = { wantsDays = false },
         )
     }
-    // A sheet of paper has no night.
     WxTheme(
-        if (painted) ThemeMode.LIGHT else state.settings.themeMode,
+        state.settings.themeMode,
         sunUp,
-        if (painted) false else if (cityPage || room) cityTop else heroSky?.night,
+        // The map is printed on the paper of the day or on that of the night, as the theme is.
+        if (painted) null else if (cityPage || room) cityTop else heroSky?.night,
         toTheFoot = whole,
     ) {
         Scaffold(
@@ -667,6 +667,7 @@ private fun BoxWithConstraintsScope.tabSize(size: TextUnit): TextUnit {
 /** The signs of the pages alone, lying on the map in the columns that they have on every other page. */
 @Composable
 private fun MapTabs(page: String, onSelect: (String) -> Unit) {
+    val hand = Survey.now
     Row(
         Modifier.windowInsetsPadding(NavigationBarDefaults.windowInsets).fillMaxWidth().height(MapFrame.TABS.dp).padding(horizontal = PageLie.FOOT_SIDE.dp).selectableGroup(),
     ) {
@@ -680,7 +681,7 @@ private fun MapTabs(page: String, onSelect: (String) -> Unit) {
                     .testTag("tab_${title.lowercase()}"),
                 Alignment.Center,
             ) {
-                Canvas(Modifier.offset(y = (MapFrame.TABS / 2 - MapFrame.SIGN_MIDDLE).dp).size(MapFrame.SIGN.dp)) { footSign(title, selected, Survey.ink, rim = true) }
+                Canvas(Modifier.offset(y = (MapFrame.TABS / 2 - MapFrame.SIGN_MIDDLE).dp).size(MapFrame.SIGN.dp)) { footSign(title, selected, hand.ink, rim = !hand.night) }
             }
         }
     }

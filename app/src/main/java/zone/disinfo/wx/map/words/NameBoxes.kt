@@ -23,6 +23,8 @@ data class NameLayer(
     val sides: List<Side> = listOf(if (left) Side.RIGHT else Side.MIDDLE),
     /** How far from the point they stand then, in letter heights at a zoom. */
     val reach: (Double) -> Float = { 0f },
+    /** Below the numbers of the weather. */
+    val yields: Boolean = false,
 )
 
 /** Where the words of a name stand, seen from its point. */
@@ -78,5 +80,6 @@ internal fun nameBox(
         y - halfHeight,
         x + widest / 2,
         y + halfHeight,
+        layer.yields,
     )
 }

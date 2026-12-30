@@ -28,9 +28,14 @@ class PaintPalette(
     val rim: FloatArray = floatArrayOf(.52f, .68f, .90f),
     /** The ink of the hatching. It is no coat but covers. */
     val hatch: FloatArray = floatArrayOf(172 / 255f, 28 / 255f, 40 / 255f),
+    /** It is printed on the paper of the night: the brush lays the same paint, and `printnight.frag` makes body colour of it. */
+    val night: Boolean = false,
 ) {
     companion object {
         val Approved = PaintPalette()
+        val Night = PaintPalette(hatch = floatArrayOf(.86f, .25f, .19f), night = true)
+
+        fun of(night: Boolean) = if (night) Night else Approved
     }
 }
 

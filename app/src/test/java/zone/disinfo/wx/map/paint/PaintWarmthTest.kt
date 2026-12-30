@@ -114,6 +114,8 @@ class PaintWarmthTest {
             assertEquals("$s", s.level.toDouble(), 45 + (37 - lat) * 4, .6)
             assertTrue("$s", abs(s.turn) < 12)
         }
+        // Of them all only freezing is written along its line; any other number stands upright on the ground of which it tells.
+        assertEquals(setOf(32f), WarmLines.freezing(AirMinute(a, null, 0f)).flatten().map { it.level }.toSet())
         // Between two hours a line lies between.
         val b = PaintWarmth.of(g, warmth { _, lat -> 49 + (37 - lat) * 4 })
         for (s in WarmLines.spots(AirMinute(a, b, .5f), Ladder.of(6.0, false)).flatten()) assertEquals(s.level.toDouble(), 47 + (37 - PaintCamera.lat(s.y)) * 4, .6)

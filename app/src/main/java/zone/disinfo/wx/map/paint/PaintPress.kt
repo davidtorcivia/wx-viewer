@@ -73,7 +73,9 @@ internal class PaintScene(
 
     companion object {
         /** Bare paper, until the first scan is there. */
-        val Paper = PaintScene(PaintTimeline(emptyList()), 0.0)
+        val Paper = paper(false)
+
+        fun paper(night: Boolean) = PaintScene(PaintTimeline(emptyList()), 0.0, palette = PaintPalette.of(night))
     }
 }
 
@@ -196,6 +198,9 @@ internal class PaintPress(private val text: (String) -> String) {
     private lateinit var paint: Program
     private lateinit var mark: Program
     private lateinit var print: Program
+    /** Made when the first night falls: by day nobody waits for them. */
+    private val printNight by lazy { Program("print.vert", "printnight.frag") }
+    private val hush by lazy { Program("sheet.vert", "hush.frag") }
     private lateinit var airLay: Program
     private lateinit var air: Program
     private lateinit var hair: Program
@@ -210,6 +215,11 @@ internal class PaintPress(private val text: (String) -> String) {
     private var net: Net? = null
     private var netPlan: PaintPlan? = null
     private var picture: Texture? = null
+    /** The picture half blurred and quite blurred, for the print of the night, and whether they are those of the picture that is there. */
+    private var hushed: List<Texture> = emptyList()
+    private var isHushed = false
+    /** What is painted now is for the print of the night. */
+    private var dark = false
     private val sheets = LinkedHashMap<PaintScan, Sheet>(8, .75f, true)
     private var kinds: Pair<PaintKinds, Texture>? = null
     /** The hours of a layer of the air on the chip and the hairs in them, only while they are shown. */
@@ -244,7 +254,7 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity()?.takeIf { on.hairs != 0 } ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + hushed.sumOf { it.bytes } + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity()?.takeIf { on.hairs != 0 } ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
@@ -526,6 +536,8 @@ internal class PaintPress(private val text: (String) -> String) {
      * the pen, clouds and earlier shores belong to the nearer one, and the marks are gone in the middle.
      */
     fun paint(scene: PaintScene, camera: PaintCamera, density: Float, from: PaintScene? = null, over: Float = 1f, rim: Float = PaintPlan.MARGIN) {
+        isHushed = false
+        dark = scene.palette.night
         // The rain, and what goes over into it, has the narrow one.
         this.rim = if (from == null && scene.air != null) rim else PaintPlan.MARGIN
         val other = from?.takeIf { over < 1f && it.air?.kind != scene.air?.kind }
@@ -589,14 +601,16 @@ internal class PaintPress(private val text: (String) -> String) {
         }
     }
 
+    private fun inks(layer: PaintAir) = layer.kind.inks.let { if (dark) it.night ?: it else it }
+
     /** What is broad in [minute] of a layer, onto the net. */
     private fun lay(layer: PaintAir, minute: AirMinute, p: PaintPlan, net: List<Texture>) {
-        val key = listOf(minute, layer.kind, layer.celsius, p.camera, p.rim)
+        val key = listOf(minute, inks(layer), layer.celsius, p.camera, p.rim)
         if (laid == key) return
         laid = key
         val here = hours.getValue(minute.a)
         val next = minute.b?.takeIf { minute.over > 0f }?.let { hours[it] }
-        lay(layer, p, net, here.numbers, next?.numbers, minute.over, minute.a.ground.place(p), layer.kind.inks.ladder(minute.a.ground.zoom, layer.celsius), layer.kind.inks.at)
+        lay(layer, p, net, here.numbers, next?.numbers, minute.over, minute.a.ground.place(p), inks(layer).ladder(minute.a.ground.zoom, layer.celsius), inks(layer).at)
         if (net.size > 2) clouds(minute, here, next, p, net[2])
     }
 
@@ -616,13 +630,13 @@ internal class PaintPress(private val text: (String) -> String) {
         } else {
             field(p, now, both, null, null, 1f, scene.timeline.nobody)
         }
-        val steps = checkNotNull(layer.kind.inks.shores)
+        val steps = checkNotNull(inks(layer).shores)
         val ladder = FloatArray(AirInks.STEPS) { if (it == 0) 0f else steps.number(PaintLevels.dbz(it / 2f)) }
-        lay(layer, p, net, n.rain, n.way, 0f, floatArrayOf(0f, 0f, (1 / (PaintPlan.CELL * n.columns)).toFloat(), (1 / (PaintPlan.CELL * n.rows)).toFloat()), layer.kind.inks.ladder(camera.zoom, false), ladder)
+        lay(layer, p, net, n.rain, n.way, 0f, floatArrayOf(0f, 0f, (1 / (PaintPlan.CELL * n.columns)).toFloat(), (1 / (PaintPlan.CELL * n.rows)).toFloat()), inks(layer).ladder(camera.zoom, false), ladder)
     }
 
     private fun lay(layer: PaintAir, p: PaintPlan, net: List<Texture>, here: Texture, next: Texture?, over: Float, ground: FloatArray, ladder: Ladder, at: FloatArray) {
-        val inks = layer.kind.inks
+        val inks = inks(layer)
         use(airLay).run {
             texture("u_here", here.id)
             texture("u_next", (next ?: here).id)
@@ -633,6 +647,7 @@ internal class PaintPress(private val text: (String) -> String) {
             put("u_ladder", ladder.step, ladder.from, if (ladder.swaps) 1f else 0f, if (next == null) 0f else over)
             put("u_mix", p.between)
             put("u_least", inks.least)
+            put("u_wander", inks.wander)
             val strokes = inks.strokes(p.camera.zoom)
             put("u_brush", inks.brush[0], inks.brush[1] * strokes, inks.brush[2] * strokes)
             put("u_tone", inks.thread[1], max(inks.thread[2], inks.thread[1] + .01f), if (inks.shores == null) 0f else if (layer.kind.wet) 2f else 1f, if (layer.kind.wet || layer.kind == PaintAir.Kind.CLOUD) 1f else 0f)
@@ -761,7 +776,7 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     private fun brush(scene: PaintScene, layer: PaintAir, hairs: Texture?, p: PaintPlan, out: Texture, net: List<Texture>, share: Float) {
-        val inks = layer.kind.inks
+        val inks = inks(layer)
         val ladder = inks.ladder(layer.minutes.firstOrNull()?.first?.a?.ground?.zoom ?: p.camera.zoom, layer.celsius)
         val shores = inks.shores
         val thin = if (shores != null) inks.thin(p.camera.zoom) else 1f
@@ -989,18 +1004,33 @@ internal class PaintPress(private val text: (String) -> String) {
 
     /**
      * The picture into the window that is current. [land]: the map's own picture (an external texture) with its matrix, 0
-     * for none. [camera]: the one that picture was drawn with. [bar]: see [PaintScene].
+     * for none. [camera]: the one that picture was drawn with. [scene]: what is painted there, [over] of the way from [from].
      */
-    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, palette: PaintPalette, bar: Float, inking: PaintInking = PaintInking.None, yields: Float = 0f) {
+    fun show(camera: PaintCamera, width: Int, height: Int, land: Int, matrix: FloatArray, scene: PaintScene, inking: PaintInking = PaintInking.None, from: PaintScene? = null, over: Float = 1f) {
         val out = picture ?: return
+        val palette = scene.palette
+        val bar = scene.bar
+        val painted = PaintPlan(this.camera ?: camera, rim)
+        val soft = if (palette.night) hushed(out, out.width / painted.width) else null
         val dot = height / camera.height
         val lines = PaintLines.of(camera, inking, dot)
         val hatched = hatches(lines)
         val f = PaintPlan.fit(camera, this.camera ?: camera, rim)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
-        use(print).run {
+        use(if (palette.night) printNight else print).run {
             texture("u_paint", out.id)
+            if (soft != null) {
+                texture("u_wet", soft[0].id)
+                texture("u_mist", soft[1].id)
+                texture("u_fine", fine.id)
+                texture("u_broad", broad.id)
+                put("u_sheet", *painted.sheet)
+                put("u_sheetAt", (painted.paperX + painted.middleX).toFloat(), (painted.paperY + painted.middleY).toFloat())
+                put("u_mix", painted.between)
+                put("u_high", height.toFloat())
+                put("u_layers", night(scene.air?.kind), night((from ?: scene).air?.kind), if (from == null) 1f else over)
+            }
             texture("u_land", land, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
             GLES30.glUniformMatrix4fv(at("u_ink"), 1, false, matrix, 0)
             put("u_fit", f[0], f[1], f[2], f[3])
@@ -1020,7 +1050,7 @@ internal class PaintPress(private val text: (String) -> String) {
                 put("u_past", *lines.past)
                 put("u_ruling", *lines.ruling)
                 put("u_band", lines.band)
-                put("u_yields", yields)
+                put("u_yields", from?.let { it.yields + (scene.yields - it.yields) * over } ?: scene.yields)
                 put("u_hatchInk", *palette.hatch)
             }
         }
@@ -1029,6 +1059,29 @@ internal class PaintPress(private val text: (String) -> String) {
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, 0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glDisableVertexAttribArray(0)
+    }
+
+    /** What the night's print must know of the paint about every dot. It changes only with the paint, and is a few thousandths of its size. */
+    private fun hushed(out: Texture, dot: Float): List<Texture> {
+        if (isHushed && hushed.isNotEmpty()) return hushed
+        val sizes = HUSHED.map { (cell, _) -> max(1, (out.width / dot / cell).roundToInt()) to max(1, (out.height / dot / cell).roundToInt()) }
+        if (hushed.map { it.width to it.height } != sizes) {
+            free(hushed)
+            hushed = sizes.map { (w, h) -> texture(w, h, GLES30.GL_RGBA8, 4, true) }
+        }
+        var loud = out
+        for ((to, tap) in hushed.zip(HUSHED.map { it.second })) {
+            use(hush).run {
+                texture("u_loud", loud.id)
+                put("u_tap", 1f / to.width, 1f / to.height, tap * dot / out.width, tap * dot / out.height)
+            }
+            aim(listOf(to))
+            forget(1)
+            sheet()
+            loud = to
+        }
+        isHushed = true
+        return hushed
     }
 
     /** The two pictures of hatched ground on the chip. What is no longer shown is let go, so that without a warning nothing is held. */
@@ -1074,6 +1127,19 @@ internal class PaintPress(private val text: (String) -> String) {
         /** Degrees over which the near picture fades into the national one, as in [PaintReader]. */
         private const val RIM = .06
         const val GAPS = 12
+        /** The two blurred sheets of the night: dp of one of their dots, and dp from one reading to the next. */
+        private val HUSHED = listOf(3f to .93f, 6f to 5.2f)
+
+        /** Under which number `printnight.frag` knows a layer. */
+        fun night(kind: PaintAir.Kind?) = when (kind) {
+            null -> 0f
+            PaintAir.Kind.WIND -> 1f
+            PaintAir.Kind.CLOUD -> 2f
+            PaintAir.Kind.SNOW -> 3f
+            PaintAir.Kind.WARMTH -> 4f
+            PaintAir.Kind.SMOKE -> 5f
+            PaintAir.Kind.STORM -> 6f
+        }
         /** Cells of the clouds' net to one of the other. */
         private const val FINER = 3
 

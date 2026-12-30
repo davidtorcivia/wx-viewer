@@ -1,6 +1,7 @@
 package zone.disinfo.wx.map.paint
 
 import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -33,7 +34,7 @@ class PaintShadersTest {
 
     @Test
     fun theyBeginWithTheirVersionAndStayWithinWhatEveryPhoneHas() {
-        assertEquals(19, shaders.size)
+        assertEquals(21, shaders.size)
         assertTrue("a line that asks for another file is left over", shaders.values.none { "//+" in it })
         for ((name, text) in shaders) {
             assertTrue(name, text.startsWith(if (name.startsWith("print")) "#version 100\n" else "#version 300 es\n"))
@@ -92,6 +93,46 @@ class PaintShadersTest {
         assertTrue("uniform float u_at[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
         assertTrue("uniform vec3 u_coats[${AirInks.STEPS}];" in shaders.getValue("airlay.frag"))
         assertTrue("uniform vec4 u_shore[${AirInks.COATS}];" in shaders.getValue("air.frag"))
+    }
+
+    /** The print of the night reads the paint, its two small blurs, the land and the paper; no more, whatever the layer, for that is all that a dot of it costs. */
+    @Test
+    fun theNightIsPrintedFromTheSamePaint() {
+        val night = shaders.getValue("printnight.frag")
+        val main = night.substringAfter("void main()")
+        fun reads(t: String) = Regex("""\btexture2D\(""").findAll(t).count()
+        assertEquals(10, reads(main))
+        assertEquals(0, reads(night.substringAfter("vec2 mixed(").substringBefore("void main()")))
+        // The blurs are made from six by six readings, each by the chip of four, and only after a new painting.
+        val hush = shaders.getValue("hush.frag")
+        assertEquals(2, Regex("""< 6;""").findAll(hush).count())
+        assertTrue("if (isHushed && hushed.isNotEmpty()) return hushed" in press)
+        assertEquals((0..6).map { it.toFloat() }, (listOf(null) + PaintAir.Kind.entries).map(PaintPress::night).sorted())
+    }
+
+    /** By night the warmth is painted as a cipher: from the paint alone, however thick it lies, the printer must find the same place on the ladder. */
+    @Test
+    fun theWarmthOfTheNightIsReadBackFromItsPaint() {
+        val inks = checkNotNull(AirInks.Warmth.night)
+        assertArrayEquals(AirInks.Warmth.at, inks.at, 0f)
+        var last = -1f
+        for (t in -15..98) for (much in listOf(.5f, 1f, 1.6f)) {
+            val c = inks.coat(t.toFloat()).map { it * much }
+            // As eight bits keep it.
+            val seen = c.map { Math.round(Math.exp(-it.toDouble()) * 255) / 255.0 }
+            val x = Math.log(seen[0]) / Math.log(seen[1])
+            assertEquals("$t $much", c[0] / c[1], x.toFloat(), .02f)
+            if (much == 1f) {
+                assertTrue("$t", c[0] / c[1] >= last)
+                last = c[0] / c[1]
+            }
+        }
+        // Between any two steps there is a colour of its own, and none of them is that of the bare paper.
+        val run = Regex("""vec3\(([.\d, ]+)\)""").findAll(shaders.getValue("printnight.frag").substringAfter("vec3 warmth(").substringBefore("vec3 pigments(")).map { m -> m.groupValues[1].split(",").map { it.trim().toDouble() } }.toList()
+        assertEquals(AirInks.STEPS, run.size)
+        fun apart(a: List<Double>, b: List<Double>) = Math.sqrt(a.zip(b).sumOf { (x, y) -> (x - y) * (x - y) })
+        for ((a, b) in run.zipWithNext()) assertTrue("$a $b", apart(a, b) > .09)
+        for (c in run) assertTrue("$c", apart(c, listOf(.18, .30, .43)) > .15)
     }
 
     /** Only where there is hatching does the print read its ground, once, and twice while it goes over into another. */

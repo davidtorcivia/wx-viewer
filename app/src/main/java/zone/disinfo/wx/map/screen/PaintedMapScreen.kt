@@ -132,7 +132,8 @@ internal fun PaintedMapScreen(
         MapSeat(context, server, place).also { if (place.isCurrent && System.currentTimeMillis() - asked in 0..ASKED) it.closeTo(place) }
     }
     val clock = rememberSaveable(key, saver = ClockSaver) { MapClock(speed = seat.speed) }
-    val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat) }
+    val hand = Survey.now
+    val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat, hand.night) }
     LaunchedEffect(host, place) { host.moved(place) }
     val motion = skyMotionAllowed()
     val zone = remember(timeZone, units) {
@@ -143,6 +144,7 @@ internal fun PaintedMapScreen(
         )
     }
     SideEffect {
+        host.night = hand.night
         host.zone = zone
         host.units = units
         host.nowcast = nowcast
@@ -206,7 +208,7 @@ internal fun PaintedMapScreen(
     }
     // The land lies as it lies and time runs to the right, whatever the language reads.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier.fillMaxSize().background(Survey.paper).testTag("painted_map")) {
+        BoxWithConstraints(modifier.fillMaxSize().background(hand.sheet).testTag("painted_map")) {
             val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
             val whole = with(density) {
                 MapFrame(
@@ -240,8 +242,8 @@ internal fun PaintedMapScreen(
                 )
             }
             // Until the first picture stands, the sheet is bare and not black.
-            if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(Survey.paper))
-            RainWordsLayer({ if (host.layer == MapLayer.RAIN) host.words.frame else host.airWords.frame }, host.type, Modifier.fillMaxSize())
+            if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(hand.sheet))
+            RainWordsLayer({ if (host.layer == MapLayer.RAIN) host.words.frame else host.airWords.frame }, host.type, hand.night, Modifier.fillMaxSize())
             // Not to be seen: what the rain does, said to those who cannot see the map. It lets every finger through.
             val spoken by remember(host) { derivedStateOf { host.spoken() } }
             Box(
@@ -310,12 +312,13 @@ internal fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean
     BackHandler(open) { onOpen(false) }
     val style = with(LocalDensity.current) { mapType(frame.layerSize, 640) }
     val words = if (open) offered else listOf(layer)
+    val hand = Survey.now
     // The open choice is written on bare paper: the paint and the land end in a soft edge before they reach it.
     val bare by animateFloatAsState(if (open) 1f else 0f, tween(if (skyMotionAllowed()) 180 else 0), label = "bare paper")
     if (bare > 0f)
         Canvas(Modifier.fillMaxSize()) {
             val rooms = frame.choices(offered.size)
-            margin(rooms.maxOf { it.right }.dp.toPx(), rooms.maxOf { it.bottom }.dp.toPx(), bare)
+            margin(rooms.maxOf { it.right }.dp.toPx(), rooms.maxOf { it.bottom }.dp.toPx(), bare, hand.paper)
         }
     for ((one, room) in words.zip(frame.choices(words.size)))
         Box(
@@ -329,17 +332,17 @@ internal fun LayerChoice(layer: MapLayer, offered: List<MapLayer>, open: Boolean
                 .clearAndSetSemantics { contentDescription = if (open) one.word else "Map of the ${one.said}" },
             Alignment.CenterStart,
         ) {
-            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = if (open) Survey.paper else Color(ground))
+            Clearing(one.word, style, Modifier.absolutePadding(left = 12.dp), underlined = open && one == layer, opens = !open, ground = if (open) hand.paper else Color(ground))
         }
 }
 
 /** Paper from the upper left corner to [right] and [foot], with an edge that runs out as a wash does. */
-private fun DrawScope.margin(right: Float, foot: Float, there: Float) {
+private fun DrawScope.margin(right: Float, foot: Float, there: Float, paper: Color) {
     val soft = 72.dp.toPx()
     val far = Size(right + soft, foot + soft)
     val fade = arrayOf(0f to 1f, .3f to .86f, .65f to .34f, 1f to 0f)
-    val stops = fade.map { (at, much) -> at to Survey.paper.copy(alpha = .98f * there * much) }.toTypedArray()
-    drawRect(Survey.paper, size = Size(right, foot), alpha = .98f * there)
+    val stops = fade.map { (at, much) -> at to paper.copy(alpha = .98f * there * much) }.toTypedArray()
+    drawRect(paper, size = Size(right, foot), alpha = .98f * there)
     drawRect(Brush.horizontalGradient(*stops, startX = right, endX = far.width), Offset(right, 0f), Size(soft, foot))
     drawRect(Brush.verticalGradient(*stops, startY = foot, endY = far.height), Offset(0f, foot), Size(right, soft))
     drawRect(Brush.radialGradient(*stops, center = Offset(right, foot), radius = soft), Offset(right, foot), Size(soft, soft))

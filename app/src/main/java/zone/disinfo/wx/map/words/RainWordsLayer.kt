@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.res.ResourcesCompat
@@ -38,7 +39,7 @@ class SurveyType(context: Context) : Measure {
 
 /** Lines, times and numbers, cut into the map. Drawn from the display list alone: [frame] is read only there. */
 @Composable
-fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier = Modifier) {
+fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, night: Boolean, modifier: Modifier = Modifier) {
     val pen = remember {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     }
@@ -61,7 +62,7 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
         drawIntoCanvas { canvas ->
             // A dot and each word first cut their own rim of paper out of the map.
             f.dot?.let {
-                for ((color, r) in listOf(Halo.PAPER to 5.2f, it.color to 2.8f)) {
+                for ((color, r) in listOf((if (night) Halo.DYE else Halo.PAPER) to 5.2f, it.color to 2.8f)) {
                     pen.style = Paint.Style.FILL
                     pen.color = color
                     pen.alpha = (it.alpha * 255).toInt()
@@ -82,7 +83,15 @@ fun RainWordsLayer(frame: () -> WordsFrame, type: SurveyType, modifier: Modifier
                 pen.letterSpacing = l.tracking / l.size
             }
             // All paper before all ink: no word may lose its foot to the rim of the next.
-            for (l in f.letters) {
+            if (night) for (l in f.letters) {
+                set(l)
+                pen.style = Paint.Style.FILL
+                pen.color = l.color
+                pen.alpha = (l.alpha * 255).toInt()
+                pen.setShadowLayer(Halo.DEEP * d, 0f, 0f, Color(Halo.DYE).let { it.copy(alpha = it.alpha * l.alpha) }.toArgb())
+                repeat(2) { draw(l) }
+                pen.clearShadowLayer()
+            } else for (l in f.letters) {
                 set(l)
                 pen.style = Paint.Style.STROKE
                 pen.strokeJoin = Paint.Join.ROUND

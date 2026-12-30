@@ -87,6 +87,8 @@ data class LandBox(
     val top: Float,
     val right: Float,
     val bottom: Float,
+    /** The wide faint name of a state: a number of the weather may stand on it, and then it goes. */
+    val yields: Boolean = false,
 ) {
     fun on(camera: Camera): Box {
         val sx = camera.screenX(x, y)

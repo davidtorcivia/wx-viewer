@@ -9,8 +9,10 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. [ground]: the colour round it. [below]: what stands small beneath it. */
-data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f, val ground: Int = Halo.PAPER, val below: String? = null)
+/** A number that stands on the land, web mercator 0 to 1, in the middle of its spot, [turn] degrees clockwise from the east. [zoom]: the one for which its place was chosen. [ground]: the colour round it. [below]: what stands small beneath it. [unit]: what stands small after it. */
+data class AirMark(val x: Double, val y: Double, val text: String, val size: Float, val color: Int, val zoom: Double, val turn: Float = 0f, val ground: Int = Halo.PAPER, val below: String? = null, val unit: String? = null) {
+    val whole get() = if (unit == null) text else "$text $unit"
+}
 
 /**
  * The words of a layer of the air: its numbers, which only fade, and the reading of a touched spot. All in one frame, as those of the rain, so that
@@ -29,13 +31,16 @@ class AirWords(private val measure: Measure) {
 
     fun width(text: String, size: Float) = measure.width(text, Face.SURVEY_ITALIC, size, 0f)
 
+    /** With its [unit], which is small. */
+    fun width(text: String, unit: String?, size: Float) = width(text, size) + if (unit == null) 0f else width(" $unit", size * UNIT)
+
     /** [reading]: what the touched spot says, and where. */
     fun draw(
         marks: List<AirMark>, camera: Camera, around: Surroundings, reading: Pair<Touched, SpotWords>?, large: Float,
-        wallMillis: Long, still: Boolean, calm: Float,
+        wallMillis: Long, still: Boolean, calm: Float, inks: RainInks = RainInks(),
     ): WordsFrame {
-        val told = reading?.let { (at, says) -> Reading(at.x, at.y, says.figure(large, camera.width, camera.height, measure), PLAIN) }
-        val base = stage.frame(camera, 0, around, RainInks(), wallMillis, still, calm, told)
+        val told = reading?.let { (at, says) -> Reading(at.x, at.y, says.figure(large, camera.width, camera.height, measure), inks.plain) }
+        val base = stage.frame(camera, 0, around, inks, wallMillis, still, calm, told)
         val passed = if (wall == 0L) 0f else (wallMillis - wall).coerceIn(0, 64) / 1000f
         wall = wallMillis
         for (s in shown) {
@@ -57,7 +62,8 @@ class AirWords(private val measure: Measure) {
         for (s in shown) {
             val m = s.mark
             val size = m.size * large
-            val half = width(m.text, size) / 2
+            val color = if (inks.night) inks.plain else m.color
+            val half = width(m.whole, size) / 2
             val x = camera.screenX(m.x, m.y)
             val y = camera.screenY(m.x, m.y)
             val turn = upright(m.turn - camera.bearing.toFloat())
@@ -74,7 +80,7 @@ class AirWords(private val measure: Measure) {
             a *= free(b)
             if (a < .004f) continue
             boxes += b
-            letters += Letter(m.text, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, m.color, a, turn, m.ground)
+            letters += Letter(m.whole, x - half, y + size * MIDDLE, size, 0f, Face.SURVEY_ITALIC, color, a, turn, m.ground)
             // What stands beneath may be broader than the number: where there is no room for it the number stands alone.
             if (m.below != null) {
                 val wide = width(m.below, small) / 2
@@ -82,7 +88,7 @@ class AirWords(private val measure: Measure) {
                 val there = a * free(under) * ease(under.inside(glass) / 8)
                 if (there >= .004f) {
                     boxes += under
-                    letters += Letter(m.below, x - wide, y + size * MIDDLE + small * 1.15f, small, 0f, Face.SURVEY_ITALIC, m.color, there, 0f, m.ground)
+                    letters += Letter(m.below, x - wide, y + size * MIDDLE + small * 1.15f, small, 0f, Face.SURVEY_ITALIC, color, there, 0f, m.ground)
                 }
             }
         }
@@ -99,7 +105,8 @@ class AirWords(private val measure: Measure) {
     companion object {
         /** Size of what stands beneath a number, dp. */
         const val BELOW = 9.6f
-        private val PLAIN = RainInks().plain
+        /** Size of a unit, in parts of its number. */
+        const val UNIT = .62f
 
         /** So that nothing stands on its head, -90 to 90. */
         fun upright(turn: Float): Float {
