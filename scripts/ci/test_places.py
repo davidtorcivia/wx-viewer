@@ -11,9 +11,10 @@ HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1] / "places"))
 import places  # noqa: E402
 
-SOUND = {"city": "phl", "name": "Philadelphia", "kind": "kit", "version": 3, "engine": 2, "format": 1,
+SOUND = {"city": "open", "name": "Open Sea", "kind": "kit", "version": 3, "engine": 2, "format": 1,
          "licences": [{"what": "drawing", "licence": "ours"}], "wrong": [], "missing": []}
-PHILADELPHIA = ["--lat", "39.95", "--lon", "-75.17", "--km", "40"]
+# Out at sea, where no city will ever lie: a real place would one day be in the app.
+OPEN_SEA = ["--lat", "39.9", "--lon", "-72.5", "--km", "40"]
 
 
 class PlacesTest(unittest.TestCase):
@@ -30,14 +31,14 @@ class PlacesTest(unittest.TestCase):
         self.app.licences.write_text("- drawing: ours\n")
         for city in self.app.cities():
             (self.app.assets / f"{city}.pack").write_bytes(city.encode())
-        self.pack = Path(folder.name) / "phl.pack"
+        self.pack = Path(folder.name) / "open.pack"
         self.pack.write_bytes(b"a pack")
         self.before = self.state()
 
     def state(self):
         return {str(f.relative_to(self.app.root)): f.read_bytes() for f in self.app.root.rglob("*") if f.is_file() and "build" not in f.parts}
 
-    def add(self, *more, said=SOUND, tests=0, values=("phl numbers 1", "phl looks 2"), circle=PHILADELPHIA):
+    def add(self, *more, said=SOUND, tests=0, values=("open numbers 1", "open looks 2"), circle=OPEN_SEA):
         self.asked = []
 
         def test(*_, **__):
@@ -48,7 +49,7 @@ class PlacesTest(unittest.TestCase):
             (app.assets / f"{city}.looks").write_bytes(b"first pictures of " + (app.assets / f"{city}.pack").read_bytes())
 
         def pretend(app, *_):
-            log = app.root / "app/build/outputs/places/phl/log.txt"
+            log = app.root / "app/build/outputs/places/open/log.txt"
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text("CitiesTest > one FAILED\n    because\n")
             return json.loads(json.dumps(said))
@@ -72,16 +73,16 @@ class PlacesTest(unittest.TestCase):
     def test_a_sound_city_comes_in_whole_and_goes_out_without_a_trace(self):
         code, said = self.add()
         self.assertEqual(0, code, said)
-        line = self.app.cities()["phl"]
-        self.assertEqual({"city": "phl", "name": "Philadelphia", "kind": "kit", "version": 3, "engine": 2, "format": 1, "bytes": 6,
-                          "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.95, "lon": -75.17, "km": 40.0}, line)
-        self.assertEqual(b"a pack", (self.app.assets / "phl.pack").read_bytes())
-        self.assertEqual(b"first pictures of a pack", (self.app.assets / "phl.looks").read_bytes())
-        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "door", "la", "miami", "nola", "ny", "philly", "phl", "river", "seattle", "sf"], list(self.app.cities()))
-        self.assertIn("phl numbers 1\nphl looks 2\nriver ", self.app.golden.read_text())
-        self.assertIn("app/src/main/assets/cities/phl.pack", self.asked[0], "the tests run with the city in its place")
+        line = self.app.cities()["open"]
+        self.assertEqual({"city": "open", "name": "Open Sea", "kind": "kit", "version": 3, "engine": 2, "format": 1, "bytes": 6,
+                          "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.9, "lon": -72.5, "km": 40.0}, line)
+        self.assertEqual(b"a pack", (self.app.assets / "open.pack").read_bytes())
+        self.assertEqual(b"first pictures of a pack", (self.app.assets / "open.looks").read_bytes())
+        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "door", "la", "miami", "nola", "ny", "open", "philly", "river", "seattle", "sf"], list(self.app.cities()))
+        self.assertIn("open numbers 1\nopen looks 2\nphilly ", self.app.golden.read_text())
+        self.assertIn("app/src/main/assets/cities/open.pack", self.asked[0], "the tests run with the city in its place")
         self.assertEqual(2, len(self.asked), "it is laid open before the tests go through the cities")
-        self.assertEqual(0, self.remove("phl")[0])
+        self.assertEqual(0, self.remove("open")[0])
         self.assertEqual(self.before, self.state())
 
     def test_looking_puts_nothing_in(self):
@@ -142,7 +143,7 @@ class PlacesTest(unittest.TestCase):
 
     def test_the_river_and_cities_that_are_not_there_cannot_be_taken_out(self):
         self.assertEqual(1, self.remove("river")[0])
-        code, said = self.remove("phl")
+        code, said = self.remove("open")
         self.assertEqual(1, code)
         self.assertIn("There are: " + ", ".join(sorted(self.app.cities())) + "\n", said + "\n")
         self.assertEqual(self.before, self.state())
