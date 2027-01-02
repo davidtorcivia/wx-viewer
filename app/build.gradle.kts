@@ -109,9 +109,9 @@ android {
 // Many tests open files of the repository by their path: packs, dresses, lists, shaders. Gradle knows nothing of that by itself and would give back the green
 // result of last time when only such a file has changed. scripts/ci/test_contracts.py sees to it that no folder is forgotten here.
 tasks.withType<Test>().configureEach {
+    inputs.files(fileTree("src"), fileTree("../scripts/ci/fixtures"), fileTree("../scripts/river")).withPropertyName("filesThatTestsOpen").withPathSensitivity(PathSensitivity.RELATIVE)
     // Most of the time goes into printing cities, one after another. Three at once leave a core of the four that CI has to lint, which runs beside them.
     maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
-    inputs.files(fileTree("src"), fileTree("../scripts/ci/fixtures"), fileTree("../scripts/river")).withPropertyName("filesThatTestsOpen").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // One file for each processor type, the universal one first, in the order in which a store must
