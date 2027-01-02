@@ -105,7 +105,7 @@ class PaintDeviceTest {
         val done = CountDownLatch(1)
         Handler(thread.looper).post {
             try {
-                PaintGlass.open({ name -> context.assets.open("paint/$name").use { it.readBytes().decodeToString() } }, Handler(thread.looper), null) {}.use { chip ->
+                PaintGlass.open({ name -> context.assets.open("paint/$name").use { it.readBytes().decodeToString() } }, Handler(thread.looper), null, came = {}).use { chip ->
                     chip.window(reader.surface, w, h)
                     val camera = PaintCamera.at(33.9, -84.4, 9.0, w / 2f, h / 2f)
                     val start = SystemClock.elapsedRealtimeNanos()
