@@ -89,6 +89,7 @@ class CityWeatherDeviceTest {
     @Before
     fun onlyInThePressLane() {
         assumeTrue("Runs in the press lane: -e press true", InstrumentationRegistry.getArguments().getString("press") == "true")
+        upright()
         scale = shell("settings get global animator_duration_scale")
         shell("settings put global animator_duration_scale 1")
         before = SettingsStore(context).load()
@@ -102,15 +103,21 @@ class CityWeatherDeviceTest {
     @After
     fun asBefore() {
         val settings = before ?: return
-        glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
-        // Let go before it stands upright, it stays as it lies, and the next test finds half of its page beyond the glass.
-        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        await("the glass does not turn back") { display.rotation == Surface.ROTATION_0 }
+        // Let go before it stands upright, it stays as it lies.
+        upright()
         glass.setRotation(UiAutomation.ROTATION_UNFREEZE)
         shell("settings put global animator_duration_scale ${scale.toFloatOrNull() ?: 1}")
         SettingsStore(context).save(settings)
         resetDisplayFixtureCaches()
     }
+
+    /** Holds the glass upright. Left to its sensor, the emulator once lay on its side through a whole test, and then the last of Ten days hangs beyond the edge. */
+    private fun upright() {
+        glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        await("the glass does not stand upright") { rotation() == Surface.ROTATION_0 }
+    }
+
+    private fun rotation() = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
 
     // What the tests do
 
@@ -207,6 +214,7 @@ class CityWeatherDeviceTest {
         await("Los Angeles is not printed") { prints() > back }
         called = far.name.substringBefore(',')
         assertTrue("Los Angeles says nothing", saysNow().isNotEmpty())
+        assertEquals("another place does not begin at Now", 0, rested())
         look("another-place")
         goTo("Boston")
         called = "Boston"
@@ -500,6 +508,7 @@ class CityWeatherDeviceTest {
         // A word that is in one of these two and not in the other is most likely a fault of the reading, not of the page.
         say("on the page as it is read here") { everything() }
         say("on the page as the page itself has it", ::itself)
+        say("the glass") { "turned by ${rotation() * 90} degrees, page ${room()}" }
         say("hours") { page()?.let { "${it.rangeInfo?.run { "$min to $max at $current" }}, ${AccessibilityNodeInfoCompat.wrap(it).stateDescription}" } }
     }
 
