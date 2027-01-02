@@ -141,7 +141,7 @@ class InstrumentationContractTest(unittest.TestCase):
         proof = (root / 'scripts/cities/proof.js').read_text()
         self.assertIn('const MEAN = .5, SQUARE = 6;', proof)
         prints = root / 'scripts/cities/prints'
-        self.assertEqual(4, len(list(prints.glob('*.webp'))))
+        self.assertEqual(5, len(list(prints.glob('*.webp'))))
         self.assertTrue((prints / 'stock/hairs.webp').is_file())
 
     def test_a_preview_has_every_city_of_its_catalogue_and_nothing_of_the_tests(self):

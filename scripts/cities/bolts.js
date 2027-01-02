@@ -1,11 +1,12 @@
 /* THE LIGHTNING IN THE CHECK VALUES, ANEW. The web press strikes in another way than when the values of the tests were made; the other numbers of them are the same.
-   node scripts/cities/bolts.js <the kit> <Boston's pack> <the sample city's pack>
+   node scripts/cities/bolts.js <the kit> <Boston's pack> <the sample city's pack> [ground]
    Every moment of a thunderstorm in press-door.bin.gz, press-sample.bin.gz and proving-more.json.gz is asked of the web press again. The points of its bolt are put in place of the old ones; if any other number of
    the last pass is another than it was, nothing is written, for then golden.js and press_golden.js have to make all of it anew.
+   With the word "ground" as the last one: every moment is asked, and in place of the bolt the limits of the quiet ground behind the words and the number (qb3) are put in anew.
    And where a city says that its flats go with the page, the places of its clouds are asked again: a cloud on a page that shows half the way now goes half the way with its flat, it went the whole. */
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
-const [, , kit, door, sample] = process.argv, X = require(path.resolve(kit, 'run.js')), TESTS = path.join(__dirname, '../../app/src');
+const [, , kit, door, sample, only] = process.argv, GROUND = only === 'ground', X = require(path.resolve(kit, 'run.js')), TESTS = path.join(__dirname, '../../app/src');
 const pack = z => { const b = zlib.gzipSync(z, { level: 9 }); b[9] = 255; return b; };
 (async () => {
   const { b, p } = await X.open();
@@ -51,12 +52,32 @@ const pack = z => { const b = zlib.gzipSync(z, { level: 9 }); b[9] = 255; return
       if (told[k].some((x, i) => Math.abs(x - v[i]) > .002 + Math.abs(x) * 1e-4)) throw Error(`${what}: ${k} was ${told[k]}, is ${v}`);
     }
   };
+  /* The ground anew, where it is another; true if something was written. */
+  const ground = (told, now) => {
+    if (!told.qb3 || told.qb3.every((x, i) => Math.abs(x - now.qb3[i]) < 1e-4)) return false;
+    told.qb3 = round(now.qb3);
+    return true;
+  };
+  let grounds = 0;
   const out = [];
   for (const [name, file] of [['door', door], ['sample', sample]]) {
     const at = path.join(TESTS, `test/resources/press-${name}.bin.gz`), z = zlib.gunzipSync(fs.readFileSync(at)), n = [0, 4, 8].map(i => z.readInt32BE(i)), V = JSON.parse(z.subarray(12 + n[0], 12 + n[0] + n[1]));
     await open(file);
     for (const [k, s] of V.sizes.entries()) {
       await lay(s.cam, Math.round(s.cam.w / 4), Math.round(s.size[1] / 4));
+      if (GROUND) {
+        for (const m of V.moments) {
+          const now = await ask(m.ask), d = s.differs.find(d => d.m === m.m);
+          hold(`${name} ${m.m} ${s.size}`, k ? {} : m.frame, now);
+          if (k ? d && ground(d, now) : ground(m.frame, now)) grounds++;
+        }
+        if (!k) for (const m of V.moving) if (m.frame.qb3) {
+          const now = await ask(m.ask, m.step);
+          hold(`${name} ${m.m} step ${m.step}`, m.frame, now);
+          if (ground(m.frame, now)) grounds++;
+        }
+        continue;
+      }
       for (const m of V.moments) if (m.frame.nz?.[0] || m.ask.weather === 'thunder') {
         const now = await ask(m.ask), bz = round(now.bz);
         hold(`${name} ${m.m} ${s.size}`, k ? {} : m.frame, now);
@@ -84,9 +105,17 @@ const pack = z => { const b = zlib.gzipSync(z, { level: 9 }); b[9] = 255; return
   const at = path.join(TESTS, 'test/resources/proving-more.json.gz'), M = JSON.parse(zlib.gunzipSync(fs.readFileSync(at))), g = M.page, [w, h, x0, y0, dots, slide] = g.lay;
   for (const v of M.variants) {
     const goes = v.changes.some(([at]) => at[0] === 'flats' && at[2] === 'slide');
-    if (!goes && !v.moments.some(m => m.frame.nz?.[0] || m.m.weather === 'thunder')) continue;
+    if (!GROUND && !goes && !v.moments.some(m => m.frame.nz?.[0] || m.m.weather === 'thunder')) continue;
     await open(path.join(TESTS, 'androidTest/assets/press/proving.pack'), v.changes);
     await lay({ x0, y0, s: 1, w: w / dots, slide, quiet: [g.words, g.number], band: g.band }, Math.round(w / 2), Math.round(h / 2));
+    if (GROUND) {
+      for (const m of v.moments) {
+        const now = await ask(m.m, m.step);
+        hold(`${v.name} ${JSON.stringify(m.m)}`, m.frame, now);
+        if (ground(m.frame, now)) grounds++;
+      }
+      continue;
+    }
     for (const m of v.moments) if (m.frame.nz?.[0] || m.m.weather === 'thunder') {
       const now = await ask(m.m, m.step);
       hold(`${v.name} ${JSON.stringify(m.m)}`, m.frame, now);
@@ -106,6 +135,7 @@ const pack = z => { const b = zlib.gzipSync(z, { level: 9 }); b[9] = 255; return
     console.log(v.name, v.moments.filter(m => m.frame.nz?.[0]).length);
   }
   out.push([at, pack(JSON.stringify(M))]);
+  if (GROUND) console.log(grounds, 'grounds anew');
   for (const [f, bytes] of out) { fs.writeFileSync(f, bytes); console.log(path.basename(f), bytes.length); }
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

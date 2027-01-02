@@ -290,10 +290,11 @@ internal class CityMind(
     /**
      * The least and the most brightness behind letters of an [ink]. Near the hour at which it turns, the ground holds the one brightness that carries either ink. From there it opens
      * softly: to the side of the ink until it is as deep or as light as that ink likes it, to the other side without end.
+     * A dark number asks for .165 at least, a pale one for less at every moment: by that the press tells them apart.
      */
     private fun limits(ink: WordInk, sure: Double, forPale: Double, forDark: Double): Pair<Double, Double> {
         val open = max(1e-3, 1 - sure)
-        return if (ink == WordInk.Pale) (if (sure < 1) .17 * open else -1.0) to mix(.19, forPale, sure) else mix(.17, forDark, sure) to if (sure < 1) .19 / open else 9.0
+        return if (ink == WordInk.Pale) (if (sure < 1) .164 * open else -1.0) to mix(.19, forPale, sure) else mix(.17, forDark, sure) to if (sure < 1) .19 / open else 9.0
     }
 
     /** Where the city itself says the way of the moon: x and y at the part [way] of its time. */

@@ -243,10 +243,12 @@ PRESS_PROOF=<folder> bash ./gradlew :app:testDebugUnitTest --tests '*PressProofT
 node scripts/cities/proof.js end <folder> <prints of the web press> <where to put the app's prints>
 ```
 
-The job `proof` of `.github/workflows/press.yml` does this with four prints of half the width, which lie in `scripts/cities/prints/` (`PRESS_WIDTH=412`), and fails over a mean of .5 or a
-square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: `kit_golden.js` (below) with `h4_66,h20,snow-21,thunder-15` and the page `sizes[0]` of `press-door.bin.gz` at one dot a unit.
-They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then `scripts/cities/press_golden.js`) and with the prints of `CityPressDeviceTest`: all are made from the same pack, now version 15, or none. The last time was for the quiet ground behind the words, which the kit draws anew for every city: these four prints and the six of the device test were made again.
-The numbers stayed, but for the lightning, which now has fewer points: `scripts/cities/bolts.js` asks the web press for those alone and stops if any other number has changed.
+The job `proof` of `.github/workflows/press.yml` does this with five prints of half the width, which lie in `scripts/cities/prints/` (`PRESS_WIDTH=412`), and fails over a mean of .5 or a
+square of 6 of 255. **A new pack of Boston, or another formula of the press, needs new prints there**: `kit_golden.js` (below) with `h4_66,h4_75,h20,snow-21,thunder-15` and the page `sizes[0]` of `press-door.bin.gz` at one dot a unit.
+They go with the numbers in `press-door.bin.gz` (`golden.js` with `values`, then `scripts/cities/press_golden.js`) and with the prints of `CityPressDeviceTest`: all are made from the same pack, now version 15, or none. The last time was for the quiet ground behind the words, which the kit draws anew for every city: these four prints and the six of the device test were made again. The prints at dusk were made once more, and `h4_75` came to them, when the
+ground learned to rise softly where the ink turns: those two hold it.
+The numbers stayed, but for the lightning, which now has fewer points: `scripts/cities/bolts.js` asks the web press for those alone and stops if any other number has changed. With `ground` as its last word
+it does the same for the limits of the light behind the words and the number (`qb3`).
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times, and two of New York, one of Atlanta and two of Los Angeles: without words, 412 x 725 dp from the corner of the drawing. A new pack of one of those needs these prints anew

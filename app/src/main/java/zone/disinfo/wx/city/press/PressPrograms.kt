@@ -944,25 +944,34 @@ void main() {
     float y0 = q1 ? qb1.y : qb2.y, y1 = q2 ? qb2.w : qb1.w, w = ss(y0-50., y0-4., p.y)*ss(y1+qb1.z, y1-2., p.y), near = qb1.x;
     vec2 a = q1 ? qb3.xy : qb3.zw;
     // a pale number under them keeps the same ground as they do
-    bool wipe = band.w > .5 && q1, dkn = q2 && qb3.z > .1, pale = q1 && qb3.y < .2 && (dkn || !q2), over = pale && dkn && qb2.y > qb1.w-4.;
+    bool wipe = band.w > .5 && q1, dkn = q2 && qb3.z > .1645, pale = q1 && qb3.y < .2 && (dkn || !q2);
+    // Only a dark number asks for so much light. A pale one whose ink has just turned, or soon will, is lifted a little and never opened.
+    bool turn = q1 && qb3.y < .2 && q2 && !dkn && qb3.z > 0., over = (pale && dkn || turn) && qb2.y > qb1.w-4.;
     // beside a dark number its light ground fades out: whole at its box, gone ninety units from it ; and the further from it, the softer it begins.
     // Where the place beside it is hardly too dark (a clear sky) the whole row is lifted: a light spot round the number would show more than that.
     // Measured without the grain, else the grain grows
     float dx = max(max(qb2.x-p.x, p.x-qb2.z), 0.), aside = mix(1.-ss(2., 90., dx), 1., dkn ? ss(.28, .66, dot(pow(paper*pow(clamp(c3/paper, .001, 1.),
-        vec3(1./clamp(sg, .5, 1.6))), vec3(2.2)), vec3(.2126, .7152, .0722))/qb3.z) : 1.), beside = dkn
+        vec3(1./clamp(sg, .5, 1.6))), vec3(2.2)), vec3(.2126, .7152, .0722))/qb3.z) : 1.);
+    // Where a pale headline hangs over such a number, the bare sky is lifted over the whole row: a corner would show beside the number.
+    if (over) aside = mix(1., aside, s.cov);
+    float beside = dkn
         ? aside*mix(ss(qb2.y-8.-.2*dx, qb2.y+9.+1.1*dx, p.y), 1., step(.999, aside)) : 1.;
     if (wipe) {
       bool dk = a.x > .1699;
       // the place names stand pale on the band; between them and the date the band is wiped out, and the ground comes up softly to what dark letters
       // need
       float t = ss(band.x+12., band.x+23., p.y);
-      if (p.y < band.x+13.) a = vec2(-1., .138);
-      else if (a.x > .1699) a = mix(vec2(mix(.13, mix(.242, max(.242, a.x), ss(band.x+26., band.x+80., p.y)), t), 9.), a, near);
+      // under dark words, and near the turn of the ink under pale ones too, the ground is lifted: it begins to rise behind the names already and goes on
+      // without a step, or a straight seam lies across the sky at dusk
+      float rise = dk ? 1. : ss(0., .35, near);
+      if (p.y < band.x+13.) a = vec2(rise > 0. ? min(.13, a.x)*rise*pow(clamp((p.y-band.x+34.)/47., 0., 1.), 2.4) : -1., .138);
+      else if (a.x > .1699) a = mix(vec2(mix(.13, mix(.242, max(.242, a.x), ss(band.x+26., band.x+80., p.y)), t), 9.), vec2(mix(.13, a.x, t), a.y), near);
+      else if (a.x > 0.) a.x = mix(min(.13, a.x), a.x, ss(band.x+13., band.x+60., p.y));
       w = max(w, step(p.y, band.x+13.));
       // 167.x: the sky of this city tells its own band ; between the names and the date it only bends, without a step. Only where the words are
       // dark: under pale ones a bright hairline came out of it
       if (mod(T(167, 4).x, 2.) > .5 && dk) {
-        float v = ss(band.x+4., band.x+20., p.y); a = vec2(mix(-.02, max(.215, min(a.x, .242)), v), mix(.150, 9., v*v*v));
+        float v = pow(clamp((p.y-band.x+18.)/36., 0., 1.), 2.2); a = vec2(mix(-.02, max(.215, min(a.x, .242)), v), mix(.150, 9., v*v*v));
         if (p.y > band.x+20.) a.x = .235;
       }
     }
@@ -970,7 +979,8 @@ void main() {
     vec2 z = mix(a, q2 ? vec2(qb3.z*beside, qb3.w) : a, ss(qb1.w-2., max(qb1.w+24., mix(qb2.y, qb2.w, .7)), p.y));
     if (over) {
       float t = ss(max(qb2.y-16., qb1.w-4.), max(qb2.y+14., qb1.w+34.)+min(1.1*dx, 99.*(1.-aside)), p.y);
-      z.x = mix(.05, qb3.z, t)*ss(0., .12, t)*aside;
+      // it begins softly behind the headline already
+      z.x = max(mix(min(.05, .3*qb3.z), qb3.z, t)*ss(0., .12, t), qb3.z*pow(clamp((p.y-qb1.w+130.)/(max(qb2.y-qb1.w, 20.)+144.), 0., 1.), 2.2))*aside;
     }
     // above it nothing is lifted
     // UNDER PALE WORDS THE SKY OPENS EVENLY TO THE EYE, no band and no step. The sky itself comes back in equal ratios over a long way (ks), a cloud
@@ -1021,7 +1031,7 @@ void main() {
         l = dot(l3, vec3(.2126, .7152, .0722));
         if (l < z.x-.002) {
           float k = (z.x-l)/(max(.2, dot(pow(paper, vec3(2.2)), vec3(.2126, .7152, .0722)))-l);
-          c3 = pow(mix(l3, pow(paper, vec3(2.2)), clamp(k*w, 0., 1.)), vec3(1./2.2));
+          c3 = pow(mix(l3, mix(pow(paper, vec3(2.2)), min(l3/max(l, .004)*.8, vec3(.95)), wipe ? .65*max(ss(0., .35, near), step(.17, qb3.x)*(1.-ss(band.x+13., band.x+45., p.y))) : 0.), clamp(k*w, 0., 1.)), vec3(1./2.2));
         }
       }
     }

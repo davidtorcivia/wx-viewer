@@ -38,4 +38,28 @@ class CityValuesTest {
             }
         }
     }
+
+    /**
+     * The press knows a dark number only by how much light it asks for behind it, .1645 or more, and opens the sky for it. A pale one must never ask for so much, not even in the minute
+     * in which its ink turns: for some minutes of Augusta's evening it stood on a cream sky, where nobody could read it.
+     */
+    @Test
+    fun onlyADarkNumberAsksForALightGround() {
+        val page = PressPage(PressLay(824, 1784, 0f, 0f, 2f, 1f), floatArrayOf(-60f, -60f, 472f, 172f), floatArrayOf(193f, 188f, 392f, 316f), null, floatArrayOf(34f, 76f), 412.0)
+        var turning = 0
+        for (city in PackKit.catalogue.entries.filter { it.kind == CityNumbers.KIND }.map { it.city }) {
+            val numbers = CityNumbers.of(PackKit.file(city).let { CityPack.open(it, CityStore.sha256(it)) })
+            for (weather in listOf(Weather.Clear, Weather.Rain)) {
+                val mind = WebValues().forecast(numbers, weather)
+                for (step in 0 until 24 * 20) {
+                    val moment = PressMoment(step / 20.0)
+                    val pen = mind.pen(mind.light(moment))
+                    val asks = mind.frame(moment, page).qb3[2]
+                    assertEquals("$city $weather at ${step / 20.0}: ${pen.number} asks for $asks", pen.number == WordInk.Dark, asks > .1645f)
+                    if (pen.number == WordInk.Pale && pen.numberSure < 1) turning++
+                }
+            }
+        }
+        assertTrue("no ink turned", turning > 0)
+    }
 }
