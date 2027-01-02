@@ -199,6 +199,8 @@ data class AppSettings(
     val alerts: AlertSettings = AlertSettings(),
     /** The painted app: the Radar page as one map, the weather of a place with a city as its living picture. Null until chosen: then the kind of build decides. */
     val paintedMap: Boolean? = null,
+    /** On some days the painted pages wear something: docs/holidays.md. Off, nothing of it is fetched or shown. */
+    val holidays: Boolean = true,
 ) {
     val displayUnits: DisplayUnits
         get() = unitPreferences ?: units

@@ -123,6 +123,7 @@ object SettingsCodec {
                 put("locationEnabled", settings.locationEnabled)
                 put("backgroundLocationEnabled", settings.backgroundLocationEnabled)
                 settings.paintedMap?.let { put("paintedMap", it) }
+                put("holidays", settings.holidays)
                 put(
                     "alerts",
                     JSONObject().apply {
@@ -260,6 +261,7 @@ object SettingsCodec {
                             a.optInt("quietEndHour", defaults.quietEndHour).coerceIn(0, 23),
                     ),
                 paintedMap = root.opt("paintedMap") as? Boolean,
+                holidays = root.opt("holidays") as? Boolean ?: true,
             )
         } catch (_: Exception) {
             AppSettings()

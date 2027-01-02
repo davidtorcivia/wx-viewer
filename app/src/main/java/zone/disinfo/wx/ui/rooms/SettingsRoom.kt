@@ -46,7 +46,7 @@ import zone.disinfo.wx.wallpaper.WxWallpaperService
 
 /** What a word on the page of Settings opens. */
 internal enum class Setting(val title: String) {
-    Temperature("Temperature"), Clock("The clock"), Wind("Wind"), Rain("Rain"), Dark("When the page is dark"), Here("Where I am"), Pages("Pages"),
+    Temperature("Temperature"), Clock("The clock"), Wind("Wind"), Rain("Rain"), Dark("When the page is dark"), Here("Where I am"), Pages("Pages"), Holidays("Holidays"),
     Server("Weather server"), Data("Kept on this phone"), Credits("Privacy and credits"),
 }
 
@@ -117,6 +117,7 @@ internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Uni
                 Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("settings_wallpaper"),
             )
         }
+        line("settings_holidays", "Holidays are ", if (settings.holidays) "kept" else "not kept", Setting.Holidays)
         if (cannotPaint) line("settings_pages", "The radar could not be painted — ", "try again", Setting.Pages)
         line("settings_source", "The weather comes from ", settings.serverUrl.substringAfter("://").trimEnd('/'), Setting.Server)
         line("settings_kept", "Offline packs and ", "kept data", Setting.Data, " on this phone.")
@@ -169,6 +170,7 @@ internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Uni
                         shut()
                     }
                 }
+                Setting.Holidays -> SwitchRow("Keep holidays", "On some evenings the picture keeps the day.", settings.holidays, { model.updateSettings(model.state.settings.copy(holidays = it)) }, tag = "holidays")
                 Setting.Server -> ServerChoice(state, model)
                 Setting.Data -> DownloadedData(state, model)
                 Setting.Credits -> Credits()
