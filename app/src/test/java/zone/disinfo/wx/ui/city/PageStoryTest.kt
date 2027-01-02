@@ -44,6 +44,13 @@ class PageStoryTest {
             java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"))
             assertEquals(null, axis(null))
             assertEquals("a zone that nobody knows", null, axis(BostonDays.FORECAST.copy(timeZone = "Boston")))
+            // The app shows UTC where the server told no zone that it knows. That is no word about the day of the place.
+            fun answer(tz: String) = zone.disinfo.wx.data.WeatherParser.forecast("""{$tz"hourly":{"start":${now / 1000},"step":3600,"tmp":[40,41]}}""")
+            for (silent in listOf("", "\"tz\":null,", "\"tz\":\"Boston\",")) {
+                assertEquals("UTC", answer(silent).timeZone)
+                assertEquals(silent, null, axis(answer(silent)))
+            }
+            assertEquals("told it counts, also if it is UTC", listOf("UTC", "America/New_York"), listOf("UTC", "America/New_York").map { axis(answer("\"tz\":\"$it\","))!!.zone.id })
             val told = axis(BostonDays.FORECAST)!!
             assertEquals(BostonDays.ZONE to now - Math.floorMod(now, 3_600_000L), told.zone to told.start)
         } finally {

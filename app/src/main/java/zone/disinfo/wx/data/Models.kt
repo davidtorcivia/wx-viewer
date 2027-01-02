@@ -75,6 +75,8 @@ data class Forecast(
     val hours: List<WeatherHour> = emptyList(),
     val days: List<WeatherDay> = emptyList(),
     val timeZone: String = "UTC",
+    /** Whether an answer of the server said [timeZone] itself. If not, UTC stands in for it, and by that no day of the place may be reckoned. */
+    val isZoneTold: Boolean = true,
     val building: Boolean = false,
     val dailyBuilding: Boolean = false,
     val fetchedAt: Long = 0,
