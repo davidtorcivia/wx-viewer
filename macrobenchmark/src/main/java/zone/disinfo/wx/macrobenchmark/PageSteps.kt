@@ -37,7 +37,17 @@ internal class PageSteps(private val device: UiDevice, private val until: (what:
             if (!isOpen(tab)) tab.click()
             true
         }
-        until("the page $name to be the chosen one") { tab(name)?.let(::isOpen) == true }
+        try {
+            until("the page $name to be the chosen one") { tab(name)?.let(::isOpen) == true }
+        } catch (e: IllegalStateException) {
+            // Which page stands there instead tells whether the tap was lost, went to a neighbour, or the next page never came.
+            throw IllegalStateException("${e.message}; the foot: ${foot()}", e)
+        }
+    }
+
+    private fun foot() = SIGNS.joinToString { name ->
+        val tab = runCatching { tab(name) }.getOrNull()
+        if (tab == null) "no $name" else runCatching { "$name${if (isOpen(tab)) " (chosen)" else ""} ${tab.visibleBounds.toShortString()}" }.getOrDefault("$name gone")
     }
 
     /** From any other page to the painted map, which must be the first thing that the sign of the radar shows. */
@@ -112,6 +122,8 @@ internal class PageSteps(private val device: UiDevice, private val until: (what:
     }
 
     companion object {
+        private val SIGNS = listOf("Weather", "Now", "Ten days", "Radar", "Plumes", "Alerts")
+
         /** What the © of the painted map says of itself. */
         const val OTHER_MAPS = "Sources, other maps, speed of the rain and your location"
     }
