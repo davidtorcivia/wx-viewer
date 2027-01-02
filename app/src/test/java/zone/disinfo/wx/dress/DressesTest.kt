@@ -179,6 +179,26 @@ class DressesTest {
         assertEquals("newyear", dresses.of(nyc, page("2027-12-23T12:00"))!!.day)
     }
 
+    /** Some feasts have a file for each evening, and with the other days of a winter a place has a dozen. */
+    @Test
+    fun aFeastOfManyEveningsChangesItsDressWithEachOfThem() {
+        val names = (1..8).map { "hanukkah$it" } + listOf("solstice", "christmaseve", "christmas", "kwanzaa")
+        val dates = (13..20).toList() + listOf(21, 24, 25, 26)
+        host(*names.indices.map { i -> bytes(20 + i).let { line(nyc, names[i], """[{"dates": ["2027-12-${dates[i]}"], "from": 16}]""", it) to it } }.toTypedArray())
+        dresses.keep(true)
+        metered = true
+        clock = at("2027-12-12T20:00", "America/New_York")
+        look()
+        assertEquals("all of them, also where it costs money", names.toSet(), here().map { it.removePrefix("nyc-") }.toSet())
+        for (i in names.indices) {
+            val noon = dresses.of(nyc, page("2027-12-${dates[i]}T12:00"))!!
+            assertEquals(names[i], noon.day)
+            assertArrayEquals(bytes(20 + i), noon.read())
+            assertEquals((4..11).toList(), (0..240).filter { noon.isWorn(it.toDouble()) })
+            assertEquals("over at midnight", names.getOrNull(i + 1), dresses.of(nyc, page("2027-12-${dates[i] + 1}T00:00"))?.day)
+        }
+    }
+
     @Test
     fun switchedOffNothingIsFetchedAndNothingWorn() {
         hostAll()

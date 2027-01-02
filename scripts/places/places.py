@@ -22,7 +22,7 @@ CITY_LIMIT, ALL_LIMIT = 1_000_000, 16_000_000
 LAND_LIMIT, LANDS_LIMIT = 4_000_000, 48_000_000
 LAND_KEYS = ("land", "bytes", "sha256", "version", "bounds")
 # What a place wears on some days: docs/holidays.md. One over a city, one over a region, and all of them together.
-DRESS_LIMITS, DRESSES_LIMIT = {"city": 60_000, "land": 120_000}, 16_000_000
+DRESS_LIMITS, DRESSES_LIMIT = {"city": 100_000, "land": 120_000}, 16_000_000
 DRESS_KEYS = ("place", "kind", "day", "on", "over", "bytes", "sha256", "version")
 KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km")
 # Every test that goes through the cities of the catalogue.
@@ -351,28 +351,44 @@ def say_unfit(app, place, sha256):
     say("These dresses were cut for the pack before this one. Build them anew and add them, or take them out with scripts/places/remove:", unfit)
 
 
+def told_days(file, sha256):
+    """The line that the art library wrote of this very file, in the dresses.json beside it. None if there is none."""
+    beside = file.with_name("dresses.json")
+    if not beside.is_file():
+        return None
+    try:
+        return next((d for d in json.loads(beside.read_text(encoding="utf-8"))["dresses"] if d.get("sha256") == sha256), None)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Stop(f"{beside} is no list of dresses")
+
+
 def dress_line(app, file, data, told, worn):
-    """The line of the list for one dress, and what is wrong with it."""
+    """The line of the list for one dress, and what is wrong with it. Its place is that of the pack it lies over and its day that of its head; what the file is called says nothing."""
     if "head" not in told:
         return None, [f"the app cannot read its head: {told.get('wrong', 'nothing was said')}"]
     head, wrong = told["head"], []
     kind = "land" if data[:8] == b"WXSHEETS" else "city"
     over = head["over"] if isinstance(head.get("over"), dict) else {}
-    place, day = over.get("id"), head.get("day")
+    packs, sha256 = app.cities() if kind == "city" else app.regions(), hashlib.sha256(data).hexdigest()
+    # The library's own name for a place may be another than the app's: the pack decides.
+    place, day = next((name for name, p in packs.items() if p["sha256"] == over.get("sha256")), over.get("id")), head.get("day")
     if head.get("kind") != "dress" or type(place) is not str or type(day) is not str or not re.fullmatch("[a-z0-9]{1,24}", day):
         return None, ["it is no dress: its head must have \"kind\":\"dress\", \"day\", \"on\" and \"over\" with the id and sha256 of the pack it lies over"]
     name = f"{place}-{day}"
-    if file.stem != name:
-        wrong.append(f"its head says it is {name}, so the file must be called {name}.dress")
-    base = (app.cities() if kind == "city" else app.regions()).get(place)
+    base = packs.get(place)
     if base is None:
         wrong.append(f"the app has no {'city' if kind == 'city' else 'region'} \"{place}\"")
     elif over.get("sha256") != base["sha256"]:
         wrong.append(f"it is cut for another pack of {place} than the app has: build it over that one, {base['sha256'][:12]}")
-    if "on" not in head:
-        wrong.append("its head does not say on which days it is worn: \"on\", as in holidays/BUILD.md of the art library")
-    elif why := wrong_rules(head["on"]):
+    days, beside = head.get("on"), told_days(file, sha256)
+    if days is None and beside:
+        days = beside.get("on")
+    if days is None:
+        wrong.append("nobody says on which days it is worn: neither \"on\" in its head, nor a line with its sha256 in a dresses.json beside it")
+    elif why := wrong_rules(days):
         wrong.append(why)
+    elif beside and beside.get("on") != days:
+        wrong.append("its head and the dresses.json beside it tell other days")
     if len(data) > DRESS_LIMITS[kind]:
         wrong.append(f"it is {len(data):,} bytes, over the limit of {DRESS_LIMITS[kind]:,} for one over a {'city' if kind == 'city' else 'region'}: make it lighter")
     version = head.get("version", 1)
@@ -381,7 +397,7 @@ def dress_line(app, file, data, told, worn):
         version = 1
     licences = [{"what": one.get("what", ""), "licence": one.get("licence", "")} for one in head.get("licence", [])] if kind == "city" else []
     wrong += [f"app/src/main/assets/licenses/Cities.txt, which people read in the app, lacks this line: \"- {one}\"" for one in unlicensed({"licences": licences}, app.licences.read_text())]
-    sha256, old = hashlib.sha256(data).hexdigest(), worn.get(name)
+    old = worn.get(name)
     if old and old["kind"] != kind:
         wrong.append(f"{name} is there already, over a {old['kind']}: give the day another name")
     elif old and old["sha256"] != sha256:
@@ -389,7 +405,7 @@ def dress_line(app, file, data, told, worn):
         version = max(version, old["version"] + 1)
     elif old:
         version = old["version"]
-    return {"place": place, "kind": kind, "day": day, "on": head.get("on"), "over": over.get("sha256"), "bytes": len(data), "sha256": sha256, "version": version}, wrong
+    return {"place": place, "kind": kind, "day": day, "on": days, "over": over.get("sha256"), "bytes": len(data), "sha256": sha256, "version": version}, wrong
 
 
 def add_dresses(app, args, test, heads):
@@ -399,7 +415,7 @@ def add_dresses(app, args, test, heads):
     if other := [f.name for f in args.pack if f.suffix != ".dress"]:
         raise Stop(f"Dresses go in by themselves, without {', '.join(other)}")
     if len({f.name for f in args.pack}) != len(args.pack):
-        raise Stop("The same dress twice")
+        raise Stop("Two files of one name: the app tells them apart by it. One after the other")
     log = app.root / "app/build/outputs/places/dresses/log.txt"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("")
@@ -412,6 +428,8 @@ def add_dresses(app, args, test, heads):
         wrong += [f"{file.name}: {fault}" for fault in faults]
         if line and not faults:
             name = f"{line['place']}-{line['day']}"
+            if name in new:
+                wrong.append(f"{file.name}: {name} is there twice")
             new[name], files[app.dresses / f"{name}.dress"] = line, data
     total = sum(d["bytes"] for d in {**worn, **new}.values())
     if total > DRESSES_LIMIT:

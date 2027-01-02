@@ -9,7 +9,7 @@ A **dress** is one small file, `<place>-<day>.dress`, laid over the finished pac
 anew. It is made in the art library, whose `holidays/BUILD.md` says how, and `holidays/ENGINE.md` what app and presses owe each other.
 
 ## Which days
-The rules stand in the head of the file under `on`, and from there in the list. Any of them is enough:
+The rules stand in the head of the file under `on`, or in the library's list beside it, and from there in the app's. Any of them is enough:
 
 | rule | that is |
 | --- | --- |
@@ -41,7 +41,8 @@ scripts/places/add ny-halloween.dress sf-halloween.dress --check    # only look;
 scripts/places/add ny-halloween.dress sf-halloween.dress            # all of them, or none
 scripts/places/remove ny-halloween
 ```
-`add` asks the app what stands in the head of each, and holds it against the pack in the app, the rules, the licences and the limits: **60 KB over a city, 120 KB over a land, 16 MB for all**. Another file for the same day gets the next version by itself. What is behind the head only the presses can read:
+The place is that of the pack it lies over and the day that of its head, whatever the file is called: `boston-fourth.dress` goes in as `door-fourth.dress`, for so Boston is called here. A head without `on` is no fault if the `dresses.json` beside the file, as the art library writes it, has a line with its checksum.
+A feast may have several files, one for each evening (`hanukkah1` to `hanukkah8`): each is a day of its own. `add` asks the app what stands in the head of each, and holds it against the pack in the app, the rules, the licences and the limits: **100 KB over a city, 120 KB over a land, 16 MB for all**. Another file for the same day gets the next version by itself. What is behind the head only the presses can read:
 until they do, `add` cannot say that a dress prints.
 
 Publish when you are asked to, after the pack it lies over ([add a place](ADD_A_PLACE.md)):

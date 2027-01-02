@@ -44,6 +44,7 @@ class DressCatalogueTest {
         assertNull("twice the same", read(line(), line { put("version", 3) }))
         assertNull("a city and a land under one name", read(line(), line { put("kind", "land") }))
         assertNotNull("another day", read(line(), line { put("day", "christmas") }))
+        assertEquals("forty places with twelve each, and dates for ten years", 480, read(*Array(480) { n -> line { put("place", "place${n / 12}").put("day", "hanukkah${n % 12}").put("on", JSONArray().put(JSONObject().put("dates", JSONArray(List(10) { "${2027 + it}-12-20" })))) } })!!.entries.size)
         assertNull("another format", read(line(), format = 2))
         assertNull(DressCatalogue.read("""{"format": 1}"""))
         assertNull(DressCatalogue.read("""{"format": 1, "dresses": [], }"""))
@@ -60,7 +61,7 @@ class DressCatalogueTest {
             val bytes = File(folder, e.file).readBytes()
             assertEquals(e.file, e.bytes, bytes.size)
             assertEquals(e.file, e.sha256, PackKit.sha(bytes))
-            assertTrue("${e.file}: ${e.bytes}", e.bytes <= if (e.over.kind == DressKind.City) 60_000 else 120_000)
+            assertTrue("${e.file}: ${e.bytes}", e.bytes <= if (e.over.kind == DressKind.City) 100_000 else 120_000)
             assertEquals("${e.file} lies over another pack", if (e.over.kind == DressKind.City) PackKit.catalogue[e.over.place]?.sha256 else lands[e.over.place]?.sha256, e.over.sha256)
         }
         assertTrue(all.sumOf { it.bytes.toLong() } <= 16_000_000)

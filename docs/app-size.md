@@ -157,7 +157,7 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
 together are over 16 MB, an open city over 2.5 MB or all of them over 28 MB, first pictures over 3 MB or all of them over 32 MB, a setting over 4 MB or all settings over 48 MB, or a [dress](holidays.md) over 120 KB or all dresses over 16 MB, and names the heaviest. CI runs it on both ARM files after each build.
 **The default build has no cities, no settings and no dresses, so there the gate says nothing about them**; it does in a build with `-Pwx.bundlePlaces=true`. The files themselves are held on every push by the unit tests: `CitiesTest` the packs, `QuickPackTest` each `.quick` and
-`.looks`, `SheetsTest` the settings, `DressCatalogueTest` the dresses, of which one over a city may have only 60 KB. The sums of `.quick` and `.looks` are held by the gate alone.
+`.looks`, `SheetsTest` the settings, `DressCatalogueTest` the dresses, of which one over a city may have only 100 KB. The sums of `.quick` and `.looks` are held by the gate alone.
 
 **Open question for the owner: does the limit on the phone hold for Android 8 too?** There the arm64 app without cities and settings is over it:
 23.00 MB; armv7, the file for just these old phones, is not (19.89). The gate shows this in a line of its own and warns, but

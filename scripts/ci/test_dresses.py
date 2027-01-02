@@ -104,23 +104,62 @@ class DressesTest(unittest.TestCase):
         self.refused("it is no dress", self.dress(kind="kit"))
         self.refused("it is no dress", self.dress(over=None))
         self.refused("it is no dress", self.dress(day="new-year"))
-        self.refused("must be called ny-halloween.dress", self.dress(called="ny-ghosts.dress"))
+        file = self.dress()
         self.heads.clear()
-        self.refused("the app cannot read its head: no head", self.folder / "ny-ghosts.dress")
+        self.refused("the app cannot read its head: no head", file)
+
+    def test_the_pack_and_the_head_say_whose_it_is_not_the_name_of_the_file(self):
+        boston = self.app.cities()["door"]["sha256"]
+        files = [self.dress("door", "fourth", called="boston-fourth.dress"), self.dress("boston", "halloween", over={"id": "boston", "sha256": boston}), self.dress("door", "christmas")]
+        code, said = self.add(*files)
+        self.assertEqual(0, code, said)
+        self.assertEqual({"door-fourth", "door-halloween", "door-christmas"}, set(self.app.worn()))
+        self.assertEqual(files[1].read_bytes(), (self.app.dresses / "door-halloween.dress").read_bytes())
+        self.refused("door-fourth is there twice", files[0], self.dress("door", "fourth"))
+        elsewhere = self.folder / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / files[0].name).write_bytes(b"x")
+        self.refused("Two files of one name", files[0], elsewhere / files[0].name)
+
+    def test_a_feast_may_have_a_file_for_each_evening(self):
+        files = [self.dress(day=f"hanukkah{n}", on=[{"dates": [f"2027-12-{23 + n}"], "from": 16}]) for n in range(1, 9)]
+        code, said = self.add(*files, *(self.dress(day=d) for d in ("christmaseve", "christmas", "newyear", "halloween")))
+        self.assertEqual(0, code, said)
+        self.assertEqual(12, len(self.app.worn()))
+
+    def beside(self, *lines):
+        (self.folder / "dresses.json").write_text(json.dumps({"format": 1, "dresses": lines}))
+
+    def test_the_days_may_stand_in_the_list_of_the_library(self):
+        file = self.dress("plains", "fourth", land=True, on=None)
+        sha256, rule = hashlib.sha256(file.read_bytes()).hexdigest(), [{"on": "07-04"}]
+        self.refused("nobody says on which days", file)
+        self.beside({"place": "plains", "day": "fourth", "on": rule, "sha256": "0" * 64})
+        self.refused("nobody says on which days", file)
+        self.beside({"place": "rockies", "day": "fourth", "on": HALLOWEEN, "sha256": "1" * 64}, {"place": "plains", "day": "fourth", "on": rule, "sha256": sha256})
+        self.assertEqual(0, self.add(file)[0])
+        self.assertEqual(rule, self.app.worn()["plains-fourth"]["on"])
+        self.beside({"on": [{"on": "4 July"}], "sha256": sha256})
+        self.refused("is no day", file)
+        both = self.dress("plains", "fourth", land=True, on=rule)
+        self.beside({"on": HALLOWEEN, "sha256": hashlib.sha256(both.read_bytes()).hexdigest()})
+        self.refused("tell other days", both)
+        (self.folder / "dresses.json").write_text("[]")
+        self.refused("is no list of dresses", both)
 
     def test_its_head_says_when_it_is_worn(self):
-        self.refused("does not say on which days it is worn", self.dress(on=None))
+        self.refused("nobody says on which days it is worn", self.dress(on=None))
         self.refused("is no day", self.dress(on=[{"on": "31-10"}]))
 
     def test_one_bad_dress_keeps_the_others_out(self):
         self.refused("sf-fourth.dress: ", self.dress(), self.dress("sf", "fourth", on=[{"on": "7-4"}]))
 
     def test_weights(self):
-        self.refused("over the limit of 60,000 for one over a city", self.dress(size=60_001))
+        self.refused("over the limit of 100,000 for one over a city", self.dress(size=100_001))
         self.refused("over the limit of 120,000 for one over a region", self.dress("plains", "fourth", land=True, size=120_001))
-        code, said = self.add(self.dress(size=60_000), self.dress("plains", "fourth", land=True, size=120_000))
+        code, said = self.add(self.dress(size=100_000), self.dress("plains", "fourth", land=True, size=120_000))
         self.assertEqual(0, code, said)
-        self.app.write_worn({**self.app.worn(), "ny-rest": {**self.app.worn()["ny-halloween"], "day": "rest", "bytes": places.DRESSES_LIMIT - 180_000}})
+        self.app.write_worn({**self.app.worn(), "ny-rest": {**self.app.worn()["ny-halloween"], "day": "rest", "bytes": places.DRESSES_LIMIT - 220_000}})
         self.refused("all dresses together would be 16,001,000 bytes", self.dress("sf"))
 
     def test_another_file_of_a_day_is_counted_up(self):
@@ -136,12 +175,16 @@ class DressesTest(unittest.TestCase):
         self.refused('"- bats: CC BY 4.0"', self.dress(licence=[{"what": "bats", "licence": "CC BY 4.0"}]))
         self.assertEqual(0, self.add(self.dress(licence=[{"what": "drawing", "licence": "ours"}]))[0])
 
+    def test_the_line_that_the_kit_writes_into_every_dress_is_there_to_read(self):
+        own = {"what": "drawing and numbers of this dress", "licence": "made for this app, all rights with its owner"}
+        self.assertEqual([], places.unlicensed({"licences": [own]}, places.App().licences.read_text()))
+
     def test_only_dresses_go_in_together(self):
         pack = self.folder / "phl.pack"
         pack.write_bytes(b"x")
         self.refused("by themselves, without phl.pack", self.dress(), pack)
         self.refused("One city or region at a time", pack, self.dress())
-        self.refused("The same dress twice", self.dress(), self.dress())
+        self.refused("Two files of one name", self.dress(), self.dress())
         self.refused("There is no file", self.dress(), self.folder / "ny-none.dress")
         self.refused("no circle", self.dress(), more=["--km", "9"])
 

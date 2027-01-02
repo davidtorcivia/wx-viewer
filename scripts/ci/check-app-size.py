@@ -41,7 +41,7 @@ LOOKS_LIMIT = 32_000_000
 # One setting, and all of them. The director of the pictures has set these; the owner has not said yet whether they hold: docs/app-size.md.
 SETTING_LIMIT = 4_000_000
 SETTINGS_LIMIT = 48_000_000
-# What a place wears on some days: docs/holidays.md. One, which over a city may have only half of this (scripts/places/places.py holds that), and all of them.
+# What a place wears on some days: docs/holidays.md. One, which over a city may have only 100_000 (scripts/places/places.py holds that), and all of them.
 DRESS_LIMIT = 120_000
 DRESSES_LIMIT = 16_000_000
 
