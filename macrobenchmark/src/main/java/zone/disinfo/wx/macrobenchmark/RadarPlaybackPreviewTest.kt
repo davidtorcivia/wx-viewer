@@ -239,10 +239,12 @@ class RadarPlaybackPreviewTest {
         await(By.textStartsWith("FORECAST +"), timeoutMs = 90_000)
         record("cold-radar-first-painted-forecast", JSONObject().put("stamp", stamp())
             .put("paintWaitMs", SystemClock.elapsedRealtime() - forecastRequestedAt))
-        // So near the end two or three frames are left. A slow emulator plays them before the first look, and then the loop
-        // begins again in the past. So it starts further back in the forecast, with a dozen of its frames still to come.
-        scrub(.85f)
-        await(By.textStartsWith("FORECAST +"), timeoutMs = 90_000)
+        // So near the end a slow emulator has played the rest before the first look, and the loop begins again in the past.
+        // So it starts a little before the last scan and has to play into the forecast, all ten frames of it. The rail is
+        // spaced by frame: 60 scans and 10 forecasts, so the forecast begins at 60/69, or .87. Nearer to the last scan the
+        // finger would be drawn to "Now". The painted forecast of above must be gone, or it would count as one that was played.
+        scrub(.82f)
+        await(By.text("OBSERVED"), timeoutMs = 90_000)
         play()
         assertAdvances("cold-radar-forecast", minimumChanges = 5, durationMs = 18_000,
             requireForecast = true)

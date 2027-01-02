@@ -33,6 +33,21 @@ class RadarTimelineTest {
         assertEquals("10:00 PM", line.end)
     }
 
+    /** The rail as the server fills it. RadarPlaybackPreviewTest puts its finger on these places. */
+    @Test
+    fun theForecastHasOnlyTheLastSeventhOfTheLiveRail() {
+        val live = (59 downTo 0).map { RadarFrame(scan - it * 120, "mrms") } +
+            (6..60 step 6).map { RadarFrame(scan + it * 60, "mrms", leadMinutes = it) }
+        fun at(part: Float) = live[(part * live.lastIndex).toInt()]
+        val line = radarTimeline(live, scan + 138, "UTC", h12)!!
+        assertEquals(59f / 69, line.observedEnd, .0001f)
+        // Where the finger came to rest in the run of 2 January 2027: on "Now", between the last scan and the first forecast.
+        assertEquals(.860628f, line.now!!, .00001f)
+        assertEquals("OBSERVED", radarFrameKind(at(.82f), scan + 138))
+        assertEquals("OBSERVED", radarFrameKind(at(.85f), scan + 138))
+        assertEquals("FORECAST +34m", radarFrameKind(at(.95f), scan + 138))
+    }
+
     @Test
     fun aDelayedFeedHasNoNowAndNamesItsLatestScan() {
         val line = radarTimeline(radar.filter { it.observed }, scan + 3_600, "UTC", h24)!!

@@ -1,6 +1,7 @@
 package zone.disinfo.wx
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -29,11 +30,23 @@ internal fun SemanticsNodeInteraction.broughtIntoView(): SemanticsNodeInteractio
  */
 internal fun ComposeTestRule.openPlainRadar(layer: String = "radar") {
     openPaintedMap()
-    onNodeWithTag("map_mark").performClick()
+    val sign = onNodeWithTag("map_mark")
+    val tapped = sign.fetchSemanticsNode().boundsInRoot
+    sign.performClick()
     // The sheet is a window of its own, which a slow phone puts up a moment after the tap.
-    awaitTag("map_sheet")
+    try {
+        awaitTag("map_sheet")
+    } catch (e: ComposeTimeoutException) {
+        // What stands there instead tells whether the tap was lost, the sign had moved, or the map gave up and the plain radar came.
+        throw AssertionError("No sheet after a tap on the sign at $tapped. There now: ${standing("painted_map", "map_mark", "map_notice", "location_status", "radar_field")}", e)
+    }
     onNodeWithTag("map_layer_$layer").performScrollTo().performClick()
     awaitTag("radar_field")
+}
+
+private fun ComposeTestRule.standing(vararg tags: String) = tags.joinToString { tag ->
+    val at = onAllNodesWithTag(tag).fetchSemanticsNodes().map { it.boundsInRoot }
+    if (at.isEmpty()) "no $tag" else "$tag $at"
 }
 
 /** From any page; it is also where the sign of the radar leads from the plain radar. */
