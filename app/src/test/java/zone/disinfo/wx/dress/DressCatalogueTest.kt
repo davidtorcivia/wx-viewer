@@ -10,7 +10,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.city.PackKit
-import zone.disinfo.wx.sheet.SheetCatalogue
 
 /** The list of dresses, read as strictly as the lists of packs, and the one that the app brings along. */
 class DressCatalogueTest {
@@ -19,7 +18,7 @@ class DressCatalogueTest {
     private fun line(change: JSONObject.() -> Unit = {}): JSONObject = JSONObject().put("place", "nyc").put("kind", "city").put("day", "halloween")
         .put("on", JSONArray("""[{"on": "10-31"}]""")).put("over", sha).put("bytes", 40_000).put("sha256", "cd".repeat(32)).put("version", 2).apply(change)
 
-    private fun read(vararg lines: JSONObject, format: Any = 1) = DressCatalogue.read(JSONObject().put("format", format).put("dresses", JSONArray(lines.toList())).toString())
+    private fun read(vararg lines: JSONObject, format: Any = 1, serial: Any? = 1) = DressCatalogue.read(JSONObject().put("format", format).put("serial", serial).put("dresses", JSONArray(lines.toList())).toString())
 
     @Test
     fun aLineIsReadAndHasTheNamesOfItsFiles() {
@@ -47,8 +46,10 @@ class DressCatalogueTest {
         assertNotNull("another day", read(line(), line { put("day", "christmas") }))
         assertEquals("forty places with thirteen each, and dates for ten years", 520, read(*Array(520) { n -> line { put("place", "place${n / 13}").put("day", "hanukkah${n % 13}").put("on", JSONArray().put(JSONObject().put("dates", JSONArray(List(10) { "${2027 + it}-12-20" })))) } })!!.entries.size)
         assertNull("another format", read(line(), format = 2))
-        assertNull(DressCatalogue.read("""{"format": 1}"""))
-        assertNull(DressCatalogue.read("""{"format": 1, "dresses": [], }"""))
+        assertEquals(7L, read(line(), serial = 7)!!.serial)
+        for (no in listOf(null, 0, -1, 1.5, "7", 1_000_000_000)) assertNull("the number of the list is $no", read(line(), serial = no))
+        assertNull(DressCatalogue.read("""{"format": 1, "serial": 1}"""))
+        assertNull(DressCatalogue.read("""{"format": 1, "serial": 1, "dresses": [], }"""))
     }
 
     /** What is in the repository: every dress is the one of its line, lies over the pack that the app has, and keeps its limit. */
@@ -57,16 +58,29 @@ class DressCatalogueTest {
         val folder = File("src/main/assets/dresses")
         val all = checkNotNull(DressCatalogue.read(File(folder, DressCatalogue.FILE).readText())).entries
         assertEquals(all.map { it.file }.toSet() + DressCatalogue.FILE, folder.list().orEmpty().toSet())
-        val lands = checkNotNull(SheetCatalogue.read(File("src/main/assets/sheets/catalogue.json").readText()))
+        val proof = DressProof()
+        assertEquals("they lie over another pack than the app has", emptyList<String>(), all.filter { proof.today(it.over.kind, it.over.place) != it.over.sha256 }.map { it.file })
         for (e in all) {
             val bytes = File(folder, e.file).readBytes()
             assertEquals(e.file, e.bytes, bytes.size)
             assertEquals(e.file, e.sha256, PackKit.sha(bytes))
             assertTrue("${e.file}: ${e.bytes}", e.bytes <= if (e.over.kind == DressKind.City) 100_000 else 120_000)
-            assertEquals("${e.file} lies over another pack", if (e.over.kind == DressKind.City) PackKit.catalogue[e.over.place]?.sha256 else lands[e.over.place]?.sha256, e.over.sha256)
         }
         assertTrue(all.sumOf { it.bytes.toLong() } <= 16_000_000)
         assertEquals("two of one place at the same hour", emptyList<String>(), bothWorn(all))
+    }
+
+    /** Every one of them, over the pack of the app and to its last block, with the readers that open it on a phone. */
+    @Test
+    fun theAppOpensEveryDressOfItsList() {
+        val folder = File("src/main/assets/dresses")
+        val proof = DressProof()
+        val all = checkNotNull(DressCatalogue.read(File(folder, DressCatalogue.FILE).readText())).entries
+        assertEquals(emptyList<String>(), all.mapNotNull { e ->
+            val bytes = File(folder, e.file).readBytes()
+            val day = DressHead.read(bytes).opt("day")
+            (proof.wrong(bytes, e.over) ?: "it is for $day".takeIf { day != e.day })?.let { "${e.file}: $it" }
+        })
     }
 
     /** Which two over the same pack would be worn at the same hour in ten years, and when first. The app has no rule for who gives way: whoever makes them strikes the date. */

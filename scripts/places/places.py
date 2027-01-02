@@ -39,9 +39,8 @@ QUICK_TEST = ("*.city.QuickPackTest",)
 # Every test that goes through the regions of the list: which there are, whether each opens and prints, and which place gets which.
 LAND_TESTS = ("*.sheet.SheetsTest", "*.sheet.SheetPacksTest", "*.sheet.SettingChoiceTest")
 
-# Every test that goes through the dresses of the list, and the one that lays the head of a dress open.
-DRESS_TESTS = ("*.dress.DressCatalogueTest",)
-DRESS_HEAD_TEST = ("*.dress.DressHeadTest",)
+# Reads the heads of any number of dresses and opens each over the pack of the app, in one run.
+DRESS_HEAD_TEST = ("*.dress.DressHeadTest.theHeadSaysWhatItLiesOverAndWhenAndTheAppOpensTheRest",)
 
 
 class Stop(Exception):
@@ -82,8 +81,16 @@ class App:
         """The dresses by their names, <place>-<day>."""
         return {f"{d['place']}-{d['day']}": d for d in json.loads(self.days.read_text())["dresses"]}
 
+    def worn_serial(self):
+        """The number of the list. A phone that has two lists believes the one with the higher number, and that one alone."""
+        return json.loads(self.days.read_text())["serial"]
+
     def write_worn(self, dresses):
-        self.days.write_text(dress_list(dresses.values()))
+        """Whatever changes in the list, its number goes up: a list that only lacks a dress is told from an older one by nothing else."""
+        serial = self.worn_serial() if self.days.exists() else 1
+        if self.days.exists() and dress_list(dresses.values(), serial) != dress_list(self.worn().values(), serial):
+            serial += 1
+        self.days.write_text(dress_list(dresses.values(), serial))
 
     def write_golden(self, city, lines):
         """The lines of [city] in the place of its old ones; none takes it out. In the order of the catalogue, as golden.js writes them all."""
@@ -94,10 +101,10 @@ class App:
         return self.catalogue, self.golden, *(self.assets / f"{city}.{ending}" for ending in BESIDE)
 
 
-def dress_list(dresses):
-    """One a line, as for the cities."""
+def dress_list(dresses, serial):
+    """One a line, as for the cities. [serial] is the number of this list."""
     lines = ["  " + json.dumps({k: d[k] for k in DRESS_KEYS}) for d in sorted(dresses, key=lambda d: (d["place"], d["day"]))]
-    return '{"format": 1, "dresses": [\n' + ",\n".join(lines) + "\n]}\n" if lines else '{"format": 1, "dresses": []}\n'
+    return f'{{"format": 1, "serial": {serial}, "dresses": [' + ("\n" + ",\n".join(lines) + "\n" if lines else "") + "]}\n"
 
 
 def wrong_rules(rules):
@@ -169,12 +176,12 @@ def worn_hours(rules):
 
 
 def both_worn(dresses):
-    """Of each two dresses of one place that would be worn at the same hour: their names, and the first such moment."""
-    hours = [(f"{d['place']}-{d['day']}", d["place"], worn_hours(d["on"])) for d in dresses]
+    """Of each two dresses over one pack that would be worn at the same hour: their names, and the first such moment. One that is still cut for an older pack of the place is never worn beside a new one."""
+    hours = [(f"{d['place']}-{d['day']}", d["over"], worn_hours(d["on"])) for d in dresses]
     found = []
-    for i, (one, place, mine) in enumerate(hours):
+    for i, (one, pack, mine) in enumerate(hours):
         for other, elsewhere, theirs in hours[i + 1:]:
-            if place == elsewhere and (both := [max(a, c) for a, b in mine for c, d in theirs if max(a, c) < min(b, d)]):
+            if pack == elsewhere and (both := [max(a, c) for a, b in mine for c, d in theirs if max(a, c) < min(b, d)]):
                 found.append((one, other, min(both)))
     return found
 
@@ -274,10 +281,11 @@ def tail(log, lines=25):
 
 
 def dress_heads(app, files, log, flags):
-    """What the app's own reader finds at the head of each dress, by the name of its file."""
-    told = log.with_name("heads.json")
+    """What the app's own readers find at the head of each dress, by the name of its file, and under "wrong" what they have against it when they open it over the pack of the app. One run for all."""
+    told, asked = log.with_name("heads.json"), log.with_name("asked.txt")
+    asked.write_text("\n".join(str(f.resolve()) for f in files))
     told.unlink(missing_ok=True)
-    gradle(app.root, DRESS_HEAD_TEST, log, flags, PLACE_DRESS=os.pathsep.join(str(f.resolve()) for f in files), PLACE_PROOF=str(told))
+    gradle(app.root, DRESS_HEAD_TEST, log, flags, PLACE_DRESS=str(asked), PLACE_PROOF=str(told))
     if not told.exists():
         raise Stop(f"The app's own test did not get as far as the dresses: {log}\n{tail(log)}")
     return json.loads(told.read_text())
@@ -323,7 +331,7 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=l
         if lost := [str(f) for f in args.pack if not f.is_file()]:
             raise Stop(f"There is no file {', '.join(lost)}")
         if args.pack[0].suffix == ".dress":
-            return add_dresses(app, args, test, heads)
+            return add_dresses(app, args, heads)
         if len(args.pack) > 1:
             raise Stop("One city or region at a time. Only dresses go in together, and nothing else with them")
         args.pack = args.pack[0]
@@ -352,7 +360,7 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=l
             return 0
         put(app, line, data, args, values, test, pictures, folder / "log.txt")
         print(f"\n{line['name']} is in the app, for {line['km']:g} km around {line['lat']}, {line['lon']}. The tests that go through the cities passed.")
-        say_unfit(app, line["city"], line["sha256"])
+        say_unfit(app)
         print("Still to do by hand: docs/ADD_A_PLACE.md, from step 4. Phones get it only when it is published, step 6.")
         return 0
     except Stop as e:
@@ -391,15 +399,16 @@ def add_region(app, args, test):
                 f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
     say("To know:", [f"{land} weighs {len(data):,} bytes, all regions {total:,} of {LANDS_LIMIT:,}"])
     if not args.check:
-        say_unfit(app, land, hashlib.sha256(data).hexdigest())
+        say_unfit(app)
     print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{land} is in the app. Look at it: docs/ADD_A_PLACE.md, \"A region\". Phones get it only when it is published.")
     return 0
 
 
-def say_unfit(app, place, sha256):
-    """A dress is cut for one pack. Under another one nobody is shown it, and the tests of the app fail until it is made anew or taken out."""
-    unfit = [name for name, d in app.worn().items() if d["place"] == place and d["over"] != sha256]
-    say("These dresses were cut for the pack before this one. Build them anew and add them, or take them out with scripts/places/remove:", unfit)
+def say_unfit(app, worn=None):
+    """A dress is cut for one pack. Under another one nobody is shown it, and the tests of the app fail until it is made anew or taken out. That keeps nothing else out: after a new pack its dresses come one by one."""
+    packs = {"city": app.cities(), "land": app.regions()}
+    unfit = [name for name, d in (app.worn() if worn is None else worn).items() if packs[d["kind"]].get(d["place"], {}).get("sha256") != d["over"]]
+    say("These dresses in the app are still cut for an older pack of their place: nobody is shown them, and CI fails until they are gone. Build them anew and add them, in any order, or take them out with scripts/places/remove:", unfit)
 
 
 def told_days(file, sha256):
@@ -431,6 +440,8 @@ def dress_line(app, file, data, told, worn):
         wrong.append(f"the app has no {'city' if kind == 'city' else 'region'} \"{place}\"")
     elif over.get("sha256") != base["sha256"]:
         wrong.append(f"it is cut for another pack of {place} than the app has: build it over that one, {base['sha256'][:12]}")
+    if "wrong" in told:
+        wrong.append(f"the app opens it and refuses it: {told['wrong']}")
     days, beside = head.get("on"), told_days(file, sha256)
     if days is None and beside:
         days = beside.get("on")
@@ -459,8 +470,8 @@ def dress_line(app, file, data, told, worn):
     return {"place": place, "kind": kind, "day": day, "on": days, "over": over.get("sha256"), "bytes": len(data), "sha256": sha256, "version": version}, wrong
 
 
-def add_dresses(app, args, test, heads):
-    """All of them or none: so the app is asked only twice, however many there are."""
+def add_dresses(app, args, heads):
+    """All of them or none. The app is asked once, however many there are; what it says of the list itself CI asks (DressCatalogueTest), and here it is reckoned by the same rules."""
     if any(v is not None for v in (args.lat, args.lon, args.km)):
         raise Stop("A dress has no circle: it is for the places of the pack it lies over")
     if other := [f.name for f in args.pack if f.suffix != ".dress"]:
@@ -470,7 +481,7 @@ def add_dresses(app, args, test, heads):
     log = app.root / "app/build/outputs/places/dresses/log.txt"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("")
-    print("The app reads the heads. This takes a minute or some.", flush=True)
+    print("The app opens them over its own packs. This takes some minutes.", flush=True)
     told, worn = heads(app, args.pack, log, args.gradle.split()), app.worn()
     new, files, wrong = {}, {}, []
     for file in args.pack:
@@ -491,21 +502,24 @@ def add_dresses(app, args, test, heads):
     if wrong:
         print("\nNothing was put in.")
         return 1
+    notes = [f"{name} weighs {d['bytes']:,} bytes and is version {d['version']}" for name, d in new.items()] + [f"all dresses weigh {total:,} bytes of {DRESSES_LIMIT:,}"]
+    say("To know:", notes)
+    say_unfit(app, {n: d for n, d in worn.items() if n not in new})
+    if args.check:
+        print("\nNothing is wrong. Nothing was put in, for --check only looks.")
+        return 0
     before = {f: f.read_bytes() if f.exists() else None for f in (app.days, *files)}
     done = False
     try:
         for file, data in files.items():
             file.write_bytes(data)
         app.write_worn({**worn, **new})
-        if test(app.root, DRESS_TESTS, log, args.gradle.split()):
-            raise Stop(f"\nThe tests that go through the dresses fail with them, so they were taken out again. More in {log}\n{failures(log)}")
-        done = not args.check
+        done = True
     finally:
         if not done:
             for f, old in before.items():
                 f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
-    say("To know:", [f"{name} weighs {d['bytes']:,} bytes and is version {d['version']}" for name, d in new.items()] + [f"all dresses weigh {total:,} bytes of {DRESSES_LIMIT:,}"])
-    print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{', '.join(new)}: in the app. Phones get them only when they are published: docs/holidays.md.")
+    print(f"\n{', '.join(new)}: in the app. Phones get them only when they are published: docs/holidays.md.")
     return 0
 
 

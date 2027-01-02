@@ -104,9 +104,11 @@ internal class PageStory(
     val tenDaysContext: String? = null,
     /** Quiet ensemble confidence cue when models diverge sharply or disagree on rain/snow changeover. */
     val modelSplit: String? = null,
+    /** Whether [zone] is the place's own. Without a forecast nobody knows it, and the phone's stands in. */
+    val isZoneTold: Boolean = true,
 ) {
-    /** The hours of [sky] by the clock and the calendar of the place. */
-    val axis: PageHours get() = PageHours(hours.first().time, zone)
+    /** The hours of [sky] by the clock and the calendar of the place. Null while no forecast has told those: [zone] is then that of the phone, by which no day is kept. */
+    val axis: PageHours? get() = if (isZoneTold) PageHours(hours.first().time, zone) else null
 
     /** Where the page rests: at every hour, then on every day whose noon lies behind the last hour. */
     val stops: List<PageStop> = hours + days.filter { it.at > hours.last().at }

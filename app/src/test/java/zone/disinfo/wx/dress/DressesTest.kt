@@ -66,7 +66,10 @@ class DressesTest {
     private fun line(over: DressBase, day: String, on: String, b: ByteArray, version: Int = 1): JSONObject = JSONObject().put("place", over.place).put("kind", over.kind.word).put("day", day)
         .put("on", JSONArray(on)).put("over", over.sha256).put("bytes", b.size).put("sha256", PackKit.sha(b)).put("version", version)
 
-    private fun list(vararg lines: JSONObject) = JSONObject().put("format", 1).put("dresses", JSONArray(lines.toList())).toString().toByteArray()
+    /** The next list that is made. It is that of a later day than the one before only if its number says so. */
+    private var serial = 1
+
+    private fun list(vararg lines: JSONObject) = JSONObject().put("format", 1).put("serial", serial).put("dresses", JSONArray(lines.toList())).toString().toByteArray()
 
     private val halloween = bytes(1)
     private val thanksgiving = bytes(2)
@@ -305,6 +308,143 @@ class DressesTest {
         online = true
         look()
         assertArrayEquals(better, dresses.of(nyc, page)!!.read())
+    }
+
+    /** The list that counts counts alone: what was taken out of it is not found again in the other one. */
+    @Test
+    fun whatIsTakenOutOfTheListIsWornNoLonger() {
+        built["dresses.json"] = list(line(nyc, "halloween", """[{"on": "10-31"}]""", halloween), line(nyc, "thanksgiving", """[{"nth": [11, 4, 4]}]""", thanksgiving))
+        built["nyc-halloween.dress"] = halloween
+        hostAll()
+        dresses.keep(true)
+        look()
+        assertEquals(emptySet<String>(), here())
+        val page = PageDress(dresses, page("2027-10-31T10:00"))
+        val kept = page.kept(page.hours)
+        assertEquals("halloween", page.wear(nyc)!!.day)
+        assertTrue(kept(0.0))
+        // It is the same day by another name, drawn anew, and never due together with the one before it.
+        serial = 2
+        val other = bytes(11)
+        host(line(nyc, "hallowsnight", """[{"on": "10-31"}]""", other) to other)
+        clock += 48 * 3_600_000
+        val (arrived, answered) = dresses.arrived.value to dresses.answered.value
+        look()
+        assertFalse("nor on a page that is open", kept(0.0))
+        assertTrue(dresses.arrived.value > arrived && dresses.answered.value > answered)
+        assertEquals(setOf("nyc-hallowsnight"), here())
+        assertEquals("hallowsnight", dresses.of(nyc, page.hours!!)!!.day)
+        // The host gives nothing in its place: its file goes too, without a network as well.
+        serial = 3
+        host()
+        clock += 48 * 3_600_000
+        look()
+        assertEquals(emptySet<String>(), here())
+        assertNull(dresses.of(nyc, page("2027-10-31T10:00")))
+    }
+
+    @Test
+    fun aHostThatIsBehindTheAppIsNotAsked() {
+        serial = 4
+        hostAll()
+        serial = 5
+        built["dresses.json"] = list(line(nyc, "thanksgiving", """[{"nth": [11, 4, 4]}]""", thanksgiving))
+        built["nyc-thanksgiving.dress"] = thanksgiving
+        dresses.keep(true)
+        look()
+        assertNull("taken out in the app, and the host has not heard of it yet", dresses.of(nyc, page("2027-10-25T10:00")))
+        assertEquals(emptySet<String>(), here())
+        assertNotNull(dresses.of(nyc, page("2027-11-20T10:00")))
+        // With as high a number it is the same list, and its files are there to be fetched.
+        hostAll()
+        clock += 48 * 3_600_000
+        look()
+        assertEquals(setOf("nyc-halloween"), here())
+    }
+
+    @Test
+    fun theOlderOneIsWornUntilTheNewerOneIsThere() {
+        fun old(seed: Int, over: DressBase = nyc) = dress(over, seed)
+        val first = old(1)
+        host(line(nyc, "halloween", """[{"on": "10-31"}]""", first) to first)
+        dresses.keep(true)
+        look()
+        val page = page("2027-10-30T10:00")
+        assertArrayEquals(first, dresses.of(nyc, page)!!.read())
+        val second = old(2)
+        serial = 2
+        host(line(nyc, "halloween", """[{"on": "10-30"}]""", second, 2) to second)
+        val file = server.files.keys.single { it.contains(".2.") }
+        server.files.remove(file)
+        clock += 48 * 3_600_000
+        look()
+        val worn = dresses.of(nyc, page)!!
+        assertArrayEquals("the newer one could not be had", first, worn.read())
+        assertEquals("by the days of the list", (0..13).toList(), (0..240).filter { worn.kept(page)(it.toDouble()) })
+        look(by = door().also { it.keep(true) })
+        assertArrayEquals("nor by the next start", first, dresses.of(nyc, page)!!.read())
+        server.files[file] = second
+        clock += 48 * 3_600_000
+        look()
+        assertArrayEquals(second, dresses.of(nyc, page)!!.read())
+        look()
+        assertEquals("then the older one goes", listOf(2), store.of("nyc-halloween").map { it.version })
+    }
+
+    /** The place has a new pack, and the file in the phone was cut for the one before it. */
+    @Test
+    fun theOlderOneIsNotWornOverAnotherPack() {
+        val first = dress(nyc, 1)
+        host(line(nyc, "halloween", """[{"on": "10-31"}]""", first) to first)
+        dresses.keep(true)
+        look()
+        val now = nyc.copy(sha256 = "c3".repeat(32))
+        val second = dress(now, 2)
+        serial = 2
+        host(line(now, "halloween", """[{"on": "10-31"}]""", second, 2) to second)
+        server.files.keys.removeAll { it.contains(".2.") }
+        clock += 24 * 3_600_000
+        look(now)
+        assertNull(dresses.of(now, page("2027-10-30T10:00")))
+        assertEquals(emptySet<String>(), here())
+    }
+
+    /** With a head that says over which pack it lies, which is all that this door ever reads of it. */
+    private fun dress(over: DressBase, seed: Int): ByteArray {
+        val head = JSONObject().put("seed", seed).put("over", JSONObject().put("id", over.place).put("sha256", over.sha256)).toString().toByteArray()
+        return "WXSHEETS".toByteArray() + java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(1).putInt(head.size).array() + head
+    }
+
+    /** What the settings say, and what a press says, is heard by whoever has printed such an hour. */
+    @Test
+    fun theAnswerIsSaidToHaveChanged() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val page = PageDress(dresses, page("2027-10-31T10:00"))
+        fun raised(what: () -> Unit) = page.answered.value.let { before -> what(); page.answered.value > before }
+        val worn = page.wear(nyc)!!
+        assertFalse(raised { look() })
+        assertTrue("it is not worn for want of memory", raised { worn.refuse(Refusal.Big) })
+        assertTrue(raised { dresses.keep(false) })
+        assertTrue(raised { dresses.keep(true) })
+    }
+
+    /** The clock of a phone in another country says nothing about the day of a place. */
+    @Test
+    fun withoutTheHoursOfThePlaceNoDayIsKept() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val page = PageDress(dresses, null)
+        assertNull(page.wear(nyc))
+        assertFalse(page.kept(null)(0.0))
+        assertFalse(page.isWorn(0f))
+        assertFalse(page.isAnother())
+        page.hours = page("2027-10-31T10:00")
+        assertTrue("now that they are told, its scene is opened for it", page.isAnother())
+        assertNotNull(page.wear(nyc))
+        assertTrue(page.isWorn(0f))
     }
 
     @Test

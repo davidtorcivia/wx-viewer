@@ -34,6 +34,23 @@ class PageStoryTest {
         assertEquals("Boston", story.place)
     }
 
+    /** Until a forecast tells the zone of a place the page goes by the clock of the phone. That is good enough for a clock, but by it New Year would be kept in Boston when it is New Year in Tokyo. */
+    @Test
+    fun nobodyReckonsADayByTheClockOfThePhone() {
+        val now = BostonDays.NOW
+        fun axis(forecast: zone.disinfo.wx.data.Forecast?) = pageStory(BostonDays.PLACE, forecast, null, emptyList(), Units.IMPERIAL, now).axis
+        val before = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"))
+            assertEquals(null, axis(null))
+            assertEquals("a zone that nobody knows", null, axis(BostonDays.FORECAST.copy(timeZone = "Boston")))
+            val told = axis(BostonDays.FORECAST)!!
+            assertEquals(BostonDays.ZONE to now - Math.floorMod(now, 3_600_000L), told.zone to told.start)
+        } finally {
+            java.util.TimeZone.setDefault(before)
+        }
+    }
+
     @Test
     fun theSkyIsThatOfTheWebPage() {
         val sky = story().sky

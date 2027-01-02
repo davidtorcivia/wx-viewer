@@ -26,13 +26,18 @@ Each may have `from` and `to`, hours of the clock: `{"on": "01-01", "to": 3}` is
 ## On the phone
 All of it is in `app/src/main/java/zone/disinfo/wx/dress/`.
 
-- **The list**, `assets/dresses/dresses.json`, is in every app; a newer one comes from the host at most every six hours. For one day of a place the higher version counts.
+- **The list**, `assets/dresses/dresses.json`, is in every app; another one comes from the host at most every six hours. Each has a number, `serial`, which `add` and `remove` raise with every change. **One list counts, and it alone**: the host's, unless it is missing or has a lower number than the app's own. So a dress that is taken out goes from every phone that hears
+  of it, file and all, and from a page that is open; and its successor by another name is never due together with it.
+- **The older file** of a day is worn on until the newer one is here, if it lies over the same pack. Its hours are those of the newer line, for only those are held against the other days.
 - **Fetching** (`Dresses`): for the place on the screen and the saved ones, from 14 days before the day until it is over everywhere on earth; then the file is thrown away. Only if it lies over the very pack that is in use, and only when the page has its first picture and prints, or after ten
-  seconds where no chip prints. Store and fetcher are those of the packs ([scene packs](scene-packs.md#fetching)) with a folder of their own (`files/dresses`, at most 8 MB) and an allowance of their own: 1 MB in 30 days over networks that cost money.
+  seconds where no chip prints. Store and fetcher are those of the packs ([scene packs](scene-packs.md#fetching)) with a folder of their own (`files/dresses`, at most 8 MB) and an allowance of their own: 1 MB in 30 days over networks that cost money. The owner has confirmed both numbers.
 - **Wearing** (`PageDress`): a page asks once, when it opens its pack. If two days fall into its ten days, the nearer one is worn. The press gets the file and, for every hour of the page, a yes or a no; it learns no date. The days of a page are reckoned once and then only looked up. When another dress is to be worn, because one has come or a day is over, the
   scene is opened again while the page rests on Now, never under a hand.
 - **How the presses get it:** a city by the `wardrobe` of its `CityEngine`, a land by the `dress` of its `SheetSource`, both from `PageDress` ([cities](scene-packs.md#a-dress-a-holiday-over-a-city), [lands](land-sheets.md#the-dress-of-a-day)). The yes or no travels with the forecast, in `Hours.isDressed`.
-- **A broken dress** is refused in the words of the packs, thrown away and not asked for again for a day. The page goes on without it, also if that shows only while it is printed.
+- **Whose clock.** Until a forecast has told the zone of a place, nothing is worn there: the page goes by the phone's clock then, and no day is reckoned by that.
+- **A broken dress** is refused in the words of the packs, thrown away and not asked for again for a day. The page goes on without it, also if that shows only while it is printed. Whatever is wrong with a dress, **the pack under it is never blamed**: that would take the place its page for a day. If the phone was only short of memory (`Big`), the dress stays and
+  has its next chance when the page is opened again.
+- **The small prints of the days** know by its checksum which dress was worn in them, so they are made anew when it comes, goes or is switched off.
 - **The remembered picture** with which a page begins is never one of a dressed hour: it would be shown for days afterwards.
 - **The switch** is in Settings, "Holidays are kept", on from the start. Off, nothing is fetched or worn, and what was fetched goes at once.
 - **The live wallpaper** wears what the page would. It looks every quarter of an hour while it is seen, and fetches too, but not before something stands on it. The widget and the small prints of Your places wear nothing.
@@ -44,10 +49,12 @@ scripts/places/add ny-halloween.dress sf-halloween.dress            # all of the
 scripts/places/remove ny-halloween
 ```
 The place is that of the pack it lies over and the day that of its head, whatever the file is called: `boston-fourth.dress` goes in as `door-fourth.dress`, for so Boston is called here. A head without `on` is no fault if the `dresses.json` beside the file, as the art library writes it, has a line with its checksum.
-A feast may have several files, one for each evening (`hanukkah1` to `hanukkah8`): each is a day of its own. `add` asks the app what stands in the head of each, and holds it against the pack in the app, the rules, the licences and the limits: **100 KB over a city, 120 KB over a land, 16 MB for all**. Another file for the same day gets the next version by itself. It does not print the dress:
-look at it in the art library first.
+A feast may have several files, one for each evening (`hanukkah1` to `hanukkah8`): each is a day of its own. `add` has the app open every one over its own pack, to the last block, in one run of Gradle for all, and refuses what the app refuses; then it holds them against the rules, the licences and the limits: **100 KB over a city, 120 KB over a land, 16 MB for all**. Another file for the same day gets the next version by itself. It does not print the dress:
+look at it in the art library first. Nor does any computer here unpack the pictures of a land's dress, which are WebP: of those only size and length are held.
 
-Publish when you are asked to, after the pack it lies over ([add a place](ADD_A_PLACE.md)):
+After a new pack of a place its dresses come in any order, one by one if need be: `add` and the command that put the pack in name those that are still cut for the old one. Until all of them are made anew or taken out, CI is red, for `DressCatalogueTest` opens every dress of the list over the pack of the app.
+
+Publish when you are asked to, after the pack it lies over ([add a place](ADD_A_PLACE.md)). The host takes no list with a lower number than its own, nor another one with the same: if two branches have both changed the list, write a higher `serial` into it by hand.
 ```sh
 scripts/places/publish --dress ny-halloween     # or --city ny, which takes its dresses along
 scripts/places/publish --verify

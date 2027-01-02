@@ -51,16 +51,19 @@ class DressesTest(unittest.TestCase):
         return file
 
     def add(self, *files, tests=0, more=()):
-        self.asked = []
+        self.opened = []
 
         def test(root, names, log, flags, **_):
-            self.asked.append((names, self.state()))
-            log.write_text("DressCatalogueTest > one FAILED\n    because\n")
+            log.write_text("")
             return tests
+
+        def heads(app, files, log, flags):
+            self.opened.append([f.name for f in files])
+            return {f.name: self.heads.get(f.name, {"wrong": "no head"}) for f in files}
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = places.add([*map(str, files), *more], self.app, test=test, heads=lambda app, files, log, flags: {f.name: self.heads.get(f.name, {"wrong": "no head"}) for f in files})
+            code = places.add([*map(str, files), *more], self.app, test=test, heads=heads)
         return code, out.getvalue()
 
     def refused(self, why, *files, **kinds):
@@ -83,19 +86,67 @@ class DressesTest(unittest.TestCase):
                           "bytes": 1000, "sha256": hashlib.sha256(city.read_bytes()).hexdigest(), "version": 1}, self.app.worn()["ny-halloween"])
         self.assertEqual("land", self.app.worn()["rockies-christmas"]["kind"])
         self.assertEqual(land.read_bytes(), (self.app.dresses / "rockies-christmas.dress").read_bytes())
-        self.assertEqual(1, len(self.asked), "however many there are, the tests run once")
-        self.assertIn("app/src/main/assets/dresses/ny-halloween.dress", self.asked[0][1], "and see them in their place")
+        self.assertEqual([["ny-halloween.dress", "rockies-christmas.dress"]], self.opened, "however many there are, the app is asked once")
         self.assertEqual(0, self.remove("ny-halloween")[0])
         self.assertEqual(0, self.remove("rockies-christmas.dress")[0])
-        self.assertEqual(self.before, self.state())
+        self.assertEqual({}, self.app.worn())
+        self.assertEqual(4, self.app.worn_serial(), "but phones must hear that they are gone: the list has gone up with each of the three changes")
+        days = str(self.app.days.relative_to(self.app.root))
+        self.assertEqual({k: v for k, v in self.before.items() if k != days}, {k: v for k, v in self.state().items() if k != days})
         self.assertEqual(1, self.remove("ny-halloween")[0])
 
-    def test_looking_puts_nothing_in_and_neither_does_a_test_that_fails(self):
+    def test_looking_puts_nothing_in_and_neither_does_what_the_app_refuses(self):
         code, said = self.add(self.dress(), more=["--check"])
         self.assertEqual((0, self.before), (code, self.state()), said)
-        self.assertEqual(1, len(self.asked))
-        self.refused("fail with them, so they were taken out again", self.dress(), tests=1)
-        self.refused("because", self.dress(), tests=1)
+        self.assertEqual(1, len(self.opened))
+        good, bad = self.dress("sf"), self.dress()
+        self.heads[bad.name]["wrong"] = "Damaged: a part is no picture"
+        self.refused("ny-halloween.dress: the app opens it and refuses it: Damaged: a part is no picture", good, bad)
+
+    def test_what_breaks_while_they_are_put_in_leaves_nothing(self):
+        real = self.app.write_worn
+
+        def breaks(dresses):
+            real(dresses)
+            raise OSError("no room")
+
+        self.app.write_worn = breaks
+        with self.assertRaises(OSError):
+            self.add(self.dress())
+        self.assertEqual(self.before, self.state())
+
+    def test_the_list_goes_up_only_when_it_changes(self):
+        self.assertEqual(1, self.app.worn_serial())
+        self.add(self.dress())
+        self.assertEqual(2, self.app.worn_serial())
+        self.add(self.dress())
+        self.assertEqual(2, self.app.worn_serial(), "the same again is no other list")
+        self.add(self.dress(filling=b"e"), self.dress("sf"))
+        self.assertEqual(3, self.app.worn_serial())
+        self.remove("ny")
+        self.assertEqual(4, self.app.worn_serial(), "a city that goes takes a dress out of it")
+        self.assertEqual(0, self.remove("door")[0])
+        self.assertEqual(4, self.app.worn_serial(), "and one without a dress does not")
+
+    def test_after_a_new_pack_its_dresses_come_in_any_order(self):
+        self.assertEqual(0, self.add(self.dress(), self.dress(day="christmas"), self.dress(day="newyear"), self.dress("sf"))[0])
+        cities = self.app.cities()
+        cities["ny"]["sha256"] = "a" * 64
+        self.app.write(cities)
+        # Of the three only the last in the list is there anew, and it has the day that an old one had.
+        code, said = self.add(self.dress(day="newyear", on=[{"on": "12-25"}]))
+        self.assertEqual(0, code, said)
+        self.assertEqual("a" * 64, self.app.worn()["ny-newyear"]["over"])
+        left = said.split("still cut for an older pack", 1)[1]
+        self.assertIn("ny-halloween", left)
+        self.assertIn("ny-christmas", left)
+        self.assertNotIn("sf-halloween", left)
+        self.assertNotIn("ny-newyear", left.split("\n\n")[0])
+        code, said = self.add(self.dress())
+        self.assertEqual(0, code, said)
+        self.assertEqual(0, self.remove("ny-christmas")[0])
+        code, said = self.add(self.dress("sf", "fourth"))
+        self.assertNotIn("still cut for an older pack", said)
 
     def test_a_dress_lies_over_the_pack_that_the_app_has(self):
         sha = "1" * 64
@@ -154,6 +205,14 @@ class DressesTest(unittest.TestCase):
         self.assertEqual(0, code, said)
         # What lies outside these years nobody asks.
         self.assertEqual(0, self.add(self.dress(day="later", on=[{"dates": ["2037-12-25", "2026-12-25"]}]))[0])
+
+    def test_a_day_is_named_by_one_rule_everywhere(self):
+        """The list, the files over cities and lands (DressHead.kt), and this tool."""
+        kotlin = ROOT / "app/src/main/java/zone/disinfo/wx"
+        self.assertIn('val DAY = Regex("[a-z0-9]{1,24}")', (kotlin / "dress/DressHead.kt").read_text())
+        self.assertIn('re.fullmatch("[a-z0-9]{1,24}", day)', Path(places.__file__).read_text())
+        for reader in ("dress/DressCatalogue.kt", "city/press/CityDress.kt", "sheet/press/SheetReader.kt"):
+            self.assertIn("DressHead.DAY", (kotlin / reader).read_text(), reader)
 
     def test_tool_and_app_reckon_the_same_years(self):
         test = (ROOT / "app/src/test/java/zone/disinfo/wx/dress/DressCatalogueTest.kt").read_text()
@@ -260,7 +319,7 @@ class DressesTest(unittest.TestCase):
         """Also without Gradle: a pack that is changed and leaves its dresses behind is found here."""
         app = places.App()
         worn = app.worn()
-        self.assertEqual(app.days.read_text(), places.dress_list(worn.values()))
+        self.assertEqual(app.days.read_text(), places.dress_list(worn.values(), app.worn_serial()))
         self.assertEqual({f"{name}.dress" for name in worn} | {"dresses.json"}, {f.name for f in app.dresses.iterdir()})
         packs = {"city": app.cities(), "land": app.regions()}
         for name, d in worn.items():

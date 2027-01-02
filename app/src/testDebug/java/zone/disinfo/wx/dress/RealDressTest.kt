@@ -169,14 +169,14 @@ class RealDressTest {
         val worn = server.files.getValue("/dresses/${entry.stored.hosted}")
         var file: SheetFile? = null
         val sheets = Sheets({ File(assets, it).inputStream() }, { bytes, sha -> SheetReader.open(bytes, sha, Plain(bytes, worn)).also { file = it } })
-        /** What the press wears once it has printed this hour forty times, or wears something. */
-        fun day(hour: Float) = SheetPaper().use {
+        /** What the press wears at this hour. A worker reads the dress behind the first pictures, so an hour that is [kept] waits for it, and one that is not is printed forty times. */
+        fun day(hour: Float, kept: Boolean) = SheetPaper().use {
             sheets.source(land, 44.0, page, dress) { told }.use { source ->
                 val press = source.press({ it.run() }) {}
                 press.open()
                 val end = System.nanoTime() + 60_000_000_000
                 var prints = 0
-                while (prints < 40 && file?.robe == null) {
+                while (if (kept) file?.robe == null else prints < 40) {
                     press.work()
                     if (press.printBetween(hour, prints.toDouble(), 824, 1784)) prints++
                     check(System.nanoTime() < end) { "no picture" }
@@ -186,10 +186,10 @@ class RealDressTest {
         }
         val days = SheetHours(told.hours, 44.0, told.hours::isDressed)
         assertEquals("nobody comes the day before", emptyList<Int>(), (0 until 10).filter { days.state(it + .5f).dress })
-        assertNull(day(1f))
+        assertNull(day(1f, kept = false))
         val kept = (10 until 34).filter { days.state(it + .5f).dress }
         assertTrue(kept.isNotEmpty())
-        assertEquals("and on the day the dress is read and worn", entry.day, day(kept.first() + .5f))
+        assertEquals("and on the day the dress is read and worn", entry.day, day(kept.first() + .5f, kept = true))
 
         look(entry.over, day.plusDays(4))
         assertEquals(emptyList<String>(), here())
