@@ -4,10 +4,10 @@ import kotlin.math.abs
 import zone.disinfo.wx.city.CityCatalogue
 import zone.disinfo.wx.city.CityEntry
 
-/** The fifteen settings; [land] is the name of the file, as SHEET.md has it. */
+/** The sixteen settings; [land] is the name of the file, as SHEET.md has it. */
 internal enum class Setting(val land: String) {
     Plains("plains"), Rockies("rockies"), Maine("maine"), Southwest("southwest"), South("south"), Florida("florida"), Marsh("marsh"), Lakes("lakes"), Appalachia("appalachia"),
-    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"), HillCountry("hillcountry"), Midwest("midwest"),
+    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"), HillCountry("hillcountry"), Midwest("midwest"), GreatBasin("greatbasin"),
 }
 
 /**
@@ -53,7 +53,7 @@ internal object SettingChoice {
         val timber = when (setting) {
             Setting.California -> 1400.0
             Setting.Northwest -> 1100.0
-            Setting.Southwest, Setting.Plains -> if (lon < -103.5) 2350.0 else return setting
+            Setting.Southwest, Setting.GreatBasin, Setting.Plains -> if (lon < -103.5) 2350.0 else return setting
             else -> return setting
         }
         return if (height != null && height >= timber) Setting.Rockies else setting
@@ -129,6 +129,11 @@ internal object SettingChoice {
             Setting.California, 39.95, -128.1, 39.95, -124.0, 40.2, -123.6, 40.95, -122.9, 40.95, -122.3, 40.8, -121.95, 40.4, -121.75, 39.9, -121.35, 39.35, -120.8, 38.75, -120.45, 38.1, -120.15,
             37.65, -119.75, 37.2, -119.3, 36.6, -118.8, 35.9, -118.55, 35.3, -118.5, 34.85, -118.6, 34.4, -117.6, 34.35, -116.8, 34.0, -116.75, 33.4, -116.5, 32.4, -116.25, 31.5, -116.2, 31.5, -119.0,
         ),
+        // Sage and dry lakes: from the foot of the Sierra to the foot of the Wasatch, where no river finds the sea, and north over the lava of the Snake.
+        Area(
+            Setting.GreatBasin, 43.9, -120.3, 43.95, -116.6, 43.7, -115.95, 43.0, -114.3, 42.9, -112.9, 42.0, -112.3, 41.2, -112.15, 40.6, -112.1, 39.6, -112.2, 38.4, -112.9, 37.9, -113.9, 37.9, -116.4,
+            37.6, -117.9, 38.3, -118.9, 39.0, -119.75, 40.3, -120.2, 41.9, -120.5, 43.0, -120.9,
+        ),
         // The pines of the Mogollon rim and the White Mountains, high over the desert on both sides.
         Area(Setting.Rockies, 35.5, -112.4, 35.5, -111.4, 34.9, -111.2, 34.5, -110.4, 34.4, -109.3, 33.6, -109.0, 33.6, -109.8, 34.1, -110.3, 34.35, -111.3, 34.95, -111.7),
         // Desert and red rock: Mojave and Sonora, the canyons up to Moab and Grand Junction, the adobe towns, the far side of the Pecos, the brush along the Rio Grande.
@@ -141,7 +146,7 @@ internal object SettingChoice {
         Area(
             Setting.Plains, 48.0, -120.0, 48.0, -119.0, 47.9, -117.9, 47.0, -117.0, 46.3, -116.85, 45.9, -118.2, 45.5, -118.6, 45.2, -120.5, 45.5, -121.35, 46.2, -121.0, 46.9, -120.9, 47.55, -120.5,
         ),
-        // The mountains, from their eastern foot to the Sierra, with the high basins between: a ridge in every window.
+        // The mountains, from their eastern foot to the Sierra, with the high valleys between: a ridge in every window.
         Area(
             Setting.Rockies, 49.6, -113.6, 48.5, -112.95, 47.4, -112.2, 46.8, -111.2, 46.4, -110.5, 45.9, -109.9, 45.1, -109.1, 44.5, -108.8, 45.1, -107.9, 45.0, -106.85, 44.2, -106.55, 43.5, -107.2,
             42.9, -107.2, 42.3, -106.3, 41.9, -105.4, 41.0, -105.1, 40.8, -104.95, 39.8, -104.75, 38.75, -104.65, 38.3, -105.0, 37.2, -104.75, 36.5, -105.0, 36.0, -107.0, 37.0, -114.0, 36.5, -118.3,
@@ -206,6 +211,7 @@ internal object SettingChoice {
         if (setting == Setting.Florida || setting == Setting.Hawaii || abs(lat) < 25) return emptySet()
         val height = metres?.takeIf { it.isFinite() && it in -500.0..9000.0 } ?: when (setting) {
             Setting.Rockies -> 1700.0
+            Setting.GreatBasin -> 1500.0
             Setting.Southwest -> 900.0
             Setting.Plains, Setting.Midwest, Setting.HillCountry, Setting.Appalachia -> 300.0
             else -> 50.0

@@ -128,6 +128,7 @@ class SettingChoiceTest {
         assertEquals("Austin", listOf(1, 2, 12), months(30.27, -97.74))
         assertEquals("Des Moines", listOf(1, 2, 3, 4, 11, 12), months(41.59, -93.62))
         assertEquals("Evansville", listOf(1, 2, 3, 12), months(37.97, -87.57))
+        assertEquals("Ely", listOf(1, 2, 3, 4, 11, 12), months(39.25, -114.89))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -149,6 +150,10 @@ class SettingChoiceTest {
 
     private companion object {
         const val SURE = """
+Ely NV | 39.25 | -114.89 | 1962 | greatbasin
+Eureka NV | 39.51 | -115.96 | 1970 | greatbasin
+Winnemucca NV | 40.97 | -117.74 | 1310 | greatbasin
+Tonopah NV | 38.07 | -117.23 | 1840 | greatbasin
 Austin TX | 30.27 | -97.74 | 150 | hillcountry
 San Antonio TX | 29.42 | -98.49 | 200 | hillcountry
 Honolulu HI | 21.31 | -157.86 | 5 | hawaii
@@ -331,6 +336,25 @@ Sonora CA | 37.98 | -120.38 | 545 | california
 """
 
         const val DOUBTFUL = """
+Fallon NV | 39.47 | -118.78 | 1208 | greatbasin
+Carson City NV | 39.16 | -119.77 | 1463 | greatbasin
+Wendover UT | 40.74 | -114.03 | 1330 | greatbasin
+Tooele UT | 40.53 | -112.30 | 1540 | greatbasin
+Delta UT | 39.35 | -112.58 | 1415 | greatbasin
+Milford UT | 38.40 | -113.01 | 1510 | greatbasin
+Burns OR | 43.59 | -119.05 | 1264 | greatbasin
+Lakeview OR | 42.19 | -120.35 | 1463 | greatbasin
+Nampa ID | 43.58 | -116.56 | 768 | greatbasin
+Baker NV | 39.01 | -114.12 | 1620 | greatbasin
+Ogden UT | 41.22 | -111.97 | 1310 | rockies
+Provo UT | 40.23 | -111.66 | 1387 | rockies
+Pocatello ID | 42.87 | -112.45 | 1360 | rockies
+Bishop CA | 37.36 | -118.40 | 1264 | rockies
+Susanville CA | 40.42 | -120.65 | 1275 | rockies
+Alturas CA | 41.48 | -120.54 | 1332 | rockies
+Minden NV | 38.95 | -119.77 | 1440 | rockies
+Caliente NV | 37.61 | -114.51 | 1342 | rockies
+Beatty NV | 36.91 | -116.76 | 1008 | southwest
 Dayton OH | 39.76 | -84.19 | 225 | midwest
 Mansfield OH | 40.76 | -82.52 | 380 | midwest
 Lima OH | 40.74 | -84.11 | 265 | midwest
@@ -401,15 +425,15 @@ Casper WY | 42.85 | -106.32 | 1560 | plains
 Great Falls MT | 47.50 | -111.30 | 1010 | plains
 Rapid City SD | 44.08 | -103.23 | 980 | plains
 Spokane WA | 47.66 | -117.43 | 570 | rockies
-Boise ID | 43.62 | -116.20 | 820 | rockies
-Twin Falls ID | 42.56 | -114.46 | 1140 | rockies
+Boise ID | 43.62 | -116.20 | 820 | greatbasin
+Twin Falls ID | 42.56 | -114.46 | 1140 | greatbasin
 Yakima WA | 46.60 | -120.51 | 325 | plains
 Wenatchee WA | 47.42 | -120.31 | 240 | plains
 Bend OR | 44.06 | -121.31 | 1105 | rockies
 Klamath Falls OR | 42.22 | -121.78 | 1250 | rockies
 Medford OR | 42.33 | -122.87 | 420 | northwest
-Reno NV | 39.53 | -119.81 | 1370 | rockies
-Elko NV | 40.83 | -115.76 | 1540 | rockies
+Reno NV | 39.53 | -119.81 | 1370 | greatbasin
+Elko NV | 40.83 | -115.76 | 1540 | greatbasin
 Cedar City UT | 37.68 | -113.06 | 1780 | rockies
 Grand Junction CO | 39.06 | -108.55 | 1400 | southwest
 Flagstaff AZ | 35.20 | -111.65 | 2106 | rockies

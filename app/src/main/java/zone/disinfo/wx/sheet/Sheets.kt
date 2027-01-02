@@ -324,6 +324,7 @@ internal class Sheets(
             "coastal" to "Atlantic Coast",
             "desert" to "Desert Southwest",
             "gulf" to "Gulf Coast",
+            "greatbasin" to "Great Basin",
             "hawaii" to "Hawaii",
             "hillcountry" to "Hill Country",
             "midwest" to "Midwest",
