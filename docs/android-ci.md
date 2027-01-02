@@ -6,6 +6,9 @@ against the producer's SHA-256 manifest. Device jobs invoke AndroidJUnitRunner
 directly, so they do not configure Gradle, compile the app again, or create a new
 signing key. Only the build runner writes the Gradle cache.
 
+The unit tests run in that first job too, three at a time (`app/build.gradle.kts`). Most of their time goes into printing every city, so each new city makes them longer: with twenty the
+job takes 20 of its 30 minutes. If it comes near them, look for the slowest class first (`app/build/test-results`).
+
 ## Required lanes
 
 - `debug`: first runs 17 targeted slider, command-ownership, actual-radio and
