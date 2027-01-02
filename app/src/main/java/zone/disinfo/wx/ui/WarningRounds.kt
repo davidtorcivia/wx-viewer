@@ -3,7 +3,6 @@ package zone.disinfo.wx.ui
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -16,20 +15,21 @@ internal class WarningRounds(private val scope: CoroutineScope, private val paus
     /** The map is in front, or has just got its land. */
     fun begin() {
         round?.cancel()
-        round = scope.launch {
-            while (isActive) {
-                ask()
-                pause()
-            }
-        }
+        round = scope.launch { askInRounds(pause, ask) }
     }
 
     fun rest() {
         round?.cancel()
         round = null
     }
+}
 
-    private companion object {
-        const val EVERY_MILLIS = 120_000L
+private const val EVERY_MILLIS = 120_000L
+
+/** First asks, then waits. For a map whose rounds end and begin with its being in front anyway. */
+internal suspend fun askInRounds(pause: suspend () -> Unit = { delay(EVERY_MILLIS) }, ask: () -> Unit) {
+    while (true) {
+        ask()
+        pause()
     }
 }

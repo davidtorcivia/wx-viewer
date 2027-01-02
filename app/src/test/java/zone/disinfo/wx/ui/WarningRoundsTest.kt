@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -42,5 +43,16 @@ class WarningRoundsTest {
         assertEquals(2, asked)
         goOn()
         assertEquals(3, asked)
+    }
+
+    @Test
+    fun thePaintedMapAsksBeforeItWaitsToo() {
+        val round = scope.launch { askInRounds({ pause.await() }) { asked++ } }
+        assertEquals("the map comes to the front", 1, asked)
+        goOn()
+        assertEquals(2, asked)
+        round.cancel()
+        goOn()
+        assertEquals("it has gone", 2, asked)
     }
 }

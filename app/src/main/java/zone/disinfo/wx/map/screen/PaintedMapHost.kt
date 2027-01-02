@@ -86,6 +86,7 @@ import zone.disinfo.wx.map.words.World
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarFrame
 import zone.disinfo.wx.ui.RadarMapCache
+import zone.disinfo.wx.ui.askInRounds
 import zone.disinfo.wx.ui.loadRadarFrames
 import zone.disinfo.wx.ui.loadRadarGrid
 import zone.disinfo.wx.ui.loadRadarPixels
@@ -621,17 +622,13 @@ internal class PaintedMapHost(
                 if (layer == MapLayer.LIGHTNING) bolts.refresh()
                 // What is on the glass comes first; then it is asked what else there is.
                 if (kept && !layer.always) offer.refresh(layer, alone = true) else offering()
-                if (warningsAt == null) warn()
                 fade()
                 delay(60_000)
+                // The request for the warnings failed: once more, and not only with the next round.
+                if (warningsAt == null) warn()
             }
         }
-        launch {
-            while (true) {
-                delay(120_000)
-                warn()
-            }
-        }
+        launch { askInRounds { warn() } }
         launch {
             var quiet = 0
             while (true) {

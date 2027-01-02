@@ -188,11 +188,13 @@ class MainActivity : ComponentActivity() {
         val known =
             try {
                 val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+                // A phone without one of them still has the fix of the other.
                 listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                    .filter { it in manager.allProviders }
                     .mapNotNull { manager.getLastKnownLocation(it) }
                     .maxByOrNull { it.time }
-            } catch (_: Exception) {
-                // The permission has just gone, or this phone has no such provider.
+            } catch (_: SecurityException) {
+                // The permission has just gone.
                 null
             }
         val does = FixAtOpening.of(model.state.settings.currentPlace?.updatedAt, known?.time, System.currentTimeMillis())
