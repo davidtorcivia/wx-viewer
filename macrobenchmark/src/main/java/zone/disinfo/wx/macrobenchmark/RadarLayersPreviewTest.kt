@@ -478,8 +478,15 @@ class RadarLayersPreviewTest {
     private fun coldStart(layer: String = "Radar") {
         shell("am force-stop $target")
         launch()
-        pages.openPlainRadar(layer)
-        awaitSelected(layer)
+        try {
+            pages.openPlainRadar(layer)
+            awaitSelected(layer)
+        } catch (failure: Throwable) {
+            // Artifacts are not always at hand: what stood on the glass goes into the log of the lane.
+            runCatching { screenshot("cold-start-failed", requireRadar = false) }
+            reportFailure(failure, "cold-start-failed")
+            throw failure
+        }
     }
     private fun launch() {
         context.startActivity(Intent().setComponent(ComponentName(target, "zone.disinfo.wx.MainActivity"))
