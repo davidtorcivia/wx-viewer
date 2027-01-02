@@ -1,6 +1,8 @@
 package zone.disinfo.wx.sheet
 
 import android.graphics.Bitmap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -214,6 +216,32 @@ class SheetSourceTest {
         page.forecast = told()
         press.whole(2f)
         until("it does not come back") { worn(20_000) == "d1" && worn(20_001) == "d1" }
+    }
+
+    /** On a phone without a press the days may be printed just before the first picture stands, and until then no dress is read. Such a print must not be filed as dressed, or it would hang there bare for good. */
+    @Test
+    fun aPrintMadeWithoutTheDressIsNotFiledAsDressed() {
+        val dress = SheetKit().apply { picture(20, 20, 0xff4020ff.toInt()) }.file(fourth)
+        val here = Thread.currentThread()
+        val printed = CountDownLatch(1)
+        val stands = CountDownLatch(1)
+        val slow = object : PictureCase by pictures {
+            override fun bitmap(picture: Pixels): Bitmap {
+                // The first picture stands between the print of the first day and its filing.
+                if (Thread.currentThread() === here) printed.await(60, TimeUnit.SECONDS)
+                else if (printed.count > 0) {
+                    printed.countDown()
+                    stands.await(60, TimeUnit.SECONDS)
+                }
+                return pictures.bitmap(picture)
+            }
+        }
+        val s = SheetSource("sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, slow, dress = { SheetDress("d1", { throw it }) { dress } }, kept = { { true } }).also { open += it }
+        page.measure = window()
+        assertNotNull(s.still(s.still(0f)))
+        stands.countDown()
+        until("the days do not hang") { page.prints.size == 3 }
+        assertEquals("the first is bare, and those after it are not", listOf(1, 2), page.prints.values.groupBy { it.look.dress }.let { listOf(it[null]?.size, it["d1"]?.size) })
     }
 
     /** What the letters ask of the first hour is read before the page has the land, and that of every other hour by a worker soon after, with a press or without one: the page itself never waits for it. */

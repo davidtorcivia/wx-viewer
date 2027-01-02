@@ -161,9 +161,10 @@ internal class SheetSource(
             val place = SheetPlace(whole.left, whole.top, whole.width, whole.height * share, emptyList(), whole.foot)
             val (w, h) = size(seat, share, if (day.day == DayAt.EVE) WHOLE else DAY)
             val state = lie.hours.state(day.hour.toFloat())
-            val picture = pictures.bitmap(finished(state, place, w, h))
+            val (dots, isDressed) = finished(state, place, w, h)
+            val picture = pictures.bitmap(dots)
             // It is kept as what it is: without the dress if that could not be worn yet, so that the next round makes it again.
-            val look = if (wears(state)) day.look else day.look.copy(dress = null)
+            val look = if (isDressed) day.look else day.look.copy(dress = null)
             synchronized(door) { if (!closed) page.prints[day.day] = DayPrint(picture, share, look, printed = true) }
         }
         // Still no press: then a finished picture is what this phone shows, and it is made finer.
@@ -203,7 +204,7 @@ internal class SheetSource(
         val lie = lie(::state) ?: return null
         val state = state(lie.hours)
         val (w, h) = size(lie.seat, 1f, if (look.isFine) WHOLE else FIRST)
-        return pictures.bitmap(finished(state, lie.seat.place, w, h)).also { told() }
+        return pictures.bitmap(finished(state, lie.seat.place, w, h).first).also { told() }
     }
 
     /** Whether the dress is worn in this [state]. It is read only when one picture stands already, and one that cannot be worn is none. */
@@ -215,18 +216,18 @@ internal class SheetSource(
         false
     }
 
-    /** Without the chip. */
-    private fun finished(state: SheetState, place: SheetPlace, width: Int, height: Int): Pixels {
-        if (!wears(state)) return pack().still(state.copy(dress = false), place, width, height)
+    /** Without the chip; and whether the dress is worn in it. That is asked only once, for the answer may be another a moment later. */
+    private fun finished(state: SheetState, place: SheetPlace, width: Int, height: Int): Pair<Pixels, Boolean> {
+        if (!wears(state)) return pack().still(state.copy(dress = false), place, width, height) to false
         return try {
-            pack().still(state, place, width, height)
+            pack().still(state, place, width, height) to true
         } catch (e: PackRefused) {
             if (e.why == Refusal.Closed) throw e
             // Only if the land can be printed without it was it the dress. If not, this throws what is wrong with the land.
             pack().still(state.copy(dress = false), place, width, height).also {
                 Log.w(TAG, "The dress of $land is taken off", e)
                 pack().undress(e)
-            }
+            } to false
         }
     }
 
