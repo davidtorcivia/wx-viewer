@@ -8,6 +8,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.city.press.Pixels
@@ -43,6 +44,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, val parts: Lis
     /* ------------------------------------------------------------ the dress of a day */
 
     @Volatile private var given: SheetDress? = null
+    @Volatile private var worn: SheetDress? = null
 
     /** The dress, once somebody has read it. */
     @Volatile var robe: Robe? = null
@@ -54,6 +56,8 @@ internal class SheetFile(file: ByteArray, private val store: Int, val parts: Lis
     /** A picture of it is broken: the land goes on as on any day. */
     fun undress() {
         robe = null
+        worn?.refused(PackRefused(Refusal.Damaged, "a picture of the dress of $land"))
+        worn = null
     }
 
     fun isOfDress(part: Int): Boolean = part >= parts.size
@@ -73,7 +77,13 @@ internal class SheetFile(file: ByteArray, private val store: Int, val parts: Lis
         // Whatever comes of it, it is asked only once.
         given = null
         open()
-        robe = SheetReader.dress(dress.read(), this).also { laid = it }
+        robe = try {
+            SheetReader.dress(dress.read(), this).also { laid = it }
+        } catch (e: PackRefused) {
+            dress.refused(e)
+            throw e
+        }
+        worn = dress
         return true
     }
 

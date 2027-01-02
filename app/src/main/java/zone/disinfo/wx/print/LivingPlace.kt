@@ -32,8 +32,6 @@ import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.diag.WxDiag
-import zone.disinfo.wx.dress.DressBase
-import zone.disinfo.wx.dress.DressKind
 import zone.disinfo.wx.dress.PageDress
 
 /**
@@ -128,7 +126,7 @@ internal fun LivingPlace(
     glass: LivingGlass? = null,
     visible: Boolean = true,
     surfaceVisible: Boolean = visible,
-    /** What the page wears on some days. */
+    /** What the page wears on some days. The [engine] has it too; here it only says when the city is to be opened again. */
     dress: PageDress? = null,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
@@ -225,7 +223,7 @@ internal class CityScene(private val change: SceneChange, private val cities: Ci
         var made: SceneSource? = null
         try {
             // The engine may read for seconds.
-            withContext(Dispatchers.Default) { made = engine.scene(pack, dress?.wear(DressBase(DressKind.City, pack.city, pack.sha256))) }
+            withContext(Dispatchers.Default) { made = engine.scene(pack) }
             made?.let { return PackScene(it) { e -> cities.refuse(pack, e.why) } }
             pack.close()
             return null

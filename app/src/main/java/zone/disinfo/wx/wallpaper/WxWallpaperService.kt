@@ -32,6 +32,9 @@ import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.SettingsStore
 import zone.disinfo.wx.data.WeatherRepository
+import zone.disinfo.wx.dress.Dresses
+import zone.disinfo.wx.dress.PageDress
+import zone.disinfo.wx.dress.baseOf
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.PackScene
 import zone.disinfo.wx.print.SceneHost
@@ -40,6 +43,7 @@ import zone.disinfo.wx.print.SceneSource
 import zone.disinfo.wx.sheet.Sheets
 import zone.disinfo.wx.sheet.press.SheetGrain
 import zone.disinfo.wx.ui.city.DayPart
+import zone.disinfo.wx.ui.city.PageStory
 import zone.disinfo.wx.ui.city.SeenPictures
 import zone.disinfo.wx.ui.city.pageStory
 
@@ -76,6 +80,8 @@ class WxWallpaperService : WallpaperService() {
         private var mountedKind: String? = null
         private var mountedLand: String? = null
         private var mountedSheet: String? = null
+        /** What the scene wears that stands here. */
+        @Volatile private var dress: PageDress? = null
         private var surfaceWidth = 0
         private var surfaceHeight = 0
         private var visible = false
@@ -97,6 +103,13 @@ class WxWallpaperService : WallpaperService() {
                 Sheets.of(app).arrived.drop(1).collect {
                     // A sheet that stands here may be the one before the one that has just come.
                     if (mountedKind == "sky" || mountedKind == "sheet" && mountedLand?.let { Sheets.of(app).standing(it) } != mountedSheet) reloadScene()
+                }
+            }
+            scope.launch {
+                Dresses.of(app).arrived.drop(1).collect {
+                    if (dress?.isAnother() == true) reloadScene()
+                    // It may also have been switched off.
+                    else main.post { host?.wake() }
                 }
             }
             reloadScene()
@@ -211,7 +224,10 @@ class WxWallpaperService : WallpaperService() {
                 val cached = runCatching { WeatherRepository(app, server).cachedForecast(place) }.getOrNull()
                 val now = System.currentTimeMillis()
                 val story = pageStory(place, cached?.forecast, null, emptyList(), settings.displayUnits, now)
-                val forecast = CityForecast(story.sky, days = emptyList())
+                Dresses.of(app).keepIfUntold(settings.holidays)
+                val wears = PageDress(Dresses.of(app), story.axis)
+                dress = wears
+                val forecast = forecast(story, wears)
                 page.forecast = forecast
 
                 val skyColors = fallbackSkyColors(story.sky)
@@ -224,7 +240,7 @@ class WxWallpaperService : WallpaperService() {
                     )
                 }.getOrNull()
 
-                val (kind, inner) = openSource(place, forecast)
+                val (kind, inner) = openSource(place, forecast, wears)
                 mountedKind = kind
                 val wrapped = WallpaperSceneSource(inner, cachedStill, skyColors)
                 withContext(Dispatchers.Main) {
@@ -254,16 +270,29 @@ class WxWallpaperService : WallpaperService() {
             val forecastData = bundle?.forecast ?: cached?.forecast
             val now = System.currentTimeMillis()
             val story = pageStory(place, forecastData, bundle?.nowcast, emptyList(), settings.displayUnits, now, bundle?.air)
-            page.forecast = CityForecast(story.sky, days = emptyList())
+            val wears = dress
+            wears?.hours = story.axis
+            page.forecast = forecast(story, wears)
             main.post { host?.wake() }
+            // Another day is near, or what was to be worn has come.
+            if (wears?.isAnother() == true) reloadScene()
+            // Not before something stands here: no first picture waits for a dress.
+            else if (source != null) {
+                val cities = Cities.of(app)
+                val sheets = Sheets.of(app)
+                Dresses.of(app).look(baseOf(place, cities, sheets), settings.places.mapNotNull { baseOf(it, cities, sheets) })
+            }
         }
 
-        private suspend fun openSource(place: Place, initialForecast: CityForecast): Pair<String, SceneSource?> {
+        private fun forecast(story: PageStory, wears: PageDress?) =
+            CityForecast(wears?.let { story.sky.keeping(it.kept(story.axis)) } ?: story.sky, days = emptyList())
+
+        private suspend fun openSource(place: Place, initialForecast: CityForecast, wears: PageDress): Pair<String, SceneSource?> {
             val app = applicationContext
             val cities = Cities.of(app)
             val pack = runCatching { cities.open(place) }.getOrNull()
             if (pack != null) {
-                val engine = CityEngine(page, File(app.cacheDir, "city"), AssetStock(app), { page.forecast ?: initialForecast })
+                val engine = CityEngine(page, File(app.cacheDir, "city"), AssetStock(app), { page.forecast ?: initialForecast }, wardrobe = wears.wardrobe)
                 val made = runCatching { engine.scene(pack) }.getOrNull()
                 if (made != null) return "city" to PackScene(made) { e -> cities.refuse(pack, e.why) }
                 pack.close()
@@ -273,7 +302,7 @@ class WxWallpaperService : WallpaperService() {
             if (land != null && !sheets.isPending(land)) {
                 mountedLand = land
                 mountedSheet = sheets.standing(land)
-                return "sheet" to sheets.source(land, place.lat, page) { page.forecast ?: initialForecast }
+                return "sheet" to sheets.source(land, place.lat, page, wears) { page.forecast ?: initialForecast }
             }
             return "sky" to null
         }

@@ -83,8 +83,6 @@ class DressesTest {
         line(rockies, "christmas", """[{"on": "12-24"}, {"on": "12-25"}]""", snow) to snow,
     )
 
-    private fun Dresses.of(base: DressBase, page: PageHours) = of(base) { page }
-
     private fun here() = folder.list().orEmpty().filter { it.endsWith(".dress") }.map { it.substringBefore('.') }.toSet()
     private fun asked() = server.asked.map { it.path.substringAfterLast('/').substringBefore('.') }
 
@@ -149,15 +147,16 @@ class DressesTest {
         hostAll()
         dresses.keep(true)
         look()
-        val dress = dresses.of(nyc, page("2027-10-30T22:00"))!!
+        val saturday = page("2027-10-30T22:00")
+        val dress = dresses.of(nyc, saturday)!!
         assertEquals("halloween", dress.day)
         assertEquals(PackKit.sha(halloween), dress.sha256)
         assertArrayEquals(halloween, dress.read())
-        assertEquals((2..25).toList(), (0..240).filter { dress.isWorn(it.toDouble()) })
+        assertEquals((2..25).toList(), (0..240).filter { dress.kept(saturday)(it.toDouble()) })
         assertNull("ten days are a page, and it is further off", dresses.of(nyc, page("2027-10-20T12:00")))
         assertNull("it is over", dresses.of(nyc, page("2027-11-01T00:00")))
         // The same hour on a phone elsewhere changes nothing: the zone is that of the place.
-        assertEquals(true, dresses.of(nyc, PageHours(at("2027-10-31T00:00", "America/New_York"), ZoneId.of("America/New_York")))!!.isWorn(0.0))
+        assertEquals(true, PageHours(at("2027-10-31T00:00", "America/New_York"), ZoneId.of("America/New_York")).let { dresses.of(nyc, it)!!.kept(it)(0.0) })
     }
 
     @Test
@@ -191,10 +190,11 @@ class DressesTest {
         look()
         assertEquals("all of them, also where it costs money", names.toSet(), here().map { it.removePrefix("nyc-") }.toSet())
         for (i in names.indices) {
-            val noon = dresses.of(nyc, page("2027-12-${dates[i]}T12:00"))!!
+            val day = page("2027-12-${dates[i]}T12:00")
+            val noon = dresses.of(nyc, day)!!
             assertEquals(names[i], noon.day)
             assertArrayEquals(bytes(20 + i), noon.read())
-            assertEquals((4..11).toList(), (0..240).filter { noon.isWorn(it.toDouble()) })
+            assertEquals((4..11).toList(), (0..240).filter { noon.kept(day)(it.toDouble()) })
             assertEquals("over at midnight", names.getOrNull(i + 1), dresses.of(nyc, page("2027-12-${dates[i] + 1}T00:00"))?.day)
         }
     }
@@ -326,11 +326,15 @@ class DressesTest {
         dresses.keep(true)
         look()
         val dress = PageDress(dresses, page("2027-10-30T20:00"))
-        val worn = dress.wear(nyc)!!
-        fun hours() = (0..240).filter { worn.isWorn(it.toDouble()) }
-        assertEquals((4..27).toList(), hours())
+        // The forecast is there before its scene, and asks all the same.
+        val first = dress.kept(dress.hours)
+        fun hours(kept: (Double) -> Boolean = dress.kept(dress.hours)) = (0..240).filter { kept(it.toDouble()) }
+        assertEquals("nothing is worn yet", emptyList<Int>(), hours(first))
+        dress.wear(nyc)!!
+        assertEquals((4..27).toList(), hours(first))
         dress.hours = page("2027-10-30T23:00")
         assertEquals((1..24).toList(), hours())
+        assertEquals("the forecast before it still counts by its own hours", (4..27).toList(), hours(first))
         assertEquals("a picture of such an hour is not remembered", listOf(false, true, true, false), listOf(0f, 1f, 24.5f, 25f).map(dress::isWorn))
         assertFalse("nothing need be opened again", dress.isAnother())
         dress.hours = page("2027-11-01T00:00")
@@ -365,8 +369,39 @@ class DressesTest {
         assertTrue(dress.isAnother())
         // A broken one: the press goes on without it, and nothing is opened again for that.
         dress.turn()
-        dress.wear(nyc)!!.refuse(Refusal.Damaged)
+        val kept = dress.kept(page("2027-10-31T12:00"))
+        val last = dress.wear(nyc)!!
+        assertTrue(kept(0.0))
+        last.refuse(Refusal.Damaged)
+        assertFalse("bare at once", kept(0.0))
         assertFalse(dress.isAnother())
+    }
+
+    /** What the two presses are handed: the file with its checksum, and a way to say that it is no good. */
+    @Test
+    fun eachPressGetsTheFileOfItsOwnPackAndMayRefuseIt() {
+        hostAll()
+        dresses.keep(true)
+        look(nyc, listOf(rockies))
+        clock = at("2027-12-20T12:00", "America/Denver")
+        look(nyc, listOf(rockies))
+        val dress = PageDress(dresses, page("2027-12-24T12:00", "America/Denver"))
+        assertNull("of another file of the land", dress.ofLand("rockies", "00".repeat(32)))
+        val given = dress.ofLand("rockies", rockies.sha256)!!
+        assertEquals(PackKit.sha(snow), given.sha256)
+        assertArrayEquals(snow, given.read())
+        given.refused(PackRefused(Refusal.Damaged, "a picture"))
+        assertNull("it is not given again", dress.ofLand("rockies", rockies.sha256))
+        // A city's is opened as it is handed in, and these bytes are no pack.
+        clock = at("2027-10-30T12:00", "America/New_York")
+        look()
+        val city = PageDress(dresses, page("2027-10-31T12:00"))
+        val pack = PackKit.pack(PackKit.words("numbers", "a city")) { put("city", "nyc") }.let { zone.disinfo.wx.city.CityPack.open(it, nyc.sha256) }
+        val no = assertThrows(PackRefused::class.java) { city.wardrobe.dress(pack) }
+        assertTrue(city.kept(city.hours)(0.0))
+        city.wardrobe.refused(no)
+        assertFalse(city.kept(city.hours)(0.0))
+        assertNull(city.wardrobe.dress(pack))
     }
 
     @Test

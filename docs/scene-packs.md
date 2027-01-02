@@ -102,7 +102,7 @@ who comes by the weather but for those in `stay`, and for the whole day whoever 
 - The reader refuses with the words above: another pack `Checksum`, a newer dress `Engine`, a broken one `Damaged`, and that for the whole file at once, so that it never breaks in the middle of an evening. The city goes on without it.
 
 `CityDressTest` holds two small dresses, made for it alone, against the web press (`values-dress-<city>.json.gz`: all numbers of the last pass, the palette, who is there), and the undressed hours against the city without one.
-`scripts/cities/kit_golden.js` takes a dress as its last word. Not yet there: the days and their rules, the list of dresses, fetching, the switch.
+`scripts/cities/kit_golden.js` takes a dress as its last word. The days and their rules, the list, the fetching, the switch and who hands both in: [holidays](holidays.md).
 
 ## Fetching
 

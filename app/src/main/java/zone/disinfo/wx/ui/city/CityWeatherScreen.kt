@@ -50,7 +50,6 @@ import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.dress.Dresses
 import zone.disinfo.wx.dress.PageDress
-import zone.disinfo.wx.dress.PageHours
 import zone.disinfo.wx.print.LivingGlass
 import zone.disinfo.wx.print.LivingPlace
 import zone.disinfo.wx.print.NoScene
@@ -145,7 +144,10 @@ internal fun CityWeatherScreen(
     val story = told.second
     val page = remember(place.id) { CityPage() }
     // Words may change under a picture; another sky goes into the city that is there.
-    val forecast = remember(page, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky, days = days(story)) }
+    val dresses = remember { Dresses.of(context) }
+    val hoursNow = story.axis
+    val dress = remember(page) { PageDress(dresses, hoursNow) }
+    val forecast = remember(page, hoursNow, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky.keeping(dress.kept(hoursNow)), days = days(story)) }
     val newest by rememberUpdatedState(forecast)
     val cities = remember { Cities.of(context) }
     val sheets = remember { Sheets.of(context) }
@@ -160,14 +162,11 @@ internal fun CityWeatherScreen(
         state.networkAvailability != zone.disinfo.wx.data.NetworkAvailability.OFFLINE &&
             ((wantCity && cities.isPending(place)) || (land != null && !landReady))
     }
-    val engine = remember(page, land) { if (land == null) SceneEngine.here(context, page) { newest } else null }
+    val engine = remember(page, land) { if (land == null) SceneEngine.here(context, page, dress.wardrobe) { newest } else null }
     // Key strictly on (page, land, landReady) — NEVER on sheetsArrived — so background downloads for other saved places never reset the active scene.
     // And on what it wears, which changes only when the page itself has said so.
-    val dresses = remember { Dresses.of(context) }
-    val hoursNow = PageHours(story.hours.first().time, story.zone)
-    val dress = remember(page) { PageDress(dresses, hoursNow) }
     val dressTurn by dress.turned.collectAsState()
-    val river = remember(page, land, landReady, if (land == null) 0 else dressTurn) { if (land == null || !landReady) NoScene else sheets.source(land, place.lat, page, dress::wear) { newest } }
+    val river = remember(page, land, landReady, if (land == null) 0 else dressTurn) { if (land == null || !landReady) NoScene else sheets.source(land, place.lat, page, dress) { newest } }
     LaunchedEffect(active, surfaceVisible, wantCity, land, landReady, scenePending) {
         WxDiag.log("wx_screen", "active=$active surfVis=$surfaceVisible wantCity=$wantCity land=${land != null} landReady=$landReady pending=$scenePending")
     }

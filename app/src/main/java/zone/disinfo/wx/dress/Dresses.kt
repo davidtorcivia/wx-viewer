@@ -40,20 +40,31 @@ internal object DressHost {
 }
 
 /**
- * What a press is given beside its pack: one file, and for every hour of the page whether it is worn then. The press learns no date
- * from it. [day] is a name for logs and tests and is shown nowhere.
+ * What a page wears over its pack: one file, and for every hour of the page whether it is worn then. The press gets both by [PageDress] and learns no date
+ * from them. [day] is a name for logs and tests and is shown nowhere.
  */
 internal class Dress(
     val day: String,
     val sha256: String,
-    /** By the hours of the page as its forecast counts them now, 0 is the first; after another forecast it may answer otherwise. Cheap enough to ask with every picture, from any thread. */
-    val isWorn: (Double) -> Boolean,
+    private val days: DressDays,
+    /** The switch in the settings, as it stands now. */
+    private val isOn: () -> Boolean,
     private val bytes: () -> ByteArray,
     private val refused: (Refusal) -> Unit,
 ) {
     /** It could not be read: it was let go meanwhile, or spoilt on the disk. */
     @Volatile var isLost = false
         private set
+    @Volatile private var isRefused = false
+
+    /**
+     * Whether it is worn at an hour of a page that has these [hours], 0 is the first. What is asked here is reckoned once, so that the answer may be asked for with every picture, from any thread.
+     * Once it is switched off or refused, the answer is no, whatever is open.
+     */
+    fun kept(hours: PageHours): (Double) -> Boolean {
+        val on = days.on(hours)
+        return { hour -> !isRefused && on(hour) && isOn() }
+    }
 
     /** The whole file, whose checksum has been found right. To be called when an hour is dressed and the first picture stands, on a worker. Throws [PackRefused]. */
     fun read(): ByteArray = try {
@@ -64,7 +75,10 @@ internal class Dress(
     }
 
     /** Says that it was refused while it was read: then it is not given again, unless only memory was short. The page goes on without it. From any thread. */
-    fun refuse(why: Refusal) = refused(why)
+    fun refuse(why: Refusal) {
+        isRefused = true
+        refused(why)
+    }
 }
 
 /**
@@ -108,6 +122,11 @@ internal class Dresses(
     private fun all(): List<DressEntry> {
         val theirs = fetcher?.listText()?.let { text -> (hosted?.takeIf { it.first == text } ?: DressCatalogue.read(text)?.let { text to it }?.also { hosted = it })?.second }
         return (theirs?.entries.orEmpty() + own.entries).sortedByDescending { it.version }.distinctBy { it.name to it.over }
+    }
+
+    /** The same for somebody who works where no page may be open, as a wallpaper does: what the page has said goes before what he has [read] in the settings, for that may be older. */
+    fun keepIfUntold(read: Boolean) {
+        if (isOn == null) keep(read)
     }
 
     /** The switch. Off, what is being fetched is broken off and all that was fetched goes. */
@@ -166,24 +185,13 @@ internal class Dresses(
         return all().filter { it.days.next(wall(ZoneOffset.ofHours(-12)), until) != null }.sortedBy { it.days.next(wall(ZoneOffset.ofHours(-12)), until) }
     }
 
-    /** What the page with these [hours] wears over [base]: of two days the nearer one. Null on most days. It looks at the disk, so not on the main thread. The hours are asked for again with every picture. */
-    fun of(base: DressBase, hours: () -> PageHours): Dress? {
+    /** What the page with these [hours] wears over [base]: of two days the nearer one. Null on most days. It looks at the disk, so not on the main thread. */
+    fun of(base: DressBase, page: PageHours): Dress? {
         if (isOn != true) return null
-        val page = hours()
         return all().filter { it.over == base && it.sha256 !in broken }
             .mapNotNull { e -> e.days.next(page)?.let { e to it } }.sortedBy { it.second }
             .firstOrNull { (e) -> store.has(e.stored) || isBuiltIn(e) }
-            ?.let { (e) -> Dress(e.day, e.sha256, worn(e.days, hours), { bytes(e) }, { refuse(e, it) }) }
-    }
-
-    /** Reckoned anew only when the page has other hours. Off is off at once, whatever is open. */
-    private fun worn(days: DressDays, hours: () -> PageHours): (Double) -> Boolean {
-        var last = hours().let { it to days.on(it) }
-        return { hour ->
-            val page = hours()
-            val now = last.takeIf { it.first == page } ?: (page to days.on(page)).also { last = it }
-            isOn == true && now.second(hour)
-        }
+            ?.let { (e) -> Dress(e.day, e.sha256, e.days, { isOn == true }, { bytes(e) }, { refuse(e, it) }) }
     }
 
     private fun bytes(entry: DressEntry): ByteArray {

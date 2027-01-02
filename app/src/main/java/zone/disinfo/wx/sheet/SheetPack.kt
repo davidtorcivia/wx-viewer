@@ -1,6 +1,7 @@
 package zone.disinfo.wx.sheet
 
 import java.util.concurrent.Executor
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ScenePress
@@ -18,7 +19,12 @@ internal class SheetFront(val behind: SheetInks, val isLeft: Boolean, val edge: 
 internal class SheetStrip(val ground: Int, val far: Int, val sky: IntArray)
 
 /** What a day lays over a land, `<land>-<day>.dress`. [read] gives its bytes: asked once, by a worker, when an hour that is kept stands on the page and a picture of it is there already. */
-internal class SheetDress(val sha256: String, val read: () -> ByteArray)
+internal class SheetDress(
+    val sha256: String,
+    /** Hears that it was no good, and why: then the land goes on without it. */
+    val refused: (PackRefused) -> Unit = {},
+    val read: () -> ByteArray,
+)
 
 /**
  * A setting, `<land>.sheets`, opened: one place through the whole day, lands/gallery/sheet/FORMAT.md. All it says has been checked. What lies in it, lights, company, shadows, cuts, and how they are

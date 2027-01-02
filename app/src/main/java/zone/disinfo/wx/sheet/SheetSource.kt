@@ -31,20 +31,11 @@ import zone.disinfo.wx.city.press.StripLand
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.city.press.whole
-import zone.disinfo.wx.dress.Dress
-import zone.disinfo.wx.dress.DressBase
-import zone.disinfo.wx.dress.DressKind
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.print.SceneSource
 import zone.disinfo.wx.print.Strokes
-
-/**
- * THE PLACE OF THE DRESS, for a land. Whatever a place wears on a day is handed in here beside its [pack], and nowhere else: docs/holidays.md. The press that can print a dress answers with a pack
- * that knows of it. Until it does, the land is that of every day.
- */
-internal fun dressed(pack: SheetPack, @Suppress("UNUSED_PARAMETER") dress: Dress?): SheetPack = pack
 
 /**
  * One land on one page: finished pictures first, then the press. It [open]s its pack with the first question that needs it, on a worker, and closes it. As soon as the page has a size it says
@@ -58,10 +49,8 @@ internal class SheetSource(
     /** Those who read for the press, and one for what no picture waits for. */
     private val workers: (many: Int) -> ExecutorService = ::quiet,
     private val programs: ProgramShelf? = null,
-    private val wear: (DressBase) -> Dress? = { null },
-    private val over: (SheetPack, Dress?) -> SheetPack = ::dressed,
-    /** What the next day that is kept lays over this land, if the phone has it. */
-    private val dress: SheetDress? = null,
+    /** What the next day that is kept lays over the land whose file has this checksum, if the phone has it. Asked once, when that is open. */
+    private val dress: (sha256: String) -> SheetDress? = { null },
     /** Of a forecast: whether an hour of its axis belongs to that day, by the date and the clock of the place at that hour, not by today's. */
     private val kept: (CityForecast) -> (Double) -> Boolean = { { false } },
 ) : SceneSource {
@@ -81,8 +70,8 @@ internal class SheetSource(
             if (closed) throw PackRefused(Refusal.Closed, "$land was let go")
             pack?.let { return it }
         }
-        val made = open().let { over(it, wear(DressBase(DressKind.Land, land, it.sha256))) }
-        dress?.let(made::wear)
+        val made = open()
+        dress(made.sha256)?.let(made::wear)
         synchronized(door) {
             if (!closed) return made.also { pack = it }
         }

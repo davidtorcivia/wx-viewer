@@ -225,6 +225,9 @@ internal class Hours(
     /** What a city has of [CityNumbers.dress] is worn at this hour. */
     fun isDressed(hour: Double): Boolean = dressed(hour)
 
+    /** The same hours, kept where [by] says so. */
+    fun keeping(by: (Double) -> Boolean) = Hours(start, spells, days, nights, temperatures, gone, until, day, story, by)
+
     fun clock(hour: Double): Double = ((hour + start) % 24 + 24) % 24
 
     /** The clock that sun and moon keep: at hour 0 that of the present minute, from hour 1 on the same as [clock]. */

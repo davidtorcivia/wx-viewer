@@ -12,7 +12,6 @@ import zone.disinfo.wx.city.press.CityEngine
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
-import zone.disinfo.wx.dress.Dress
 import zone.disinfo.wx.city.press.Wardrobe
 
 /** What of a picture moves by itself. */
@@ -111,12 +110,6 @@ internal object NoScene : SceneSource {
  */
 internal fun interface SceneEngine {
     fun scene(pack: CityPack): SceneSource?
-
-    /**
-     * THE PLACE OF THE DRESS, for a city. Whatever a place wears on a day is handed in here beside its pack, and nowhere else: docs/holidays.md. The press that can print a dress answers this
-     * question too. Until it does, the city is that of every day.
-     */
-    fun scene(pack: CityPack, dress: Dress?): SceneSource? = scene(pack)
 
     companion object {
         /**

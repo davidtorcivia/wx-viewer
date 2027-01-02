@@ -26,8 +26,8 @@ The code is in `sheet/`, the press in `sheet/press/`. The word on the format is 
 
 ## The dress of a day
 On a few days a year a land is kept otherwise: a dress, `<land>-<day>.dress`, lies over its sheet and adds who comes that evening (`press/SheetRobe.kt`; chapter 12 of FORMAT.md). It has pictures and a table of its own; the sheet itself is never changed.
-- **Who gives it.** `SheetSource` takes `dress`, a `SheetDress` (checksum and a function that gives the bytes), and `kept`: of a forecast, a function that says for any hour of its axis yes or no. It must go by the date and the clock of the place **at that hour**,
-  not by today's. `SheetHours` puts the answer into `SheetState.dress`. Neither this page nor the press knows a date. Without the two, as it is now, nothing is other than before. **Nobody gives them yet**: days, list, store and switch are not built here.
+- **Who gives it.** `SheetSource` takes `dress`, which for the checksum of the opened sheet has a `SheetDress` (its own checksum, who hears that it was refused, and a function that gives the bytes), and `kept`: of a forecast, a function that says for any hour of its axis yes or no. It must go by the date and the clock of the place **at that hour**,
+  not by today's. `SheetHours` puts the answer into `SheetState.dress`. Neither this page nor the press knows a date. Without the two nothing is other than on any day. `Sheets.source` gives both for a page or a wallpaper: the days, the list, the store and the switch are in [holidays](holidays.md).
 - **When it is read.** When an hour that is kept stands on the page and a first picture of it is there; by a worker, once. It is worn from the picture on for which all of it lies on the chip: nobody comes late into it.
 - **Who is there.** Its own company first; then the land's, but for those who are `gone`, and within the `quiet` hours for all who are not to `stay`. In hours that are not kept the page is that of any day.
 - **What moves** is a row of drawings on whole beats, by whole-number chance: the web press shows the same one at the same moment. Where nothing else moves it asks for seven pictures a second (`Moves.Steps`).

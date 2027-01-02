@@ -12,6 +12,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
@@ -24,9 +25,6 @@ import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
-import zone.disinfo.wx.dress.Dress
-import zone.disinfo.wx.dress.DressBase
-import zone.disinfo.wx.dress.DressKind
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
@@ -101,21 +99,17 @@ class SheetSourceTest {
         assertEquals("one pack for all", 1, opened)
     }
 
-    /** The one place where the press of the lands gets what the page wears: beside the pack, once, and not before the pack is open. */
+    /** Asked with the checksum of the file that was opened, once, and never before that is open. */
     @Test
-    fun theDressIsAskedForWithTheOpenPackAndGoesToTheOnePlaceForIt() {
-        val dress = Dress("christmas", "", { true }, { error("read before an hour is dressed") }, {})
-        val asked = ArrayList<DressBase>()
-        val given = ArrayList<Dress?>()
-        val file = SheetKit.open(SheetKit.sample())
-        val s = SheetSource("sample", 40.0, { file }, page, { told() }, pictures, wear = { asked += it; dress }, over = { pack, d -> given += d; dressed(pack, d) }).also { open += it }
+    fun theDressIsAskedForOnceWithTheOpenPack() {
+        val asked = ArrayList<String>()
+        val s = SheetSource("sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, pictures, dress = { asked += it; SheetDress("") { error("read before an hour is dressed") } }).also { open += it }
         assertEquals(0, asked.size)
         page.measure = window()
         s.still(s.still(0f))
         s.still(s.still(7f))
         s.press({ it.run() }) {}.run { open(); whole() }
-        assertEquals(listOf(DressBase(DressKind.Land, "sample", file.sha256)), asked)
-        assertEquals(listOf<Dress?>(dress), given)
+        assertEquals(listOf("sha"), asked)
     }
 
     @Test
@@ -149,6 +143,7 @@ class SheetSourceTest {
         val kit = SheetKit().apply { picture(20, 20, 0xff4020ff.toInt()) }
         val dress = kit.file(SheetKit.json("""{"kind":"dress","land":"sample","day":"fourth","over":{"id":"sample","sha256":"sha"},"months":[7],"company":[{"id":"fourth.man","who":"woman","part":13,"at":[100,300,200,200],"step":3,"tint":0,"over":1}]}"""))
         var asked = 0
+        val refused = ArrayList<Refusal>()
         // The days on the wall are made by another worker meanwhile.
         val here = Thread.currentThread()
         var last: Pixels? = null
@@ -156,7 +151,7 @@ class SheetSourceTest {
             override fun bitmap(picture: Pixels): Bitmap = pictures.bitmap(picture).also { if (Thread.currentThread() === here) last = picture }
         }
         fun source(bytes: ByteArray) = SheetSource(
-            "sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, mine, dress = SheetDress("") { asked++; bytes }, kept = { told -> assertEquals(12.0, told.hours.start, 0.0); { h -> h < 3 } },
+            "sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, mine, dress = { SheetDress("", { refused += it.why }) { asked++; bytes } }, kept = { told -> assertEquals(12.0, told.hours.start, 0.0); { h -> h < 3 } },
         ).also { open += it }
         fun SheetSource.dot(hour: Float): String {
             assertNotNull(still(still(hour)))
@@ -169,10 +164,12 @@ class SheetSourceTest {
         assertEquals("ff4020", s.dot(1f))
         assertNotEquals("and at four it is any day", "ff4020", s.dot(4f))
         assertEquals(1, asked)
+        assertEquals(emptyList<Refusal>(), refused)
         s.close()
         val broken = source(dress.copyOf(40))
         broken.dot(0f)
         assertNotEquals("one that cannot be worn is none", "ff4020", broken.dot(1f))
+        assertEquals("and whoever keeps it hears of it once", 1, refused.size)
     }
 
     /** What the letters ask of the first hour is read before the page has the land, and that of every other hour by a worker soon after, with a press or without one: the page itself never waits for it. */

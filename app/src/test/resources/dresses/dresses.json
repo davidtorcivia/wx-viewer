@@ -1,0 +1,4 @@
+{"format": 1, "dresses": [
+  {"place": "augusta", "kind": "city", "day": "halloween", "on": [{"on": "10-31"}], "over": "d73bc328a7c336fed2f522a91034324e9bf960cf58dae0a7279561cdc4ca75d4", "bytes": 18447, "sha256": "ac3fa2f122c141e64313c188c6b9458631babb32dd74e7fbf3be80db593a7095", "version": 1},
+  {"place": "lakes", "kind": "land", "day": "thanksgiving", "on": [{"nth": [11, 4, 4]}], "over": "d305767d65a2aebf50c7b8d3830e3fd40fe3a6f359dcfe906b14b1d4c2417d8e", "bytes": 17928, "sha256": "2dc4826e92529889f9da058c63ff0e3f54e92a9e1aa9ce027e2d174cbe4afcca", "version": 1}
+]}
