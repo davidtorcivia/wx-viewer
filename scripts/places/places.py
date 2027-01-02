@@ -23,6 +23,8 @@ LAND_LIMIT, LANDS_LIMIT = 4_000_000, 48_000_000
 LAND_KEYS = ("land", "bytes", "sha256", "version", "bounds")
 # What a place wears on some days: docs/holidays.md. One over a city, one over a region, and all of them together.
 DRESS_LIMITS, DRESSES_LIMIT = {"city": 100_000, "land": 120_000}, 16_000_000
+# In these years no two dresses of one place may be worn at the same hour. DressCatalogueTest.kt holds the same.
+DRESS_YEARS = range(2027, 2037)
 DRESS_KEYS = ("place", "kind", "day", "on", "over", "bytes", "sha256", "version")
 KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km")
 # Every test that goes through the cities of the catalogue.
@@ -126,6 +128,55 @@ def wrong_rules(rules):
         if not right or not all(type(c) in (int, float) for c in (begin, end)) or not (0 <= begin < 24 and 0 < end <= 24 and begin != end):
             return f"{json.dumps(rule)} is no day: holidays/BUILD.md of the art library says how one is told"
     return None
+
+
+def easter(year):
+    """Easter Sunday, as DayRule.Easter reckons it."""
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    n = h + l - 7 * m + 114
+    return datetime.date(year, n // 31, n % 31 + 1)
+
+
+def is_on(rule, date):
+    """Whether [rule] begins on [date], as the DayRules of DressDays.kt say it."""
+    if "on" in rule:
+        return f"{date:%m-%d}" == rule["on"]
+    if "nth" in rule:
+        month, weekday, n = rule["nth"]
+        if date.month != month or date.isoweekday() % 7 != weekday:
+            return False
+        return (date + datetime.timedelta(7)).month != month if n < 0 else (date.day - 1) // 7 + 1 == n
+    if "easter" in rule:
+        return date == easter(date.year) + datetime.timedelta(rule["easter"])
+    return f"{date:%Y-%m-%d}" in rule["dates"]
+
+
+def worn_hours(rules):
+    """From when to when a dress with these rules is worn in DRESS_YEARS, by the clock on the wall; what ends at an hour does not hold at it."""
+    begin, end = datetime.datetime(DRESS_YEARS[0], 1, 1), datetime.datetime(DRESS_YEARS[-1] + 1, 1, 1)
+    spans = []
+    # What begins on the last evening before may still go on.
+    for day in range(-1, (end - begin).days):
+        date = begin + datetime.timedelta(day)
+        for rule in rules:
+            if is_on(rule, date.date()):
+                clock, to = rule.get("from", 0), rule.get("to", 24)
+                spans.append((date + datetime.timedelta(hours=clock), date + datetime.timedelta(hours=to if to > clock else to + 24)))
+    return [(max(a, begin), min(b, end)) for a, b in spans if b > begin and a < end]
+
+
+def both_worn(dresses):
+    """Of each two dresses of one place that would be worn at the same hour: their names, and the first such moment."""
+    hours = [(f"{d['place']}-{d['day']}", d["place"], worn_hours(d["on"])) for d in dresses]
+    found = []
+    for i, (one, place, mine) in enumerate(hours):
+        for other, elsewhere, theirs in hours[i + 1:]:
+            if place == elsewhere and (both := [max(a, c) for a, b in mine for c, d in theirs if max(a, c) < min(b, d)]):
+                found.append((one, other, min(both)))
+    return found
 
 
 def kilometres(a, b):
@@ -431,6 +482,8 @@ def add_dresses(app, args, test, heads):
             if name in new:
                 wrong.append(f"{file.name}: {name} is there twice")
             new[name], files[app.dresses / f"{name}.dress"] = line, data
+    for one, other, first in both_worn({**worn, **new}.values()):
+        wrong.append(f"{one} and {other} would both be worn on {first:%Y-%m-%d}, from {first:%H:%M} on: strike the date from the one that gives way (docs/holidays.md)")
     total = sum(d["bytes"] for d in {**worn, **new}.values())
     if total > DRESSES_LIMIT:
         wrong.append(f"all dresses together would be {total:,} bytes, over the limit of {DRESSES_LIMIT:,}: the owner of the app decides what goes or whether it may grow")

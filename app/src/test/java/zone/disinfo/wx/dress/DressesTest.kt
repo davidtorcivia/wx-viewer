@@ -179,7 +179,7 @@ class DressesTest {
         assertEquals("newyear", dresses.of(nyc, page("2027-12-23T12:00"))!!.day)
     }
 
-    /** Some feasts have a file for each evening, and with the other days of a winter a place has a dozen. */
+    /** Some feasts have a file for each evening, and with the other days of its year a place has thirteen and more. */
     @Test
     fun aFeastOfManyEveningsChangesItsDressWithEachOfThem() {
         val names = (1..8).map { "hanukkah$it" } + listOf("solstice", "christmaseve", "christmas", "kwanzaa")

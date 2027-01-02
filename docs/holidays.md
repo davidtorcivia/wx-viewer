@@ -18,6 +18,8 @@ The rules stand in the head of the file under `on`, or in the library's list bes
 | `{"easter": -47}` | so many days from Easter Sunday |
 | `{"dates": ["2027-02-06"]}` | days that no rule gives, one by one |
 
+**No two dresses of one place may be worn at the same hour**, in any year from 2027 to 2036: whoever makes them strikes the date from the one that gives way (Christmas on 24 and 25 December goes first, then New Year on 31 December and 1 January, then all others), for the app has no rule for it and `add` refuses such a pair.
+
 Each may have `from` and `to`, hours of the clock: `{"on": "01-01", "to": 3}` is New Year until three in the morning. If `to` is not after `from`, it goes on past midnight. Date and clock are those of the **place**, never of the phone. `DressDays` reckons this, and
 `scripts/ci/fixtures/dress-days.json` holds app and tool to the same rules. A kind of rule that the app does not know makes it refuse the whole list, so a new kind needs a new `format`.
 

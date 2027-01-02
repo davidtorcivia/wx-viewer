@@ -1,6 +1,7 @@
 package zone.disinfo.wx.dress
 
 import java.io.File
+import java.time.LocalDate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -44,7 +45,7 @@ class DressCatalogueTest {
         assertNull("twice the same", read(line(), line { put("version", 3) }))
         assertNull("a city and a land under one name", read(line(), line { put("kind", "land") }))
         assertNotNull("another day", read(line(), line { put("day", "christmas") }))
-        assertEquals("forty places with twelve each, and dates for ten years", 480, read(*Array(480) { n -> line { put("place", "place${n / 12}").put("day", "hanukkah${n % 12}").put("on", JSONArray().put(JSONObject().put("dates", JSONArray(List(10) { "${2027 + it}-12-20" })))) } })!!.entries.size)
+        assertEquals("forty places with thirteen each, and dates for ten years", 520, read(*Array(520) { n -> line { put("place", "place${n / 13}").put("day", "hanukkah${n % 13}").put("on", JSONArray().put(JSONObject().put("dates", JSONArray(List(10) { "${2027 + it}-12-20" })))) } })!!.entries.size)
         assertNull("another format", read(line(), format = 2))
         assertNull(DressCatalogue.read("""{"format": 1}"""))
         assertNull(DressCatalogue.read("""{"format": 1, "dresses": [], }"""))
@@ -65,5 +66,30 @@ class DressCatalogueTest {
             assertEquals("${e.file} lies over another pack", if (e.over.kind == DressKind.City) PackKit.catalogue[e.over.place]?.sha256 else lands[e.over.place]?.sha256, e.over.sha256)
         }
         assertTrue(all.sumOf { it.bytes.toLong() } <= 16_000_000)
+        assertEquals("two of one place at the same hour", emptyList<String>(), bothWorn(all))
+    }
+
+    /** Which two over the same pack would be worn at the same hour in ten years, and when first. The app has no rule for who gives way: whoever makes them strikes the date. */
+    private fun bothWorn(all: List<DressEntry>): List<String> {
+        val from = LocalDate.of(2027, 1, 1).atStartOfDay()
+        val until = LocalDate.of(2037, 1, 1).atStartOfDay()
+        return all.groupBy { it.over }.values.flatMap { worn ->
+            val spans = worn.map { it.name to it.days.spans(from, until) }
+            spans.flatMapIndexed { i, (one, mine) ->
+                spans.drop(i + 1).mapNotNull { (other, theirs) ->
+                    mine.flatMap { a -> theirs.filter { b -> a.from < b.until && b.from < a.until }.map { b -> maxOf(a.from, b.from, from) } }.minOrNull()?.let { "$one $other $it" }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun twoThatMeetAreFound() {
+        fun both(one: String, other: String, place: String = "nyc") = bothWorn(read(line { put("on", JSONArray(one)) }, line { put("day", "christmas").put("on", JSONArray(other)).put("place", place) })!!.entries)
+        assertEquals(listOf("nyc-halloween nyc-christmas 2027-12-25T16:00"), both("""[{"on": "12-24"}, {"on": "12-25"}]""", """[{"dates": ["2027-12-25"], "from": 16}]"""))
+        assertEquals("past midnight", listOf("nyc-halloween nyc-christmas 2027-01-01T00:00"), both("""[{"on": "12-31", "from": 18, "to": 3}]""", """[{"on": "01-01"}]"""))
+        assertEquals("they touch", emptyList<String>(), both("""[{"on": "12-24", "from": 16}]""", """[{"on": "12-25"}]"""))
+        assertEquals("they touch in the night", emptyList<String>(), both("""[{"on": "07-04", "from": 20, "to": 2}]""", """[{"on": "07-05", "from": 2}]"""))
+        assertEquals("another place", emptyList<String>(), both("""[{"on": "12-25"}]""", """[{"on": "12-25"}]""", "boston"))
     }
 }

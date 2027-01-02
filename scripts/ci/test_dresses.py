@@ -14,6 +14,7 @@ import places  # noqa: E402
 
 ROOT = HERE.parents[2]
 HALLOWEEN = [{"on": "10-31"}]
+OWN = {"christmaseve": [{"on": "12-24"}], "christmas": [{"on": "12-25"}], "newyear": [{"on": "12-31"}, {"on": "01-01", "to": 3}], "fourth": [{"on": "07-04"}]}
 
 
 class DressesTest(unittest.TestCase):
@@ -39,9 +40,9 @@ class DressesTest(unittest.TestCase):
         return {str(f.relative_to(self.app.root)): f.read_bytes() for f in self.app.root.rglob("*") if f.is_file() and "build" not in f.parts}
 
     def dress(self, place="ny", day="halloween", land=False, size=1000, called=None, filling=b"d", **head):
-        """A file with a head as the app's own reader would tell it; what is behind the head nobody here looks at."""
+        """A file with a head, worn on a day of its own, as the app's own reader would tell it; what is behind the head nobody here looks at."""
         base = (self.app.regions() if land else self.app.cities()).get(place, {"sha256": "0" * 64})
-        head = {"kind": "dress", "day": day, "on": HALLOWEEN, "version": 1, "over": {"id": place, "version": 1, "sha256": base["sha256"]}, **head}
+        head = {"kind": "dress", "day": day, "on": OWN.get(day, HALLOWEEN), "version": 1, "over": {"id": place, "version": 1, "sha256": base["sha256"]}, **head}
         text = json.dumps(head).encode()
         file = self.folder / (called or f"{place}-{day}.dress")
         data = (b"WXSHEETS" + struct.pack("<II", 2, len(text)) + text if land else b"\x89CTY" + text).ljust(size, filling)
@@ -122,10 +123,44 @@ class DressesTest(unittest.TestCase):
         self.refused("Two files of one name", files[0], elsewhere / files[0].name)
 
     def test_a_feast_may_have_a_file_for_each_evening(self):
-        files = [self.dress(day=f"hanukkah{n}", on=[{"dates": [f"2027-12-{23 + n}"], "from": 16}]) for n in range(1, 9)]
-        code, said = self.add(*files, *(self.dress(day=d) for d in ("christmaseve", "christmas", "newyear", "halloween")))
+        files = [self.dress(day=f"hanukkah{n}", on=[{"dates": [f"2027-12-{11 + n}"], "from": 16}]) for n in range(1, 9)]
+        code, said = self.add(*files, *(self.dress(day=d) for d in ("christmaseve", "christmas", "newyear", "halloween", "fourth")))
         self.assertEqual(0, code, said)
-        self.assertEqual(12, len(self.app.worn()))
+        self.assertEqual(13, len(self.app.worn()))
+
+    def test_two_of_one_place_are_never_worn_at_the_same_hour(self):
+        def pair(first, second):
+            return self.dress(day="first", on=first), self.dress(day="second", on=second)
+
+        christmas, candles = self.dress(day="christmas", on=[{"on": "12-24"}, {"on": "12-25"}]), self.dress(day="hanukkah2", on=[{"dates": ["2027-12-25", "2028-12-13"], "from": 16}])
+        self.refused("ny-christmas and ny-hanukkah2 would both be worn on 2027-12-25, from 16:00 on", christmas, candles)
+        # One of the two may be in the app already.
+        self.assertEqual(0, self.add(christmas)[0])
+        self.refused("would both be worn on 2027-12-25", candles)
+        # The same day somewhere else is no matter, nor is a newer file for the day that is there.
+        self.assertEqual(0, self.add(self.dress("sf", "hanukkah2", on=[{"on": "12-25"}]), self.dress(day="christmas", on=[{"on": "12-24"}, {"on": "12-25"}], filling=b"e"))[0])
+        # Past midnight, also over New Year and into the first hour of the first year.
+        self.refused("worn on 2028-01-01, from 00:00 on", *pair([{"on": "12-31", "from": 18, "to": 3}], [{"dates": ["2028-01-01"]}]))
+        self.refused("worn on 2027-01-01, from 00:00 on", *pair([{"on": "12-31", "from": 18, "to": 3}], [{"on": "01-01"}]))
+        self.refused("worn on 2027-07-05, from 01:30 on", *pair([{"on": "07-04", "from": 20, "to": 2}], [{"on": "07-05", "from": 1.5, "to": 9}]))
+        # Rules that meet only in some year: Easter is on 21 April in 2030, Thanksgiving on 22 November in 2029 and 2035.
+        self.refused("worn on 2030-04-21, from 00:00 on", *pair([{"easter": 0}], [{"on": "04-21"}]))
+        self.refused("worn on 2035-11-22", *pair([{"nth": [11, 4, 4]}], [{"dates": ["2035-11-22"], "from": 10}]))
+
+    def test_two_that_only_touch_are_both_worn(self):
+        code, said = self.add(
+            self.dress(day="eve", on=[{"on": "12-24", "from": 16}]), self.dress(day="day", on=[{"on": "12-25", "to": 12}]), self.dress(day="evening", on=[{"on": "12-25", "from": 12}]),
+            self.dress(day="night", on=[{"on": "07-04", "from": 20, "to": 2}]), self.dress(day="morning", on=[{"on": "07-05", "from": 2}]), self.dress(day="may", on=[{"nth": [5, 1, -1]}]), self.dress(day="june", on=[{"on": "06-01"}]))
+        self.assertEqual(0, code, said)
+        # What lies outside these years nobody asks.
+        self.assertEqual(0, self.add(self.dress(day="later", on=[{"dates": ["2037-12-25", "2026-12-25"]}]))[0])
+
+    def test_tool_and_app_reckon_the_same_years(self):
+        test = (ROOT / "app/src/test/java/zone/disinfo/wx/dress/DressCatalogueTest.kt").read_text()
+        self.assertIn(f"LocalDate.of({places.DRESS_YEARS[0]}, 1, 1)", test)
+        self.assertIn(f"LocalDate.of({places.DRESS_YEARS[-1] + 1}, 1, 1)", test)
+        for year, day in ((2027, "03-28"), (2030, "04-21"), (2035, "03-25"), (2038, "04-25")):
+            self.assertEqual(day, f"{places.easter(year):%m-%d}")
 
     def beside(self, *lines):
         (self.folder / "dresses.json").write_text(json.dumps({"format": 1, "dresses": lines}))
@@ -159,7 +194,7 @@ class DressesTest(unittest.TestCase):
         self.refused("over the limit of 120,000 for one over a region", self.dress("plains", "fourth", land=True, size=120_001))
         code, said = self.add(self.dress(size=100_000), self.dress("plains", "fourth", land=True, size=120_000))
         self.assertEqual(0, code, said)
-        self.app.write_worn({**self.app.worn(), "ny-rest": {**self.app.worn()["ny-halloween"], "day": "rest", "bytes": places.DRESSES_LIMIT - 220_000}})
+        self.app.write_worn({**self.app.worn(), "ny-rest": {**self.app.worn()["ny-halloween"], "day": "rest", "on": [{"on": "06-01"}], "bytes": places.DRESSES_LIMIT - 220_000}})
         self.refused("all dresses together would be 16,001,000 bytes", self.dress("sf"))
 
     def test_another_file_of_a_day_is_counted_up(self):
@@ -235,6 +270,7 @@ class DressesTest(unittest.TestCase):
             self.assertEqual(packs[d["kind"]][d["place"]]["sha256"], d["over"], f"{name} lies over another pack than the app has")
             self.assertIsNone(places.wrong_rules(d["on"]), name)
         self.assertLessEqual(sum(d["bytes"] for d in worn.values()), places.DRESSES_LIMIT)
+        self.assertEqual([], places.both_worn(worn.values()), "two dresses of one place at the same hour")
 
     def test_only_an_app_with_all_places_built_in_carries_the_files(self):
         gradle = (ROOT / "app/build.gradle.kts").read_text()
