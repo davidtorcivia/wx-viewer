@@ -16,6 +16,7 @@ try { pw = require('playwright'); } catch { pw = require('/opt/node-tools/node_m
 const [, , step, calls, prints, out] = process.argv;
 const ASSETS = path.join(__dirname, '../../app/src/main/assets/press');
 const MEAN = .5, SQUARE = 6;
+const PIECE = 32 << 20;
 
 /* These two run in the page. A picture as plain bytes, one a dot. */
 async function plain(url) {
@@ -39,7 +40,12 @@ async function play(lines) {
     return { c, gl: c.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true }), held: [null], places: [null] };
   })();
   const { gl, held, places } = G;
-  if (!G.bytes) G.bytes = await (await fetch('http://proof/bytes.bin')).arrayBuffer();
+  if (!G.bytes) {
+    // In pieces: the pipe to the browser breaks at a message above 100 MB, and a full city has more.
+    const parts = [];
+    for (let r; (r = await fetch('http://proof/bytes.bin?' + parts.length)).ok;) parts.push(await r.arrayBuffer());
+    G.bytes = await new Blob(parts).arrayBuffer();
+  }
   const made = new Set(['createProgram', 'createShader', 'createTexture', 'createFramebuffer', 'createVertexArray']);
   const objects = { attachShader: [0, 1], bindFramebuffer: [1], bindTexture: [1], bindVertexArray: [0], compileShader: [0], deleteShader: [0], deleteTexture: [0], framebufferTexture2D: [3], linkProgram: [0], shaderSource: [0], useProgram: [0] };
   const size = { width: 1, height: 1 };
@@ -96,7 +102,15 @@ async function play(lines) {
   p.setDefaultTimeout(9e5);
   const files = u => u === '/bytes.bin' ? path.join(calls, 'bytes.bin') : u.startsWith('/asset/') ? path.join(ASSETS, path.basename(u)) : path.join(prints, u.replace(/^\/print\//, ''));
   await p.route('http://proof/**', r => {
-    const u = new URL(r.request().url()).pathname, f = files(u);
+    const { pathname: u, search } = new URL(r.request().url()), f = files(u);
+    if (u === '/bytes.bin') {
+      const all = fs.statSync(f).size, at = Number(search.slice(1)) * PIECE, part = Buffer.alloc(Math.max(0, Math.min(PIECE, all - at)));
+      if (!part.length) return r.fulfill({ status: 404 });
+      const file = fs.openSync(f);
+      fs.readSync(file, part, 0, part.length, at);
+      fs.closeSync(file);
+      return r.fulfill({ body: part, headers: { 'access-control-allow-origin': '*' } });
+    }
     if (u === '/') return r.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
     return fs.existsSync(f) ? r.fulfill({ body: fs.readFileSync(f), headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ status: 404 });
   });
