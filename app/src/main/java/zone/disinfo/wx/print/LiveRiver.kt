@@ -196,7 +196,7 @@ internal class SceneHost(
     fun detach() {
         val t0 = android.os.SystemClock.uptimeMillis()
         WxDiag.log("wx_win", "surfaceDestroyed_start")
-        loop.pauseImmediate()
+        // Without a window the loop prints nothing. It is not paused besides: nobody would start it again when only the window comes back.
         val gone = CountDownLatch(1)
         handler.postAtFrontOfQueue {
             loop.window(null, 0, 0)

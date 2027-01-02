@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -251,6 +253,11 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         val token = ++generation
         loadJob?.cancel()
         loadTarget = target
+        // The rain of the former request ends here, and this one owns its own from the first moment on. It asks for it
+        // only when it is known that the bundle does not bring it.
+        val bundled = CompletableDeferred<Boolean>()
+        refreshRain(bundled)
+        val activeRainRequest = rainJob
         val repository = WeatherRepository(getApplication(), target.server)
         val hot = repository.peekCachedForecast(place)
         val retainedForecast =
@@ -291,8 +298,9 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     if (token != generation) return@coroutineScope
                     state = state.copy(networkAvailability = availability)
+                    launch { activeRainRequest?.join() }
                     if (availability == NetworkAvailability.OFFLINE) {
-                        refreshRain()
+                        bundled.complete(false)
                         state =
                             state.copy(
                                 loading = false,
@@ -324,11 +332,8 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             state = state.copy(warningsUnavailable = true)
                         }
-                        if (bundle.nowcast != null) {
-                            state = state.copy(rainNowcast = bundle.nowcast, rainStatus = null)
-                        } else {
-                            refreshRain()
-                        }
+                        if (bundle.nowcast != null) state = state.copy(rainNowcast = bundle.nowcast, rainStatus = null)
+                        bundled.complete(bundle.nowcast != null)
                         val fc = bundle.forecast
                         if (fc != null) {
                             publishForecast(place.id, fc)
@@ -391,9 +396,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         return@coroutineScope
                     }
                     // Legacy fallback for custom servers without /api/place-bundle.
-                    refreshRain()
-                    val activeRainRequest = rainJob
-                    launch { activeRainRequest?.join() }
+                    bundled.complete(false)
                     launch {
                         try {
                             val result =
@@ -473,6 +476,8 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 if (token == generation) state = state.copy(loading = false, refreshing = false)
             }
         }
+        // However it ends, even before it began: the rain is then asked for on its own, and waits no longer.
+        loadJob?.invokeOnCompletion { bundled.complete(false) }
     }
 
     /** Quietly prefetches the active place's REFS ensemble run after first paint so Plumes opens instantly. */
@@ -638,12 +643,14 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshRain(): Int {
+    /** [bundled]: whether the rain came with the whole bundle of the place, as soon as that is known; then nobody asks for it again. */
+    fun refreshRain(bundled: Deferred<Boolean>? = null): Int {
         rainJob?.cancel()
         val token = ++rainGeneration
         val place = state.place ?: return token
         val server = state.settings.serverUrl
         rainJob = viewModelScope.launch {
+            if (bundled?.await() == true) return@launch
             try {
                 if (
                     withContext(Dispatchers.IO) {

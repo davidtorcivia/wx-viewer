@@ -224,6 +224,25 @@ class PageWordsTest {
         assertEquals(Weather.Few, story(WordDays.radar(dry.now - 3_600_000, 0..90)).sky(0))
     }
 
+    /** The minutes of the next hour under Details name what falls. Ice is not called rain there, and what the radar cannot tell neither. */
+    @Test
+    fun theMinutesOfTheNextHourNameWhatFalls() {
+        val dry = composed.first { "the forecast none" in it.name }
+        fun line(kind: PrecipKind, wet: IntRange? = 10..110) = pageStory(dry.place, dry.forecast, WordDays.radar(dry.now, wet, kind = kind), emptyList(), dry.units, dry.now).hours[0].rainRibbon?.line
+        assertEquals(
+            listOf("Rain", "Snow", "Wet snow", "Sleet", "Freezing rain", "Precipitation").map { "$it nearby in the next hour" },
+            PrecipKind.entries.map { line(it) },
+        )
+        assertEquals("and without any there is no such line", null, line(PrecipKind.RAIN, null))
+        fun story(radar: RainNowcast) = pageStory(dry.place, dry.forecast, radar, emptyList(), dry.units, dry.now).hours[0]
+        // Each minute has its bar, from the tenth on, and the harder it falls the higher it is.
+        val minutes = story(WordDays.radar(dry.now, 10..110)).rainRibbon!!.minutes
+        assertEquals((10 until 60).toList(), minutes.indices.filter { minutes[it] > 0 })
+        assertTrue(story(WordDays.radar(dry.now, 10..110, 9.0)).rainRibbon!!.minutes[30] > minutes[30])
+        // The model says dry. What the radar sees goes before it, also where nobody can tell what it is.
+        assertEquals(listOf("Some cloud,", "rain at 2:55 PM"), story(WordDays.radar(dry.now, 10..110, kind = PrecipKind.UNKNOWN)).headline)
+    }
+
     /** All of them, to be read one after the other: build/page-words.txt. */
     @Test
     fun aTableToRead() {

@@ -373,7 +373,7 @@ internal class PaintStage(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         val t0 = SystemClock.uptimeMillis()
         WxDiag.log("rd_stage", "surfaceDestroyed_start")
-        loop.pauseImmediate()
+        // Without a window the loop draws nothing. It is not paused besides: nobody would start it again when only the window comes back.
         val gone = CountDownLatch(1)
         handler.postAtFrontOfQueue {
             loop.window(null, 0, 0)

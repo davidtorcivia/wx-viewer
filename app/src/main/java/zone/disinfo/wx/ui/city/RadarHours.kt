@@ -71,12 +71,14 @@ internal class RadarHours(
             var peakRate = 0.0
             var snowCount = 0
             var wetCount = 0
+            val kinds = ArrayList<PrecipKind>()
             for (m in hour) {
                 val idx = ((m.timeMillis - now) / MINUTE).toInt()
                 if (idx !in 0 until 60) continue
                 val r = rate(m) ?: 0.0
                 if (r >= WET_RATE_MMH) {
                     wetCount++
+                    kinds += m.kind ?: if (m.snow == true) PrecipKind.SNOW else PrecipKind.RAIN
                     if (m.kind?.isSnow == true || (m.kind == null && m.snow == true)) snowCount++
                     if (r > peakRate) peakRate = r
                     // Log-perceptual intensity: 0.45 mm/h -> ~0.22, 2.5 -> ~0.58, 10+ -> 1.0.
@@ -86,11 +88,9 @@ internal class RadarHours(
             val event = nowcast.activeRain(now)
             if (event == null && wetCount < 3) return null
             val snow = event?.kind?.isSnow ?: (snowCount * 2 > wetCount)
-            val label = when {
-                event?.kind != null && event.kind != PrecipKind.UNKNOWN -> event.kind.label
-                snow -> "snow"
-                else -> "rain"
-            }
+            // Ice is never called rain, and what nobody knows neither.
+            val kind = event?.kind?.takeIf { it != PrecipKind.UNKNOWN } ?: kinds.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: if (snow) PrecipKind.SNOW else PrecipKind.RAIN
+            val label = if (kind == PrecipKind.UNKNOWN) "precipitation" else kind.label
             val what = when (event?.peak) {
                 "heavy" -> "Heavy $label"
                 "light" -> "Light $label"
