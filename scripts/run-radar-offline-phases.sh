@@ -27,6 +27,16 @@ set +e
 timeout 180 bash "$(dirname "$0")/run-radar-offline-e2e.sh" verify > "$output/verify.log" 2>&1
 status=$?
 set -e
+if [[ $status -eq 124 ]]; then
+  # Time ran out and the app still stands there: what each of its threads waits for is the only witness of a hang.
+  pid=$(timeout 20 adb shell pidof zone.disinfo.wx | tr -d '\r' || true)
+  echo "No end after 180 s. The app's process: ${pid:-gone}"
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then
+    timeout 60 adb shell su 0 debuggerd -j "$pid" > "$output/threads-java.txt" 2>&1 || true
+    timeout 60 adb shell su 0 debuggerd -b "$pid" > "$output/threads-native.txt" 2>&1 || true
+    for threads in java native; do echo "== $threads threads"; head -n 260 "$output/threads-$threads.txt"; done
+  fi
+fi
 adb logcat -d -t 1000 > "$output/logcat.txt" || true
 if [[ $status -ne 0 ]] || ! grep -q 'OK (1 test)' "$output/verify.log"; then
   cat "$output/verify.log"
