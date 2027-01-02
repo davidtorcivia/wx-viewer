@@ -182,6 +182,9 @@ class RadarRasterContinuityTest {
         }
         fun stamp() = compose.onNodeWithTag("radar_frame_stamp").fetchSemanticsNode()
             .config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        // The server of this test has no list of pictures, and the page says so all the while in the same place. Only what it says of the pictures themselves counts here.
+        fun toldOfPictures() = compose.onAllNodesWithTag("radar_error_message").fetchSemanticsNodes()
+            .flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }.filter { it != "Saved radar imagery unavailable for this area" }
         fun assertComposite(counts: Counts, phase: String, allowed: List<Marker>) {
             val minimum = if (overlay == "both") .86 else .98
             assertTrue("$overlay/$phase painted an unknown/blank/double-weather composite: ${counts.json()}",
@@ -751,7 +754,7 @@ class RadarRasterContinuityTest {
             retain("failed-replacement", Marker.GREEN, green, 2_250, Marker.MAGENTA, greenStamp)
             assertTrue("Failure case must reach the actual HTTP transport", gates[2].requests.get() > 0)
             // The older weather stays, and the person is told that the newer does not come.
-            compose.waitUntil(5_000) { compose.onAllNodesWithTag("radar_error_message").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { toldOfPictures().isNotEmpty() }
 
             seek(3)
             retain("stale-request-pending", Marker.GREEN, green, 650, Marker.YELLOW, greenStamp)
@@ -760,7 +763,7 @@ class RadarRasterContinuityTest {
             val cyan = awaitColor("newest-seek", Marker.CYAN, Marker.GREEN)
             val cyanStamp = stamp()
             assertTrue("Newest painted seek must update displayed time", cyanStamp != greenStamp)
-            compose.onNodeWithTag("radar_error_message").assertDoesNotExist()
+            assertTrue("A picture that came takes the word about the missing ones away: ${toldOfPictures()}", toldOfPictures().isEmpty())
             assertTrue("Newest seek must remove previous weather", cyan.fraction(Marker.GREEN) < .01)
             gates[3].release.countDown()
             retain("late-stale-response", Marker.CYAN, cyan, 1_250, Marker.YELLOW, cyanStamp)

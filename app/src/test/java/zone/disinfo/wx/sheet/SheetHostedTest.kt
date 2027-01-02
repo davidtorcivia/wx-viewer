@@ -168,18 +168,19 @@ class SheetHostedTest {
         assertEquals("the smaller box of a known land does not hide the one that only the host knows", "faraway", s.land(64.147, -21.942))
     }
 
-    /** What is hosted is not held to what one app may have built in: of fifteen lands a phone fetches those of its places. */
+    /** What is hosted is not held to what one app may have built in: of all there are a phone fetches those of its places. */
     @Test
     fun aHostMayHaveMoreLandsThanFitIntoOneApp() = runBlocking {
-        val lands = Setting.entries.map { it.land } + listOf("one", "two", "three", "four")
+        // Those the app knows and some it has never heard of, as many as are surely too much for one app, however many it knows by then.
+        val few = maxOf(32_000_000, SheetCatalogue.MOST_OF_ALL) / 3_500_000 + 1
+        val lands = Setting.entries.map { it.land }.let { known -> known + List(maxOf(4, few - known.size)) { "new$it" } }
         fun hosted(version: Int) = list(*lands.map { line(it, 3_500_000, "$version$version".repeat(32), """, "version": $version""") }.toTypedArray())
-        assertEquals(15, lands.size)
         assertTrue(lands.size * 3_500_000 > maxOf(32_000_000, SheetCatalogue.MOST_OF_ALL))
         server.files["/sheets/catalogue.json"] = hosted(1).toByteArray()
         val fetcher = fetcher()
         fetcher.refreshCatalogue()
         assertEquals(lands, fetcher.catalogue()?.entries?.map { it.land })
-        assertEquals("and the next start has it too", 15, fetcher().catalogue()?.entries?.size)
+        assertEquals("and the next start has it too", lands.size, fetcher().catalogue()?.entries?.size)
         // A newer picture of an old land arrives by the same list.
         server.files["/sheets/catalogue.json"] = hosted(2).toByteArray()
         clock += SheetFetcher.CATALOGUE_AGE
