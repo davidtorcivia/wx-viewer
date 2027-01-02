@@ -4,9 +4,9 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and small f
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 30 December 2026.** All twelve packs remain in the repository for tests and optional bundled builds (`-Pwx.bundlePlaces=true`), while default builds (`wx.bundlePlaces=false`) package only `assets/cities/catalogue.json` and fetch `<city>.pack`, `<city>.quick`, and `<city>.looks` on demand from Cloudflare R2 + Worker at `https://packs.disinfo.zone` (`CityHost.ADDRESS`). A place whose city the press of the kit can print has a page of its
+**State on 2 January 2027.** All thirteen packs remain in the repository for tests and optional bundled builds (`-Pwx.bundlePlaces=true`), while default builds (`wx.bundlePlaces=false`) package only `assets/cities/catalogue.json` and fetch `<city>.pack`, `<city>.quick`, and `<city>.looks` on demand from Cloudflare R2 + Worker at `https://packs.disinfo.zone` (`CityHost.ADDRESS`). A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago, San Francisco, Seattle, Washington, New Orleans and Miami follow.** One pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. Places outside all city circles receive their regional land sheet ([land sheets](land-sheets.md)). The debug app also has a screen of its own for [Boston](#boston). Live Cloudflare endpoints and JVM unit tests have been verified; no real phone has shown the page yet.
+([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago, San Francisco, Seattle, Washington, New Orleans, Miami and Denver follow.** One pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. Places outside all city circles receive their regional land sheet ([land sheets](land-sheets.md)). The debug app also has a screen of its own for [Boston](#boston). Live Cloudflare endpoints and JVM unit tests have been verified; no real phone has shown the page yet.
 
 ## What is in a pack
 
@@ -31,7 +31,7 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 `assets/cities/catalogue.json` lists city, name, kind, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The kind says which
 press a pack is made for: a place whose city is of the kind `kit` gets the page with the living picture, and the app knows that before it opens a pack. The phone
 measures the distance from the place that is shown to the middle of each circle. The nearest circle that holds it wins; outside all
-circles it is the picture of its land ([land sheets](land-sheets.md)). The circles are a first proposal (Los Angeles 80 km, Atlanta, New York, New Orleans and Miami 60, San Francisco 50, Washington 40 so that Baltimore keeps the marsh coast, Seattle 35 so that Tacoma and Everett keep the Northwest, Augusta in Georgia 40) and can be
+circles it is the picture of its land ([land sheets](land-sheets.md)). The circles are a first proposal (Los Angeles 80 km, Atlanta, New York, New Orleans and Miami 60, San Francisco and Denver 50, Denver so that the towns in the mountains keep the Rockies, Washington 40 so that Baltimore keeps the marsh coast, Seattle 35 so that Tacoma and Everett keep the Northwest, Augusta in Georgia 40) and can be
 changed in this one file.
 
 No place is sent anywhere, not even rounded. But when packs are hosted, **whoever hosts them sees which city's file an internet address

@@ -14,17 +14,17 @@ On Android 8 (which writes `classes.dex` out): 23.24 MB arm64, 20.14 MB armv7 (`
 
 **Previous bundled state (28 December 2026, `-Pwx.bundlePlaces=true`, version 0.2.7-preview):**
 
-**The app, its cities and its settings are counted apart.** Twelve scene packs are built in when bundled, 8.67 MB ([scene packs](scene-packs.md)), the same cities laid open, 15.25 MB, with their first pictures, 15.96 MB, and eleven settings
+**The app, its cities and its settings are counted apart.** Thirteen scene packs are built in when bundled, 9.35 MB ([scene packs](scene-packs.md)), the same cities laid open, 16.77 MB, with their first pictures, 17.14 MB, and eleven settings
 for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the bundled app: the arm64 file was 22.94 MB before them, 64.88 with them, and 75.54 with the first pictures — reduced to 18.36 MB installed (7.66 MB packed) once hosted on Cloudflare.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | the app without cities and settings | 7.42 | 17.98 | 7.01 | 14.88 | 8 / 20 |
-| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Miami 0.72, Boston 0.72, New Orleans 0.72, Washington 0.59, Seattle 0.58, San Francisco 0.51, Chicago 0.49 | - | 8.67 | - | 8.67 | - / 16, and 1 for each |
-| the same laid open: Atlanta 2.05, Augusta 1.73, Los Angeles 1.69, New Orleans 1.55, Miami 1.39, New York 1.38, Boston 1.27, Washington 1.12, Seattle 1.06, San Francisco 1.05, Chicago 0.93 | - | 15.25 | - | 15.25 | - / 28, and 2.5 for each |
-| their first pictures: New York 2.58, Washington 1.57, Boston 1.55, Augusta 1.50, Seattle 1.47, Atlanta 1.45, Los Angeles 1.37, Miami 1.19, San Francisco 1.13, Chicago 1.09, New Orleans 1.07 | - | 15.96 | - | 15.96 | - / 32, and 3 for each |
+| cities: Atlanta 0.98, Augusta 0.91, the river 0.89, Los Angeles 0.79, New York 0.78, Miami 0.72, Boston 0.72, New Orleans 0.72, Denver 0.68, Washington 0.59, Seattle 0.58, San Francisco 0.51, Chicago 0.49 | - | 9.35 | - | 9.35 | - / 16, and 1 for each |
+| the same laid open: Atlanta 2.05, Augusta 1.73, Los Angeles 1.69, New Orleans 1.55, Denver 1.52, Miami 1.39, New York 1.38, Boston 1.27, Washington 1.12, Seattle 1.06, San Francisco 1.05, Chicago 0.93 | - | 16.77 | - | 16.77 | - / 28, and 2.5 for each |
+| their first pictures: New York 2.58, Washington 1.57, Boston 1.55, Augusta 1.50, Seattle 1.47, Atlanta 1.45, Los Angeles 1.37, Miami 1.19, Denver 1.18, San Francisco 1.13, Chicago 1.09, New Orleans 1.07 | - | 17.14 | - | 17.14 | - / 32, and 3 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, northwest 2.19, florida 2.02, california 1.52 | 30.55 | 30.73 | 30.55 | 30.73 | - / 48, and 4 for each |
-| **together, added up from the rows** | **77.85** | **88.59** | **77.44** | **85.49** | |
+| **together, added up from the rows** | **81.23** | **91.97** | **80.82** | **88.87** | |
 
 **Who decided the limits: the owner.** On 25 December 2026 the owner wanted all cities in the app and allowed the size to grow for it. Since then 20 MB on the phone are for the app (it was 16, then 17.5),
 up to 1.0 MB (1,000,000 bytes) for a city as before, and 8 MB for all cities together; it was 5, over which the sixth city would have gone.
@@ -42,7 +42,7 @@ page is right at once and not only when the press has printed. 3 MB for one and,
 
 **The settings** came the same day as the limits of the cities: the owner wants them all in the app and lets it grow for them until they are fetched from a server. 4 MB for one and, until January, 32 MB for all were then set by whoever directed the work.
 
-What is left: 17.27 MB for settings, 7.33 MB for more cities, 12.75 MB for them laid open, 16.04 MB for their first pictures, 2.02 MB on the phone for the app, 0.58 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
+What is left: 17.27 MB for settings, 6.65 MB for more cities, 11.23 MB for them laid open, 14.86 MB for their first pictures, 2.02 MB on the phone for the app, 0.58 MB as sent. **Atlanta has 23,957 bytes left under its limit.**
 
 How it came here (arm64, without cities, packed / on the phone): 5.83 / 15.69 before the packs and the code for them, 5.84 / 15.71 with that code, 6.61 / 16.72 with the painted map,
 7.16 / 17.51 with the city's page and the press, 7.20 / 17.56 with the press for weather fronts, a city's own clouds and lit windows, 7.31 / 17.78 with the press for land sheets,
