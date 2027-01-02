@@ -48,12 +48,15 @@ adb shell 'run-as zone.disinfo.wx sh -c "cat > shared_prefs/wx_settings_v1.xml"'
 adb install -r "$preview_apk"
 bash scripts/verify-preview-apk.sh "$preview_apk" > "$output/apk-verification.txt"
 adb install -r -t macrobenchmark/build/outputs/apk/benchmark/macrobenchmark-benchmark.apk
+# The radar says why a picture did not come only if it is asked to.
+adb shell setprop log.tag.RadarScreen DEBUG
 adb logcat -c
 suite_status=0
 # Run cold observed→forecast playback before the all-layer sweep can warm those assets.
 # Every proof targets the installed preview; the external test APK carries no app fixtures.
 if [[ "$mode" == all || "$mode" == playback ]]; then
-for method in coldRadarFreshnessAndAvailableForecastPlayback sustainedPlaybackPixelsAndInterruptedFlowsOnMinifiedPreview; do
+for method in coldRadarFreshnessAndAvailableForecastPlayback sustainedPlaybackPixelsAndInterruptedFlowsOnMinifiedPreview \
+  playbackComesBackAfterTheNetworkWasGone; do
  remote=/sdcard/Android/media/zone.disinfo.wx.macrobenchmark/radar-playback-$method
  mkdir -p "$output/playback-$method"
  set +e

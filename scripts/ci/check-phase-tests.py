@@ -31,7 +31,8 @@ def required_logs(lane, native_video=False):
     if lane == 'press':
         return {'press/instrumentation.log': sorted(instrumentation.PRESS_LANE)}
     if lane == 'playback':
-        methods = ['coldRadarFreshnessAndAvailableForecastPlayback', 'sustainedPlaybackPixelsAndInterruptedFlowsOnMinifiedPreview']
+        methods = ['coldRadarFreshnessAndAvailableForecastPlayback', 'sustainedPlaybackPixelsAndInterruptedFlowsOnMinifiedPreview',
+                   'playbackComesBackAfterTheNetworkWasGone']
         return {f'radar-layers-preview/playback-{method}/instrumentation.log': [M + 'RadarPlaybackPreviewTest#' + method] for method in methods}
     if lane in ('layers-0', 'layers-1', 'layers-2'):
         return {

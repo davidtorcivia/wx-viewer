@@ -180,6 +180,13 @@ class RadarPlaybackPreviewTest {
             assertAdvances("replace-layer-$layer", minimumChanges = 3, durationMs = 6_000)
             pause()
         }
+    }
+
+    /** By itself, so that it has the whole of its time: behind the flows above it was cut off in the middle on a slow machine. */
+    @Test
+    fun playbackComesBackAfterTheNetworkWasGone() = runPreviewProof {
+        coldStart()
+        temperature36h()
         val recoveryFailures = mutableListOf<Throwable>()
         for (playingBeforeLoss in listOf(false, true)) {
             runCatching { recoverAfterOffline(whilePlaying = playingBeforeLoss) }
@@ -343,6 +350,10 @@ class RadarPlaybackPreviewTest {
             emitDiagnostic("wxRadarHierarchy", runCatching {
                 File(output(), "failure.xml").readText()
             }.getOrElse { "Hierarchy unavailable: $it" })
+            // What the radar itself said: in the whole log the steps of this test push it out.
+            emitDiagnostic("wxRadarSaid", runCatching {
+                shell("logcat -d -t 120 -s RadarScreen:D Mbgl:W AndroidRuntime:E").takeLast(12_000)
+            }.getOrElse { "Radar log unavailable: $it" })
             emitDiagnostic("wxRadarLogcat", runCatching {
                 shell("logcat -d -t 180").takeLast(48_000)
             }.getOrElse { "Logcat unavailable: $it" })
