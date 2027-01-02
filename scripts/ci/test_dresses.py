@@ -254,7 +254,7 @@ class DressesTest(unittest.TestCase):
         code, said = self.add(self.dress(size=100_000), self.dress("plains", "fourth", land=True, size=120_000))
         self.assertEqual(0, code, said)
         self.app.write_worn({**self.app.worn(), "ny-rest": {**self.app.worn()["ny-halloween"], "day": "rest", "on": [{"on": "06-01"}], "bytes": places.DRESSES_LIMIT - 220_000}})
-        self.refused("all dresses together would be 16,001,000 bytes", self.dress("sf"))
+        self.refused("all dresses together would be 32,001,000 bytes", self.dress("sf"))
 
     def test_another_file_of_a_day_is_counted_up(self):
         self.add(self.dress())

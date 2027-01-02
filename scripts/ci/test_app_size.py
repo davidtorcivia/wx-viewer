@@ -145,7 +145,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual((weight, path.stat().st_size - weight), (app["parts"]["dresses"], app["installed"]))
         self.assertAlmostEqual(app["download"], 7_900_000, delta=40_000)
         self.assertEqual(self.gate(path), 0)
-        self.assertEqual(self.gate(self.app(b"so", dresses=full + [("ny-last", 60_000)])), 1)
+        self.assertEqual(self.gate(self.app(b"so", dresses=full + [("ny-last", size.DRESS_LIMIT)])), 1)
         path = self.app(b"so", dresses=[("ny-halloween", 30_000), ("plains-fourth", 120_001)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("the dress plains-fourth", " ".join(size.faults(size.measure(path))))
