@@ -78,7 +78,7 @@ class PlacesTest(unittest.TestCase):
                           "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.9, "lon": -72.5, "km": 40.0}, line)
         self.assertEqual(b"a pack", (self.app.assets / "open.pack").read_bytes())
         self.assertEqual(b"first pictures of a pack", (self.app.assets / "open.looks").read_bytes())
-        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "detroit", "door", "houston", "la", "miami", "nola", "ny", "open", "philly", "phoenix", "river", "sandiego", "seattle", "sf"], list(self.app.cities()))
+        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "detroit", "door", "houston", "la", "miami", "minneapolis", "nola", "ny", "open", "philly", "phoenix", "river", "sandiego", "seattle", "sf"], list(self.app.cities()))
         self.assertIn("open numbers 1\nopen looks 2\nphilly ", self.app.golden.read_text())
         self.assertIn("app/src/main/assets/cities/open.pack", self.asked[0], "the tests run with the city in its place")
         self.assertEqual(2, len(self.asked), "it is laid open before the tests go through the cities")
@@ -125,7 +125,8 @@ class PlacesTest(unittest.TestCase):
         self.app.write({**cities, "ny": {**cities["ny"], "bytes": 5}})
         self.before = self.state()
         self.refused("belongs to New York", said={**SOUND, "city": "ny"})
-        self.refused("needs a higher version than 14", said={**SOUND, "city": "ny", "name": "New York", "version": 14}, circle=[])
+        now = cities["ny"]["version"]
+        self.refused(f"needs a higher version than {now}", said={**SOUND, "city": "ny", "name": "New York", "version": now}, circle=[])
 
     def test_another_pack_of_a_city_keeps_its_circle_and_brings_its_kind(self):
         code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 35}, circle=[], values=["la numbers 1"])
