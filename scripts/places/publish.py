@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Publish WX Viewer city packs and regional land sheets to Cloudflare R2 (via wrangler).
+"""Publish WX Viewer city packs, regional land sheets and the dresses of some days to Cloudflare R2 (via wrangler).
 
 Designed so adding or updating a city or region is one command:
   python scripts/places/publish.py                        # sync all cities + regions to R2
   python scripts/places/publish.py --city ny              # sync one city + update cities/catalogue.json
   python scripts/places/publish.py --region rockies       # sync one region + update sheets/catalogue.json
+  python scripts/places/publish.py --dress ny-halloween   # sync one dress + update dresses/dresses.json
   python scripts/places/publish.py --add-region foo.sheets   # register & publish a region
   python scripts/places/publish.py --deploy               # also run `wrangler deploy` in places-host/
   python scripts/places/publish.py --dry-run              # print the plan; writes nothing, neither on the host nor here
   python scripts/places/publish.py --verify               # only read: is everything there that the lists name?
 
-The lists always name every city and region of the repository. So before one goes up, every file in it is either uploaded in the same
+A city or region takes its dresses with it. The lists always name every city, region and dress of the repository. So before one goes up, every file in it is either uploaded in the same
 run or asked for at the host; if one is missing, nothing is uploaded and the command that helps is printed.
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from places import LAND_LIMIT, LANDS_LIMIT, Stop  # noqa: E402
+from places import LAND_LIMIT, LANDS_LIMIT, Stop, dress_list  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST_DIR = ROOT / "places-host"
@@ -75,6 +76,15 @@ def hosted_sheet_key(entry: dict[str, Any]) -> str:
     if ver > 1:
         return f"sheets/{entry['land']}.{ver}.{entry['sha256'][:12]}.sheets"
     return f"sheets/{entry['land']}.{entry['sha256'][:12]}.sheets"
+
+
+def dress_name(entry: dict[str, Any]) -> str:
+    return f"{entry['place']}-{entry['day']}"
+
+
+def hosted_dress_key(entry: dict[str, Any]) -> str:
+    # As DressEntry.stored in the app.
+    return f"dresses/{dress_name(entry)}.{entry['version']}.{entry['sha256'][:12]}.dress"
 
 
 def wrangler_cmd(*args: str) -> list[str]:
@@ -194,6 +204,26 @@ def build_sheet_entries(sheets_dir: Path = SHEETS_DIR, added: dict[str, Any] | N
     return hosted_entries, uploads
 
 
+def build_dress_entries(dresses_dir: Path, cities: list[dict[str, Any]], sheets: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[tuple[str, Path]]] | None:
+    """The same for the dresses, which must lie over the packs that go with them. None where there is no list of them."""
+    if not (dresses_dir / "dresses.json").is_file():
+        return None
+    packs = {("city", c["city"]): c["sha256"] for c in cities} | {("land", s["land"]): s["sha256"] for s in sheets}
+    entries = json.loads((dresses_dir / "dresses.json").read_text(encoding="utf-8"))["dresses"]
+    uploads: list[tuple[str, Path]] = []
+    for entry in entries:
+        file = dresses_dir / f"{dress_name(entry)}.dress"
+        if not file.is_file():
+            raise FileNotFoundError(f"Missing dress: {file}")
+        size, digest = sha256_file(file)
+        if size != entry["bytes"] or digest != entry["sha256"]:
+            raise ValueError(f"{file.name} does not match dresses.json (got {size} B / {digest[:12]}, expected {entry['bytes']} B / {entry['sha256'][:12]})")
+        if packs.get((entry["kind"], entry["place"])) != entry["over"]:
+            raise Stop(f"{file.name} is cut for another pack of {entry['place']} than the one that is published: nobody would be shown it. Build it anew, or take it out: scripts/places/remove {dress_name(entry)}")
+        uploads.append((hosted_dress_key(entry), file))
+    return entries, uploads
+
+
 def format_city_catalogue(entries: list[dict[str, Any]]) -> str:
     lines = ["  " + json.dumps(e, separators=(", ", ": ")) for e in sorted(entries, key=lambda x: x["city"])]
     return '{"format": 1, "cities": [\n' + ",\n".join(lines) + "\n]}\n"
@@ -204,7 +234,7 @@ def format_sheet_catalogue(entries: list[dict[str, Any]]) -> str:
     return '{"format": 2, "sheets": [\n' + ",\n".join(lines) + "\n]}\n"
 
 
-def format_manifest(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]]) -> str:
+def format_manifest(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], dresses: list[dict[str, Any]] | None = None) -> str:
     manifest = {
         "format": 1,
         "origin": origin.rstrip("/"),
@@ -227,6 +257,9 @@ def format_manifest(origin: str, cities: list[dict[str, Any]], sheets: list[dict
             for s in sorted(sheets, key=lambda x: x["land"])
         ],
     }
+    if dresses is not None:
+        manifest["dressesCatalogue"] = f"{origin.rstrip('/')}/dresses/dresses.json"
+        manifest["dresses"] = [{**d, "url": f"{origin.rstrip('/')}/{hosted_dress_key(d)}"} for d in sorted(dresses, key=dress_name)]
     return json.dumps(manifest, indent=2) + "\n"
 
 
@@ -274,7 +307,7 @@ def register_region(sheet_path: Path, bounds: list[float] | None, sheets_dir: Pa
 
 
 def name_of(key: str) -> str:
-    """The city or region that a file on the host belongs to."""
+    """The city, region or dress that a file on the host belongs to."""
     return key.split("/", 1)[1].split(".", 1)[0]
 
 
@@ -304,7 +337,7 @@ def helping_command(args: argparse.Namespace, missing: list[str]) -> str:
         words += ["--add-region", str(args.add_region)]
         words += ["--bounds", *(repr(v).removesuffix(".0") for v in args.bounds)] if args.bounds else []
         regions = [land for land in regions if land != args.add_region.stem]
-    for flag, folder, asked in (("--city", "cities/", args.city), ("--region", "sheets/", regions)):
+    for flag, folder, asked in (("--city", "cities/", args.city), ("--region", "sheets/", regions), ("--dress", "dresses/", args.dress)):
         for name in dict.fromkeys(asked + sorted(name_of(key) for key in missing if key.startswith(folder))):
             words += [flag, name]
     words += [flag for flag, on in (("--skip-companions", args.skip_companions), ("--force", args.force), ("--deploy", args.deploy)) if on]
@@ -322,33 +355,38 @@ def put_text(bucket: str, key: str, text: str, dry_run: bool) -> str:
 
 
 def named_files(what: str, entries: list[dict[str, Any]]) -> dict[str, int]:
-    """Every file that a list of cities or sheets names, with its size."""
+    """Every file that a list of cities, sheets or dresses names, with its size."""
+    if what == "dresses":
+        return {hosted_dress_key(e): e["bytes"] for e in entries}
     if what == "sheets":
         return {hosted_sheet_key(e): e["bytes"] for e in entries}
     return {hosted_city_key(e, ext): e[size] for e in entries for ext, size in (("pack", "bytes"), ("quick", "quickBytes"), ("looks", "looksBytes")) if size in e}
 
 
-def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], concurrency: int) -> int:
+def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], dresses: list[dict[str, Any]] | None, concurrency: int) -> int:
     """Holds the host against its own lists and against the repository. Only reads."""
     wrong: list[str] = []
     wanted: dict[str, tuple[int, str]] = {}
-    for what, name, ours in (("cities", "city", cities), ("sheets", "land", sheets)):
+    lists = [("cities", "catalogue.json", lambda e: e["city"], cities), ("sheets", "catalogue.json", lambda e: e["land"], sheets)]
+    if dresses is not None:
+        lists.append(("dresses", "dresses.json", dress_name, dresses))
+    for what, file_name, name, ours in lists:
         for key, size in named_files(what, ours).items():
             wanted[key] = size, "not published yet"
-        key = f"{what}/catalogue.json"
+        key = f"{what}/{file_name}"
         text = remote_text(origin, key)
         if text is None:
             wrong.append(f"{key} is not on the host")
             continue
         try:
-            told = {e[name]: e for e in json.loads(text)[what]}
+            told = {name(e): e for e in json.loads(text)[what]}
             files = named_files(what, list(told.values()))
         except (ValueError, KeyError, TypeError):
             wrong.append(f"{key} on the host is no list")
             continue
         for file, size in files.items():
             wanted[file] = size, "the host's own list names it, so phones ask for it in vain"
-        here = {e[name]: e for e in ours}
+        here = {name(e): e for e in ours}
         for one in sorted(here.keys() | told.keys()):
             if one not in told:
                 wrong.append(f"{key} on the host does not name {one}")
@@ -356,7 +394,7 @@ def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any
                 wrong.append(f"{key} on the host names {one}, which is not in the repository")
             elif here[one] != told[one]:
                 wrong.append(f"{key} on the host has another {one} than the repository")
-    if remote_text(origin, "manifest.json") != format_manifest(origin, cities, sheets):
+    if remote_text(origin, "manifest.json") != format_manifest(origin, cities, sheets, dresses):
         wrong.append("manifest.json on the host is another than the repository's")
     there, silent = hosted(origin, {key: size for key, (size, _) in wanted.items()}, concurrency)
     if silent:
@@ -367,24 +405,25 @@ def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any
     if wrong:
         print("Lists may be five minutes old on their way: if something was published just now, ask again. Otherwise: scripts/places/publish")
         return 1
-    print(f"{len(wanted)} files and three lists at {origin} are those of the repository.")
+    print(f"{len(wanted)} files and {'three' if dresses is None else 'four'} lists at {origin} are those of the repository.")
     return 0
 
 
-def main(argv: list[str] | None = None, cities_dir: Path = CITIES_DIR, sheets_dir: Path = SHEETS_DIR) -> int:
+def main(argv: list[str] | None = None, cities_dir: Path = CITIES_DIR, sheets_dir: Path = SHEETS_DIR, dresses_dir: Path | None = None) -> int:
     try:
-        return publish(argv, cities_dir, sheets_dir)
+        return publish(argv, cities_dir, sheets_dir, dresses_dir or sheets_dir.parent / "dresses")
     except Stop as e:
         print(e, file=sys.stderr)
         return 1
 
 
-def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path) -> int:
-    parser = argparse.ArgumentParser(prog="scripts/places/publish", description="Publish WX Viewer city packs and region sheets to Cloudflare R2.")
+def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_dir: Path) -> int:
+    parser = argparse.ArgumentParser(prog="scripts/places/publish", description="Publish WX Viewer city packs, region sheets and dresses to Cloudflare R2.")
     parser.add_argument("--bucket", default=DEFAULT_BUCKET, help=f"R2 bucket name (default: {DEFAULT_BUCKET})")
     parser.add_argument("--origin", default=DEFAULT_ORIGIN, help=f"Public HTTPS origin (default: {DEFAULT_ORIGIN})")
     parser.add_argument("--city", action="append", default=[], help="Publish only these city ID(s) (repeatable)")
     parser.add_argument("--region", action="append", default=[], help="Publish only these region name(s) (repeatable)")
+    parser.add_argument("--dress", action="append", default=[], help="Publish only these dress(es), <place>-<day> (repeatable). Those of a named city or region go with it")
     parser.add_argument("--add-region", type=Path, help="Register a new/updated <region>.sheets file locally before publishing")
     parser.add_argument("--bounds", type=float, nargs=4, metavar=("SOUTH", "WEST", "NORTH", "EAST"), help="Geographic bbox for --add-region, only for a region that SettingChoice.kt does not know")
     parser.add_argument("--skip-companions", action="store_true", help="Upload only .pack files (omit .quick and .looks companions)")
@@ -397,9 +436,11 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path) -> int:
     if args.bounds and not args.add_region:
         parser.error("--bounds belongs to --add-region")
     if args.verify:
-        if args.city or args.region or args.add_region or args.skip_companions or args.force or args.deploy or args.dry_run:
+        if args.city or args.region or args.dress or args.add_region or args.skip_companions or args.force or args.deploy or args.dry_run:
             parser.error("--verify looks at everything and changes nothing: it goes with --origin and --concurrency only")
-        return verify(args.origin, build_city_entries(cities_dir)[0], build_sheet_entries(sheets_dir)[0], args.concurrency)
+        cities, sheets = build_city_entries(cities_dir)[0], build_sheet_entries(sheets_dir)[0]
+        worn = build_dress_entries(dresses_dir, cities, sheets)
+        return verify(args.origin, cities, sheets, worn[0] if worn else None, args.concurrency)
 
     added = None
     if args.add_region:
@@ -408,14 +449,24 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path) -> int:
             args.region.append(added["land"])
     city_entries, city_uploads = build_city_entries(cities_dir, include_companions=not args.skip_companions)
     sheet_entries, sheet_uploads = build_sheet_entries(sheets_dir, added, args.add_region)
-    for what, asked, there in (("city", args.city, {e["city"] for e in city_entries}), ("region", args.region, {e["land"] for e in sheet_entries})):
+    worn = build_dress_entries(dresses_dir, city_entries, sheet_entries)
+    dress_entries, dress_uploads = worn or (None, [])
+    of_place = {dress_name(d): d["place"] in (args.city if d["kind"] == "city" else args.region) for d in dress_entries or []}
+    for what, asked, there in (("city", args.city, {e["city"] for e in city_entries}), ("region", args.region, {e["land"] for e in sheet_entries}), ("dress", args.dress, set(of_place))):
         if unknown := [name for name in asked if name not in there]:
             raise Stop(f"There is no {what} {', '.join(unknown)}. There are: {', '.join(sorted(there))}")
 
     # Without a name everything goes up. With one, the lists still name everything, so the rest must be on the host already.
-    only_some = bool(args.city or args.region)
-    files = dict(city_uploads + sheet_uploads)
-    selected = {key: path for key, path in files.items() if not only_some or name_of(key) in (args.city if key.startswith("cities/") else args.region)}
+    only_some = bool(args.city or args.region or args.dress)
+
+    def is_asked(key: str) -> bool:
+        name = name_of(key)
+        if key.startswith("dresses/"):
+            return name in args.dress or of_place[name]
+        return name in (args.city if key.startswith("cities/") else args.region)
+
+    files = dict(city_uploads + sheet_uploads + dress_uploads)
+    selected = {key: path for key, path in files.items() if not only_some or is_asked(key)}
     there, silent = hosted(args.origin, {key: path.stat().st_size for key, path in files.items() if key not in selected or not args.force}, args.concurrency)
     missing = sorted(key for key in files if key not in selected and key not in there)
     if missing:
@@ -450,7 +501,10 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path) -> int:
         print(put_text(args.bucket, "cities/catalogue.json", format_city_catalogue(city_entries), args.dry_run), flush=True)
     if not only_some or args.region:
         print(put_text(args.bucket, "sheets/catalogue.json", format_sheet_catalogue(sheet_entries), args.dry_run), flush=True)
-    print(put_text(args.bucket, "manifest.json", format_manifest(args.origin, city_entries, sheet_entries), args.dry_run), flush=True)
+    # After the lists of the packs, for it speaks of them.
+    if dress_entries is not None and (not only_some or any(key.startswith("dresses/") for key in selected)):
+        print(put_text(args.bucket, "dresses/dresses.json", dress_list(dress_entries), args.dry_run), flush=True)
+    print(put_text(args.bucket, "manifest.json", format_manifest(args.origin, city_entries, sheet_entries, dress_entries), args.dry_run), flush=True)
 
     if args.deploy:
         if args.dry_run:
