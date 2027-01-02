@@ -219,11 +219,11 @@ internal class StripPainter(
     }
 
     /** Something round that hangs in the sky. */
-    private class Disc(val x: Float, val y: Float, val radius: Float, val colour: DoubleArray, val strength: Float, val age: Double? = null)
+    internal class Disc(val x: Float, val y: Float, val radius: Float, val colour: DoubleArray, val strength: Float, val age: Double? = null)
 
-    private val discs: List<Disc> by lazy(::sunsAndMoons)
+    internal val discs: List<Disc> by lazy(::sunsAndMoons)
 
-    /** The sun of every day three times where there is room, low as it comes up, high, and low as it goes; the moon of every night once. Only where the sky lets them be seen. */
+    /** The sun of every day three times where there is room, low as it comes up, high, and low as it goes, but on a day without an end high alone; the moon of every night once. Only where the sky lets them be seen. */
     private fun sunsAndMoons(): List<Disc> {
         val out = ArrayList<Disc>()
         val last = min(if (hours.until.isInfinite()) 240.0 else hours.until, 400.0)
@@ -247,8 +247,10 @@ internal class StripPainter(
                 // High where the sky is clearest within three hours of noon, and still ahead.
                 val noon = max((rise + set) / 2, .9)
                 if (noon < set - 1.5) hang((0..12).map { noon + (if (it % 2 == 0) it / 2 else -(it + 1) / 2) * .5 }.filter { it >= .9 && it > rise + 1.5 && it < set - 1.5 }.maxByOrNull { seen(it) - abs(it - noon) * .04 } ?: noon)
-                hang(set - .7)
-                hang(rise + .5)
+                if (day.ends) {
+                    hang(set - .7)
+                    hang(rise + .5)
+                }
             }
             if (hours.nights.isEmpty()) continue
             // Of the moon only what the dark lets shine.

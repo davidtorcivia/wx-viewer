@@ -112,7 +112,8 @@ internal class DayWords(private val words: PageWords, private val hours: List<St
             Weather.Few -> "Some cloud"
             else -> "Gray"
         } + if (first == 0) " tonight" else " all day"
-        val whole = hours[first].night
+        // Hours that begin after the first one begin at midnight, and in the far north a midnight can be light.
+        val whole = first > 0 || hours[first].night
         val before = cover(light.take((light.size + 1) / 2))
         val after = cover(light.drop(light.size / 2))
         return when (before to after) {

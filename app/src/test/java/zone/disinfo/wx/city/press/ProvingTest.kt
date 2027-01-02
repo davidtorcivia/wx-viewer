@@ -688,7 +688,7 @@ class ProvingTest {
             put("light", JSONObject("""{"ember":{"like":"gold","haze":0.6}}"""))
         })
         val by = CityLight(own)
-        for (day in listOf(DayLight(7.2, 17.7), DayLight(11.0, 13.0), DayLight(2.0, 23.5), DayLight.ALWAYS, DayLight.NEVER)) {
+        for (day in listOf(DayLight(7.2, 17.7), DayLight(11.0, 13.0), DayLight(2.0, 23.5), DayLight(2.95, 24.8), DayLight.ALWAYS, DayLight.always(14.5), DayLight.NEVER)) {
             val hours = Hours(0.0, listOf(Spell(0.0, Weather.Clear)), listOf(day), listOf(MoonNight(.5, 12.1, 12.2)))
             val names = HashSet<LightName>()
             var last: Light? = null
@@ -698,7 +698,7 @@ class ProvingTest {
                 last?.let { l -> for (k in a.tone.v.indices) assertEquals("${day.sunrise}..${day.sunset} at ${i / 200.0}, number $k", l.tone.v[k], a.tone.v[k], .09) }
                 last = a
             }
-            if (day.seen && day !== DayLight.ALWAYS) assertTrue("${day.sunrise}: $names", names.containsAll(listOf(LightName.Night, LightName.Gold, LightName.Morning, LightName.Noon, LightName.Late)))
+            if (day.seen && day.ends) assertTrue("${day.sunrise}: $names", names.containsAll(listOf(LightName.Night, LightName.Gold, LightName.Morning, LightName.Noon, LightName.Late)))
         }
     }
 

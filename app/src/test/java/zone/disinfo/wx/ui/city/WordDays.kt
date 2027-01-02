@@ -232,6 +232,12 @@ internal object WordDays {
                     hours(now, listOf(0 to -8.0, 24 to -14.0, 47 to -10.0), S(20, 10, 9, dry = 5.0), S(28, 60, 14, dry = 5.0)), listOf(d(-14, -8, 10), d(-15, -10, 60), d(-12, -6, 90, 40, .02, .3, type = "snow")),
                 )
             },
+            at(2026, 6, 21, 21, ZoneId.of("America/Anchorage")).let { now ->
+                make(
+                    "Fairbanks, June: the sun sets after midnight", Place("fai", "Fairbanks, AK", 64.84, -147.72), ZoneId.of("America/Anchorage"), now,
+                    hours(now, listOf(0 to 74.0, 7 to 55.0, 19 to 78.0, 31 to 56.0, 43 to 80.0, 47 to 76.0), S(48, 3, 4, dry = 25.0)), listOf(d(54, 78, 5), d(55, 78, 5), d(56, 80, 10)) + FAIR.drop(3),
+                )
+            },
             at(2026, 11, 2, 21, NY).let { now ->
                 make(
                     "Atlanta, November: a clear night, then haze and cloud", ATLANTA, NY, now,

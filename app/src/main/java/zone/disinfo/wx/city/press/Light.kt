@@ -349,7 +349,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         if (!day.seen) {
             val night = LightName.Night.ordinal
             val dawn = LightName.Dawn.ordinal
-            val t = clamp(1 - abs(c - (day.sunrise + day.sunset) / 2) / 3.5)
+            val t = clamp(1 - abs(day.near(c) - day.noon) / 3.5)
             between(night, dawn, t)
             return Tone.mix(tone(night), tone(dawn), t) to if (t > .5) dawn else night
         }
@@ -363,7 +363,9 @@ internal class CityLight(private val numbers: CityNumbers) {
         at[rises.from.size] = (rise + set) / 2
         sets.from.forEachIndexed { i, h -> at[rises.from.size + 1 + i] = set + h * if (h < 0) short else dark }
         at[at.lastIndex] = at[0] + 24
-        val t = if (c < at[0]) c + 24 else c
+        // Round the clock from the first light of the day; on a day without an end from the middle of its night, where late light turns to morning.
+        val start = if (day.ends) at[0] else day.noon - 12
+        val t = if (c < start) c + 24 else if (c >= start + 24) c - 24 else c
         var i = 0
         while (i < at.size - 2 && t >= at[i + 1]) i++
         val f = if (at[i + 1] > at[i]) clamp((t - at[i]) / (at[i + 1] - at[i])) else 1.0
@@ -372,13 +374,14 @@ internal class CityLight(private val numbers: CityNumbers) {
     }
 
     private fun daylight(c: Double, day: DayLight): Double {
-        if (!day.seen) return .3 * clamp(1 - abs(c - (day.sunrise + day.sunset) / 2) / 3.5)
+        if (!day.seen) return .3 * clamp(1 - abs(day.near(c) - day.noon) / 3.5)
         fun at(c: Double) = soft(day.sunrise - 1.1, day.sunrise + .5, c) * (1 - soft(day.sunset - .3, day.sunset + 1, c))
         // Where the night is very short, dusk reaches over midnight.
         return maxOf(at(c), at(c - 24), at(c + 24))
     }
 
-    private fun sun(c: Double, day: DayLight): Sun? {
+    private fun sun(clock: Double, day: DayLight): Sun? {
+        val c = day.near(clock)
         val a = (c - day.sunrise) / (day.sunset - day.sunrise)
         if (!day.seen || a < -.03 || a > 1.03) return null
         val p = city.sun

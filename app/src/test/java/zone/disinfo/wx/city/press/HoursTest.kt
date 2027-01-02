@@ -39,7 +39,7 @@ class HoursTest {
 
     @Test
     fun `every weather has a picture on days of every length`() {
-        val days = listOf(DayLight.ALWAYS, DayLight.NEVER, DayLight(11.9, 12.1), DayLight(.1, 23.9), DayLight(3.0, 22.9), day)
+        val days = listOf(DayLight.ALWAYS, DayLight.NEVER, DayLight(11.9, 12.1), DayLight(.1, 23.9), DayLight(3.0, 22.9), DayLight(2.95, 24.8), DayLight(-.3, 23.0), DayLight.always(14.5), DayLight.never(13.4), day)
         for (d in days) for (w in Weather.entries) {
             val m = mind(Hours(0.0, listOf(Spell(0.0, w)), listOf(d), listOf(MoonNight(.5, 18.0, 30.0))))
             var hour = 0.0
@@ -54,7 +54,10 @@ class HoursTest {
     fun `the light goes on without a jump over midnight and from one day to the next`() {
         // By the rule alone. Two things do jump, here as on the web page: a city's own colours for a light, as the door has them, in the middle between
         // two lights; and the light of a moon that rises or sets in the dark. So this is a city without the one and a night without the other.
-        for (d in listOf(listOf(day), listOf(DayLight(6.0, 19.0), DayLight(6.03, 18.97)), listOf(DayLight(3.0, 23.0)), listOf(DayLight.ALWAYS), listOf(DayLight.NEVER))) {
+        val north = listOf(DayLight(2.95, 24.8), DayLight(-.3, 21.5), DayLight.always(14.5), DayLight.never(13.4)).map(::listOf)
+        // Alaska: the days on which the sun first goes down after midnight, and the last one with a night in Utqiagvik and the first without.
+        val turning = listOf(listOf(DayLight(3.67, 23.97), DayLight(3.61, 24.03)), listOf(DayLight(3.25, 25.82), DayLight.always(14.4)), listOf(DayLight.always(14.55), DayLight(3.1, 25.7)))
+        for (d in listOf(listOf(day), listOf(DayLight(6.0, 19.0), DayLight(6.03, 18.97)), listOf(DayLight(3.0, 23.0)), listOf(DayLight.ALWAYS), listOf(DayLight.NEVER)) + north + turning) {
             val m = CityMind(Golden.sample.numbers, Hours(0.0, listOf(Spell(0.0, Weather.Clear)), d, listOf(MoonNight(.5, 12.1, 12.2))))
             var last: Light? = null
             for (i in 0..960) {
@@ -70,6 +73,32 @@ class HoursTest {
         fun suns(d: DayLight) = mind(Hours(0.0, listOf(Spell(0.0, Weather.Clear)), listOf(d))).let { m -> (0..23).count { m.light(PressMoment(it.toDouble())).sun != null } }
         assertEquals(0, suns(DayLight.NEVER))
         assertEquals(24, suns(DayLight.ALWAYS))
+        assertEquals(0, suns(DayLight.never(13.4)))
+        assertEquals(24, suns(DayLight.always(14.5)))
+    }
+
+    @Test
+    fun `a sun that sets after midnight is there until it does`() {
+        fun sun(d: DayLight, clock: Double) = mind(Hours(0.0, listOf(Spell(0.0, Weather.Clear)), listOf(d))).light(PressMoment(clock)).sun
+        val late = DayLight(2.95, 24.8)
+        assertNotNull(sun(late, .5))
+        assertNotNull(sun(late, 23.9))
+        assertNull(sun(late, 1.9))
+        assertEquals("on the evening's side", -1, sun(late, .5)!!.side)
+        // And one that rose before midnight, as a far clock has it.
+        val early = DayLight(-.3, 23.0)
+        assertNotNull(sun(early, 23.9))
+        assertEquals(1, sun(early, 23.9)!!.side)
+    }
+
+    @Test
+    fun `a clock is read near noon and an ordinary one stays as it is`() {
+        val late = DayLight(2.95, 24.8)
+        assertEquals(listOf(24.5, 25.8, 1.9, 23.9), listOf(.5, 1.8, 1.9, 23.9).map(late::near))
+        assertEquals(listOf(-.25, 23.25), listOf(23.75, 23.25).map(DayLight(-.3, 23.0)::near))
+        // To the last bit, or the golden numbers of the cities move.
+        for (d in listOf(DayLight(7.1, 16.3), DayLight(5.1, 20.4))) for (i in 0..1000) (d.sunrise + (d.sunset - d.sunrise) * i / 1000).let { assertEquals(it, d.near(it), 0.0) }
+        for (i in 0 until 2400) assertEquals(i / 100.0, DayLight.ALWAYS.near(i / 100.0), 0.0)
     }
 
     @Test

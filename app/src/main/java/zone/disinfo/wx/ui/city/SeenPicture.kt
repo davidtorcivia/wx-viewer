@@ -58,7 +58,7 @@ internal enum class DayPart {
         private const val LOW = 1.0
 
         fun of(hours: Hours, hour: Double): DayPart = hours.light(hour).let { sun ->
-            val clock = hours.clock(hour)
+            val clock = sun.near(hours.clock(hour))
             when {
                 abs(clock - sun.sunrise) <= LOW -> Dawn
                 abs(clock - sun.sunset) <= LOW -> Dusk

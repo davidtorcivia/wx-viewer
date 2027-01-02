@@ -288,7 +288,18 @@ internal fun heroStory(
     return HeroStory(parts.firstOrNull().orEmpty(), parts.drop(1).joinToString(" "))
 }
 
-internal fun webSunAltitude(time: Long, lat: Double, lon: Double): Double {
+internal fun webSunAltitude(time: Long, lat: Double, lon: Double): Double =
+    sunAt(time, lon) { dec, ha ->
+        val phi = Math.toRadians(lat)
+        Math.toDegrees(asin(sin(phi) * sin(dec) + cos(phi) * cos(dec) * cos(ha)))
+    }
+
+/** How far the sun has gone past its highest stand, in degrees from -180 to 180; 15 of them are an hour. */
+internal fun webSunHourAngle(time: Long, lon: Double): Double =
+    sunAt(time, lon) { _, ha -> Math.toDegrees(atan2(sin(ha), cos(ha))) }
+
+/** [tell] is given the sun's declination and its hour angle, in radians; the angle may be whole turns off. */
+private inline fun sunAt(time: Long, lon: Double, tell: (Double, Double) -> Double): Double {
     val d = time / 86400000.0 - 10957.5
     val g = Math.toRadians(357.529 + .98560028 * d)
     val q = 280.459 + .98564736 * d
@@ -297,8 +308,7 @@ internal fun webSunAltitude(time: Long, lat: Double, lon: Double): Double {
     val dec = asin(sin(e) * sin(l))
     val ra = atan2(cos(e) * sin(l), cos(l))
     val ha = Math.toRadians(((18.697374558 + 24.06570982441908 * d) % 24) * 15 + lon) - ra
-    val phi = Math.toRadians(lat)
-    return Math.toDegrees(asin(sin(phi) * sin(dec) + cos(phi) * cos(dec) * cos(ha)))
+    return tell(dec, ha)
 }
 
 /** Mirrors the web's nextHour wording; unknown phase data never becomes invented rain. */

@@ -71,6 +71,20 @@ class StripPainterTest {
         assertTrue(summer.sky(9) < 90)
     }
 
+    /** Where the sun does not set it hangs high once a day and never low; where it sets after midnight, its evening hangs there. */
+    @Test
+    fun theSunOfTheFarNorthHangsWhereItStands() {
+        fun suns(light: DayLight) = StripPainter(numbers, Hours.of(0.0, List(48) { HourSky(Weather.Clear, 0.0, 5.0) }, List(3) { light }, day = june), boston).discs.filter { it.age == null }.map { StripAxis.hour(it.x) }.sorted()
+        val endless = suns(DayLight.always(14.5))
+        assertEquals("$endless", 2, endless.size)
+        endless.forEachIndexed { i, hour -> assertEquals(14.5f + 24 * i, hour, 3.1f) }
+        val late = suns(DayLight(2.95, 24.8))
+        assertTrue("$late", late.any { kotlin.math.abs(it - 24.1f) < .1f })
+        assertTrue("$late", late.size > 3)
+        // By day in the light of the day: no dark sky under the sun of eleven in the evening.
+        assertTrue(paint(Hours.of(0.0, List(48) { HourSky(Weather.Clear, 0.0, 5.0) }, List(3) { DayLight.always(14.5) }, day = june), width = 600).let { p -> (1..22).all { p.sky(it) > 110 } })
+    }
+
     @Test
     fun windowsAreLitInTheDarkOnly() {
         val h = hours(december, 12.0, 24 to HourSky(Weather.Clear, 0.0, 5.0))

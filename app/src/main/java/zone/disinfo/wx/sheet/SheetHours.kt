@@ -96,6 +96,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
         val clock = wish?.clock ?: hours.clock(h)
         val sky = wish?.clock ?: hours.skyClock(h)
         val sun = hours.light(h)
+        val at = sun.near(sky)
         val noon = wrapped(sky - (sun.sunrise + sun.sunset) / 2)
         val date = day(h)
         // The lands know the months of the north.
@@ -108,7 +109,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
         val storm = if (wish != null) null else storms.firstOrNull { h in it }
         val isStorm = storm != null || wish != null && a.storm > 0
         return SheetState(
-            height(noon, date).toFloat(), noon < 0, if (sun.seen && sky in sun.sunrise..sun.sunset) ((sky - sun.sunrise) / (sun.sunset - sun.sunrise)).toFloat() else null, moon(h, sky),
+            height(noon, date).toFloat(), noon < 0, if (sun.seen && at in sun.sunrise..sun.sunset) ((at - sun.sunrise) / (sun.sunset - sun.sunrise)).toFloat() else null, moon(h, sky),
             of { it.cloud }, of { it.storm }, of { it.rain }, of { it.snow }, 0f, of { it.white }, of { it.fog }, of { it.wind }, month, clock.toFloat(), of { it.degrees },
             stormGoes = b.storm < a.storm, whiteGoes = b.white < a.white, wet = of { it.wet },
             since = if (storm != null) (h - storm.start).toFloat() else if (isStorm) 1f else null, noon = noon.toFloat(),

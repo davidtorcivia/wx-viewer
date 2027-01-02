@@ -162,16 +162,30 @@ internal class Spell(val from: Double, val weather: Weather, val amount: Double 
 /** One hour of a forecast as the app knows it. */
 internal class HourSky(val weather: Weather, val amount: Double = .6, val wind: Double? = null, /** Degrees Fahrenheit. */ val temperature: Double? = null, val smoke: Double = 0.0)
 
-/** The sun of one day, by the clock of the place. Not [seen]: it stays under the edge of the land, and noon is no more than a dawn. */
-internal class DayLight(val sunrise: Double, val sunset: Double, val seen: Boolean = true) {
+/**
+ * The sun of one day, by the clock of the place. Where the sun stands highest long after twelve, as in Alaska, [sunset] can lie over 24, after midnight, and elsewhere [sunrise]
+ * under 0: so a clock that goes from 0 to 24 is held against them only through [near]. After midnight the light of the new day stands in for the evening
+ * of the old one, which ended a few minutes earlier or later. Not [seen]: it stays under the edge of the land, and noon is no more than a dawn. Not [ends]: it does not set,
+ * and [sunrise] and [sunset] are no hours of any clock but only say how flat its way is.
+ */
+internal class DayLight(val sunrise: Double, val sunset: Double, val seen: Boolean = true, val ends: Boolean = true) {
     init {
         require(sunrise < sunset) { "$sunrise to $sunset is no day" }
     }
 
+    /** When the sun stands highest. */
+    val noon: Double get() = (sunrise + sunset) / 2
+
+    /** The same [clock] within twelve hours of [noon]: half past midnight is 24.5 for a sun that sets at 24.8. Whole days alone are added, so an hour of an ordinary day stays what it is to the last bit. */
+    fun near(clock: Double): Double = if (clock < noon - 12) clock + 24 else if (clock >= noon + 12) clock - 24 else clock
+
     companion object {
-        /** Days on which the sun does not set, and on which it does not rise. */
-        val ALWAYS = DayLight(-3.0, 27.0)
-        val NEVER = DayLight(11.0, 13.0, seen = false)
+        /** A day on which the sun does not set, and one on which it does not rise; it stands highest at [noon]. */
+        fun always(noon: Double) = DayLight(noon - 15, noon + 15, ends = false)
+        fun never(noon: Double) = DayLight(noon - 1, noon + 1, seen = false)
+
+        val ALWAYS = always(12.0)
+        val NEVER = never(12.0)
     }
 }
 

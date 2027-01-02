@@ -9,7 +9,6 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import zone.disinfo.wx.city.press.DayLight
 import zone.disinfo.wx.city.press.HourSky
 import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.Weather
@@ -75,11 +74,12 @@ internal fun pageStory(
         .filter { (day) -> !day.isBefore(today) && day.isBefore(today.plusDays(DAYS.toLong())) }.sortedBy { it.first }
     val clock = start.toLocalTime().toSecondOfDay() / 3600.0
     val gone = (now - origin).toDouble() / HOUR
-    val suns = SunDays.of(place.lat, place.lon, origin, clock, DAYS + 1)
-    val yesterdaySun = SunDays.of(place.lat, place.lon, origin - 24 * HOUR, clock, 1).firstOrNull()
+    val sunsFromYesterday = SunDays.of(place.lat, place.lon, origin, clock, DAYS + 2, first = -1)
+    val yesterdaySun = sunsFromYesterday.first()
+    val suns = sunsFromYesterday.drop(1)
     fun night(i: Int): Boolean {
         val c = (i + clock) % 24 + if (i == 0) gone else 0.0
-        return suns[((i + clock) / 24).toInt().coerceIn(suns.indices)].run { !seen || c < sunrise || c >= sunset }
+        return suns[((i + clock) / 24).toInt().coerceIn(suns.indices)].run { !seen || near(c) < sunrise || near(c) >= sunset }
     }
 
     // The sky over it.
@@ -123,9 +123,10 @@ internal fun pageStory(
 
     // The words.
     val hours = all.take(last + 1)
-    val turns = suns.flatMapIndexed { day, sun ->
-        if (!sun.seen || sun === DayLight.ALWAYS) emptyList()
-        else listOf(sun.sunrise to true, sun.sunset to false).map { (c, rises) -> SunTurn(((origin + (c + 24 * day - clock) * HOUR) / 60_000).roundToLong() * 60_000, rises) }
+    // From yesterday on: in the far north its sun can set after midnight, and until then it is the next one that does.
+    val turns = sunsFromYesterday.flatMapIndexed { i, sun ->
+        if (!sun.seen || !sun.ends) emptyList()
+        else listOf(sun.sunrise to true, sun.sunset to false).map { (c, rises) -> SunTurn(((origin + (c + 24 * (i - 1) - clock) * HOUR) / 60_000).roundToLong() * 60_000, rises) }
     }
     val words = PageWords(hours, turns, units, zone, now, told.shower)
     val dayWords = DayWords(words, hours, zone, units)
@@ -139,10 +140,10 @@ internal fun pageStory(
         val prev = if (idx == 0) yesterdaySun else suns.getOrNull(idx - 1)
         val daylight = when {
             !sun.seen -> "Polar night"
-            sun === DayLight.ALWAYS -> "24h daylight"
+            !sun.ends -> "24h daylight"
             else -> {
                 val mins = ((sun.sunset - sun.sunrise) * 60.0).roundToInt().coerceAtLeast(0)
-                val delta = prev?.takeIf { it.seen && it !== DayLight.ALWAYS }?.let { p ->
+                val delta = prev?.takeIf { it.seen && it.ends }?.let { p ->
                     val d = mins - ((p.sunset - p.sunrise) * 60.0).roundToInt()
                     if (d == 0) "" else " (${if (d > 0) "+" else ""}${d}m)"
                 }.orEmpty()

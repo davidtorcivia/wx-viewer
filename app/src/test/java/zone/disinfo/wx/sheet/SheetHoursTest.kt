@@ -40,6 +40,26 @@ class SheetHoursTest {
         assertEquals("a full moon", 1f, moon.lit, .01f)
     }
 
+    /** Fairbanks in June: the sun stands highest at two and sets at 48 minutes past midnight. */
+    @Test
+    fun theSunOfTheFarNorthSetsAfterMidnight() {
+        val s = SheetHours(hours(48 to clear, day = 172, light = DayLight(2.95, 24.8)), 64.84)
+        assertEquals(13.9f, (0..24 * 60).map { s.state(it / 60f) }.maxBy { it.sun }.clock, .1f)
+        assertTrue("${s.state(.5f).day}", checkNotNull(s.state(.5f).day) > .95f)
+        assertNull(s.state(1.9f).day)
+        assertFalse("half past midnight is evening", s.state(.5f).isMorning)
+        var before = s.state(23f)
+        for (m in 23 * 60 + 1..25 * 60 - 15) {
+            val now = s.state(m / 60f)
+            assertTrue("sun at ${m / 60f}", abs(now.sun - before.sun) < .1f)
+            assertEquals("way at ${m / 60f}", checkNotNull(before.day), checkNotNull(now.day), .001f)
+            before = now
+        }
+        val endless = SheetHours(hours(24 to clear, day = 172, light = DayLight.always(14.5)), 71.29)
+        for (h in 0..23) assertNotNull("at $h", endless.state(h.toFloat()).day)
+        assertEquals(14.5f, (0..23 * 60).map { endless.state(it / 60f) }.maxBy { it.sun }.clock, .1f)
+    }
+
     /** Not even when the strip is slid: from one minute to the next nothing makes a step. */
     @Test
     fun theLightMovesWithoutAStep() {

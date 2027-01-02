@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.data.*
 import zone.disinfo.wx.ui.*
+import zone.disinfo.wx.ui.city.SunDays
 
 /** After this an observation gives way to the forecast for the current hour. */
 private const val OBSERVATION_LIFE = 90 * 60_000L
@@ -119,7 +120,6 @@ internal fun widgetContent(
 /** The place is known even when its weather is not, so the sun and moon are always real. */
 private fun skyConditions(place: Place, row: WeatherHour?, zone: String, now: Long): SkyConditions {
     val sunAltitude = webSunAltitude(now, place.lat, place.lon)
-    val sun = webSunCross(now, place, zone)
     val moonAltitude = webMoonAltitude(now, place)
     val wet = row?.let(::wetHour) == true
     return SkyConditions(
@@ -133,7 +133,7 @@ private fun skyConditions(place: Place, row: WeatherHour?, zone: String, now: Lo
             },
         rateInPerHour = if (wet) row?.precipIn ?: 0.0 else 0.0,
         windMph = row?.windMph,
-        sunProgress = progress(sun.up, sun.down, now),
+        sunProgress = sunProgress(place, zone, now),
         moonAltitude = moonAltitude,
         moonProgress =
             if (moonAltitude <= 0) .5f
@@ -148,6 +148,21 @@ private fun skyConditions(place: Place, row: WeatherHour?, zone: String, now: Lo
             },
         moonPhase = webMoonPhase(now).phase,
     )
+}
+
+/**
+ * How much of its way the sun has gone, 0 before it rises and 1 once it has set; the middle on a day that does not see it. The day is the one round the sun's highest stand, for in the
+ * far north it sets after midnight, and then the first set of a calendar day comes before its rise.
+ */
+private fun sunProgress(place: Place, zone: String, now: Long): Float {
+    val clock =
+        Instant.ofEpochMilli(now)
+            .atZone(chartZone(zone))
+            .toLocalTime()
+            .toNanoOfDay() / 3.6e12
+    val sun = SunDays.of(place.lat, place.lon, now, clock, 1).single()
+    if (!sun.seen) return .5f
+    return ((sun.near(clock) - sun.sunrise) / (sun.sunset - sun.sunrise)).toFloat().coerceIn(0f, 1f)
 }
 
 private fun progress(up: Long?, down: Long?, now: Long): Float =

@@ -89,4 +89,13 @@ class SeenPictureTest {
             listOf(3.0, 6.2, 7.9, 12.0, 16.1, 17.8, 19.0).map { DayPart.of(hours, it) },
         )
     }
+
+    /** In Alaska the dusk of June reaches over midnight; in Anchorage too, where the sun is down before it. */
+    @Test
+    fun aDuskAfterMidnightIsNoNight() {
+        fun parts(light: DayLight, vararg at: Double) = Hours.of(0.0, List(24) { HourSky(Weather.Clear) }, listOf(light)).let { h -> at.map { DayPart.of(h, it) } }
+        assertEquals(listOf(DayPart.Dusk, DayPart.Dusk, DayPart.Night, DayPart.Dawn, DayPart.Day, DayPart.Dusk), parts(DayLight(2.95, 24.8), 0.0, .5, 1.9, 2.5, 14.0, 23.9))
+        assertEquals(listOf(DayPart.Dusk, DayPart.Night, DayPart.Dusk), parts(DayLight(4.33, 23.72), .2, .8, 23.9))
+        assertEquals(List(4) { DayPart.Day }, parts(DayLight.always(14.5), 0.0, 2.6, 12.0, 23.9))
+    }
 }

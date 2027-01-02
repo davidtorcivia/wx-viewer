@@ -319,9 +319,9 @@ class WxWallpaperService : WallpaperService() {
 }
 
 /** Top & bottom sRGB (0..1) sky colors from the current forecast hour for an instant warm woodblock gradient. */
-private fun fallbackSkyColors(sky: Hours): FloatArray {
+internal fun fallbackSkyColors(sky: Hours): FloatArray {
     val light = sky.light(0.0)
-    val clock = sky.clock(0.0)
+    val clock = light.near(sky.clock(0.0))
     val day = light.seen && clock > light.sunrise && clock < light.sunset
     val twilight = light.seen && (kotlin.math.abs(clock - light.sunrise) < 1.1 || kotlin.math.abs(clock - light.sunset) < 1.1)
     return when {

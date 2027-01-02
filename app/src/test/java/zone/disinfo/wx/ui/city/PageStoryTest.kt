@@ -10,6 +10,7 @@ import zone.disinfo.wx.city.press.StripAxis
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.data.Observation
 import zone.disinfo.wx.data.OfficialAlert
+import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.Units
 import zone.disinfo.wx.data.WeatherDay
@@ -79,6 +80,61 @@ class PageStoryTest {
         assertEquals("each midnight begins its day, and nothing else does", listOf(10 to "Sun\u00a05", 35 to "Mon\u00a06"), story.hours.filter { it.begins != null }.map { it.at to it.begins })
         assertEquals("noon comes an hour later", 23, story.days[1].at)
         assertEquals("and so does the sun", 6.46 + 1, story.sky.light(23.0).sunrise, .1)
+    }
+
+    private fun north(place: Place, zone: String, day: java.time.LocalDate, hour: Int, minute: Int = 0): PageStory {
+        val now = day.atTime(hour, minute).atZone(java.time.ZoneId.of(zone)).toInstant().toEpochMilli()
+        val origin = now - Math.floorMod(now, 3_600_000L)
+        val clear = BostonDays.FORECAST.hours[3].copy(cloud = 2.0)
+        val forecast = BostonDays.FORECAST.copy(
+            observation = null, hours = List(48) { clear.copy(timeMillis = origin + it * 3_600_000L) }, days = BostonDays.FORECAST.days.mapIndexed { i, d -> d.copy(date = day.plusDays(i.toLong()).toString()) }, timeZone = zone,
+        )
+        return pageStory(place, forecast, null, emptyList(), Units.IMPERIAL, now)
+    }
+
+    private fun PageStop.turn() = facts.last().let { it.name to it.says.replace('\u00a0', ' ') }
+
+    /** The sun of Fairbanks goes down 48 minutes after midnight, and until then the page speaks of that. */
+    @Test
+    fun inFairbanksTheSunOfJuneSetsAfterMidnight() {
+        val place = Place("fai", "Fairbanks, AK", 64.84, -147.72)
+        val june = java.time.LocalDate.of(2026, 6, 21)
+        val evening = north(place, "America/Anchorage", june, 22)
+        fun clock(says: String) = Regex("12:(4[6-9]) AM").matches(says)
+        evening.hours[0].turn().let { (name, says) -> assertTrue("$name $says", name == "Sunset" && clock(says)) }
+        val almanac = evening.hours[0].almanac!!
+        assertFalse(almanac, "24h" in almanac)
+        val (h, m) = Regex("(\\d+)h (\\d+)m daylight").find(almanac)!!.destructured
+        assertTrue(almanac, h.toInt() * 60 + m.toInt() in 1308..1313)
+        // The hours after midnight: at twelve the sun is up, at two it is not.
+        assertEquals(listOf("12 AM", "2 AM"), listOf(2, 4).map { evening.hours[it].label })
+        assertTrue(evening.hours[2].headline.toString(), evening.hours[2].headline[0].startsWith("Sunny"))
+        assertTrue(evening.hours[4].headline.toString(), evening.hours[4].headline[0].startsWith("Clear"))
+        // And once it is past midnight, the sunset is still that of the day before.
+        val night = north(place, "America/Anchorage", june.plusDays(1), 0, 20)
+        night.hours[0].turn().let { (name, says) -> assertTrue("$name $says", name == "Sunset" && clock(says)) }
+        assertTrue(night.hours[0].headline.toString(), night.hours[0].headline[0].startsWith("Sunny"))
+        assertEquals("Sunrise", night.hours[1].turn().first)
+        assertEquals("tomorrow begins with a light midnight and is whole", "Sun all day", night.days[1].says)
+    }
+
+    @Test
+    fun inUtqiagvikItDoesNotSetAtAll() {
+        val story = north(Place("brw", "Utqiagvik, AK", 71.29, -156.79), "America/Anchorage", java.time.LocalDate.of(2026, 6, 21), 22)
+        assertTrue(story.hours.all { it.almanac!!.startsWith("24h daylight") })
+        assertTrue(story.hours.flatMap { it.facts }.none { it.name == "Sunset" || it.name == "Sunrise" })
+        assertTrue(story.hours.all { it.headline.isEmpty() || it.headline[0].startsWith("Sunny") })
+        assertFalse(story.sky.light(0.0).ends)
+        assertEquals(14.5, story.sky.light(0.0).noon, .05)
+    }
+
+    /** At the end of May a night of Fairbanks turned at one stroke into the light of a day without an end: the sun set after midnight for the first time. */
+    @Test
+    fun theLightOfFairbanksGoesOnFromMayToJune() {
+        val light = north(Place("fai", "Fairbanks, AK", 64.84, -147.72), "America/Anchorage", java.time.LocalDate.of(2026, 5, 27), 12).sky
+        for (day in 0..6) light.light(day * 24.0).let { d -> assertTrue("${d.sunrise} to ${d.sunset}", d.seen && d.ends) }
+        val sets = (0..6).map { light.light(it * 24.0).sunset }
+        assertTrue("$sets", sets.first() < 24 && sets.last() > 24 && sets.zipWithNext().all { (a, b) -> b - a in 0.0..0.1 })
     }
 
     /** The radar says what falls; a thermometer two degrees above freezing does not make rain of it. */
