@@ -314,6 +314,12 @@ class CityWeatherDeviceTest {
         Thread.sleep(1500)
         look("sideways")
         for (sign in listOf("Boston", "Settings", "Radar", "Plumes", "Alerts")) assertTrue("$sign is not on the glass", find { it.isCalled(sign) } != null)
+        // The bar of the phone stands at the side now, and no door of the page may lie under it: Close once did, and led Home.
+        press(DETAILS)
+        await("the word does not open Details on a phone on its side") { isDetails(true) }
+        look("sideways-details")
+        press(CLOSE)
+        await("its Close does not close Details on a phone on its side") { isDetails(false) }
     }
 
     // The app
@@ -330,6 +336,8 @@ class CityWeatherDeviceTest {
         begun = System.currentTimeMillis()
         ActivityScenario.launch(MainActivity::class.java).use { app ->
             try {
+                // The launcher stands upright whatever the glass does; only now can one see how the app lies.
+                upright()
                 what(app)
             } catch (e: Throwable) {
                 runCatching(::tell).onFailure { Log.i(TAG, "cannot tell more: $it") }
@@ -418,11 +426,12 @@ class CityWeatherDeviceTest {
         await("nothing is on the glass") { glass.rootInActiveWindow?.getBoundsInScreen(room) != null }
     }
 
-    /** Where the bar of the phone begins, with Back and Home. */
-    private fun foot(): Int {
-        if (Build.VERSION.SDK_INT < 30) return room().bottom
+    /** What the phone leaves to the page: all but its bar with Back and Home, which lies below, or at one side when it is turned. */
+    private fun clear(): Rect {
+        if (Build.VERSION.SDK_INT < 30) return room()
         val window = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
-        return window.bounds.bottom - window.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val bars = window.windowInsets.getInsets(WindowInsets.Type.navigationBars())
+        return Rect(window.bounds).apply { left += bars.left; right -= bars.right; bottom -= bars.bottom }
     }
 
     /** What the prints of Ten days are called, from today on. */
@@ -451,15 +460,15 @@ class CityWeatherDeviceTest {
             found?.getBoundsInScreen(room)
             found != null && !room.isEmpty
         }
-        // A sheet that is still on its way is touched where it rests, and never on the bar of the phone below the page: there lies Home.
-        val foot = foot()
+        // A sheet that is still on its way is touched where it rests, and never on the bar of the phone: there lies Home.
+        val clear = clear()
         var same = 0
-        await("$name does not come to rest above the bar of the phone") {
+        await("$name does not come to rest clear of the bar of the phone") {
             val was = Rect(room)
             Thread.sleep(200)
             find { isIt(it) && it.isVisibleToUser }?.getBoundsInScreen(room)
             same = if (room == was) same + 1 else 0
-            same >= 2 && room.exactCenterY() < foot
+            same >= 2 && clear.contains(room.centerX(), room.centerY())
         }
         stroke(room.exactCenterX(), room.exactCenterY(), room.exactCenterX(), room.exactCenterY())
     }

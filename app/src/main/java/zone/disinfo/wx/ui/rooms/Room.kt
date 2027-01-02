@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,12 +21,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -115,7 +118,9 @@ internal fun Room(
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(0)
     val fibres = rememberFibres()
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("room_${own.lowercase()}")) {
+    val paper = roomPaper
+    // No word lies under what the phone has at its sides when it is turned.
+    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).testTag("room_${own.lowercase()}")) {
         val insets = WindowInsets.safeDrawing
         val top = insets.getTop(density) / density.density
         val bottom = insets.getBottom(density) / density.density
@@ -131,8 +136,6 @@ internal fun Room(
         val at = RoomLie(lie, foot, lie.panel, ink, dark)
         val says by rememberUpdatedState(onTop)
         LaunchedEffect(dark) { says(dark) }
-        val paper = roomPaper
-        Box(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) })
         content(at)
         PlacesRow(lie, doors, Modifier.inked({ ink }, ink, 0f, width * density.density) { 0f })
         // The foot is the last, so that a screen reader comes to it last.

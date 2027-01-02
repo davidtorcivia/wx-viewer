@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -133,7 +137,9 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     /** All that takes room. A new story that says the same moves nothing. */
     val said = remember(story) { story.stops.map { Triple(it.headline, it.line, it.number) } }
     val widths = remember(density) { Widths(ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale))) }
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    val margin = if (dark) NIGHT_WALL else WALL
+    // On its side the phone has its three buttons at one edge and its camera at the other: there is bare paper, and no word or door of the page.
+    BoxWithConstraints(modifier.fillMaxSize().drawBehind { paper(margin, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val insets = WindowInsets.safeDrawing
         // A warning has the place of the date, so what is wrong besides needs that of the small line.
         val isBoth = PageLines(story.warning, doors).isBoth
@@ -163,7 +169,6 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val onPicture = view != null && !lie.beside
         val inks = remember(view, turn) { PageInks(view, seat, page) }
         val away by remember(turn) { derivedStateOf { turn.stop > 0 } }
-        val paperWall = if (dark) NIGHT_WALL else WALL
         val paperEdge = if (dark) NIGHT_EDGE else EDGE
         val paperInk = if (dark) NIGHT_INK else SUMI
         val paperNumber = if (dark) NIGHT_NUMBER else NUMBER
@@ -222,7 +227,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                 DayWall(lie, turn, days, frames, page, seat, motion)
                 if (lie.beside || view == null) Canvas(Modifier.width((if (lie.beside) lie.panel + 8 else lie.width).dp).fillMaxHeight()) {
                     val wide = (if (lie.beside) lie.panel else lie.width) * this.density
-                    paper(paperWall, fibres, size = size.copy(width = wide))
+                    paper(margin, fibres, size = size.copy(width = wide))
                     if (lie.beside) {
                         drawRect(paperEdge, Offset(wide, 0f), size.copy(width = this.density))
                         shade(wide + this.density, 7 * this.density, size.height)
