@@ -197,6 +197,19 @@ class PublishRunTest(unittest.TestCase):
             self.publish()
         self.assertFalse([k for k in self.puts if k.endswith(".json")])
 
+    def test_a_checkout_that_is_behind_takes_no_city_back(self):
+        self.publish()
+        cities = publish.load_city_catalogue(self.cities)["cities"]
+        cities[0]["version"] = 3
+        self.host["cities/catalogue.json"] = publish.format_city_catalogue(cities).encode()
+        for words in ((), ("--city", "aaa"), ("--city", "bbb"), ("--region", "plains")):
+            self.assertIn("aaa 3 (here 1)", self.refused("newer packs than this repository", *words))
+        cities.append({**cities[0], "city": "ccc"})
+        cities[0]["version"] = 1
+        self.host["cities/catalogue.json"] = publish.format_city_catalogue(cities).encode()
+        self.assertEqual(0, self.publish()[0], "a city that was taken out here goes")
+        self.assertEqual({"aaa", "bbb", "river"}, {c["city"] for c in json.loads(self.host["cities/catalogue.json"])["cities"]})
+
     def test_unknown_names_stop(self):
         self.publish()
         self.assertIn("aaa, bbb, river", self.refused("There is no city typo", "--city", "aaa", "--city", "typo"))

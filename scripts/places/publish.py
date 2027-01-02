@@ -222,6 +222,19 @@ def must_be_believed(there: str | None, ours: str) -> None:
         raise Stop(f"Nothing was uploaded. The list of dresses on the host has the number {serial} too, and names others. Write {serial + 1} behind \"serial\" in app/src/main/assets/dresses/dresses.json, or phones would not take the new one")
 
 
+def must_not_be_older(there: str | None, ours: str) -> None:
+    """Stops if the host's list of cities has a newer pack of one of them than [ours]. A list with other lines goes up unasked, so one from a checkout that is behind would take every phone back."""
+    def versions(text: str | None) -> dict[str, int]:
+        try:
+            return {e["city"]: e["version"] for e in json.loads(text or "")["cities"] if type(e["version"]) is int}
+        except (ValueError, KeyError, TypeError):
+            return {}
+
+    mine = versions(ours)
+    if newer := sorted(f"{city} {version} (here {mine[city]})" for city, version in versions(there).items() if version > mine.get(city, version)):
+        raise Stop(f"Nothing was uploaded. The host has newer packs than this repository: {', '.join(newer)}. It is behind, bring it up to date first")
+
+
 def differs(what: str, there: str | None, ours: str, skip_companions: bool = False) -> bool:
     """Whether the list on the host tells anything else than [ours]. None, or one that nobody can read, does. That the cities go up without their companions in this run is no difference."""
     def told(text: str | None) -> Any:
@@ -518,7 +531,9 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_
     besides: list[str] = []
     for what, key, text, is_named in lists:
         is_named = is_named or not only_some
-        told = None if is_named and what != "dresses" else remote_text(args.origin, key)
+        told = None if is_named and what == "sheets" else remote_text(args.origin, key)
+        if what == "cities":
+            must_not_be_older(told, text)
         if what == "dresses":
             must_be_believed(told, text)
         if is_named or differs(what, told, text, args.skip_companions):

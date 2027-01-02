@@ -54,7 +54,7 @@ look at it in the art library first. Nor does any computer here unpack the pictu
 
 After a new pack of a place its dresses come in any order, one by one if need be: `add` and the command that put the pack in name those that are still cut for the old one. Until all of them are made anew or taken out, CI is red, for `DressCatalogueTest` opens every dress of the list over the pack of the app.
 
-Publish when you are asked to, after the pack it lies over ([add a place](ADD_A_PLACE.md)). The host takes no list with a lower number than its own, nor another one with the same: if two branches have both changed the list, write a higher `serial` into it by hand.
+Publish when you are asked to, after the pack it lies over ([add a place](ADD_A_PLACE.md)). The host takes no list with a lower number than its own, nor another one with the same: if two branches have both changed the list, write a higher `serial` into it by hand. Nor does a checkout that is behind get through with a city: if the host has a higher version of one, nothing goes up.
 ```sh
 scripts/places/publish --dress ny-halloween     # or --city ny, which takes its dresses along
 scripts/places/publish --verify
