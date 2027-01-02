@@ -166,14 +166,23 @@ table, before a single part is read.
   the two days of Boston are named in one line of the debug screen. Another forecast is another engine, and its scene comes in like another city.
 - `CityPage` is what page and city tell each other. In: `measure`, which gives the window, the words, the foot and the number in dp, and `wish`, a chosen
   weather. Out: `view`, with the place of the number and the inks. Whoever changes the foot or the type gives another `measure`; the page is then laid anew.
+- **An open page lies still.** Only another window, edge of the system or size of type lays it anew. `PageRoom` reckons the room for the words once, for the widest usual sentences,
+  and that for the number for two digits. Longer words are printed smaller, and notices take the place of the small line. A wider number, 104 or -28, gets more room when it comes: it is hung anew, its room is
+  not taken back, and the picture stays.
+  `CityAim` keeps the camera where the first forecast put it, also while the city dresses, so somebody whom a new forecast brings may come to stand under a letter. Words too long even for small letters
+  push the number, never the picture. The last place of each city and glass is kept in `cacheDir/city/aim`: the next opening begins with the remembered picture and lies where that lay,
+  unless the camera finds a clearly better place for the people of the day. A finished picture that comes over a print lies where the print lies; where near and far land have parted (New York on low
+  pages, `CitySource.isApart`) only its colours come. Lands do the same (`SheetSource.hung`): a picture of whole dots is never quite of the shape of the window, and what it reaches over the window is reckoned in.
 - **The first picture** is the last living print of the present hour, if it is of the same pack, place, window and weather and under an hour old, with everybody in it. Else the
   two of the pack's 35 finished pictures whose light is nearest are mixed (`FinishedLooks`), laid where the print will lie, on any window. The press prints for the first time when all
   that the moment needs is on the chip; then the picture goes in .35 s.
 - **Another weather, chosen or come,** waits on the old print until its sheets are there, at most .3 s, and then comes over it in .28 s. Whoever is later than that, and every
   figure that arrives while the hand turns the hours slowly, comes in over .15 s.
 - **Rain and snow never stand** while the page is seen. Until the press prints, and where the chip refuses, thin strokes fall over the finished picture, in the box `air`
-  of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 32 ms, else 7 or fewer, always at the same pace. Only a chip that takes longer than 32 ms gets
-  a coarser glass (down to .8 dots a dp): that is seen in every edge, and a chip with nothing else to do runs slowly and looks worse than it is. Until 28 December the bound was 15 ms, and good phones got soft edges now and then. It is timed without waiting for it (a fence of OpenGL), only at rest, for each sort of picture on its own (sun, rain, snow, fog), again every 45 s while
+  of the pack. Then `LivePace` decides: 24 pictures a second where one takes up to 8 ms, 14 up to 32 ms, else 7 or fewer, always at the same pace. **A window that is seen
+  never changes its dots** (`GlassKeeper`): for a moment a picture of the old size can stand in the new window, and then the whole page slides down and springs back. Only a chip that takes longer than 32 ms gets
+  a coarser glass (down to .8 dots a dp), and only with its next window, when the app or the page was away; finer again if the picture takes less than 24 ms twice. What was learnt is kept (`ChipNotes`). A chip that nobody
+  knows is tried before its first picture is shown, and gets its glass at once if it takes more than 64 ms. A coarse glass is seen in every edge, and a chip with nothing else to do runs slowly and looks worse than it is. Until 28 December the bound was 15 ms, and good phones got soft edges now and then. It is timed without waiting for it (a fence of OpenGL), only at rest, for each sort of picture on its own (sun, rain, snow, fog), again every 45 s while
   something falls, and at once when several pictures in a row come late. No window is printed with more than 2.6 million dots. All else that moves goes in seven steps a second, and a picture in which nothing moves is printed once.
 - With "remove animations" everything stands, strokes too, and a swipe shows whole hours only.
 - Two or three threads read the planes. A built-in city lies open beside its pack ([below](#a-city-laid-open)), so nothing is unpacked. Of a fetched one, the rest is unpacked into the cache (`cacheDir/city`) when the first print is there. Then the last print is kept.

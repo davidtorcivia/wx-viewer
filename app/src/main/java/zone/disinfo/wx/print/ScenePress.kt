@@ -57,6 +57,9 @@ internal interface ScenePress {
     /** Pictures of one sort keep the chip busy for the same time: what falls in them, whether there is fog, whether lamps burn. */
     val sort: Int get() = 0
 
+    /** The picture that was printed last was only to time the chip: nobody got to see it, and the glass is as bare as before. */
+    fun unseen() = Unit
+
     /** Memory is short: keeps no more than the picture on the screen needs, from now on. */
     fun spare()
 
@@ -141,6 +144,7 @@ internal class PackScene(private val scene: SceneSource, private val broken: (Pa
             override val moves get() = press.moves
             override val hurries get() = press.hurries
             override val sort get() = press.sort
+            override fun unseen() = press.unseen()
             override fun spare() = printing { press.spare() }
         }
     }

@@ -27,6 +27,8 @@ PRESS_LANE = {
     'zone.disinfo.wx.print.LiveRiverDeviceTest#theChipPrintsTheFinishedPictures',
     'zone.disinfo.wx.print.LiveRiverDeviceTest#theScreenRunsThroughTwoDaysAndCountsPictures',
     'zone.disinfo.wx.print.LivingPlaceDeviceTest#inAWideWindowTheCityComesInWhereItsSheetLies',
+    'zone.disinfo.wx.print.RestingPageDeviceTest#aPageThatRestsOnASlowChipStandsStill',
+    'zone.disinfo.wx.print.RestingPageDeviceTest#aVerySlowChipThatNobodyKnowsGetsItsGlassBeforeThePageIsSeen',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChanceOfTheChipIsThatOfTheWebPress',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsBostonAsTheWebPressDoes',
     'zone.disinfo.wx.print.CityPressDeviceTest#theChipPrintsCloudsFrontsAndWindowsAsTheWebPressDoes',

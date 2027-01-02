@@ -27,6 +27,12 @@ internal class LiveStage private constructor(
     private var width = 0
     private var height = 0
     private var unchecked = true
+    /** The chip gives pictures of just the size that the window was said to have. Where they never agree, it means nothing. */
+    private var agrees = false
+    private var odd = 0
+    private val asked = IntArray(1)
+    override var isResizing = false
+        private set
 
     override fun window(window: Any?, width: Int, height: Int) {
         val t0 = SystemClock.uptimeMillis()
@@ -51,6 +57,8 @@ internal class LiveStage private constructor(
         }
         if (EGL14.eglMakeCurrent(display, made, made, context)) {
             surface = made
+            agrees = isSize()
+            odd = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window is Surface && window.isValid) {
                 runCatching { window.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
             }
@@ -59,6 +67,11 @@ internal class LiveStage private constructor(
             EGL14.eglDestroySurface(display, made)
             WxDiag.log("wx_egl", "window(${width}x${height}) makeCurrent_failed ms=${SystemClock.uptimeMillis() - t0}")
         }
+    }
+
+    private fun isSize(): Boolean {
+        fun ask(what: Int) = if (EGL14.eglQuerySurface(display, surface, what, asked, 0)) asked[0] else -1
+        return ask(EGL14.EGL_WIDTH) == width && ask(EGL14.EGL_HEIGHT) == height
     }
 
     private fun current(surface: EGLSurface) {
@@ -84,13 +97,22 @@ internal class LiveStage private constructor(
 
     override fun took(): Long = took.also { took = 0 }
 
-    /** Waits until the chip has done what it was given, but never long. False if it is still at it. */
-    private fun done(): Boolean {
-        val sign = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
-        if (sign == 0L) return false
+    /** Waits until the chip has done what it was given before [sign], but never long. False if it is still at it. */
+    private fun done(sign: Long): Boolean {
         val e = GLES30.glClientWaitSync(sign, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, PATIENT)
         GLES30.glDeleteSync(sign)
         return e == GLES30.GL_ALREADY_SIGNALED || e == GLES30.GL_CONDITION_SATISFIED
+    }
+
+    override fun rehearse(hour: Float, step: Double): Long {
+        if (surface == EGL14.EGL_NO_SURFACE) return 0
+        val from = System.nanoTime()
+        if (!press.printBetween(hour, step, width, height)) return 0
+        press.unseen()
+        val sign = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if (sign == 0L) return 0
+        val isDone = done(sign)
+        return (System.nanoTime() - from).let { if (isDone) it else maxOf(PATIENT, it) }
     }
 
     override fun draw(hour: Float, step: Int): Drawn = draw(hour, step.toDouble())
@@ -99,8 +121,18 @@ internal class LiveStage private constructor(
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
         val watched = isWatched
         isWatched = false
+        isResizing = false
         val from = System.nanoTime()
         if (!press.printBetween(hour, step, width, height)) return Drawn.NotReady
+        // The page thread gives a window its new size before it tells this one. Until then the chip prints the old size into a picture of the new one, and as it counts from below, the page would
+        // stand there too low or too large for a moment. By now it has the picture it prints into, so it knows.
+        if (agrees && !isSize()) {
+            if (++odd < ODD) {
+                isResizing = true
+                return Drawn.NotReady
+            }
+            agrees = false
+        }
         // Present the finished frame to SurfaceFlinger BEFORE checking any timing fence so
         // frame presentation is never delayed by GPU synchronization.
         if (unchecked) {
@@ -113,10 +145,7 @@ internal class LiveStage private constructor(
         val sign = if (watched) GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0) else 0L
         val swapped = EGL14.eglSwapBuffers(display, surface)
         if (sign != 0L) {
-            val e = GLES30.glClientWaitSync(sign, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, PATIENT)
-            GLES30.glDeleteSync(sign)
-            val ok = e == GLES30.GL_ALREADY_SIGNALED || e == GLES30.GL_CONDITION_SATISFIED
-            took = if (ok) System.nanoTime() - from else maxOf(PATIENT, System.nanoTime() - from)
+            took = if (done(sign)) System.nanoTime() - from else maxOf(PATIENT, System.nanoTime() - from)
         } else {
             took = 0
         }
@@ -138,8 +167,14 @@ internal class LiveStage private constructor(
     override fun close() = end(display, context, dot, surface)
 
     companion object {
-        /** Nanoseconds that the thread waits for the chip when a picture is timed, after presentation. */
-        private const val PATIENT = 35_000_000L
+        /**
+         * Nanoseconds that the thread waits for the chip when a picture is timed, after presentation. Long enough to hear the truth of a slow one, which then gets so many pictures a second as it can
+         * print; nobody loses by it, for the next picture could not be there sooner.
+         */
+        private const val PATIENT = 250_000_000L
+
+        /** So many pictures in a row wait for the window's new size. */
+        private const val ODD = 10
 
         /** GL_CONTEXT_LOST, which OpenGL ES 3.0 knows only by its number. */
         private const val LOST = 0x507

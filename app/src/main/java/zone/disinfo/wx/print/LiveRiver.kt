@@ -50,7 +50,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -84,10 +83,15 @@ internal class SceneHost(
     private val source: SceneSource,
     meter: LiveMeter? = null,
     maxFps: Int = 0,
-    private val setFixedSize: (Int, Int) -> Unit = { _, _ -> },
+    setFixedSize: (Int, Int) -> Unit = { _, _ -> },
+    /** What is known of the chip. Null for a window that cannot have other dots: it only gets fewer pictures a second. */
+    notes: ChipNotes? = null,
+    /** Scenes that follow each other on one page share it. */
+    steps: LiveSteps = LiveSteps(),
     private val tell: (LiveLoop.State) -> Unit = {},
 ) : ComponentCallbacks2 {
     private val app = context.applicationContext
+    private val keeper = GlassKeeper(context.resources.displayMetrics.density, source.fills, notes, setFixedSize)
     private val main = Handler(context.mainLooper)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "river-wood").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val thread = HandlerThread("river", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
@@ -96,8 +100,10 @@ internal class SceneHost(
         open = { LiveStage.open { source.press(worker) { beat.wake() } } },
         tell = { state -> main.post { tell(state) } },
         meter = meter,
-        glass = { main.post { share = it; if (!size()) handler.post { loop.stays() } } },
+        glass = { share -> main.post { if (!keeper.learnt(share, loop.isBare)) handler.post { loop.stays(); beat.wake() } } },
         maxFps = maxFps,
+        isNew = { keeper.isNew },
+        steps = steps,
     )
     private lateinit var frames: Choreographer
     private val frame = Choreographer.FrameCallback { beat.frame(it) }
@@ -155,36 +161,12 @@ internal class SceneHost(
         handler.postAtFrontOfQueue { loop.pause() }
     }
 
-    private val density = context.resources.displayMetrics.density
-    private var share = 1f
-    private var width = 0
-    private var height = 0
-    /** What the window was asked to be, and the most dots it would ever have in its width. */
-    private var asked = 0 to 0
-    @Volatile private var finest = 1
-
     /** The view has this size, px. */
-    fun size(width: Int, height: Int) {
-        this.width = width
-        this.height = height
-        size()
-    }
-
-    /** False if the window has this size already. */
-    private fun size(): Boolean {
-        if (width <= 0 || height <= 0) return false
-        val glass = Glass.of(width, height, density, source.fills)
-        finest = glass.finest
-        val next = glass.size(share)
-        if (next == asked) return false
-        asked = next
-        setFixedSize(next.first, next.second)
-        return true
-    }
+    fun size(width: Int, height: Int) = keeper.size(width, height)
 
     fun attach(surface: android.view.Surface, width: Int, height: Int) {
         WxDiag.log("wx_win", "surfaceChanged ${width}x${height}")
-        val shareNow = (width.toFloat() / finest.coerceAtLeast(1)).coerceIn(0.25f, 1f)
+        val shareNow = keeper.came(width)
         handler.post {
             WxDiag.log("wx_win", "surfaceChanged_run ${width}x${height}")
             loop.window(surface, width, height, shareNow)
@@ -196,6 +178,8 @@ internal class SceneHost(
     fun detach() {
         val t0 = android.os.SystemClock.uptimeMillis()
         WxDiag.log("wx_win", "surfaceDestroyed_start")
+        // Before anything else: the next window is made with the size that was asked for last.
+        keeper.gone()
         // Without a window the loop prints nothing. It is not paused besides: nobody would start it again when only the window comes back.
         val gone = CountDownLatch(1)
         handler.postAtFrontOfQueue {
@@ -242,7 +226,9 @@ internal class SceneHost(
 private class SceneWindow(context: Context, source: SceneSource, meter: LiveMeter?, tell: (LiveLoop.State) -> Unit) :
     SurfaceHolder.Callback {
     val view = SurfaceView(context).apply { holder.addCallback(this@SceneWindow) }
-    val host = SceneHost(context, source, meter, setFixedSize = { w, h -> view.holder.setFixedSize(w, h) }, tell = tell)
+    val host = SceneHost(
+        context, source, meter, setFixedSize = { w, h -> view.holder.setFixedSize(w, h) }, notes = if (source.fills) ChipNotes.of(context) else null, steps = PAGE, tell = tell,
+    )
 
     var hour: Float
         get() = host.hour
@@ -270,31 +256,9 @@ private class SceneWindow(context: Context, source: SceneSource, meter: LiveMete
         view.holder.removeCallback(this)
         host.close()
     }
-}
 
-/** How many dots a window is printed with. [finest]: the most in its width. */
-internal class Glass private constructor(private val width: Int, private val height: Int, val finest: Int, private val least: Int) {
-    /** [share] of the finest, but never so few that letters on a shop could not be told from bricks. */
-    fun size(share: Float): Pair<Int, Int> {
-        val w = maxOf(least, (finest * share).roundToInt()).coerceIn(1, finest)
-        return w to (height.toFloat() * w / width).roundToInt().coerceAtLeast(1)
-    }
-
-    companion object {
-        /** More dots show nothing more of the river: its wood is cut at 2 px per dp. */
-        private const val WIDEST = 1080
-        /** A city lies on the chip in seven sheets, four bytes a dot each: with more dots than these it would take more than 120 MB while it is laid. */
-        const val MOST = 2_600_000
-        private const val COARSEST = .8f
-
-        /** A city [fills] its window with just 2 dots a dp, or fewer if the chip is slow or the window large. The river takes what it always took. */
-        fun of(width: Int, height: Int, density: Float, fills: Boolean): Glass {
-            if (!fills) return minOf(width, WIDEST).let { Glass(width, height, it, it) }
-            val dp = width / density
-            val cap = kotlin.math.sqrt(MOST.toDouble() * width / height)
-            val finest = minOf(width.toDouble(), dp * 2.0, cap).roundToInt().coerceAtLeast(1)
-            return Glass(width, height, finest, minOf(finest, (dp * COARSEST).roundToInt()))
-        }
+    private companion object {
+        val PAGE = LiveSteps()
     }
 }
 

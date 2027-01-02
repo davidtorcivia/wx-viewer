@@ -82,6 +82,17 @@ class CurrentPlaceIntegrationTest {
     }
 
     @Test
+    fun aQuietFixAFewMetresOnLeavesTheRunningRequestAlone() = onMain {
+        fun generation() = WxViewModel::class.java.getDeclaredField("generation").run { isAccessible = true; getInt(model) }
+        val before = generation()
+        model.locationRefreshed(40.7441, -74.0324, measuredAt + 1)
+        assertEquals(40.7441, model.state.place!!.lat, 0.0)
+        assertEquals(before, generation())
+        model.locationRefreshed(45.6770, -111.0429, measuredAt + 2)
+        assertTrue(generation() > before)
+    }
+
+    @Test
     fun aQuietFixNeverLeavesThePlaceBeingReadOrTurnsLocationBackOn() = onMain {
         model.selectPlace("b")
         model.locationRefreshed(45.6770, -111.0429, measuredAt + 1)

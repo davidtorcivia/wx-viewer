@@ -204,8 +204,19 @@ internal class SheetSource(
         val lie = lie(::state) ?: return null
         val state = state(lie.hours)
         val (w, h) = size(lie.seat, 1f, if (look.isFine) WHOLE else FIRST)
-        return pictures.bitmap(finished(state, lie.seat.place, w, h).first).also { told() }
+        return pictures.bitmap(finished(state, hung(lie.seat, w, h), w, h).first).also { told() }
     }
+
+    /**
+     * What of the land a picture of [w] x [h] dots must show so that it lies where the print lies. The page hangs it as large as the glass, in the middle and from its lower edge; whole dots are never quite of
+     * the glass's shape, so it reaches a little over one side of it. Without this the land would go up and down again by a dp or more when a picture comes over the print for a moment.
+     */
+    private fun hung(seat: SheetSeat, w: Int, h: Int): SheetPlace {
+        val by = max(seat.width / w, seat.height / h)
+        return seat.place.run { SheetPlace(seat.units((seat.width - w * by) / 2, left), seat.units(seat.height - h * by, top), seat.units(w * by, 0f), seat.units(h * by, 0f), words, foot) }
+    }
+
+    private fun SheetSeat.units(dp: Double, from: Float) = (from + dp / scale).toFloat()
 
     /** Whether the dress is worn in this [state]. It is read only when one picture stands already, and one that cannot be worn is none. */
     private fun wears(state: SheetState): Boolean = state.dress && (isTold || prints.count == 0L) && try {
@@ -298,6 +309,10 @@ internal class SheetSource(
         override val hurries: Boolean get() = press.hurries
 
         override val sort: Int get() = press.sort
+
+        override fun unseen() {
+            page.printed = Float.NaN
+        }
 
         override fun spare() = press.spare()
     }

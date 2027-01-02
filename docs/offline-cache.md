@@ -12,6 +12,9 @@ seven days is ignored. The parsed forecast LRU holds up to 32 places; parsed ens
 Settings can clear downloaded display data; a generation guard prevents pending older downloads
 from repopulating the cleared store. Forecasts saved by previous app versions remain readable.
 
+The weather of the current position is also found again from a point up to two kilometres on (`HereSaved`),
+because no two fixes of a phone are alike.
+
 Each key includes the normalized server and location, or the server / station / model / cycle /
 parameter. A different server, place, or selected historical run cannot reuse an unrelated snapshot.
 Automatic latest ensemble views may show the most recent downloaded run from the preceding two

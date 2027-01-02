@@ -103,13 +103,16 @@ private data class News(
     fun story() = pageStory(place, forecast, nowcast, warnings, units, now, airReport, precipTypes)
 }
 
-/** The time of the clock, read anew whenever somebody comes back to the page and every minute while live rain is active (else every quarter hour). */
+/**
+ * The time of the clock, read anew with each opening of the app, already for its first picture ([openedAt]), whenever somebody comes back to the page, and every minute while live rain is active (else every
+ * quarter hour).
+ */
 @Composable
-private fun clock(minuteCadence: Boolean): Long {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+private fun clock(minuteCadence: Boolean, openedAt: Long): Long {
+    var now by remember(openedAt) { mutableLongStateOf(System.currentTimeMillis()) }
     val owner = LocalLifecycleOwner.current
     val step = if (minuteCadence) MINUTE_TICK else TICK
-    LaunchedEffect(owner, step) {
+    LaunchedEffect(owner, step, openedAt) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = System.currentTimeMillis()
@@ -137,10 +140,10 @@ internal fun CityWeatherScreen(
     val context = LocalContext.current
     val units = state.settings.displayUnits
     val hasActiveRain = state.rainNowcast?.activeRain(System.currentTimeMillis()) != null
-    val now = clock(hasActiveRain)
+    val now = clock(hasActiveRain, state.openedAt)
     val news = News(place, state.forecast, state.rainNowcast, state.warnings, units, now, state.airReport, state.precipTypes)
-    // The first story of a place is there with its page; every other one is made aside, while the one before it stays.
-    var told by remember(place.id) { mutableStateOf(news to news.story()) }
+    // The first story of a place is there with its page, and so is that of an opening: in the morning nothing may say Now of the evening before. Every other one is made aside, while the one before it stays.
+    var told by remember(place.id, quarter(state.openedAt)) { mutableStateOf(news to news.story()) }
     val story = told.second
     val page = remember(place.id) { CityPage() }
     // Words may change under a picture; another sky goes into the city that is there.
@@ -289,6 +292,9 @@ private const val HELD = 20_000L
 /** The picture follows the clock in steps of so many milliseconds. */
 private const val TICK = 15 * 60_000L
 private const val MINUTE_TICK = 60_000L
+
+/** Within one quarter of an hour of the clock the story that stands there is still that of now, and need not be made while somebody waits for the first picture. */
+internal fun quarter(openedAt: Long) = Math.floorDiv(openedAt, TICK)
 
 /** All that the press makes of [sky]. */
 private fun key(sky: Hours) = listOf(sky.start, sky.gone, sky.spells.map { listOf(it.from, it.weather, it.amount, it.wind, it.smoke) }, sky.days.map { listOf(it.sunrise, it.sunset) }, sky.nights.map { listOf(it.age, it.from, it.to) })

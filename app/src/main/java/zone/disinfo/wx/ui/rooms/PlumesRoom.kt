@@ -179,8 +179,9 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
         return
     }
     val station = nearest?.id?.takeIf { nearest.near }
-    var now by remember { mutableStateOf(hourOf(System.currentTimeMillis())) }
-    LaunchedEffect(Unit) {
+    // Anew with each opening of the app: a wait for the next hour stands still while the phone sleeps.
+    var now by remember(state.openedAt) { mutableStateOf(hourOf(System.currentTimeMillis())) }
+    LaunchedEffect(state.openedAt) {
         while (true) {
             delay(ENSEMBLE_HOUR - System.currentTimeMillis() % ENSEMBLE_HOUR)
             now = hourOf(System.currentTimeMillis())
