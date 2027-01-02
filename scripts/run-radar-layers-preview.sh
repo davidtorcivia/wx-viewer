@@ -123,6 +123,8 @@ for state in saved empty; do
  adb logcat -d > "$output/offline-$state-logcat.txt" || true
  if [[ $status -ne 0 ]] || ! grep -q 'OK (1 test)' "$output/offline-$state.log"; then
   cat "$output/offline-$state.log"
+  # The same as above for the live phase: what the app said when it died. Without it the log shows only the home screen that stood there instead.
+  grep -A 35 -B 2 -E 'FATAL EXCEPTION|Fatal signal|Mbgl-LibraryLoader|has died|ANR in' "$output/offline-$state-logcat.txt" | tail -n 400 || true
   suite_status=1
  fi
 done
