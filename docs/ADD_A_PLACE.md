@@ -58,7 +58,7 @@ scripts/places/publish --verify                     # five minutes later; only r
 This validates SHA-256/sizes, uploads the content-addressed `<city>.<version>.<sha12>.{pack,quick,looks}` blobs to R2 bucket `wx-places`, and updates `cities/catalogue.json` + `manifest.json` on `https://packs.disinfo.zone`.
 
 **The lists always name every city, region and dress of the repository**, not only the one you ask for. So if another new place is committed and not published yet, nothing is uploaded, and the command that takes it along is printed: otherwise phones there would wait for a
-file that nobody has. It also stops at a name that does not exist, and at a city of the kit without its `.quick` or `.looks`. Publish only when you are asked to, and **before** an app that knows the new place goes out: that app looks for it at once.
+file that nobody has. It also stops at a name that does not exist, and at a city of the kit without its `.quick` or `.looks`. A list that the host has otherwise than this repository goes up with whatever you name, and the output says so: after an upload that broke off, the next call mends the rest. Publish only when you are asked to, and **before** an app that knows the new place goes out: that app looks for it at once.
 
 **7. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
 

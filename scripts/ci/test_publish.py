@@ -394,6 +394,50 @@ class PublishDressesTest(PublishRunTest):
         self.assertIn("dresses/dresses.json", self.puts)
         self.assertEqual(1, len(self.worn()))
 
+    def test_after_a_broken_upload_no_dress_is_told_without_its_pack(self):
+        """The host would name a dress for a pack that no phone has heard of, and the place would wear nothing at all."""
+        self.publish()
+        data = b"a new pack of aaa"
+        (self.cities / "aaa.pack").write_bytes(data)
+        cities = publish.load_city_catalogue(self.cities)["cities"]
+        cities[0].update(version=2, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (self.cities / "catalogue.json").write_text(publish.format_city_catalogue(cities))
+        self.wear({"aaa-halloween": "city", "plains-fourth": "land"})
+        self.breaks = next(publish.hosted_dress_key(d) for d in json.loads((self.dresses / "dresses.json").read_text())["dresses"] if d["place"] == "aaa")
+        before = self.host["cities/catalogue.json"]
+        with self.assertRaises(RuntimeError):
+            self.publish("--city", "aaa")
+        self.assertEqual(before, self.host["cities/catalogue.json"])
+        self.breaks = None
+        self.puts.clear()
+        code, said = self.publish("--dress", "aaa-halloween", "--dry-run")
+        self.assertEqual((0, []), (code, self.puts), said)
+        self.assertIn("PUT r2://wx-places/cities/catalogue.json", said)
+        code, said = self.publish("--dress", "aaa-halloween")
+        self.assertEqual(0, code, said)
+        self.assertIn("cities/catalogue.json goes up too", said)
+        self.assertNotIn("sheets/catalogue.json", said)
+        self.assertEqual(["cities/catalogue.json", "dresses/dresses.json", "manifest.json"], self.puts[1:])
+        self.assertEqual(0, self.publish("--verify")[0])
+
+    def test_a_host_without_a_list_of_dresses_is_behind(self):
+        for there in (None, b'{"format": 1, "dresses": []}', b"<html>"):
+            with self.subTest(there=there):
+                self.publish()
+                self.host.pop("dresses/dresses.json")
+                self.host |= {"dresses/dresses.json": there} if there else {}
+                self.puts.clear()
+                code, said = self.publish("--city", "bbb")
+                self.assertEqual(0, code, said)
+                self.assertEqual(["cities/catalogue.json", "dresses/dresses.json", "manifest.json"], self.puts)
+                self.assertIn("dresses/dresses.json goes up too", said)
+
+    def test_a_run_without_companions_does_not_take_them_from_the_cities_that_it_was_not_asked_for(self):
+        self.publish()
+        self.puts.clear()
+        self.assertEqual(0, self.publish("--region", "plains", "--skip-companions")[0])
+        self.assertEqual(["sheets/catalogue.json", "dresses/dresses.json", "manifest.json"], self.puts)
+
     def test_a_list_that_phones_would_not_believe_is_not_published(self):
         self.publish()
         self.wear({"aaa-halloween": "city"}, serial=1)
