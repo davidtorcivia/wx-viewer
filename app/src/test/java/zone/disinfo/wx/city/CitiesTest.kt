@@ -146,6 +146,10 @@ class CitiesTest {
         assertEquals("phoenix", at(33.415, -111.831)) // Mesa
         assertEquals("phoenix", at(33.639, -112.368)) // Surprise
         assertNull(at(32.879, -111.757)) // Casa Grande keeps the saguaros of its land
+        assertEquals("detroit", at(42.317, -83.033)) // Windsor
+        assertEquals("detroit", at(42.639, -83.291)) // Pontiac
+        assertNull(at(42.281, -83.743)) // Ann Arbor
+        assertNull(at(41.653, -83.536)) // Toledo
         for ((lat, lon) in listOf(40.44 to -79.996, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
