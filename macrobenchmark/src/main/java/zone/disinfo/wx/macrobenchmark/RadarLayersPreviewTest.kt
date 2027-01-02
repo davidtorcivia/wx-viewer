@@ -124,9 +124,12 @@ class RadarLayersPreviewTest {
                 repeat(2) { for (layer in layers) select(layer) }
                 select("Temperature")
                 settle("Temperature", 99)
+                // The door of the painted map names the layer, so what a restart must still know of itself is the range.
+                repeat(4) { if (label(await(By.desc("Time range"))) != "36h") await(By.desc("Time range")).click() }
+                await(By.desc("Time range")) { label(it) == "36h" }
                 val before = shell("pidof $target")
-                coldStart()
-                awaitSelected("Temperature")
+                coldStart("Temperature")
+                await(By.desc("Time range")) { label(it) == "36h" }
                 settle("Temperature", 100)
                 check(shell("pidof $target") != before) { "Cold restart reused the same process" }
                 results.put(JSONObject().put("rapidSwitches", layers.size * 2)
@@ -470,25 +473,13 @@ class RadarLayersPreviewTest {
             .mapNotNull { it.text?.trim()?.takeIf(String::isNotEmpty) }.distinct().joinToString(" ")
     }
 
-    private fun clickTab(name: String) {
-        // Material suppresses icon descriptions when labels are shown. The bottom-most label
-        // is the navigation item; an identical compact-map layer label can sit above it.
-        await(By.text(name)) { it.visibleBounds.centerY() > device.displayHeight * .75 }
-        val tab = device.findObjects(By.text(name))
-            .filter { it.visibleBounds.height() > 0 && it.visibleBounds.centerY() > device.displayHeight * .75 }
-            .maxBy { it.visibleBounds.bottom }
-        val control = tab.parent?.takeIf { it.isClickable || it.isSelected } ?: tab
-        if (!control.isSelected) control.click()
-        await(By.text(name)) {
-            it.visibleBounds.centerY() > device.displayHeight * .75 && it.parent?.isSelected == true
-        }
-        if (name == "Radar") await(By.res("radar_field"))
-    }
-    private fun coldStart() {
+    private val pages = PageSteps(device) { what, seen -> retryFreshUi(what) { if (seen()) Unit else null } }
+    /** Every start opens on the weather; the plain radar lies behind the painted map, where a person chooses its [layer]. */
+    private fun coldStart(layer: String = "Radar") {
         shell("am force-stop $target")
         launch()
-        clickTab("Radar")
-        await(By.res("radar_field"))
+        pages.openPlainRadar(layer)
+        awaitSelected(layer)
     }
     private fun launch() {
         context.startActivity(Intent().setComponent(ComponentName(target, "zone.disinfo.wx.MainActivity"))

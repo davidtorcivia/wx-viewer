@@ -132,8 +132,9 @@ class RadarPlaybackPreviewTest {
         assertPaused("paused-background-resume")
         check(stamp() == heldBeforeBackground) { "Paused frame changed across Home/resume" }
         play()
-        clickTab("Weather")
-        clickTab("Radar")
+        pages.openTab("Weather")
+        // The sign of the radar leads to the painted map again, and its door back to the layer that was left playing.
+        pages.openPlainRadar("Temperature")
         awaitLive()
         await(By.desc("Pause animation"))
         assertAdvances("exit-reenter", minimumChanges = 3, durationMs = 6_000)
@@ -917,21 +918,14 @@ class RadarPlaybackPreviewTest {
         return control.findObjects(By.text(Pattern.compile(".*\\S.*")))
             .mapNotNull { it.text?.trim()?.takeIf(String::isNotEmpty) }.distinct().joinToString(" ")
     }
-    private fun clickTab(name: String) {
-        // Material suppresses icon descriptions when labels are shown. The bottom-most label
-        // is the navigation item; an identical compact-map layer label can sit above it.
-        await(By.text(name)) { it.visibleBounds.centerY() > device.displayHeight * .75 }
-        val tab = device.findObjects(By.text(name))
-            .filter { it.visibleBounds.height() > 0 && it.visibleBounds.centerY() > device.displayHeight * .75 }
-            .maxBy { it.visibleBounds.bottom }
-        val control = tab.parent?.takeIf { it.isClickable || it.isSelected } ?: tab
-        if (!control.isSelected) control.click()
-        await(By.text(name)) {
-            it.visibleBounds.centerY() > device.displayHeight * .75 && it.parent?.isSelected == true
-        }
-        if (name == "Radar") await(By.res("radar_field"))
+    private val pages = PageSteps(device) { what, seen -> until(20_000, what, seen) }
+    /** Every start opens on the weather; the plain radar lies behind the painted map, where a person chooses its layer. */
+    private fun coldStart() {
+        shell("am force-stop $target")
+        launch()
+        pages.openPlainRadar()
+        await(By.res("radar_overlay")) { label(it) == "Radar" }
     }
-    private fun coldStart() { shell("am force-stop $target"); launch(); clickTab("Radar"); await(By.res("radar_field")) }
     private fun launch() {
         context.startActivity(Intent().setComponent(ComponentName(target, "zone.disinfo.wx.MainActivity"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

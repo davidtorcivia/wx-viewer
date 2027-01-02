@@ -3,7 +3,6 @@ package zone.disinfo.wx
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -41,7 +40,6 @@ class PlumeParityE2eTest {
     private lateinit var cacheKey: String
     private var forecastBackup: String? = null
     private val server = "https://wx-plume-ui-synthetic.invalid"
-    private val painted get() = name.methodName.contains("River", ignoreCase = true)
 
     @Suppress("UNCHECKED_CAST")
     private fun ensembleCache(): MutableMap<String, EnsembleData> {
@@ -54,7 +52,7 @@ class PlumeParityE2eTest {
     fun startActivity() {
         resetDisplayFixtureCaches()
         original = SettingsStore(context).load()
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO), paintedMap = painted))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO)))
         val pref = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE)
         prefBackup = pref.all.toMap()
         pref
@@ -144,15 +142,9 @@ class PlumeParityE2eTest {
                     EnsembleData(series, cycle, "refs")
             }
         }
+        cityPageHasNodded(context)
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        if (painted) return
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("68") } ==
-                    true
-            }
-        }
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(PUEBLO, 68, 20_000)
     }
 
     @After
@@ -198,10 +190,8 @@ class PlumeParityE2eTest {
 
     @Test
     fun fullPlumesControlsAndScrubbingSynthetic() {
-        compose.onNodeWithTag("tab_plumes").performClick()
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
-        }
+        openRiver()
+        openCharts()
         compose.onNodeWithTag("plume_chart_3hrly-TMP").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
                 "Bands · 60-hour forecast horizon"))
@@ -234,92 +224,60 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_chart_3hrly-QPF").assertIsDisplayed()
         compose.onNodeWithText("3-Hour Precipitation").assertExists()
         screenshot("plumes-full-three-hour-synthetic")
-        compose.onNodeWithTag("tab_weather").performClick()
-        compose.onNodeWithTag("weather_overview").assertIsDisplayed()
+        closeChartsAndReturnToWeather()
     }
 
+    /** The river is the short form of the plumes: one thing at a time with its number, and one word away from all charts. */
     @Test
-    fun compactPlumesAndFullNavigationSynthetic() {
-        swipeWeatherUntilVisible("compact_tab_TEMPERATURE")
-        compose.onNodeWithTag("compact_plumes").assertIsDisplayed()
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
-        }
-        screenshot("plumes-compact-temperature-synthetic")
-        swipeWeatherUntilVisible("compact_tab_PRECIPITATION")
-        compose.onNodeWithTag("compact_tab_PRECIPITATION").performClick().assertIsSelected()
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_Total-QPF").fetchSemanticsNodes().isNotEmpty()
-        }
-        swipeWeatherUntilVisible("plume_chart_Total-QPF")
-        compose.onNodeWithTag("plume_chart_Total-QPF").assertIsDisplayed().performTouchInput {
-            click(center)
-        }
-        screenshot("plumes-compact-rain-synthetic")
-        swipeWeatherUntilVisible("open_full_plumes")
-        compose.onNodeWithTag("open_full_plumes").performClick()
-        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
-        compose.onNodeWithTag("tab_weather").performClick()
-        compose.onNodeWithTag("weather_overview").assertIsDisplayed()
+    fun riverOfEachKindAndFullNavigationSynthetic() {
+        openRiver()
+        compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected().assertIsDisplayed()
+        val degrees = value()
+        assertTrue("the river of the temperature says $degrees", "degrees" in degrees || "°" in degrees)
+        screenshot("plumes-river-temperature-synthetic")
+        compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
+        compose.waitUntil(20_000) { runCatching { value() }.getOrDefault(degrees) != degrees }
+        val atRest = value()
+        compose.onNodeWithTag("plume_river").assertIsDisplayed().performTouchInput { click(center) }
+        compose.onNodeWithTag("plume_now").assertIsDisplayed()
+        // The rain of these runs adds up hour by hour, so an hour in the middle has less than the end, at which the river rests.
+        assertTrue("$atRest at rest and at the hour that is read", value() != atRest)
+        screenshot("plumes-river-rain-synthetic")
+        openCharts()
+        closeChartsAndReturnToWeather()
     }
 
-    private fun swipeWeatherUntilVisible(tag: String) {
-        val maximumSwipes = 16
-        val trace = org.json.JSONArray()
-        for (attempt in 0..maximumSwipes) {
-            compose.waitForIdle()
-            // Reacquire both nodes after each real gesture: lazy items and the saved-status row
-            // can change while cached data settles. Never traverse a stale descendant tree.
-            val viewport = compose.onNodeWithTag("weather_overview").fetchSemanticsNode().boundsInRoot
-            val targets = compose.onAllNodesWithTag(tag).fetchSemanticsNodes()
-            org.junit.Assert.assertTrue("Expected at most one $tag, found ${targets.size}", targets.size <= 1)
-            val target = targets.singleOrNull()?.boundsInRoot
-            val placed = target != null && target.width > 0f && target.height > 0f
-            trace.put(JSONObject().put("attempt", attempt).put("viewport", viewport.toString())
-                .put("target", target?.toString() ?: JSONObject.NULL).put("placed", placed))
-            File(deviceArtifactDirectory(context), "plumes-scroll-$tag.json").writeText(trace.toString(2))
-            if (placed && target != null &&
-                target.left >= viewport.left - 1f && target.right <= viewport.right + 1f &&
-                target.top >= viewport.top - 1f && target.bottom <= viewport.bottom + 1f) {
-                compose.onNodeWithTag(tag).assertIsDisplayed()
-                return
-            }
-            if (attempt == maximumSwipes) break
-            // A prefetched, unplaced lazy item has zero bounds near the root's origin.
-            // It must not reverse the user's scrolling before entering the viewport.
-            val moveDown = placed && target != null && target.top < viewport.top
-            compose.onNodeWithTag("weather_overview").performTouchInput {
-                // A vertical stroke may start over the embedded native radar, like a user's
-                // scroll. Successful reachability is required, including through that surface.
-                val upper = androidx.compose.ui.geometry.Offset(center.x, height * .2f)
-                val lower = androidx.compose.ui.geometry.Offset(center.x, height * .8f)
-                swipe(if (moveDown) upper else lower, if (moveDown) lower else upper, 350)
-            }
-        }
-        screenshot("plumes-unreachable-$tag")
-        org.junit.Assert.fail("$tag was not fully visible after $maximumSwipes real vertical swipes")
-    }
-
+    /** Where the runs hold snow it is offered beside the others on the river, and has its chart among all charts, without anybody asking for it. */
     @Test
-    fun compactSnowAutomaticallySelectedSynthetic() {
-        compose.onNodeWithTag("weather_overview").performScrollToNode(hasTestTag("compact_plumes"))
-        compose.onNodeWithTag("compact_plumes").assertIsDisplayed()
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_Total-SNO").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose
-            .onNodeWithTag("weather_overview")
-            .performScrollToNode(hasTestTag("plume_chart_Total-SNO"))
+    fun riverAndChartOfSnowAppearWhereTheRunsHoldSomeSynthetic() {
+        openRiver()
+        compose.onNodeWithTag("plume_subject_Total-SNO").performScrollTo().assertIsDisplayed()
+        openCharts()
+        compose.onNodeWithTag("plumes_scroll").performScrollToNode(hasTestTag("plume_chart_Total-SNO"))
         compose.onNodeWithTag("plume_chart_Total-SNO").assertIsDisplayed()
-        compose.onNodeWithTag("compact_tab_SNOW").assertIsSelected().assertIsDisplayed()
-        screenshot("plumes-compact-snow-synthetic")
+        screenshot("plumes-full-snow-synthetic")
     }
 
-    /** Opens Plumes as a river; the names of these tests hold "River", which is what turns the painted pages on. */
+    private fun value() = compose.onNodeWithTag("plume_value").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+
     private fun openRiver() {
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("tab_plumes").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("tab_plumes").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("tab_plumes").performClick().assertIsSelected()
+        compose.awaitTag("plume_river")
+        compose.awaitTag("plume_value")
+    }
+
+    private fun openCharts() {
+        compose.onNodeWithTag("plume_charts").performClick()
+        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
+        compose.awaitTag("plume_chart_3hrly-TMP")
+    }
+
+    private fun closeChartsAndReturnToWeather() {
+        compose.onNodeWithTag("close_charts").performClick()
+        compose.onNodeWithTag("full_plumes").assertDoesNotExist()
+        compose.onNodeWithTag("room_plumes").assertIsDisplayed()
+        compose.onNodeWithTag("tab_weather").performClick()
+        compose.assertShows(PUEBLO, 68)
     }
 
     @Test
@@ -361,11 +319,8 @@ class PlumeParityE2eTest {
         compose.onNodeWithTag("plume_subject_3hrly-TMP").assertIsSelected()
         compose.onNodeWithTag("plume_now").assertIsDisplayed().performClick()
         compose.onNodeWithTag("plume_subject_Total-QPF").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("plume_charts").performClick()
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
-        compose.onNodeWithTag("close_charts").performClick()
-        compose.onNodeWithTag("room_plumes").assertIsDisplayed()
+        openCharts()
+        closeChartsAndReturnToWeather()
     }
 
     @Test

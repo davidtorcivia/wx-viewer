@@ -1,5 +1,6 @@
 package zone.disinfo.wx.data
 
+import androidx.annotation.VisibleForTesting
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -18,6 +19,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -261,6 +263,11 @@ class WeatherHttpClient(
             }
         private val sharedSlots = Semaphore(12)
 
+        /** For tests on a phone: answers every request of [sharedOkHttp] itself, so that no network is needed. */
+        @VisibleForTesting
+        @Volatile
+        internal var answers: Interceptor? = null
+
         internal val sharedOkHttp: OkHttpClient by lazy {
             val dispatcher =
                 Dispatcher().apply {
@@ -268,6 +275,7 @@ class WeatherHttpClient(
                     maxRequestsPerHost = 12
                 }
             OkHttpClient.Builder()
+                .addInterceptor { chain -> answers?.intercept(chain) ?: chain.proceed(chain.request()) }
                 .dispatcher(dispatcher)
                 .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
                 .connectTimeout(12, TimeUnit.SECONDS)

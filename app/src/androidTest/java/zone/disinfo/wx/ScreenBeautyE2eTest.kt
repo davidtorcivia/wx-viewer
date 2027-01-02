@@ -9,9 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.onAncestors
 import androidx.compose.ui.test.onLast
@@ -138,7 +136,8 @@ class ScreenBeautyE2eTest {
     }
 
     private fun inspect(theme: ThemeMode, scale: Float, width: Int) {
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO), paintedMap = false, themeMode = theme))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(PUEBLO), themeMode = theme))
+        cityPageHasNodded(context)
         val model = ViewModelProvider(viewModels, ViewModelProvider.AndroidViewModelFactory(
             context.applicationContext as Application))[WxViewModel::class.java]
         compose.setContent {
@@ -151,77 +150,29 @@ class ScreenBeautyE2eTest {
         }
         val device = if (InstrumentationRegistry.getArguments().getString("wxBeautyDevice") == "true") "device-" else ""
         val prefix = "beauty-$device${theme.name.lowercase()}-$width-${scale.toInt()}x"
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.contains("68") } == true
-            }
+        compose.assertShows(PUEBLO, 68, 30_000)
+        // The number of this page is drawn and not written, so no layout of letters can be asked for it: the picture is there to be looked at.
+        screenshot("$prefix-weather")
+        for (tag in listOf("find_place", "settings", "tab_details", "tab_weather", "tab_ten days", "tab_radar", "tab_plumes", "tab_alerts")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+            minimumTarget(tag)
+            assertInsideScreen(tag)
         }
-        captureHeroAndAssertHorizontalFit("$prefix-weather")
-        // At 200% text the introductory copy can push the temperature below the first
-        // viewport. Also capture it after scrolling so every glyph can be reviewed.
-        compose.onNodeWithTag("hero_temperature").performScrollTo()
-        captureHeroAndAssertHorizontalFit("$prefix-weather-hero-visible")
-        compose.onNodeWithTag("weather_overview").performScrollToIndex(0)
-        minimumTarget("find_place")
-        minimumTarget("settings")
-        compose.onNodeWithTag("weather_overview").performScrollToNode(hasTestTag("hour_strip_0"))
-        compose.onNodeWithTag("hour_strip_0").performScrollTo()
-        minimumTarget("hour_strip_0")
-        compose.onNodeWithTag("weather_overview").performScrollToIndex(0)
-
-        compose.onNodeWithTag("find_place").performClick()
-        compose.onNodeWithTag("place_search").assertIsDisplayed()
-        screenshot("$prefix-search")
-        compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithTag("find_place").performClick()
-        compose.onNodeWithTag("place_search").assertIsDisplayed()
-        compose.onNodeWithText("Done").performClick()
-
-        compose.onNodeWithTag("settings").performClick()
-        compose.onNodeWithTag("units_imperial").performScrollTo()
-        minimumTarget("units_imperial")
-        screenshot("$prefix-settings")
-        compose.onNodeWithTag("theme_dark").performScrollTo()
-        minimumTarget("theme_dark")
-        assertInsideScreen("theme_dark")
-        compose.onNodeWithTag("rename_pueblo").performScrollTo().performClick()
-        compose.onNodeWithTag("rename_place_name").assertIsDisplayed()
-        screenshot("$prefix-rename")
-        compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
-
-        compose.onNodeWithTag("tab_alerts").performClick()
-        minimumTarget("enable_alerts", width = false)
-        screenshot("$prefix-alerts")
-        compose.onNodeWithTag("alerts_info").performClick()
-        compose.onNodeWithTag("alerts_info_details").assertExists()
-        screenshot("$prefix-alerts-info")
-        compose.onNodeWithTag("alerts_info").performClick()
-
-        compose.onNodeWithTag("tab_plumes").performClick()
-        compose.onNodeWithTag("full_plumes").assertIsDisplayed()
-        compose.waitUntil(20_000) {
-            compose.onAllNodesWithTag("plume_chart_3hrly-TMP").fetchSemanticsNodes().isNotEmpty()
-        }
-        screenshot("$prefix-plumes")
-        compose.onNodeWithTag("plume_tools").performClick()
-        compose.onNodeWithTag("plume_date").assertIsDisplayed().performClick()
-        screenshot("$prefix-plume-date")
-        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(android.R.id.button2))
-            .perform(androidx.test.espresso.action.ViewActions.click())
-        compose.onNodeWithTag("plume_run").assertIsDisplayed().performClick()
-        screenshot("$prefix-plume-menu")
-        compose.onNodeWithText("${EnsembleCycle.latest().run}Z").performClick()
-        compose.onNodeWithTag("plume_tools").performClick()
-        compose.onNodeWithTag("plumes_scroll").performScrollToNode(hasTestTag("plume_chart_3hrly-TMP"))
-        compose.onNodeWithTag("plume_chart_3hrly-TMP").assertIsDisplayed()
-        screenshot("$prefix-plume-chart")
+        compose.onNodeWithTag("tab_details").performClick()
+        compose.onNodeWithText("Close").assertIsDisplayed()
+        minimumTarget(compose.onNodeWithText("Close"), "Close")
+        screenshot("$prefix-details")
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag("tab_ten days").performClick()
+        compose.onNodeWithTag("ten_days").assertIsDisplayed()
+        screenshot("$prefix-ten-days")
         compose.onNodeWithTag("tab_weather").performClick()
-        compose.onNodeWithTag("hero_temperature").assertIsDisplayed()
+        compose.onNodeWithTag("ten_days").assertDoesNotExist()
 
-        // The same pages as they are when the painted ones are on.
-        compose.runOnIdle { model.updateSettings(model.state.settings.copy(paintedMap = true)) }
         inspectRooms(prefix)
+
+        compose.assertShows(PUEBLO, 68)
+        screenshot("$prefix-weather-again")
     }
 
     private fun inspectRooms(prefix: String) {
@@ -233,6 +184,10 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithTag("places_find").performScrollTo().performClick()
         compose.onNodeWithTag("place_search").assertIsDisplayed()
         screenshot("$prefix-painted-search")
+        compose.onNodeWithTag("page_close").performClick()
+        compose.onNodeWithTag("find_place").performClick()
+        compose.onNodeWithTag("places_find").performScrollTo().performClick()
+        compose.onNodeWithTag("place_search").assertIsDisplayed()
         compose.onNodeWithTag("page_close").performClick()
         compose.onNodeWithTag("find_place").performClick()
         compose.onNodeWithTag("place_print_pueblo").performScrollTo().performTouchInput { longClick() }
@@ -269,6 +224,7 @@ class ScreenBeautyE2eTest {
         compose.waitUntil(20_000) {
             compose.onAllNodesWithTag("plume_river").fetchSemanticsNodes().isNotEmpty()
         }
+        compose.awaitTag("plume_value")
         screenshot("$prefix-painted-plumes")
         compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
@@ -289,8 +245,10 @@ class ScreenBeautyE2eTest {
         compose.onNodeWithTag("room_plumes").assertDoesNotExist()
     }
 
-    private fun minimumTarget(tag: String, width: Boolean = true) {
-        val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    private fun minimumTarget(tag: String, width: Boolean = true) = minimumTarget(compose.onNodeWithTag(tag), tag, width)
+
+    private fun minimumTarget(node: SemanticsNodeInteraction, tag: String, width: Boolean = true) {
+        val bounds = node.fetchSemanticsNode().boundsInRoot
         val minimum = context.resources.displayMetrics.density * 48f - 1f
         assertTrue("$tag height ${bounds.height} < $minimum", bounds.height >= minimum)
         if (width) assertTrue("$tag width ${bounds.width} < $minimum", bounds.width >= minimum)

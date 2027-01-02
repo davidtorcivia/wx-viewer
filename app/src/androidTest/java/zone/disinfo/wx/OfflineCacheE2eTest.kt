@@ -3,11 +3,11 @@ package zone.disinfo.wx
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -53,7 +53,7 @@ class OfflineCacheE2eTest {
         originalPlumes = context.getSharedPreferences("ensemble_view", Context.MODE_PRIVATE).all.toMap()
         originalLegacy = context.getSharedPreferences("wx_forecasts_v1", Context.MODE_PRIVATE)
             .getString(key, null)
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(place), paintedMap = false))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = listOf(place)))
         DisplayCache.initialize(context)
         WeatherRepository.clearMemoryCache()
         EnsembleRepository.clearMemoryCache()
@@ -113,31 +113,37 @@ class OfflineCacheE2eTest {
         assertNull(repository.cachedForecast(place.copy(lat = place.lat + 1)))
     }
 
-    /** Every chip is "saved" offline; choosing one must not take the way back off the screen. */
+    /** Over the plain radar every chip is "saved" offline; choosing one must not take the way back off the screen. */
     @Test
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
-        val places = listOf(
-            Place("offline-strip-pueblo", "Pueblo", PUEBLO_LAT, PUEBLO_LON),
-            Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON),
-        )
-        savePlaces(places, painted = false)
+        val pueblo = Place("offline-strip-pueblo", "Pueblo", PUEBLO_LAT, PUEBLO_LON)
+        val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
+        savePlaces(listOf(pueblo, denver))
+        cityPageHasNodded(context)
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        fun name(text: String) = compose.onNodeWithText(text, useUnmergedTree = true)
-        fun top() = compose.onNodeWithTag("weather_overview").fetchSemanticsNode().boundsInRoot.top
-        fun awaitHero(text: String) = compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag("hero_temperature") and hasText(text))
-                .fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasText("saved", substring = true) and !hasAnyAncestor(hasTestTag("weather_overview")), useUnmergedTree = true)
-                    .fetchSemanticsNodes().size == 2
-        }
-        awaitHero("68°")
-        val pageTop = top()
-        for ((next, hero) in listOf("Denver" to "55°", "Pueblo" to "68°")) {
-            name(next).performClick()
-            awaitHero(hero)
+        compose.assertShows(pueblo, 68, 20_000)
+        compose.openPlainRadar()
+        fun chip(place: Place, degrees: String) = compose.onNode(
+            hasText(place.name) and hasText(degrees) and hasText("saved") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        fun top() = compose.onNodeWithTag("radar_field").fetchSemanticsNode().boundsInRoot.top
+        fun assertChosen(place: Place) {
+            val chosen = chip(pueblo, "68°") to chip(denver, "55°")
+            compose.waitUntil(5_000) {
+                listOf(chosen.first to pueblo, chosen.second to denver).all { (chip, its) ->
+                    runCatching { chip.fetchSemanticsNode().config[SemanticsProperties.Selected] == (its === place) }.getOrDefault(false)
+                }
+            }
             compose.waitForIdle()
-            for (place in places) name(place.name).assertIsDisplayed()
-            assertEquals(pageTop, top(), .5f)
+            for (chip in chosen.toList()) chip.assertIsDisplayed()
+            for (name in listOf(pueblo.name, denver.name))
+                compose.onNode(hasText(name) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)), useUnmergedTree = true).assertIsDisplayed()
+        }
+        assertChosen(pueblo)
+        val fieldTop = top()
+        for ((next, degrees) in listOf(denver to "55°", pueblo to "68°")) {
+            chip(next, degrees).performClick()
+            assertChosen(next)
+            assertEquals(fieldTop, top(), .5f)
         }
     }
 
@@ -152,10 +158,10 @@ class OfflineCacheE2eTest {
         // measured hours ago.
         savePlaces(places, ageMillis = 3 * 3_600_000L)
         cityPageHasNodded(context)
-        fun shows(page: WeatherPage, place: Place, degrees: Int) {
-            compose.waitUntil(5_000) { compose.shows(page, place, degrees) }
+        fun shows(place: Place, degrees: Int) {
+            compose.waitUntil(5_000) { compose.shows(place, degrees) }
             compose.waitForIdle()
-            assertTrue("$place lost its number", compose.shows(page, place, degrees))
+            assertTrue("$place lost its number", compose.shows(place, degrees))
             compose.onNodeWithTag("find_place").assertIsDisplayed()
             compose.onNodeWithText(place.name, useUnmergedTree = true).assertIsDisplayed()
         }
@@ -166,19 +172,19 @@ class OfflineCacheE2eTest {
         }
         repeat(2) { launch ->
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            shows(WeatherPage.City, boston, 61)
+            shows(boston, 61)
             compose.waitUntil(5_000) {
                 compose.onAllNodes(hasText("Saved 3 h ago", substring = true), useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
             if (launch == 0) {
                 goTo(angeles)
-                shows(WeatherPage.City, angeles, 48)
+                shows(angeles, 48)
                 // The page of a land is the page of a city.
                 goTo(denver)
-                shows(WeatherPage.City, denver, 48)
+                shows(denver, 48)
                 goTo(boston)
-                shows(WeatherPage.City, boston, 61)
+                shows(boston, 61)
             }
             scenario!!.close()
             scenario = null
@@ -215,20 +221,17 @@ class OfflineCacheE2eTest {
         }
         WeatherRepository.clearMemoryCache()
         EnsembleRepository.clearMemoryCache()
+        cityPageHasNodded(context)
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.contains("68") } == true
-            }
-        }
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
-        scrollToSection("weather_overview", "radar_plumes", "compact_plumes")
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("compact_ensemble_cache_age").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithTag("compact_ensemble_cache_age")
-            .assertTextContains("older data", substring = true)
-        compose.onNodeWithTag("open_full_plumes").performScrollTo().performClick()
+        compose.assertShows(place, 68)
+        compose.onNodeWithTag("tab_plumes").performClick()
+        compose.awaitTag("plume_saved", 5_000)
+        // The river has room for the age alone; all charts say besides that it is old.
+        compose.onNodeWithTag("plume_saved").assertTextEquals("Saved 7 h ago").assertIsDisplayed()
+        compose.onNodeWithTag("plume_value").assertIsDisplayed()
+        compose.onNodeWithTag("plume_charts").performClick()
+        compose.awaitTag("full_ensemble_cache_age", 5_000)
+        compose.onNodeWithTag("full_ensemble_cache_age").assertTextContains("older data", substring = true)
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
         scrollToSection("plumes_scroll", "TEMPERATURE", "section_TEMPERATURE")
         compose.waitUntil(5_000) {
@@ -241,19 +244,14 @@ class OfflineCacheE2eTest {
         WeatherRepository.clearMemoryCache()
         EnsembleRepository.clearMemoryCache()
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.contains("68") } == true
-            }
-        }
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(place, 68)
     }
 
     /**
      * Each forecast is one of the moment at which it was saved, its measurement included. The first of [places] had 68
      * degrees then and the others 55; for every hour 61 and 48 are expected, so the number tells where it comes from.
      */
-    private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L, painted: Boolean = true) {
+    private fun savePlaces(places: List<Place>, ageMillis: Long = 20 * 60_000L) {
         val savedAt = System.currentTimeMillis() - ageMillis
         runBlocking {
             places.forEachIndexed { index, saved ->
@@ -265,7 +263,7 @@ class OfflineCacheE2eTest {
                 put("forecast", forecastCacheKey(server, saved), forecast.toString(), savedAt)
             }
         }
-        SettingsStore(context).save(AppSettings(serverUrl = server, places = places, paintedMap = painted))
+        SettingsStore(context).save(AppSettings(serverUrl = server, places = places))
         WeatherRepository.clearMemoryCache()
     }
 

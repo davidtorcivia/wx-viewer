@@ -5,9 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
@@ -115,8 +113,6 @@ class ManualRefreshLifecycleE2eTest {
                 places = listOf(boston, denver, angeles),
                 currentPlace = current,
                 locationEnabled = true,
-                // The plain page, but for the tests that say otherwise.
-                paintedMap = false,
             )
         )
         WeatherRepository.clearMemoryCache()
@@ -159,7 +155,7 @@ class ManualRefreshLifecycleE2eTest {
         launchAndSettle()
         val foregroundPermission = LocationAccess.foregroundGranted(context)
         val backgroundPermission = LocationAccess.backgroundGranted(context)
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(current, temperature("FIRST", current))
 
         val (before, request) = onSettledWeather {
             val before = model.state
@@ -198,7 +194,7 @@ class ManualRefreshLifecycleE2eTest {
         }
         assertEquals(foregroundPermission, LocationAccess.foregroundGranted(context))
         assertEquals(backgroundPermission, LocationAccess.backgroundGranted(context))
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(current, temperature("FIRST", current))
     }
 
     @Test
@@ -241,29 +237,27 @@ class ManualRefreshLifecycleE2eTest {
 
     @Test
     fun placeAndServerChangesCancelOldRefreshesAndKeepOnlyFinalTargetData() =
-        changePlaceAndServer(current, denver, WeatherPage.Plain)
+        changePlaceAndServer(current, denver)
 
     @Test
     fun placeAndServerChangesKeepOnlyFinalTargetDataOnThePageOfACity() =
-        changePlaceAndServer(current, boston, WeatherPage.City)
+        changePlaceAndServer(current, boston)
 
     @Test
     fun fromThePageOfACityPlaceAndServerChangesKeepOnlyFinalTargetData() =
-        changePlaceAndServer(boston, angeles, WeatherPage.City)
+        changePlaceAndServer(boston, angeles)
 
     @Test
     fun fromACityToALandPlaceAndServerChangesKeepOnlyFinalTargetData() =
-        changePlaceAndServer(boston, denver, WeatherPage.City)
+        changePlaceAndServer(boston, denver)
 
     /** With a refresh of [from] on its way to [to], and with one of that on its way to the other server. */
-    private fun changePlaceAndServer(from: Place, to: Place, page: WeatherPage) {
-        val store = SettingsStore(context)
-        store.save(store.load().copy(paintedMap = page == WeatherPage.City))
+    private fun changePlaceAndServer(from: Place, to: Place) {
         seedForecasts()
         launchAndSettle()
         onMain { model.selectPlace(from.id) }
         onSettledWeather { Unit }
-        compose.assertShows(page, from, temperature("FIRST", from))
+        compose.assertShows(from, temperature("FIRST", from))
         lateinit var originalRequest: Request
         lateinit var placeRequest: Request
         val finalRequest = onMain {
@@ -305,7 +299,7 @@ class ManualRefreshLifecycleE2eTest {
             assertFalse(model.state.loading)
             assertFalse(model.state.refreshing)
         }
-        compose.assertShows(page, to, temperature("SECOND", to))
+        compose.assertShows(to, temperature("SECOND", to))
     }
 
     @Test
@@ -403,7 +397,7 @@ class ManualRefreshLifecycleE2eTest {
             assertEquals(revision, model.state.refreshRevision)
             assertEquals(68.0, model.state.forecast!!.observation!!.tempF!!, .001)
         }
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(current, temperature("FIRST", current))
     }
 
     @Test
@@ -433,7 +427,7 @@ class ManualRefreshLifecycleE2eTest {
         }
         awaitManualCompletion(request)
         assertFalse(request.load.isCancelled)
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
+        compose.assertShows(current, temperature("FIRST", current))
     }
 
     private fun launchAndSettle() {

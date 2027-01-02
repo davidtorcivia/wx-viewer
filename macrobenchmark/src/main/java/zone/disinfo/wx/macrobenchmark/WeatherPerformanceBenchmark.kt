@@ -6,7 +6,6 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.os.SystemClock
 import android.os.Trace
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
@@ -18,14 +17,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import java.io.File
 import java.util.regex.Pattern
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Before
@@ -69,15 +66,16 @@ class WeatherPerformanceBenchmark {
                 .put("metric", "launchToLoadedHeroObservedMs")
                 .put(
                     "definition",
-                    "Start intent through accessibility observation of the large visible68-degree hero; includes observation overhead",
+                    "Start intent through the moment the whole weather page says of itself that it is 68 degrees now; includes observation overhead",
                 )
                 .put("compilation", "Full AOT")
                 .put("runs", JSONArray(loadedHeroMs)),
         )
     }
 
+    /** What a finger does on the page of the weather: it turns the hours, opens the facts of one of them, and looks at the days. */
     @Test
-    fun weatherScrollAndChartScrub() =
+    fun weatherHoursDetailsAndTenDays() =
         benchmark.measureRepeated(
             packageName = target,
             metrics = listOf(FrameTimingMetric()),
@@ -85,20 +83,26 @@ class WeatherPerformanceBenchmark {
             iterations = iterations,
             setupBlock = { prepareWeather() },
         ) {
-            val spiral = scrollTo(By.descContains("as a spiral colored by temperature"))
-            scrub(spiral, "as a spiral colored by temperature")
-            val hourly =
-                scrollTo(By.desc("Temperature and wind for the next 48 hours"), heightDp = 428f)
-            scrub(hourly, "Temperature and wind for the next 48 hours")
-            val compactPlume =
-                scrollTo(
-                    By.descContains("Temperature ensemble plume"),
-                    heightDp = 210f,
-                    requirePlumeTime = true,
-                )
-            scrub(compactPlume)
-            repeat(3) { swipePage(up = true) }
-            repeat(3) { swipePage(up = false) }
+            repeat(3) { turnHours(forward = true) }
+            repeat(2) { turnHours(forward = false) }
+            turnHours(forward = true)
+            traced("WxBench/back_to_now") {
+                awaitObject(By.text("Now")) { it.visibleBounds.centerY() > device.displayHeight * .75 }.click()
+                awaitLoadedHero()
+            }
+            traced("WxBench/details") {
+                awaitObject(By.text("Details")).click()
+                awaitObject(By.text("Close")).click()
+                until("the sheet of Details to be gone") { !device.hasObject(By.text("Close")) }
+            }
+            traced("WxBench/tab/Ten days") {
+                pages.openTab("Ten days")
+                awaitObject(By.descStartsWith("Today, "))
+            }
+            repeat(2) { swipePage(up = true) }
+            repeat(2) { swipePage(up = false) }
+            pages.openTab("Weather")
+            awaitLoadedHero()
         }
 
     @Test
@@ -111,7 +115,8 @@ class WeatherPerformanceBenchmark {
             setupBlock = { prepareWeather() },
         ) {
             repeat(2) {
-                tapTab("Radar")
+                // Through the painted map, which stands before the plain radar.
+                traced("WxBench/tab/Radar") { pages.openPlainRadar() }
                 val timeline = awaitObject(By.desc("Radar frame time"))
                 // Synthetic MRMS timeline exercises playback state/clock and control work, but
                 // intentionally does not claim to measure live tile downloads or wind payloads.
@@ -121,24 +126,26 @@ class WeatherPerformanceBenchmark {
                 device.click(r.left + r.width() * 3 / 4, r.centerY())
                 device.findObject(By.desc("Play animation"))?.click()
                 SystemClock.sleep(1_000)
-                tapTab("Plumes")
-                val plume =
-                    scrollTo(
-                        By.descContains("Temperature ensemble plume"),
-                        heightDp = 250f,
-                        requirePlumeTime = true,
-                        fullPlume = true,
-                    )
-                scrub(plume, fullPlume = true)
-                tapTab("Weather")
-                awaitLoadedHero()
+                traced("WxBench/tab/Plumes") {
+                    pages.openTab("Plumes")
+                    until("the river of the temperature") { river()?.contains("°") == true }
+                }
+                scrubRiver()
+                openAllCharts()
+                val plume = scrollTo(By.descContains("Temperature ensemble plume"), heightDp = 250f)
+                scrub(plume)
+                awaitObject(By.text("Close")).click()
+                until("the charts to be gone") { !device.hasObject(By.text("REFS")) }
+                traced("WxBench/tab/Weather") {
+                    pages.openTab("Weather")
+                    awaitLoadedHero()
+                }
             }
         }
 
     @Test
     fun minifiedMainActivitySettingsAndAlertsSmoke() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
         fun start(className: String) {
             instrumentation.context.startActivity(
                 Intent()
@@ -146,76 +153,68 @@ class WeatherPerformanceBenchmark {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             )
         }
-        fun await(selector: BySelector, matches: (UiObject2) -> Boolean = { true }): UiObject2 {
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            do {
-                device
-                    .findObjects(selector)
-                    .firstOrNull { it.visibleBounds.height() > 0 && matches(it) }
-                    ?.let {
-                        return it
-                    }
-                SystemClock.sleep(50)
-            } while (SystemClock.elapsedRealtime() < deadline)
-            error("Minified smoke UI missing: $selector")
+        fun hero(place: String, value: String) =
+            until("the loaded hero $value after minified startup") { pages.saysNow(place, value) }
+        fun chosen(label: String) =
+            until("the kept setting $label to be the chosen one") {
+                generateSequence(device.findObject(By.text(label))) { it.parent }.take(3)
+                    .any { it.isChecked || it.isSelected }
+            }
+        fun choose(label: String) {
+            awaitObject(By.text(label)).click()
+            until("the choice of $label to shut its sheet") { !device.hasObject(By.text(label)) }
         }
-        fun tab(label: String) {
-            await(By.text(label)) { it.visibleBounds.centerY() > device.displayHeight * .75 }
-                .click()
-        }
-        fun hero(value: String) {
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            do {
-                if (
-                    device.findObjects(By.text(value)).any {
-                        it.visibleBounds.height() > device.displayHeight / 10
-                    }
-                )
-                    return
-                SystemClock.sleep(25)
-            } while (SystemClock.elapsedRealtime() < deadline)
-            error("Expected loaded hero $value after minified startup")
-        }
-        fun selected(label: String) {
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            do {
-                var node = device.findObject(By.text(label))
-                repeat(3) {
-                    if (node?.isChecked == true || node?.isSelected == true) return
-                    node = node?.parent
-                }
-                SystemClock.sleep(50)
-            } while (SystemClock.elapsedRealtime() < deadline)
-            error("Persisted setting is not selected: $label")
+        fun openDark() = awaitObject(By.textStartsWith("The page turns dark")).click()
+        /** The first word of the sentence that can be chosen is the temperature, and it holds no text of its own. */
+        fun openTemperature() {
+            until("the temperature in the sentence of the settings") {
+                device.findObject(By.textStartsWith("It is ").clickable(false))
+                    ?.findObjects(By.clickable(true))
+                    ?.minWithOrNull(compareBy({ it.visibleBounds.top }, { it.visibleBounds.left }))
+                    ?.click() != null
+            }
         }
         var smokeFailure: Throwable? = null
         try {
             device.executeShellCommand("am force-stop $target")
             start("zone.disinfo.wx.benchmark.BenchmarkFixtureActivity")
-            await(By.text("Benchmark fixture ready"))
+            awaitObject(By.text("Benchmark fixture ready"))
             start("zone.disinfo.wx.MainActivity")
-            hero("68°")
-            tab("Radar")
-            await(By.desc("Radar frame time"))
-            tab("Plumes")
-            await(By.descContains("Temperature ensemble plume"))
-            tab("Weather")
-            hero("68°")
-            await(By.desc("Settings")).click()
-            await(By.text("°C")).click()
-            await(By.text("Dark")).click()
-            await(By.text("Done")).click()
+            hero("Denver", "68°")
+            pages.openPlainRadar()
+            awaitObject(By.desc("Radar frame time"))
+            pages.openTab("Plumes")
+            until("the river of the temperature") { river()?.contains("°") == true }
+            openAllCharts()
+            awaitObject(By.descContains("Temperature ensemble plume"))
+            awaitObject(By.text("Close")).click()
+            until("the charts to be gone") { !device.hasObject(By.text("REFS")) }
+            pages.openTab("Weather")
+            hero("Denver", "68°")
+            awaitObject(By.desc("Settings")).click()
+            openTemperature()
+            choose("Celsius")
+            openDark()
+            choose("Always")
+            awaitObject(By.text("Close")).click()
             device.executeShellCommand("am force-stop $target")
             start("zone.disinfo.wx.MainActivity")
-            hero("20°")
-            await(By.desc("Settings")).click()
-            selected("°C")
-            selected("Dark")
+            hero("Denver", "20°")
+            awaitObject(By.desc("Settings")).click()
+            awaitObject(By.textStartsWith("It is 20°C in Denver"))
+            awaitObject(By.text("The page turns dark always."))
+            openTemperature()
+            chosen("Celsius")
+            choose("Celsius")
+            openDark()
+            chosen("Always")
+            choose("Always")
             device.takeScreenshot(File(outputDirectory(), "minified-smoke-settings-dark.png"))
-            await(By.text("Done")).click()
-            tab("Alerts")
-            await(By.text("Weather notifications"))
-            await(By.text("Alerts")) { it.visibleBounds.centerY() < device.displayHeight / 2 }
+            awaitObject(By.text("Close")).click()
+            pages.openTab("Alerts")
+            awaitObject(By.text("Alerts are off.")) { it.visibleBounds.centerY() < device.displayHeight / 2 }
+            awaitObject(By.text("All alerts")).click()
+            awaitObject(By.text("Weather notifications"))
             device.takeScreenshot(File(outputDirectory(), "minified-smoke-alerts.png"))
         } catch (failure: Throwable) {
             smokeFailure = failure
@@ -226,7 +225,7 @@ class WeatherPerformanceBenchmark {
         } finally {
             try {
                 start("zone.disinfo.wx.benchmark.BenchmarkFixtureActivity")
-                await(By.text("Benchmark fixture ready"))
+                awaitObject(By.text("Benchmark fixture ready"))
                 device.pressHome()
             } catch (cleanupFailure: Throwable) {
                 runCatching { captureFailure(device, "minified-smoke-cleanup-failure") }
@@ -266,66 +265,95 @@ class WeatherPerformanceBenchmark {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
 
-    private fun MacrobenchmarkScope.awaitLoadedHero() {
+    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val pages = PageSteps(device, ::until)
+
+    private fun until(what: String, seen: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + 15_000
         do {
-            if (
-                device.findObjects(By.text("68°")).any {
-                    it.visibleBounds.height() > device.displayHeight / 10
-                }
-            )
-                return
+            InstrumentationRegistry.getInstrumentation().uiAutomation.clearCache()
+            // Pages move, and what was read of them a moment ago can be gone. Then it is read anew.
+            val matched = try { seen() } catch (_: StaleObjectException) { false }
+            if (matched) return
             SystemClock.sleep(25)
         } while (SystemClock.elapsedRealtime() < end)
-        error("The cached68-degree hero did not become visible; loading shell is not a result")
+        error("Required benchmark UI is missing: $what")
     }
 
-    private fun MacrobenchmarkScope.awaitObject(selector: BySelector): UiObject2 {
-        val end = SystemClock.elapsedRealtime() + 15_000
-        do {
-            device.findObject(selector)?.let {
-                return it
-            }
-            SystemClock.sleep(50)
-        } while (SystemClock.elapsedRealtime() < end)
-        error("Required benchmark UI is missing: $selector")
+    /** The loading shell says no degrees, so it is no result. */
+    private fun awaitLoadedHero() =
+        until("the cached 68-degree hero of Denver") { pages.saysNow("Denver", "68°") }
+
+    private fun awaitObject(selector: BySelector, matches: (UiObject2) -> Boolean = { true }): UiObject2 {
+        var found: UiObject2? = null
+        until("$selector") {
+            found = device.findObjects(selector).firstOrNull { it.visibleBounds.height() > 0 && matches(it) }
+            found != null
+        }
+        return requireNotNull(found)
     }
 
-    private fun MacrobenchmarkScope.tapTab(label: String) {
-        val node =
-            device
-                .findObjects(By.text(label))
-                .filter {
-                    it.visibleBounds.centerY() > device.displayHeight * .75
-                }
-                .maxByOrNull { it.visibleBounds.centerY() } ?: error("Missing bottom tab: $label")
-        traced("WxBench/tab/$label") {
-            node.click()
-            if (label == "Plumes") {
-                val deadline = SystemClock.elapsedRealtime() + 15_000
-                do {
-                    val heading =
-                        device.findObjects(By.text("Plumes")).any {
-                            it.visibleBounds.height() > 0 &&
-                                it.visibleBounds.centerY() < device.displayHeight / 2
-                        }
-                    if (heading && device.hasObject(By.text("REFS"))) return@traced
-                    SystemClock.sleep(50)
-                } while (SystemClock.elapsedRealtime() < deadline)
-                captureFailure(device, "full-plumes-not-ready")
-                error("Full Plumes heading and model controls did not become visible")
-            }
+    /** One stroke over the picture, held before it lifts, so that it is a stroke and not a throw. The hour must change with it. */
+    private fun turnHours(forward: Boolean) {
+        val before = pages.weatherOf("Denver")
+        val y = (device.displayHeight * .45).toInt()
+        val right = Point((device.displayWidth * .85).toInt(), y)
+        val left = Point((device.displayWidth * .15).toInt(), y)
+        val (from, to) = if (forward) right to left else left to right
+        gestureSegment("hours_turn", "Weather", if (forward) "forward" else "back") {
+            check(device.swipe(arrayOf(from, to, to, to), 20)) { "The stroke could not be made" }
+        }
+        var last: String? = null
+        until("another hour than \"$before\", and at rest, after a stroke") {
+            val now = pages.weatherOf("Denver")
+            (now != null && now != before && now == last).also { last = now }
         }
     }
 
+    /** What the river of the plumes says of the hour that is read: its name, the degrees, and from where to where they may go. */
+    private fun river() = pages.state { it.contentDescription?.toString() == "Hour" }
+
+    /** A finger goes along the hours of the river and back. What is read must change each time. */
+    private fun scrubRiver() {
+        // A quick finger beside the line of the hours turns to the next river. So a tap lays the line down first. The last
+        // stroke ends elsewhere than the tap, for the page keeps the hour and the second visit must see it change as well.
+        val b = awaitObject(By.desc("Hour")).visibleBounds
+        val y = b.top + b.height() / 2
+        val quarter = Point(b.left + b.width() / 4, y)
+        val middle = Point(b.centerX(), y)
+        val threeQuarters = Point(b.right - b.width() / 4, y)
+        var read = river()
+        fun changed(what: String) {
+            until("another hour than \"$read\" after $what") { river().let { it != null && it != read } }
+            read = river()
+        }
+        check(device.click(quarter.x, quarter.y))
+        changed("a tap on the river")
+        for ((from, to, direction) in listOf(Triple(quarter, threeQuarters, "forward"), Triple(threeQuarters, middle, "reverse"))) {
+            gestureSegment("held_scrub", "river", direction) {
+                check(device.swipe(arrayOf(from, from, from, to, to), 25)) { "The river could not be stroked" }
+            }
+            changed(direction)
+        }
+    }
+
+    private fun openAllCharts() =
+        traced("WxBench/all_charts") {
+            awaitObject(By.text("All charts")).click()
+            until("the heading and the model of all charts") {
+                device.hasObject(By.text("REFS")) &&
+                    device.findObjects(By.text("Plumes")).any {
+                        it.visibleBounds.height() > 0 && it.visibleBounds.centerY() < device.displayHeight / 2
+                    }
+            }
+        }
+
     private fun MacrobenchmarkScope.scrollTo(
         selector: BySelector,
-        heightDp: Float? = null,
+        heightDp: Float = 0f,
         heightPx: Int? = null,
-        requirePlumeTime: Boolean = false,
-        fullPlume: Boolean = false,
     ): UiObject2 =
-        traced("WxBench/seek/${chartKind(selector.toString(), fullPlume)}") {
+        traced("WxBench/seek/full_plume") {
             val density =
                 InstrumentationRegistry.getInstrumentation()
                     .context
@@ -340,7 +368,6 @@ class WeatherPerformanceBenchmark {
             val proof =
                 JSONObject()
                     .put("selector", selector.toString())
-                    .put("fullPlume", fullPlume)
                     .put("startElapsedRealtimeNanos", SystemClock.elapsedRealtimeNanos())
                     .put("attempts", attempts)
             try {
@@ -350,12 +377,9 @@ class WeatherPerformanceBenchmark {
                     attempts.put(state)
                     if (node != null) {
                         val b = node.visibleBounds
-                        val fullHeight =
-                            heightPx
-                                ?: heightDp?.let { (it * density).roundToInt() }
-                                ?: (b.width() * 612.0 / 600).roundToInt()
+                        val fullHeight = heightPx ?: (heightDp * density).roundToInt()
                         val viewport = scrollViewport(node)
-                        val readout = if (requirePlumeTime) plumeTimeNear(b, viewport) else null
+                        val readout = plumeTimeNear(b, viewport)
                         state
                             .put("bounds", b.toShortString())
                             .put("viewport", viewport.toShortString())
@@ -364,7 +388,7 @@ class WeatherPerformanceBenchmark {
                         if (
                             b.height() >= fullHeight - 3 &&
                                 viewport.contains(b) &&
-                                (!requirePlumeTime || readout != null)
+                                readout != null
                         ) {
                             proof.put("result", "passed")
                             return@traced node
@@ -397,12 +421,11 @@ class WeatherPerformanceBenchmark {
                         // The fixed dry fixture puts Temperature before precipitation/wind.
                         // A restored later section must be searched upward, not pushed to the end.
                         if (
-                            fullPlume &&
-                                plotDescriptions.any {
-                                    it.startsWith("Total Precipitation ensemble plume") ||
-                                        it.startsWith("3-Hour Precipitation ensemble plume") ||
-                                        it.startsWith("10m Wind Speed ensemble plume")
-                                }
+                            plotDescriptions.any {
+                                it.startsWith("Total Precipitation ensemble plume") ||
+                                    it.startsWith("3-Hour Precipitation ensemble plume") ||
+                                    it.startsWith("10m Wind Speed ensemble plume")
+                            }
                         )
                             direction = 1
                         else if (stalled >= 2) {
@@ -462,44 +485,23 @@ class WeatherPerformanceBenchmark {
     private fun MacrobenchmarkScope.swipePage(up: Boolean) {
         val high = (device.displayHeight * .25).toInt()
         val low = (device.displayHeight * .8).toInt()
-        // The 16dp content gutter belongs to the page, outside chart hold recognizers.
-        // A stationary tail avoids a fling that can skip a lazily composed chart.
-        val x = (device.displayWidth / 50).coerceAtLeast(2)
+        // The finger rests before it lifts, so that nothing is flung. Where all ten days fit on the glass they stay where they are.
+        val x = device.displayWidth / 2
         val start = Point(x, if (up) low else high)
         val end = Point(x, if (up) high else low)
-        gestureSegment("vertical_scroll", "Weather", if (up) "up" else "down") {
+        gestureSegment("vertical_scroll", "Ten days", if (up) "up" else "down") {
             check(device.swipe(arrayOf(start, end, end, end), 20)) { "Page swipe injection failed" }
         }
     }
 
-    private fun MacrobenchmarkScope.scrub(
-        node: UiObject2,
-        stateProbe: String? = null,
-        fullPlume: Boolean = false,
-    ) {
+    private fun MacrobenchmarkScope.scrub(node: UiObject2) {
         var b = node.visibleBounds
-        val chartSelector =
-            By.descContains(stateProbe ?: node.contentDescription.substringBefore("."))
-        val spiral = stateProbe?.contains("as a spiral") == true
+        val chartSelector = By.descContains(node.contentDescription.substringBefore("."))
         fun pathFor(b: Rect): List<Point> =
-            if (spiral) {
-                check(b.height() >= b.width() * .99) { "Spiral is clipped: $b" }
-                // The source spiral uses a 600×612 view box translated by (40,40), with
-                // center (260,260). Radius230 stays on the future turn at both endpoints.
-                // A diameter through radius180 would end in history on its left side.
-                (0..8).map { step ->
-                    val angle = PI - step * PI / 8
-                    Point(
-                        b.left + ((300 + 230 * cos(angle)) / 600 * b.width()).roundToInt(),
-                        b.top + ((300 + 230 * sin(angle)) / 612 * b.height()).roundToInt(),
-                    )
-                }
-            } else {
-                listOf(
-                    Point(b.left + b.width() / 5, b.centerY()),
-                    Point(b.right - b.width() / 5, b.centerY()),
-                )
-            }
+            listOf(
+                Point(b.left + b.width() / 5, b.centerY()),
+                Point(b.right - b.width() / 5, b.centerY()),
+            )
         fun gesture(points: List<Point>, direction: String) {
             val first = points.first()
             // Two stationary segments are >=240ms in UIAutomator2.3 (24×5ms each),
@@ -509,37 +511,26 @@ class WeatherPerformanceBenchmark {
                     points.drop(1) +
                     points.asReversed().drop(1) +
                     points.drop(1)
-            gestureSegment(
-                "held_scrub",
-                chartKind(stateProbe ?: "ensemble plume", fullPlume),
-                direction,
-            ) {
+            gestureSegment("held_scrub", "full_plume", direction) {
                 check(device.swipe(motion.toTypedArray(), 25)) { "Chart gesture injection failed" }
             }
         }
-        fun current(): String? =
-            if (stateProbe != null) chartState(stateProbe)
-            else plumeTimeNear(b, scrollViewport(awaitObject(chartSelector)))
+        fun current(): String? = plumeTimeNear(b, scrollViewport(awaitObject(chartSelector)))
         fun observed(previous: String?): String {
             val deadline = SystemClock.elapsedRealtime() + 2_000
             do {
                 val value = current()
-                if (
-                    value != null &&
-                        value != previous &&
-                        (stateProbe == null || value.startsWith("Selected "))
-                )
-                    return value
+                if (value != null && value != previous) return value
                 SystemClock.sleep(25)
             } while (SystemClock.elapsedRealtime() < deadline)
             error(
-                "Held gesture did not change selected chart time: probe=$stateProbe previous=$previous current=${current()} bounds=$b"
+                "Held gesture did not change selected chart time: previous=$previous current=${current()} bounds=$b"
             )
         }
         val path = pathFor(b)
         val proof =
             JSONObject()
-                .put("probe", stateProbe ?: "plume visible timestamp")
+                .put("probe", "plume visible timestamp")
                 .put("bounds", b.toShortString())
                 .put("path", JSONArray(path.map { "${it.x},${it.y}" }))
         try {
@@ -548,14 +539,7 @@ class WeatherPerformanceBenchmark {
             gesture(path, "forward")
             val first = observed(before)
             proof.put("first", first)
-            b =
-                scrollTo(
-                        chartSelector,
-                        heightPx = b.height(),
-                        requirePlumeTime = stateProbe == null,
-                        fullPlume = fullPlume,
-                    )
-                    .visibleBounds
+            b = scrollTo(chartSelector, heightPx = b.height()).visibleBounds
             val reversePath = pathFor(b).asReversed()
             proof
                 .put("reverseBounds", b.toShortString())
@@ -577,14 +561,6 @@ class WeatherPerformanceBenchmark {
             throw failure
         }
     }
-
-    private fun chartKind(description: String, fullPlume: Boolean): String =
-        when {
-            description.contains("spiral") -> "spiral"
-            description.contains("48 hours") -> "hourly"
-            fullPlume -> "full_plume"
-            else -> "compact_plume"
-        }
 
     private inline fun <T> traced(name: String, block: () -> T): T {
         Trace.beginSection(name)
@@ -630,30 +606,6 @@ class WeatherPerformanceBenchmark {
         val uniqueName = "$name-${SystemClock.elapsedRealtime()}"
         device.takeScreenshot(File(outputDirectory(), "$uniqueName.png"))
         device.dumpWindowHierarchy(File(outputDirectory(), "$uniqueName.xml"))
-    }
-
-    private fun chartState(description: String): String? {
-        fun find(node: AccessibilityNodeInfo): String? {
-            try {
-                if (node.contentDescription?.toString()?.contains(description) == true) {
-                    return node.stateDescription?.toString()
-                }
-                for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { child ->
-                        find(child)?.let {
-                            return it
-                        }
-                    }
-                }
-                return null
-            } finally {
-                @Suppress("DEPRECATION") node.recycle()
-            }
-        }
-        return InstrumentationRegistry.getInstrumentation()
-            .uiAutomation
-            .rootInActiveWindow
-            ?.let(::find)
     }
 
     private fun outputDirectory(): File {

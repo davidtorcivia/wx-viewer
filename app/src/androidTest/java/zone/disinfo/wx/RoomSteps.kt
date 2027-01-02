@@ -3,6 +3,11 @@ package zone.disinfo.wx
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.LinkAnnotation
@@ -17,3 +22,25 @@ internal fun SemanticsNodeInteraction.broughtIntoView(): SemanticsNodeInteractio
     val isPulled = generateSequence(fetchSemanticsNode().parent) { it.parent }.any { SemanticsActions.ScrollBy in it.config }
     return (if (isPulled) performScrollTo() else this).assertIsDisplayed()
 }
+
+/**
+ * The plain radar with its layers, hours and legend lies behind the painted map, which is what the sign of the radar opens: its © shows the other maps, and the one that is chosen there
+ * comes. [layer] as RadarScreen names it.
+ */
+internal fun ComposeTestRule.openPlainRadar(layer: String = "radar") {
+    openPaintedMap()
+    onNodeWithTag("map_mark").performClick()
+    onNodeWithTag("map_layer_$layer").performScrollTo().performClick()
+    awaitTag("radar_field")
+}
+
+/** From any page; it is also where the sign of the radar leads from the plain radar. */
+internal fun ComposeTestRule.openPaintedMap() {
+    onNodeWithTag("tab_radar").performClick()
+    awaitTag("map_mark")
+    onNodeWithTag("tab_radar").assertIsSelected()
+    onNodeWithTag("radar_field").assertDoesNotExist()
+}
+
+internal fun ComposeTestRule.awaitTag(tag: String, millis: Long = 20_000) =
+    waitUntil(millis) { onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }

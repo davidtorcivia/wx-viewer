@@ -43,8 +43,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLConnection
-import java.net.URLStreamHandler
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
@@ -68,6 +66,7 @@ import org.maplibre.android.module.http.HttpRequestUtil
 import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.UnitPreferences
+import zone.disinfo.wx.data.WeatherHttpClient
 import zone.disinfo.wx.deviceArtifactDirectory
 import zone.disinfo.wx.map.paint.PaintPlan
 
@@ -777,7 +776,7 @@ class PaintedMapDeviceTest {
                 path == "/frames" -> body = storm.frames(System.currentTimeMillis() / 1000).toByteArray()
                 path == "/alerts" -> body = (warned[url.host] ?: """{"type":"FeatureCollection","features":[]}""").toByteArray()
                 // A server of the time before these layers: it says so, and the map does without them.
-                path == "/cloud/frames" || path == "/strikes" || query["field"] == "snowdep" || query["field"] == "smoke" && url.host !in smoky -> Unit
+                path == "/offers" || path == "/cloud/frames" || path == "/strikes" || query["field"] == "snowdep" || query["field"] == "smoke" && url.host !in smoky -> Unit
                 path.startsWith("/field") -> InventedAir.answer(path, query)?.let { body = it } ?: run { strangers += url.toString() }
                 else -> storm.picture(path, query)?.let { (png, rims) -> body = png; crop = rims } ?: run { strangers += url.toString() }
             }
@@ -823,20 +822,17 @@ class PaintedMapDeviceTest {
         val smoky: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** What nobody here could answer. */
         val strangers = CopyOnWriteArrayList<String>()
-        private var answers = false
 
-        /** From now on every https address that this process opens itself is answered by [Asked]. That can be set once, and stays. */
-        @Synchronized
+        /** From now on every question of the app, for words as for pictures, is answered by [Asked], and it stays so for the process. */
         fun answerHere() {
-            if (answers) return
-            URL.setURLStreamHandlerFactory { protocol ->
-                if (protocol != "https") null
-                else object : URLStreamHandler() {
-                    override fun openConnection(u: URL): URLConnection = Asked(u)
-                    override fun getDefaultPort() = 443
-                }
+            WeatherHttpClient.answers = Interceptor { chain ->
+                val request = chain.request()
+                val asked = Asked(request.url.toUrl())
+                val code = asked.responseCode
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message(if (code == 200) "OK" else "Not found")
+                    .apply { asked.getHeaderField("X-Crop")?.let { header("X-Crop", it) } }
+                    .body((if (code == 200) asked.inputStream.readBytes() else ByteArray(0)).toResponseBody()).build()
             }
-            answers = true
         }
     }
 }

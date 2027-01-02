@@ -19,7 +19,7 @@ import zone.disinfo.wx.ui.RadarFrames
 import zone.disinfo.wx.ui.RadarSession
 
 /**
- * Non-shipping benchmark setup. Runs before measurement, uses the coordinates of Denver, which has the plain page, and a reserved
+ * Non-shipping benchmark setup. Runs before measurement, uses the coordinates of Denver, which has the picture of its land, and a reserved
  * offline endpoint, and never grants location/notification access or schedules alerts.
  */
 class BenchmarkFixtureActivity : Activity() {

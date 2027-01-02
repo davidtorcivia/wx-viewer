@@ -5,12 +5,14 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import java.io.File
@@ -71,32 +73,49 @@ class OfflinePreviewSmokeTest {
         val pids = JSONArray()
         try {
             setOffline()
-            val firstPid = coldStart(firstTemperature)
+            val firstPid = coldStart(firstName, firstTemperature)
             check(firstPid != seedPid) { "Target did not leave the seed process" }
             pids.put(firstPid)
             screenshot("offline-preview-weather-first-place")
-            clickPlace(secondName)
-            awaitHero(secondTemperature)
+            choosePlace(firstName, secondName)
+            awaitNow(secondName, secondTemperature)
             screenshot("offline-preview-weather-second-place")
-            clickPlace(firstName)
-            awaitHero(firstTemperature)
-            tapTab("Plumes")
-            await(By.descContains("Temperature ensemble plume"))
+            choosePlace(secondName, firstName)
+            awaitNow(firstName, firstTemperature)
+            pages.openTab("Plumes")
+            // The saved runs as the river of the page, which says its hour and degrees, and in full behind All charts.
+            await("the saved river of the temperature") {
+                pages.state { it.contentDescription?.toString() == "Hour" }?.contains(Regex("\\d+°")) == true
+            }
             screenshot("offline-preview-plumes")
-            tapTab("Radar")
+            await(By.text("All charts")).click()
+            await(By.descContains("Temperature ensemble plume"))
+            screenshot("offline-preview-plumes-all-charts")
+            close(By.descContains("Temperature ensemble plume"))
+            // The painted map says itself that it is offline; the saved picture is that of the plain radar behind it.
+            pages.openPaintedMap()
+            await(By.descStartsWith("Offline"))
+            screenshot("offline-preview-painted-map")
+            pages.openPlainRadar()
             val map = await(By.descContains("Last viewed area only. Alerts are not saved."))
             check(map.visibleBounds.height() > device.displayHeight / 3)
             await(By.textContains("Last viewed area"))
             screenshot("offline-preview-radar")
-            tapTab("Weather")
-            awaitHero(firstTemperature)
+            pages.openTab("Weather")
+            awaitNow(firstName, firstTemperature)
             await(By.desc("Settings")).click()
-            await(By.text("Done")).click()
-            tapTab("Alerts")
+            await(By.text("Settings")) { it.visibleBounds.centerY() < device.displayHeight / 4 }
+            // Its first sentence tells the saved weather in the chosen units.
+            await(By.textContains(firstTemperature)) { it.text.contains(firstName) }
+            screenshot("offline-preview-settings")
+            close(By.textStartsWith("The page turns dark"))
+            pages.openTab("Alerts")
+            await(By.text("All alerts")).click()
             await(By.text("Weather notifications"))
-            await(By.text("Alerts")) { it.visibleBounds.centerY() < device.displayHeight / 2 }
-            tapTab("Weather")
-            awaitHero(firstTemperature)
+            screenshot("offline-preview-alerts")
+            close(By.text("Weather notifications"))
+            pages.openTab("Weather")
+            awaitNow(firstName, firstTemperature)
 
             // A real Android connectivity transition, not a mocked repository flag.
             shell("cmd connectivity airplane-mode disable")
@@ -104,12 +123,12 @@ class OfflinePreviewSmokeTest {
             shell("svc data enable")
             awaitNetwork(online = true)
             SystemClock.sleep(500)
-            awaitHero(firstTemperature)
+            awaitNow(firstName, firstTemperature)
             setOffline()
-            val secondPid = coldStart(firstTemperature)
+            val secondPid = coldStart(firstName, firstTemperature)
             check(secondPid != firstPid) { "Second cold launch reused the prior process" }
             pids.put(secondPid)
-            tapTab("Radar")
+            pages.openPlainRadar()
             await(By.descContains("Last viewed area only. Alerts are not saved."))
             screenshot("offline-preview-radar-after-network-flap")
             proof
@@ -166,7 +185,7 @@ class OfflinePreviewSmokeTest {
         error("Expected actual Android network ${if (online) "present" else "absent"}")
     }
 
-    private fun coldStart(temperature: String): Int {
+    private fun coldStart(place: String, temperature: String): Int {
         shell("am force-stop $target")
         check(shell("pidof $target").isEmpty()) { "Target process survived force-stop" }
         context.startActivity(
@@ -174,61 +193,47 @@ class OfflinePreviewSmokeTest {
                 .setComponent(ComponentName(target, "zone.disinfo.wx.MainActivity"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        awaitHero(temperature)
+        awaitNow(place, temperature)
         return shell("pidof $target").split(' ').first().toInt()
     }
 
-    private fun awaitHero(temperature: String) {
-        val end = SystemClock.elapsedRealtime() + 5_000
-        do {
-            if (
-                device.findObjects(By.text(temperature)).any {
-                    it.visibleBounds.height() > device.displayHeight / 10
-                }
-            )
-                return
-            SystemClock.sleep(25)
-        } while (SystemClock.elapsedRealtime() < end)
-        error("Cached hero $temperature was not visible within5seconds")
-    }
+    /** The painted map is the slowest to open of all pages, and on this emulator a processor draws it. */
+    private val pages = PageSteps(device) { what, seen -> await(what, 20_000, seen) }
+
+    private fun awaitNow(place: String, temperature: String) =
+        await("the saved weather of $place, $temperature") { pages.saysNow(place, temperature) }
 
     private fun await(selector: BySelector, matches: (UiObject2) -> Boolean = { true }): UiObject2 {
-        val end = SystemClock.elapsedRealtime() + 5_000
+        var found: UiObject2? = null
+        await("$selector") {
+            found = device.findObjects(selector).firstOrNull { it.visibleBounds.height() > 0 && matches(it) }
+            found != null
+        }
+        return requireNotNull(found)
+    }
+
+    private fun await(what: String, timeoutMs: Long = 5_000, seen: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
         do {
-            device
-                .findObjects(selector)
-                .firstOrNull { it.visibleBounds.height() > 0 && matches(it) }
-                ?.let {
-                    return it
-                }
+            // The pages move: what was read of them a moment ago can be gone. Then it is read anew, and the time goes on.
+            if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            val matched = try { seen() } catch (_: StaleObjectException) { false }
+            if (matched) return
             SystemClock.sleep(50)
         } while (SystemClock.elapsedRealtime() < end)
-        error("Missing cached preview UI: $selector")
+        error("Missing in the cached preview within $timeoutMs ms: $what")
     }
 
-    private fun clickPlace(name: String) {
-        // Selecting a later chip intentionally scrolls it into view. Longer saved-data
-        // labels can move the earlier place name fully off-screen; reveal it like a user.
-        for (towardStart in listOf(true, false)) {
-            repeat(3) {
-                device.findObjects(By.text(name))
-                    .firstOrNull { it.visibleBounds.width() > 0 && it.visibleBounds.height() > 0 }
-                    ?.let { chip -> chip.click(); return }
-                val search = await(By.desc("Find a place")).visibleBounds
-                val left = (search.left * .12).toInt()
-                val right = (search.left * .88).toInt()
-                device.swipe(
-                    if (towardStart) left else right, search.centerY(),
-                    if (towardStart) right else left, search.centerY(), 24,
-                )
-                device.waitForIdle()
-            }
-        }
-        await(By.text(name)).click()
+    /** The name of the place at the head of the page opens the wall of all places, and a print on it opens its place. */
+    private fun choosePlace(open: String, other: String) {
+        await(By.text(open)) { it.visibleBounds.centerY() < device.displayHeight / 4 }.click()
+        pages.press("the print of $other", By.text(other), rests = By.text("Your places"), under = true)
     }
 
-    private fun tapTab(name: String) {
-        await(By.text(name)) { it.visibleBounds.centerY() > device.displayHeight * .75 }.click()
+    /** Shuts what was opened last, which holds [what], and waits until it is gone: before that it would take the next tap. */
+    private fun close(what: BySelector) {
+        await(By.text("Close")).click()
+        await("$what to be gone", 5_000) { !device.hasObject(what) }
     }
 
     private fun shell(command: String) = device.executeShellCommand(command).trim()

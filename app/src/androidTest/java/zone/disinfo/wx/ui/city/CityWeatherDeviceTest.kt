@@ -16,7 +16,9 @@ import android.util.Log
 import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.Surface
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -25,6 +27,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.children
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -176,7 +180,7 @@ class CityWeatherDeviceTest {
     }
 
     @Test
-    fun fromRadarOnePageComesBackAndAnotherCityHasItsOwn() = app {
+    fun fromRadarOnePageComesBackAndAnotherCityHasItsOwn() = app { app ->
         saysNow()
         printed()
         stroke(room().width() * .8f, room().height() * .5f, room().width() * .3f, room().height() * .5f)
@@ -186,12 +190,17 @@ class CityWeatherDeviceTest {
         // Now the map has the chip.
         await("the painted map does not come") { hours() == null && find { it.contentDescription?.toString()?.startsWith("Sources, other maps") == true } != null }
         look("radar")
-        val prints = prints()
         glass.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         await("Back does not lead home from Radar") { hours() != null }
         assertEquals("the hour that was looked at", at, rested())
-        await("the city is not printed again", 180) { prints() > prints }
+        // Its press was only resting, so the log tells of no first picture. But its window is a new one, and has a picture only if the press gave it one.
+        await("the city is not printed again", 180) { isPrinted(app) }
         look("back-from-radar")
+        app.moveToState(Lifecycle.State.CREATED)
+        app.moveToState(Lifecycle.State.RESUMED)
+        await("the city is not printed again after the app was out of sight", 180) { isPrinted(app) }
+        assertEquals("the hour that was looked at", at, rested())
+        look("back-from-the-background")
         val back = prints()
 
         goTo(far.name.substringBefore(','))
@@ -435,6 +444,24 @@ class CityWeatherDeviceTest {
 
     /** Only what the log holds from this app's start on: it is a ring, so lines of before may go while one waits. */
     private fun prints() = shell("logcat -d -T ${begun / 1000}.${(begun % 1000).toString().padStart(3, '0')} -s CityPress:I SheetPress:I").lines().count { "the first picture after" in it || " lives after " in it }
+
+    /** Whether the window of the print has a picture, and one of many colours. */
+    private fun isPrinted(app: ActivityScenario<MainActivity>): Boolean {
+        var window: SurfaceView? = null
+        app.onActivity {
+            fun all(v: View): List<View> = listOf(v) + (v as? ViewGroup)?.children?.flatMap(::all)?.toList().orEmpty()
+            window = all(it.window.decorView).filterIsInstance<SurfaceView>().firstOrNull { w -> w.isShown && w.holder.surface.isValid && w.width > 0 }
+        }
+        val from = window ?: return false
+        val copy = Bitmap.createBitmap(from.width / 4, from.height / 4, Bitmap.Config.ARGB_8888)
+        val done = CountDownLatch(1)
+        var result = PixelCopy.ERROR_UNKNOWN
+        // The window may go between the two lines; then the next asking finds the one that came after it.
+        runCatching { PixelCopy.request(from, copy, { result = it; done.countDown() }, Handler(Looper.getMainLooper())) }.onFailure { return false }
+        if (!done.await(10, TimeUnit.SECONDS) || result != PixelCopy.SUCCESS) return false
+        val dots = IntArray(copy.width * copy.height).also { copy.getPixels(it, 0, copy.width, 0, 0, copy.width, copy.height) }
+        return dots.distinct().size > 50
+    }
 
     private fun printed(more: Int = 0) = await("the press does not print", 180) { prints() > more }
 

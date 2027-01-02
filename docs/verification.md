@@ -47,9 +47,9 @@ Screenshots are exported before app cleanup. Tests that simulate a cold cache by
 
 ## Performance comparison
 
-`performance.yml` compares baseline `5f93837d808ace366f07a496358478fde643e4db`, this candidate, then a baseline repeat on one accelerated API 35 emulator. Both use the same AGP 8.10.1 toolchain, minification flags, fixture, full-AOT compilation and three iterations per scenario. The baseline overlay records its exact inputs and the two read-only selected-time accessibility probes; it does not alter baseline rendering or gesture algorithms.
+`performance.yml` compares a baseline commit, this candidate, then a baseline repeat on one accelerated API 35 emulator. The run above had the baseline `5f93837d808ace366f07a496358478fde643e4db`; the gestures of today are those of the painted pages and need a baseline that has them, from `7a0a377` on. Both use the same AGP 8.10.1 toolchain, minification flags, fixture, full-AOT compilation and three iterations per scenario. The baseline overlay records its exact inputs and the two read-only selected-time accessibility probes; it does not alter baseline rendering or gesture algorithms.
 
-Both rendering measurements explicitly hold before dragging so the baseline's 180 ms recognizer activates. Selected times must change across opposite drags. Fast no-hold activation and vertical-scroll arbitration are separate functional checks. Reports preserve raw samples, frame P95, positive-overrun rates, startup observations, baseline drift and Perfetto traces. These are relative emulator diagnostics, not physical-phone performance claims.
+Every stroke must change the hour that is read. That a fast stroke turns the hours at once and one upwards leaves them is a separate functional check. Reports preserve raw samples, frame P95, positive-overrun rates, startup observations, baseline drift and Perfetto traces. These are relative emulator diagnostics, not physical-phone performance claims.
 
 See [benchmark instructions](../macrobenchmark/README.md), [offline cache behavior](offline-cache.md), and [radar offline behavior](radar-offline.md).
 

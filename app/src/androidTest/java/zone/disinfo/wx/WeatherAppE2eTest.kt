@@ -11,26 +11,26 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.takeScreenshot
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -119,12 +119,11 @@ class WeatherAppE2eTest {
                     else "https://wx-e2e.invalid",
                 currentPlace = Place("here", "Current location", PUEBLO_LAT, PUEBLO_LON, true, now),
                 locationEnabled = true,
-                // Its radar journeys are those of the radar in colors.
-                paintedMap = false,
             )
         store.save(fixtureSettings)
         val fixture = forecastFixture(instrumentation.context, now)
-        fixtureDetailDay = fixture.getJSONArray("daily").getJSONObject(1).getString("date")
+        // Behind the 48 hours, so that it has a page of its own; a nearer one opens at its noon.
+        fixtureDetailDay = fixture.getJSONArray("daily").getJSONObject(4).getString("date")
         val body = fixture.toString()
         val place = requireNotNull(fixtureSettings.currentPlace)
         val canonical =
@@ -157,22 +156,40 @@ class WeatherAppE2eTest {
                 testName.methodName.startsWith("dryLive"),
             )
         }
+        // The page shows once by itself how its hours are turned. Here only a finger turns them.
+        cityPageHasNodded(context)
         scenario = ActivityScenario.launch(MainActivity::class.java)
         // Disk cache decoding is asynchronous; an idle loading shell is not the loaded screen.
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithTag("hero_temperature").fetchSemanticsNodes().any { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("68") } ==
-                    true
-            }
-        }
-        compose.onNodeWithTag("weather_overview").assertIsDisplayed()
-        compose.onNodeWithTag("hero_temperature").assertTextContains("68", substring = true)
-        // A fresh touch-mode launch must not focus/scroll to a below-fold chart.
+        compose.assertShows(here, 68, 30_000)
+        // A fresh launch in touch mode stands at Now, with the ways to everything else in sight.
+        assertEquals(0, hour())
         compose.onNodeWithTag("toggle_theme").assertDoesNotExist()
-        compose.onNodeWithTag("find_place").assertIsDisplayed()
-        compose.onNodeWithTag("settings").assertIsDisplayed()
+        for (tag in listOf("find_place", "settings", "tab_details", "tab_weather")) compose.onNodeWithTag(tag).assertIsDisplayed()
+        compose.onNodeWithTag("tab_weather").assertIsSelected()
         screenshot("weather-launch-before-interaction")
-        compose.onNodeWithTag("hero_temperature").assertIsDisplayed()
+        compose.assertShows(here, 68)
+    }
+
+    private val here get() = requireNotNull(fixtureSettings.currentPlace)
+
+    /** The stop at which the page stands: 0 is now. */
+    private fun hour() = compose.hoursOf(here).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toInt()
+
+    /** What stands on the screen as text, where it holds [what]. */
+    private fun texts(what: Regex) = compose.onAllNodes(
+        SemanticsMatcher("has a text with $what") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { what.containsMatchIn(it.text.replace('\u00a0', ' ')) } == true },
+        useUnmergedTree = true,
+    )
+
+    private fun openDetails() {
+        compose.onNodeWithTag("tab_details").performClick()
+        compose.onNodeWithText("Close").assertIsDisplayed()
+    }
+
+    private fun closeDetails() {
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").assertDoesNotExist()
+        compose.onNodeWithTag("tab_details").assertIsDisplayed()
     }
 
     @After
@@ -201,25 +218,30 @@ class WeatherAppE2eTest {
     @Test
     fun cachedForecastRendersAndSearchCanCloseAndReopen() {
         screenshot("weather-offline-fixture")
-        compose.onNodeWithTag("find_place").performClick()
+        fun openSearch() {
+            compose.onNodeWithTag("find_place").performClick()
+            compose.onNodeWithTag("places_find").performScrollTo().performClick()
+        }
+        openSearch()
         compose.onNodeWithTag("place_search").assertIsDisplayed().performTextInput("Brooklyn")
         // Close while a real request is pending, then reopen: no stale query or dialog state.
         androidx.test.espresso.Espresso.closeSoftKeyboard()
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("page_close").performClick()
         compose.onNodeWithTag("place_search").assertDoesNotExist()
-        compose.onNodeWithTag("find_place").performClick()
+        openSearch()
         compose
             .onNodeWithTag("place_search")
             .assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
             )
-        compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithTag("hero_temperature").assertIsDisplayed()
+        compose.onNodeWithTag("page_close").performClick()
+        compose.assertShows(here, 68)
     }
 
     @Test
     fun insecureServerIsRejectedAndMetricChoiceSurvivesColdLaunch() {
         compose.onNodeWithTag("settings").performClick()
+        compose.onNodeWithTag("settings_source").tapWord("")
         compose
             .onNodeWithTag("server_url")
             .performScrollTo()
@@ -228,22 +250,32 @@ class WeatherAppE2eTest {
         compose.onNodeWithTag("save_server").performScrollTo().performClick()
         compose.onNodeWithText("Server must use HTTPS").assertIsDisplayed()
         assertEquals(fixtureSettings.serverUrl, SettingsStore(context).load().serverUrl)
-        compose.onNodeWithTag("units_metric").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("sheet_done").performClick()
+        compose.onNodeWithTag("settings_sentence").tapWord("°F")
+        compose.onNodeWithTag("units_metric").performScrollTo().performClick()
         assertEquals(Units.METRIC, SettingsStore(context).load().units)
+        // What is chosen shuts its sheet, and is found chosen when that is opened again.
+        compose.onNodeWithTag("units_metric").assertDoesNotExist()
+        compose.onNodeWithTag("settings_sentence").tapWord("°C")
+        compose.onNodeWithTag("units_metric").performScrollTo().assertIsSelected()
         screenshot("settings-metric")
-        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
+        compose.onNodeWithTag("sheet_done").performClick()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        compose.waitForIdle()
-        compose.onNodeWithTag("hero_temperature").assertTextContains("20", substring = true)
+        compose.assertShows(here, 20, 30_000)
         compose.onNodeWithTag("settings").performClick()
+        compose.onNodeWithTag("settings_sentence").tapWord("°C")
         compose.onNodeWithTag("units_metric").performScrollTo().assertIsSelected()
     }
 
     @Test
     fun currentAndSavedAlertOptInsStayIndependentAndDefaultOff() {
-        compose.onNodeWithTag("tab_alerts").performClick()
+        compose.onNodeWithTag("tab_alerts").performClick().assertIsSelected()
+        compose.onNodeWithText("Alerts are off.").assertIsDisplayed()
+        compose.onNodeWithTag("alerts_all").performScrollTo().performClick()
         compose.onNodeWithTag("enable_alerts").assertIsOff()
+        compose.onNodeWithTag("alerts_where").performScrollTo().performClick()
         compose.onNodeWithTag("alerts_current_location").performScrollTo().assertIsOff()
         compose
             .onNodeWithTag("alerts_place_nyc")
@@ -266,14 +298,16 @@ class WeatherAppE2eTest {
         assertTrue(settings.alerts.enabledPlaceIds.isEmpty())
         assertFalse(settings.alerts.enabled)
         screenshot("alerts-independent-targets")
+        compose.onNodeWithTag("sheet_done").performClick()
         compose.onNodeWithTag("tab_weather").performClick()
-        compose.onNodeWithTag("weather_overview").assertIsDisplayed()
+        compose.assertShows(here, 68)
     }
 
     @Test
     fun repeatedRadarAndPlumeNavigationReturnsToUsableForecast() {
         repeat(2) {
-            compose.onNodeWithTag("tab_radar").performClick().assertIsSelected()
+            compose.openPlainRadar()
+            compose.onNodeWithTag("tab_radar").assertIsSelected()
             if (it == 0) {
                 compose.onNodeWithTag("radar_scrubber").assertIsDisplayed()
                 compose.onNodeWithTag("radar_overlay").assertIsDisplayed()
@@ -291,64 +325,65 @@ class WeatherAppE2eTest {
                 screenshot("radar-overlay-selector-offline-endpoint")
                 androidx.test.espresso.Espresso.pressBack()
                 compose.onNodeWithTag("tab_radar").assertIsSelected()
+                compose.onNodeWithTag("radar_field").assertIsDisplayed()
+            } else {
+                // Back leads the way that one came: to the painted map.
+                androidx.test.espresso.Espresso.pressBack()
+                compose.awaitTag("map_mark")
+                compose.onNodeWithTag("radar_field").assertDoesNotExist()
+                compose.onNodeWithTag("tab_radar").assertIsSelected()
             }
             compose.onNodeWithTag("tab_plumes").performClick().assertIsSelected()
+            compose.onNodeWithTag("room_plumes").assertIsDisplayed()
             compose.onNodeWithTag("tab_weather").performClick().assertIsSelected()
-            compose.onNodeWithTag("weather_overview").assertIsDisplayed()
-            compose.onNodeWithTag("hero_temperature").assertIsDisplayed()
+            compose.assertShows(here, 68)
         }
         screenshot("weather-after-native-map-navigation")
     }
 
+    /** What of the next hour stands under Details: the worst that falls, when it comes and when it clears. */
     @Test
-    fun typedPrecipitationRendersEveryPhaseInNativeMinuteStrip() {
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithTag("live_precipitation").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithTag("live_precipitation").performScrollTo().assertIsDisplayed()
-        compose
-            .onNodeWithTag("live_precipitation")
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.ContentDescription,
-                    listOf("Minute precipitation: rain, snow, wet snow, sleet, freezing rain"),
-                )
-            )
+    fun typedPrecipitationIsNamedWithItsMinutesUnderDetails() {
+        openDetails()
+        val line = Regex("^Heavy freezing rain in (1\\d|20) min · clears in (6\\d|70) min$")
+        compose.waitUntil(30_000) { texts(line).fetchSemanticsNodes().isNotEmpty() }
+        texts(line).assertCountEquals(1)[0].broughtIntoView()
         compose.onNodeWithText("Coverage through", substring = true).assertDoesNotExist()
         screenshot("live-precipitation-five-types-synthetic")
+        closeDetails()
+        assertPageSaysThatItWillFall()
     }
 
     @Test
     fun unknownLivePrecipitationNeverShowsDryModelHeadline() {
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithTag("live_precipitation").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose
-            .onNodeWithText("Precipitation detected; type or timing is uncertain", substring = true)
-            .assertIsDisplayed()
+        openDetails()
+        val line = Regex("^Precipitation nearby in the next hour$")
+        compose.waitUntil(30_000) { texts(line).fetchSemanticsNodes().isNotEmpty() }
+        texts(line).assertCountEquals(1)[0].broughtIntoView()
+        // Nobody knows that it is rain.
+        texts(Regex("^(Rain|Snow) (nearby|in|for)")).assertCountEquals(0)
         compose.onNodeWithText("Model shows a dry", substring = true).assertDoesNotExist()
-        compose.onNodeWithTag("live_precipitation").performScrollTo()
-        compose
-            .onNodeWithTag("live_precipitation")
-            .assert(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.ContentDescription,
-                    listOf("Minute precipitation: unknown precipitation"),
-                )
-            )
         screenshot("live-precipitation-unknown-synthetic")
+        closeDetails()
+        assertPageSaysThatItWillFall()
+    }
+
+    /** The words of Now count with what the radar sees coming, whatever the model says. */
+    private fun assertPageSaysThatItWillFall() {
+        val falls = Regex("rain|shower|snow|sleet|storm|drizzle|precipitation", RegexOption.IGNORE_CASE)
+        compose.waitUntil(5_000) { falls.containsMatchIn(compose.weatherOf(here).orEmpty()) }
+        assertEquals(0, hour())
     }
 
     @Test
     fun dryLivePrecipitationOccupiesNoUiSpace() {
-        compose.waitUntil(30_000) {
-            compose
-                .onNodeWithTag("weather_overview")
-                .fetchSemanticsNode()
-                .config
-                .getOrNull(SemanticsProperties.StateDescription) == "Live precipitation available"
-        }
-        compose.onNodeWithTag("live_precipitation").assertDoesNotExist()
+        lateinit var model: WxViewModel
+        scenario.onActivity { model = ViewModelProvider(it)[WxViewModel::class.java] }
+        compose.waitUntil(30_000) { model.state.rainNowcast != null }
+        openDetails()
+        // Details stands there whole, and nothing in it is of the next hour.
+        compose.onNodeWithText("Wind").assertExists()
+        texts(Regex("in the next hour|for the next hour|clears in \\d+ min")).assertCountEquals(0)
         compose.onNodeWithText("LIVE RADAR", substring = true).assertDoesNotExist()
         compose.onNodeWithText("No precipitation in the available samples").assertDoesNotExist()
         screenshot("weather-dry-no-imminent-panel")
@@ -356,99 +391,76 @@ class WeatherAppE2eTest {
 
     @Test
     fun weatherSectionsRenderAndDetailsExpandInPlace() {
-        val page = compose.onNodeWithTag("weather_overview")
-        page.performScrollToNode(hasTestTag("web_temperature_spiral"))
-        compose.onNodeWithTag("web_temperature_spiral").performScrollTo().assertIsDisplayed()
-        screenshot("weather-spiral")
-        page.performScrollToNode(hasTestTag("condition_feels"))
-        compose.onNodeWithTag("condition_feels").performScrollTo().performClick()
-        compose
-            .onNodeWithTag("condition_feels")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
-        compose.onNodeWithTag("web_condition_detail_feels").performScrollTo().assertIsDisplayed()
-        screenshot("weather-feels-detail")
-        compose.onNodeWithTag("condition_feels").performScrollTo().performClick()
-        compose
-            .onNodeWithTag("condition_feels")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-        screenshot("weather-condition-cells")
-        page.performScrollToNode(hasTestTag("web_hourly_chart"))
-        compose.onNodeWithTag("web_hourly_chart").performScrollTo().assertIsDisplayed()
-        screenshot("weather-48-hour-chart")
-        page.performScrollToNode(hasTestTag("daily_forecast"))
-        compose.onNodeWithTag("daily_forecast").performScrollTo().assertIsDisplayed()
-        screenshot("weather-daily-rows")
+        // The hours, and behind them the days.
+        val range = compose.hoursOf(here).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].range
+        assertTrue("only $range", range.endInclusive > 48)
+        // Details of the hour come and go in place.
+        openDetails()
+        for (fact in listOf("Wind", "Sky")) compose.onNodeWithText(fact).broughtIntoView()
+        screenshot("weather-details-of-now")
+        closeDetails()
+        compose.onNodeWithText("Wind").assertDoesNotExist()
+        compose.assertShows(here, 68)
+        // Ten days, and one of them opened.
         val day = fixtureDetailDay
-        compose.onNodeWithTag("day_$day").performScrollTo().performClick()
-        compose
-            .onNodeWithTag("day_$day")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
-        compose
-            .onNodeWithTag("day_detail_$day", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        screenshot("weather-expanded-daily-ribbon")
-        compose.onNodeWithTag("day_$day").performScrollTo().performClick()
-        compose
-            .onNodeWithTag("day_$day")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNodeWithTag("tab_ten days").performClick()
+        compose.onNodeWithTag("ten_days").assertIsDisplayed()
+        compose.onNodeWithTag("day_$day").broughtIntoView()
+        val name = compose.onNodeWithTag("day_$day").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+        screenshot("weather-ten-days")
+        compose.onNodeWithTag("day_$day").performClick()
+        compose.onNodeWithTag("ten_days").assertDoesNotExist()
+        compose.waitUntil(5_000) { compose.weatherOf(here)?.substringBefore('.') == name.substringBefore('.') }
+        assertTrue("${hour()} is an hour", hour() > 40)
+        // Its details are those of a day.
+        openDetails()
+        compose.onNodeWithText("Temperature").broughtIntoView()
+        screenshot("weather-details-of-a-day")
+        closeDetails()
+        compose.onNodeWithTag("tab_now").performClick()
+        compose.assertShows(here, 68)
+        assertEquals(0, hour())
     }
 
+    /** The picture and the strip of hours under it: a stroke aside turns the hours at once, one upwards opens Details and leaves the hour. */
     @Test
-    fun quickScrubsPinSelectionAndVerticalMotionScrolls() {
-        val page = compose.onNodeWithTag("weather_overview")
-        fun selection(tag: String) =
-            compose
-                .onNodeWithTag(tag)
-                .fetchSemanticsNode()
-                .config
-                .getOrNull(SemanticsProperties.StateDescription)
-                .orEmpty()
-        for (tag in listOf("web_temperature_spiral", "web_hourly_chart")) {
-            page.performScrollToNode(hasTestTag(tag))
-            val chart = compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
-            chart.performTouchInput {
-                val y = height * .5f
-                down(Offset(width * .82f, y))
-                moveTo(Offset(width * .28f, y), delayMillis = 24)
-                moveTo(Offset(width * .72f, y), delayMillis = 24)
-                moveTo(Offset(width * .18f, y), delayMillis = 24)
+    fun quickScrubsPinSelectionAndVerticalMotionOpensDetails() {
+        val page = compose.hoursOf(here)
+        for (onStrip in listOf(false, true)) {
+            fun TouchInjectionScope.y(share: Float) = if (onStrip) height + 20.dp.toPx() - (.75f - share) * height else height * share
+            val before = hour()
+            page.performTouchInput {
+                down(Offset(width * .82f, y(.75f)))
+                moveTo(Offset(width * .28f, y(.75f)), delayMillis = 24)
+                moveTo(Offset(width * .72f, y(.75f)), delayMillis = 24)
+                moveTo(Offset(width * .18f, y(.75f)), delayMillis = 24)
+            }
+            // All of this was faster than any finger that waits to be understood.
+            val pinned = hour()
+            assertTrue("A fast stroke aside must turn the hours, on the strip: $onStrip, from $before to $pinned", pinned > before)
+            val said = compose.weatherOf(here)
+            page.performTouchInput {
+                // A finger that has stood still throws nothing.
+                advanceEventTime(200)
                 up()
             }
-            // This entire drag finishes before the old 180ms activation delay.
-            val pinned = selection(tag)
-            assertTrue(
-                "Fast horizontal motion must select a forecast on $tag: $pinned",
-                pinned.startsWith("Selected "),
-            )
             compose.waitForIdle()
-            assertEquals("Finger-up must preserve the last selected time", pinned, selection(tag))
-            // Lazy-list accessibility offsets are deliberately non-monotonic for differently
-            // sized items. Measure the actual chart position, not that pseudo-offset.
-            val before = chart.fetchSemanticsNode().positionInRoot.y
-            chart.performTouchInput {
+            assertEquals("Finger-up must preserve the last selected time", pinned, hour())
+            assertEquals(said, compose.weatherOf(here))
+            page.performTouchInput {
                 val x = width * .5f
-                down(Offset(x, height * .75f))
-                moveTo(Offset(x, height * .65f), delayMillis = 24)
-                moveTo(Offset(x, height * .5f), delayMillis = 64)
-                // Settle before release so a long fling cannot dispose the measured chart.
-                moveTo(Offset(x, height * .5f), delayMillis = 200)
+                down(Offset(x, y(.75f)))
+                moveTo(Offset(x, y(.65f)), delayMillis = 24)
+                moveTo(Offset(x, y(.4f)), delayMillis = 64)
+                moveTo(Offset(x, y(.4f)), delayMillis = 200)
                 up()
             }
-            val after = chart.fetchSemanticsNode().positionInRoot.y
-            assertTrue(
-                "Vertical motion on $tag must move its root position up: $before → $after",
-                after < before - 10f,
-            )
-            page.performScrollToNode(hasTestTag(tag))
-            compose.onNodeWithTag(tag).performScrollTo()
-            assertEquals(
-                "Vertical page scrolling must not change the pinned forecast",
-                pinned,
-                selection(tag),
-            )
+            compose.onNodeWithText("Close").assertIsDisplayed()
+            assertEquals("A stroke upwards must not change the hour", pinned, hour())
+            closeDetails()
+            assertEquals(pinned, hour())
         }
-        screenshot("weather-fast-scrub-and-vertical-scroll")
+        screenshot("weather-fast-scrub-and-details")
     }
 
     /**
