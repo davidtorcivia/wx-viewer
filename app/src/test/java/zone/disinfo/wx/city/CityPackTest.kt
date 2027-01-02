@@ -124,7 +124,8 @@ class CityPackTest {
             val e = parts().last()
             getJSONArray("sections").put(JSONObject().put("id", "smell").put("type", "smell").put("must", must).put("at", e.getInt("at") + e.getInt("len")).put("len", 4).put("crc", PackKit.crc(more)))
         }
-        for (city in PackKit.cities) {
+        // Some fifty tables a city, each packed anew: several cities at once. This needs little memory, unlike the tests that grow pictures.
+        PackKit.cities.parallelStream().forEach { city ->
             val b = PackKit.file(city)
             assertEquals("the same table again", city, CityPack.open(again(b) {}).city)
             fun no(what: String, vararg why: Refusal, change: JSONObject.() -> Unit) = refused("$city: $what", again(b, change = change), *why)
@@ -168,7 +169,7 @@ class CityPackTest {
             // A pack of the kit has finished looks in their place.
             if (PackKit.table(b).parts().none { it.getString("type") == "moods" }) {
                 assertEquals(city, "kit", CityPack.open(b).kind)
-                continue
+                return@forEach
             }
             fun JSONObject.moods() = parts().first { it.getString("type") == "moods" }
             fun mood(what: String, one: List<Any>) = table(what) { moods().put("list", JSONArray().put(JSONArray(one))) }

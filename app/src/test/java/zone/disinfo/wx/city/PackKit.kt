@@ -69,10 +69,16 @@ internal object PackKit {
 
     fun body(b: ByteArray): ByteArray = b.copyOfRange(32 + number(b, 12), b.size)
 
+    /** The file that this thread unpacked last, and the words of its table: one test spoils the same table fifty times, and unpacking is what takes long. */
+    private val last = ThreadLocal<Pair<ByteArray, String>>()
+
     fun table(b: ByteArray): JSONObject {
-        val raw = ByteArray(number(b, 16))
-        PlaneCoder.bytes(PlaneCoder.PackedBits(b, 32, 32 + number(b, 12)), PlaneCoder.Learnt.forBytes(), raw)
-        return JSONObject(String(raw))
+        val known = last.get()?.takeIf { it.first === b } ?: run {
+            val raw = ByteArray(number(b, 16))
+            PlaneCoder.bytes(PlaneCoder.PackedBits(b, 32, 32 + number(b, 12)), PlaneCoder.Learnt.forBytes(), raw)
+            (b to String(raw)).also(last::set)
+        }
+        return JSONObject(known.second)
     }
 
     fun sections(table: JSONObject): List<JSONObject> = table.getJSONArray("sections").let { List(it.length(), it::getJSONObject) }
