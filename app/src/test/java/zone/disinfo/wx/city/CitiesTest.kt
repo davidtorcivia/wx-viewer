@@ -143,6 +143,9 @@ class CitiesTest {
         assertEquals("houston", at(29.564, -95.286)) // Pearland
         assertNull(at(29.301, -94.797)) // Galveston keeps the sea
         assertNull(at(30.724, -95.551)) // Huntsville
+        assertEquals("phoenix", at(33.415, -111.831)) // Mesa
+        assertEquals("phoenix", at(33.639, -112.368)) // Surprise
+        assertNull(at(32.879, -111.757)) // Casa Grande keeps the saguaros of its land
         for ((lat, lon) in listOf(40.44 to -79.996, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
