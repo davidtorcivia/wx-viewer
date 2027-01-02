@@ -30,5 +30,7 @@ set -e
 adb logcat -d -t 1000 > "$output/logcat.txt" || true
 if [[ $status -ne 0 ]] || ! grep -q 'OK (1 test)' "$output/verify.log"; then
   cat "$output/verify.log"
+  # MapLibre keeps the reason to itself when its library does not load, and dies only at the next call. The reason stands in the phone's log alone.
+  grep -E 'Mbgl|linker|nativeloader|dlopen|AndroidRuntime|lowmemorykiller' "$output/logcat.txt" | tail -120 || true
   exit 1
 fi
