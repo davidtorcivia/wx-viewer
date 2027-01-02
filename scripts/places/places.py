@@ -481,7 +481,7 @@ def add_dresses(app, args, heads):
     log = app.root / "app/build/outputs/places/dresses/log.txt"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("")
-    print("The app opens them over its own packs. This takes some minutes.", flush=True)
+    print("The app opens them over its own packs. This takes a minute or some.", flush=True)
     told, worn = heads(app, args.pack, log, args.gradle.split()), app.worn()
     new, files, wrong = {}, {}, []
     for file in args.pack:
