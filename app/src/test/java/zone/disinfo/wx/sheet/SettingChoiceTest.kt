@@ -126,6 +126,8 @@ class SettingChoiceTest {
         assertEquals("Anchorage", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(61.22, -149.90))
         assertEquals("Midway, north of the line of the palms", emptyList<Int>(), months(28.21, -177.38))
         assertEquals("Austin", listOf(1, 2, 12), months(30.27, -97.74))
+        assertEquals("Des Moines", listOf(1, 2, 3, 4, 11, 12), months(41.59, -93.62))
+        assertEquals("Evansville", listOf(1, 2, 3, 12), months(37.97, -87.57))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -152,14 +154,14 @@ San Antonio TX | 29.42 | -98.49 | 200 | hillcountry
 Honolulu HI | 21.31 | -157.86 | 5 | hawaii
 Anchorage | 61.22 | -149.90 | 30 | alaska
 Red Cloud NE | 40.09 | -98.52 | 520 | plains
-Lincoln NE | 40.81 | -96.70 | 360 | plains
-Omaha NE | 41.26 | -95.94 | 330 | plains
+Lincoln NE | 40.81 | -96.70 | 360 | midwest
+Omaha NE | 41.26 | -95.94 | 330 | midwest
 North Platte NE | 41.12 | -100.77 | 855 | plains
 Scottsbluff NE | 41.87 | -103.66 | 1180 | plains
 Wichita KS | 37.69 | -97.34 | 400 | plains
 Dodge City KS | 37.75 | -100.02 | 760 | plains
 Goodland KS | 39.35 | -101.71 | 1125 | plains
-Kansas City MO | 39.10 | -94.58 | 275 | plains
+Kansas City MO | 39.10 | -94.58 | 275 | midwest
 Oklahoma City OK | 35.47 | -97.52 | 365 | plains
 Tulsa OK | 36.15 | -95.99 | 220 | plains
 Amarillo TX | 35.19 | -101.84 | 1100 | plains
@@ -169,13 +171,13 @@ Abilene TX | 32.45 | -99.73 | 520 | plains
 Fargo ND | 46.88 | -96.79 | 275 | plains
 Bismarck ND | 46.81 | -100.78 | 515 | plains
 Minot ND | 48.23 | -101.30 | 490 | plains
-Sioux Falls SD | 43.55 | -96.73 | 450 | plains
+Sioux Falls SD | 43.55 | -96.73 | 450 | midwest
 Pierre SD | 44.37 | -100.35 | 440 | plains
-Des Moines IA | 41.59 | -93.62 | 290 | plains
-Iowa City IA | 41.66 | -91.53 | 205 | plains
-Peoria IL | 40.69 | -89.59 | 150 | plains
-Springfield IL | 39.80 | -89.65 | 180 | plains
-Indianapolis IN | 39.77 | -86.16 | 220 | plains
+Des Moines IA | 41.59 | -93.62 | 290 | midwest
+Iowa City IA | 41.66 | -91.53 | 205 | midwest
+Peoria IL | 40.69 | -89.59 | 150 | midwest
+Springfield IL | 39.80 | -89.65 | 180 | midwest
+Indianapolis IN | 39.77 | -86.16 | 220 | midwest
 Miles City MT | 46.41 | -105.84 | 720 | plains
 Billings MT | 45.78 | -108.50 | 950 | plains
 Cheyenne WY | 41.14 | -104.82 | 1850 | plains
@@ -329,6 +331,49 @@ Sonora CA | 37.98 | -120.38 | 545 | california
 """
 
         const val DOUBTFUL = """
+Dayton OH | 39.76 | -84.19 | 225 | midwest
+Mansfield OH | 40.76 | -82.52 | 380 | midwest
+Lima OH | 40.74 | -84.11 | 265 | midwest
+Findlay OH | 41.04 | -83.65 | 237 | midwest
+Fort Wayne IN | 41.08 | -85.14 | 240 | midwest
+Lafayette IN | 40.42 | -86.89 | 185 | midwest
+Terre Haute IN | 39.47 | -87.41 | 150 | midwest
+Evansville IN | 37.97 | -87.57 | 118 | midwest
+Gibson City IL | 40.47 | -88.37 | 229 | midwest
+Champaign IL | 40.12 | -88.24 | 225 | midwest
+Joliet IL | 41.53 | -88.08 | 165 | midwest
+Rockford IL | 42.27 | -89.09 | 218 | midwest
+Quincy IL | 39.94 | -91.41 | 180 | midwest
+Carbondale IL | 37.73 | -89.22 | 127 | midwest
+Cape Girardeau MO | 37.31 | -89.52 | 107 | midwest
+Hannibal MO | 39.71 | -91.36 | 150 | midwest
+Columbia MO | 38.95 | -92.33 | 231 | midwest
+St. Joseph MO | 39.77 | -94.85 | 250 | midwest
+Lawrence KS | 38.97 | -95.24 | 264 | midwest
+Dubuque IA | 42.50 | -90.66 | 188 | midwest
+Cedar Rapids IA | 41.98 | -91.67 | 247 | midwest
+Mason City IA | 43.15 | -93.20 | 343 | midwest
+Sioux City IA | 42.50 | -96.40 | 335 | midwest
+Rochester MN | 44.02 | -92.47 | 317 | midwest
+Mankato MN | 44.16 | -94.00 | 240 | midwest
+St. Cloud MN | 45.56 | -94.16 | 316 | midwest
+Marshall MN | 44.45 | -95.79 | 355 | midwest
+La Crosse WI | 43.80 | -91.24 | 203 | midwest
+Eau Claire WI | 44.81 | -91.50 | 240 | midwest
+Jackson MI | 42.25 | -84.40 | 285 | midwest
+Battle Creek MI | 42.32 | -85.18 | 250 | midwest
+Ann Arbor MI | 42.28 | -83.74 | 256 | midwest
+Norfolk NE | 42.03 | -97.42 | 465 | plains
+Grand Island NE | 40.92 | -98.34 | 568 | plains
+Manhattan KS | 39.18 | -96.57 | 311 | plains
+Joplin MO | 37.08 | -94.51 | 307 | plains
+Watertown SD | 44.90 | -97.11 | 528 | plains
+Mitchell SD | 43.71 | -98.03 | 396 | plains
+Rolla MO | 37.95 | -91.77 | 341 | appalachia
+Poplar Bluff MO | 36.76 | -90.39 | 105 | south
+Cairo IL | 37.00 | -89.18 | 96 | south
+South Bend IN | 41.68 | -86.25 | 212 | lakes
+Kalamazoo MI | 42.29 | -85.59 | 239 | lakes
 Georgetown TX | 30.63 | -97.68 | 230 | hillcountry
 San Marcos TX | 29.88 | -97.94 | 187 | hillcountry
 New Braunfels TX | 29.70 | -98.12 | 192 | hillcountry
@@ -375,12 +420,12 @@ Tyler TX | 32.35 | -95.30 | 165 | south
 Little Rock AR | 34.75 | -92.29 | 100 | south
 Fayetteville AR | 36.06 | -94.16 | 425 | appalachia
 Springfield MO | 37.21 | -93.29 | 395 | appalachia
-St. Louis MO | 38.63 | -90.20 | 140 | plains
+St. Louis MO | 38.63 | -90.20 | 140 | midwest
 Paducah KY | 37.08 | -88.60 | 104 | south
 Nashville TN | 36.16 | -86.78 | 170 | appalachia
 Louisville KY | 38.25 | -85.76 | 142 | appalachia
 Cincinnati OH | 39.10 | -84.51 | 147 | appalachia
-Columbus OH | 39.96 | -83.00 | 275 | plains
+Columbus OH | 39.96 | -83.00 | 275 | midwest
 Akron OH | 41.08 | -81.52 | 306 | appalachia
 Bloomington IN | 39.17 | -86.53 | 235 | appalachia
 Birmingham AL | 33.52 | -86.80 | 187 | appalachia
@@ -398,11 +443,11 @@ Springfield MA | 42.10 | -72.59 | 21 | appalachia
 Albany NY | 42.65 | -73.75 | 45 | appalachia
 Lake Placid NY | 44.28 | -73.98 | 550 | appalachia
 Syracuse NY | 43.05 | -76.15 | 120 | lakes
-Lansing MI | 42.73 | -84.56 | 265 | lakes
+Lansing MI | 42.73 | -84.56 | 265 | midwest
 Toledo OH | 41.65 | -83.54 | 187 | lakes
-Madison WI | 43.07 | -89.40 | 266 | plains
+Madison WI | 43.07 | -89.40 | 266 | midwest
 Wausau WI | 44.96 | -89.63 | 365 | lakes
-Minneapolis MN | 44.98 | -93.27 | 255 | plains
+Minneapolis MN | 44.98 | -93.27 | 255 | midwest
 Bemidji MN | 47.47 | -94.88 | 410 | lakes
 """
 

@@ -99,7 +99,7 @@ class SheetSceneTest {
     @Test
     fun everyLandHasASkylineThatEndsWhereItBegins() {
         val flat = SheetSkyline.of("nowhere")
-        for (land in listOf("alaska", "appalachia", "california", "florida", "hawaii", "hillcountry", "lakes", "maine", "marsh", "northwest", "plains", "rockies", "south", "southwest")) {
+        for (land in listOf("alaska", "appalachia", "california", "florida", "hawaii", "hillcountry", "lakes", "maine", "marsh", "midwest", "northwest", "plains", "rockies", "south", "southwest")) {
             val s = SheetSkyline.of(land)
             assertEquals(2, s.layers.size)
             for (layer in s.layers) {
