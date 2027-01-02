@@ -10,8 +10,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -19,7 +21,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
@@ -71,11 +74,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import zone.disinfo.wx.city.press.CityForecast
-import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
-import zone.disinfo.wx.city.press.PageLayout
-import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.sheet.PageLook
 import zone.disinfo.wx.sheet.SceneInks
@@ -136,23 +135,19 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     val days = remember(story) { story.stops.filterIsInstance<PageDay>().map { it.day.toEpochDay() } }
     /** All that takes room. A new story that says the same moves nothing. */
     val said = remember(story) { story.stops.map { Triple(it.headline, it.line, it.number) } }
-    val widths = remember(density) { Widths(ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale))) }
+    // Of this page and no other: it outlives every story, and is reckoned anew with the page.
+    val room = remember(page, density) { PageRoom(Widths(ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale)))) }
+    val bars = steadyBars()
     val margin = if (dark) NIGHT_WALL else WALL
     // On its side the phone has its three buttons at one edge and its camera at the other: there is bare paper, and no word, door or picture of the page,
     // not even while the days pass and the glass hangs half beyond the edge.
-    BoxWithConstraints(modifier.fillMaxSize().drawBehind { paper(margin, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).clipToBounds()) {
-        val insets = WindowInsets.safeDrawing
-        // A warning has the place of the date, so what is wrong besides needs that of the small line.
-        val isBoth = PageLines(story.warning, doors).isBoth
-        val both = remember(maxWidth, maxHeight, insets.getTop(density), insets.getBottom(density), density, said, isBoth) {
-            fun fit(beam: Boolean) = PageLie.fit(
-                maxWidth.value, maxHeight.value, insets.getTop(density) / density.density, insets.getBottom(density) / density.density, density.fontScale, beam, story.stops, widths, isBoth,
-            )
-            PageMeasure(fit(false), fit(true), story, numeral, density.density)
-        }
+    BoxWithConstraints(modifier.fillMaxSize().drawBehind { paper(margin, fibres) }.windowInsetsPadding(bars.only(WindowInsetsSides.Horizontal)).clipToBounds()) {
+        val top = bars.getTop(density) / density.density
+        val bottom = bars.getBottom(density) / density.density
+        val both = remember(maxWidth, maxHeight, top, bottom, room, said) { room.measure(maxWidth.value, maxHeight.value, top, bottom, density.fontScale, density.density, story.stops, numeral) }
         // Also for a new [page]: two places may lie alike and have the same hours, and a page without a measure is never printed.
         LaunchedEffect(both, turn, page) {
-            turn.lies(both.plain.width - both.plain.panel)
+            turn.lies(both.lie(false).run { width - panel })
             if (page.measure != both) page.measure = both
         }
         // For the moment before there is a city the page is paper. If the moment is long, the words do not wait for it.
@@ -235,7 +230,7 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                     }
                 }
                 Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
-                if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
+                if (view != null || lie.beside || isLate) Told(lie, room, story, reading, doors, motion, wordInk) { stop ->
                     numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
                         val ink = remember(inked, digits.start, digits.onPaper, paperInk, paperNumber) {
                             inked(digits.start, if (digits.onPaper) ({ paperNumber }) else inks::number, if (lie.beside && !digits.onPaper) paperInk else paperNumber) {
@@ -277,17 +272,19 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
 
 /** The words of the hour, and [number]; at Now with what is in force, or wrong. All that is composed while the hours turn, and only when another hour is read. */
 @Composable
-private fun Told(lie: PageLie, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: (Float) -> Modifier, number: @Composable (Int) -> Unit) {
+private fun Told(lie: PageLie, room: PageRoom, story: PageStory, reading: PageReading, doors: PageDoors, motion: Boolean, ink: (Float) -> Modifier, number: @Composable (Int) -> Unit) {
     val words = reading.words.coerceIn(story.stops.indices)
     val lines = if (words == 0) PageLines(story.warning, doors) else null
     val told = story.stops.size > 1
     val whole = lie.room - 2 * lie.left
-    Words(lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, lines?.run { isFirst || second != null } == true, reading.flies && !lie.beside, motion, ink)
+    // A notice that comes or goes, and words that are longer than the others, have only their own room: nothing under them moves.
+    val said = remember(lie, room, story, words, lines?.isBoth) { room.said(lie, story.stops[words], lines?.isBoth == true) }
+    Words(said.lie, story.stops[words], if (lines?.isBoth == true) null else story.stops[words].line, lines?.run { isFirst || second != null } == true, reading.flies && !lie.beside, motion, ink)
     @Composable
     fun line(top: Float, notice: PageNotice) = Says(lie, top, if (told && top == lie.date) lie.dateRoom else whole, notice.says, notice.act?.first, notice.act?.first.orEmpty(), ink, notice.act?.second)
     lines?.warning?.let { Says(lie, lie.date, if (told) lie.dateRoom else whole, if (lie.dateRoom / lie.letters < 262) it.short else it.says, null, "Read the warning", ink) { doors.onPage("Alerts") } }
     lines?.unwarned?.let { line(lie.date, it) }
-    lines?.second?.let { line(if (lines.isFirst) lie.words - 20 * lie.letters else lie.date, it) }
+    lines?.second?.let { line(if (lines.isFirst) said.second else lie.date, it) }
     number(reading.number.coerceIn(story.stops.indices))
 }
 
@@ -297,6 +294,14 @@ private class Widths(private val ruler: PageLie.Companion.Ruler) : PageLie.Compa
 
     override fun width(text: String, size: Float, face: Face) = known.getOrPut(Triple(text, size, face.weight)) { ruler.width(text, size, face) }
 }
+
+/**
+ * What the system keeps for itself at the edges: its bars, whether they are seen just now or not, and the camera in the glass. Not the keyboard, which only ever stands over another page: a page that made
+ * room for what comes and goes would have its whole picture go down and up again.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun steadyBars(): WindowInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
 
 /** Milliseconds after which the words are printed on bare paper. */
 private const val LATE = 700L
@@ -328,38 +333,6 @@ private class PageInks(private val view: PageLook?, private val seat: GlassSeat,
 
     /** Of the highest sky. */
     fun sky() = all.sky
-}
-
-/** What the page tells the press of itself. Two that say the same are one, so the picture is not laid again for nothing. */
-private data class PageMeasure(val plain: PageLie, private val beam: PageLie, private val widest: Float, private val dots: Float) : CityPage.Measure {
-    constructor(plain: PageLie, beam: PageLie, story: PageStory, numeral: Numeral, dots: Float) :
-        // Without a forecast there is room for a number all the same: the picture shall not move when it comes.
-        this(plain, beam, (story.stops.mapNotNull { it.number }.ifEmpty { listOf(USUAL) }).distinct().maxOf(numeral::width), dots)
-
-    fun lie(isBeam: Boolean) = if (isBeam) beam else plain
-
-    override fun window(city: CityNumbers, forecast: CityForecast): PressWindow = lie(city.city.lintel != null).let { window(it, PageLayout.numberHeight(city.city, it.width.toDouble(), it.height.toDouble())) }
-
-    override fun window(number: Double): PressWindow = window(plain, PageLayout.numberHeight(number, plain.width.toDouble(), plain.height.toDouble()))
-
-    private fun window(lie: PageLie, number: Double): PressWindow {
-        val high = number * NUMBER
-        // Half a line stays free under the words.
-        val words = lie.words + 10.0 * lie.letters
-        val printed = min(2f, dots).toDouble()
-        val broad = (lie.width - lie.panel).toDouble()
-        val tall = lie.height.toDouble()
-        return if (lie.beside) PressWindow(broad, tall, printed, 0.0, 0.0, tall, widest.toDouble(), if (lie.numberBeside != null) 0.0 else min(high, tall * .3))
-        // On the lowest pages it is as high as there is room: the camera makes it smaller only for what is in the picture.
-        else PressWindow(broad, tall, printed, words, lie.namesFoot.toDouble(), lie.foot.toDouble(), widest.toDouble(), min(high, max(LEAST_NUMBER, lie.foot - words - 6)))
-    }
-
-    private companion object {
-        const val USUAL = 58
-        /** Against the number that the drawing of a city asks for on its own. */
-        const val NUMBER = .76
-        const val LEAST_NUMBER = 24.0
-    }
 }
 
 /** The hours as one thing for a screen reader and for keys: it has a value that can be raised and lowered, and says all there is to say of the hour as one sentence. */
@@ -395,13 +368,13 @@ private fun Hours(story: PageStory, turn: PageTurn, modifier: Modifier, onDetail
 }
 
 /** The number and where it hangs, all in dp. */
-private class Digits(val path: Numeral, val value: Int, val left: Float, val top: Float, val high: Float, val onPaper: Boolean, /** "high" stands before it, so many dp broad. */ val word: Float = 0f) {
+internal class Digits(val path: Numeral, val value: Int, val left: Float, val top: Float, val high: Float, val onPaper: Boolean, /** "high" stands before it, so many dp broad. */ val word: Float = 0f) {
     val broad = path.width(value) * high
     /** Where the word begins, or the number where there is none. */
     val start = left - word
 }
 
-private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageLook?): Digits? {
+internal fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: PageLook?): Digits? {
     val value = stop.number ?: return null
     // Of a day it is the highest one, and says so: before the number, for behind it the page ends.
     val word = if (stop is PageDay && lie.letters < 1.4f && !lie.beside) HIGH_ROOM * lie.letters else 0f
@@ -415,8 +388,9 @@ private fun numberPlace(lie: PageLie, stop: PageStop, numeral: Numeral, view: Pa
     // Over a framed print it stands inside of the margin; over paper it ends where the prints end.
     val isDay = stop is PageDay
     val inside = if (isDay && lie.beside) 22f else 0f
-    seat.left?.let { return Digits(numeral, value, lie.panel + it.toFloat() + inside + word, top + inside, high, false, word) }
-    return ending(if (isDay) lie.width - lie.left - inside else lie.panel + (seat.right ?: return null).toFloat(), top + inside, high, false)
+    // Where it ends is asked first: a number at the right edge that kept its left one would run off the glass with its third digit, or with a word before it.
+    seat.right?.let { return ending(if (isDay) lie.width - lie.left - inside else lie.panel + it.toFloat(), top + inside, high, false) }
+    return Digits(numeral, value, lie.panel + (seat.left ?: return null).toFloat() + inside + word, top + inside, high, false, word)
 }
 
 @Composable

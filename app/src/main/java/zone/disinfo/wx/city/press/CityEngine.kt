@@ -28,11 +28,14 @@ internal class CityEngine(
     private val workers: () -> ExecutorService = PlaneShelf::workers,
     private val wardrobe: Wardrobe = Wardrobe.EMPTY,
 ) : SceneEngine {
+    /** Of the page, not of one opening of the city: one that is opened again to wear something lies where it lay. */
+    private val aim = CityAim(root?.let { File(it, "aim") })
+
     override fun scene(pack: CityPack): SceneSource? {
         // The five older cities are drawn for another press. That stands in the first lines of a pack, so nothing else of it is read.
         if (pack.kind != CityNumbers.KIND) return null
         val numbers = CityNumbers.of(pack)
-        return CitySource(pack, numbers, page, root, stock, forecast, pictures, workers, dress(pack, numbers))
+        return CitySource(pack, numbers, page, root, stock, forecast, pictures, workers, dress(pack, numbers), aim)
     }
 
     /** What the city has on in these days. A dress that is no good is left off, and the city is as on any other day. */
@@ -74,6 +77,7 @@ internal class CitySource(
     private val pictures: PictureCase,
     workers: () -> ExecutorService,
     private val dress: Dressing? = null,
+    private val aim: CityAim = CityAim(),
 ) : SceneSource {
     private val numbers = dress?.worn ?: own
     private val begun = System.nanoTime()
@@ -90,7 +94,7 @@ internal class CitySource(
     /* ---------------------------------------------------------------- the lie of the page */
 
     /** One forecast on one page. */
-    private class Lie(val forecast: CityForecast, val measure: CityPage.Measure, val scene: CameraScene, val strip: StripPainter, val placed: Placed, val days: List<CityDay>) {
+    private class Lie(val forecast: CityForecast, val measure: CityPage.Measure, val strip: StripPainter, val placed: Placed, val days: List<CityDay>) {
         val hours get() = forecast.hours
     }
 
@@ -106,11 +110,10 @@ internal class CitySource(
         val before = lie
         if (before != null && measure === before.measure && told === before.forecast) return before
         val same = before?.takeIf { it.forecast === told }
-        val scene = same?.scene ?: CameraScene.of(numbers, told.hours, told.company)
         val strip = same?.strip ?: StripPainter(numbers, told.hours) { land }
-        val placed = PageLayout.place(measure.window(numbers, told), scene)
+        val placed = aim.place(pack.city, pack.sha256, measure.window(numbers, told)) { CameraScene.of(numbers, told.hours, told.company) }
         val days = days(told, placed.page.lay)
-        val made = Lie(told, measure, scene, strip, placed, days)
+        val made = Lie(told, measure, strip, placed, days)
         lie = made
         val view = CityView(numbers, told, placed, CityMind(numbers, told.hours, told.company), strip, days)
         synchronized(door) { if (!closed) page.view = view }
@@ -188,7 +191,7 @@ internal class CitySource(
         if (page.printed.isNaN()) sharp(slide)?.let { it.at(light)?.let { picture -> return pictures.bitmap(filled(picture, lie.placed, slide = it.slide)).also { told("a sharp finished picture") } } }
         val picture = small?.at(light) ?: return null
         // Of a land that goes with a tall page the finished pictures have all but the things that stand still. Before the press prints them somewhere else only their colours are laid.
-        val isSoft = numbers.city.moves && lie.placed.look.slide < .5 && !look.isAlone
+        val isSoft = !look.isAlone && isApart(numbers, slide, isPrinted = !page.printed.isNaN())
         return pictures.bitmap(filled(picture, lie.placed, isSoft)).also { told("a finished picture") }
     }
 
@@ -430,6 +433,11 @@ internal class CitySource(
 
         override val sort: Int get() = hand.sort
 
+        /** Until something is on the glass the sharp finished pictures belong on it. */
+        override fun unseen() {
+            page.printed = Float.NaN
+        }
+
         override fun spare() = hand.spare()
     }
 
@@ -447,12 +455,15 @@ internal class CitySource(
         (dressed ?: shelf).close()
     }
 
-    private companion object {
-        const val LOOKS = 8
+    companion object {
+        /** Whether a finished picture would show things elsewhere than the print at this [slide]: near and far land have parted there. Over a print nothing may move, not by a few dp either. */
+        fun isApart(numbers: CityNumbers, slide: Double, isPrinted: Boolean) = numbers.city.moves && (slide < .5 || isPrinted && slide < 1)
+
+        private const val LOOKS = 8
         /** Nanoseconds since the hour was last turned. */
-        const val REST = 1_000_000_000L
+        private const val REST = 1_000_000_000L
         /** Nanoseconds from one print aside to the next at least, and as long as one waits for its people. */
-        const val BETWEEN = 90_000_000L
-        const val PATIENCE = 6_000_000_000L
+        private const val BETWEEN = 90_000_000L
+        private const val PATIENCE = 6_000_000_000L
     }
 }

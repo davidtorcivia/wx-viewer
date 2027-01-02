@@ -51,14 +51,12 @@ internal data class PageLie(
     /** Where there is little room the headline gives way first, then, beside the picture, all letters. */
     val lead: Float = 1f, val less: Float = 1f,
     val rows: FootRows = FootRows.One,
-    /** The small line is needed even on a low page. */
-    val must: Boolean = false,
     /**
      * How short of room a page with its words beside the picture is, in a window that shares the glass with another app: 1, its strip is as low as that of an upright page and the small line
      * is not there; 2, the hours are not there either and the links stand in two rows of three.
      */
     val short: Int = 0,
-    /** The lower edge of the words, at the stop that has most of them: so the picture never jumps while the hours turn. */
+    /** The lower edge of the room for words, whatever a stop says: so the picture never jumps, neither while the hours turn nor when a new answer says more or less. See [PageRoom]. */
     val words: Float = 0f,
 ) {
     private val large = (min(width, height) / 640).coerceIn(1f, 1.25f)
@@ -94,7 +92,7 @@ internal data class PageLie(
     val low = !beside && height < 680
     val leadSize = 31 * (.484f * letters + .516f * min(1f, .4f + .6f * grow)) * lead * if (low) .9f else 1f
     val leadLine = leadSize * 1.129f
-    val hasLine = !low && short == 0 || must
+    val hasLine = !low && short == 0
     val headline = date + 17 * letters + if (beside) 2 else 0
     val lineAir = if (beside) 5f else 6 * grow
     /** How broad the small line may run. Very large letters would reach what stands at the edge of the picture. */
@@ -123,6 +121,12 @@ internal data class PageLie(
     /** The upper edge of the foot. */
     val foot: Float = if (rows == FootRows.Fold) height - reel - links - 2 * fold - (if (bottom > 32) bottom else max(4f, under - 9))
     else height - reel - FOOT_ROW - under
+
+    /** Whether the words are clear of the foot, on an upright page with a small number between them. */
+    val isClear: Boolean get() = air >= 0
+
+    /** So much lower the words could go. */
+    val air: Float get() = foot - words - if (beside) 6f else 10 * letters + SMALL_NUMBER
 
     /** The number beside the picture: between the words and the foot. Null: too little room, or it stands over the picture anyway. */
     val numberBeside: Float? = (foot - 22 - words).takeIf { beside && !broad && it >= 46 }?.coerceAtMost(100f)
@@ -179,9 +183,12 @@ internal data class PageLie(
         }
 
         /** The page on which every one of [stops] has room for its words, laid as the web page lays it. */
-        fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, stops: List<PageStop>, ruler: Ruler, must: Boolean = false): PageLie {
-            val leads = stops.map { s -> s.headline.map(::glued) }.distinct()
-            val lines = stops.mapNotNull { s -> s.line?.let(::glued) }.distinct()
+        fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, stops: List<PageStop>, ruler: Ruler): PageLie =
+            fit(width, height, top, bottom, type, beam, stops.map { it.headline }, stops.mapNotNull { it.line }, ruler)
+
+        fun fit(width: Float, height: Float, top: Float, bottom: Float, type: Float, beam: Boolean, headlines: List<List<String>>, small: List<String>, ruler: Ruler): PageLie {
+            val leads = headlines.map { it.map(::glued) }.distinct()
+            val lines = small.map(::glued).distinct()
             fun PageLie.long(link: String, size: Float) = ruler.width(link, size, Face(15f, weight(link)))
             /** Whether three pillars of words fit beside one another. */
             fun three(lie: PageLie) = PILLAR.sumOf { all -> all.maxOf { lie.long(it, lie.linkSize) }.toDouble() } + 2 * LEAST_GAP <= lie.room - 2 * lie.footSide
@@ -189,8 +196,6 @@ internal data class PageLie(
                 FootRows.One -> true
                 FootRows.Fold -> three(lie)
             }
-            /** Whether the words are clear of the foot, on an upright page with a small number between them. */
-            fun isClear(lie: PageLie) = lie.words + (if (lie.beside) 6f else 10 * lie.letters + SMALL_NUMBER) <= lie.foot
             fun laid(lie: PageLie): PageLie {
                 val one = lie.copy(rows = FootRows.One)
                 val rows = if (!lie.beside && lie.type > LARGE || lie.short == 2 || one.linkSize < LEAST_LINK || links(false).any { one.long(it, one.linkSize) + LEAST_GAP > one.cell }) FootRows.Fold else FootRows.One
@@ -205,7 +210,7 @@ internal data class PageLie(
                 val lead = if (page.short == 2) .62f else .72f
                 var lie = laid(page)
                 while (true) {
-                    val isClear = isClear(lie)
+                    val isClear = lie.isClear
                     lie = laid(
                         when {
                             !isClear && lie.lead > lead && (lie.lead > .8f || lie.less * type <= least) -> lie.copy(lead = lie.lead - .05f)
@@ -215,9 +220,9 @@ internal data class PageLie(
                     )
                 }
             }
-            val page = laid(PageLie(width, height, top, bottom, type, beam, must = must))
+            val page = laid(PageLie(width, height, top, bottom, type, beam))
             // What is in the way first is left out first.
-            if (page.beside) return (0..2).asSequence().map { eased(page.copy(short = it)) }.run { firstOrNull { isClear(it) && isLinked(it) } ?: last() }
+            if (page.beside) return (0..2).asSequence().map { eased(page.copy(short = it)) }.run { firstOrNull { it.isClear && isLinked(it) } ?: last() }
             var lie = page
             if (type > 1.1f) {
                 val number = 113 * min(1.12f, min(max(max(height / 892, width / 412), .62f), 1.5f))
@@ -243,7 +248,7 @@ internal data class PageLie(
         private const val LEAST_GAP = 7f
 
         /** How many rows [text] takes, broken between words as late as possible. */
-        private fun rowsOf(text: String, broad: Float, width: (String) -> Float): Int {
+        fun rowsOf(text: String, broad: Float, width: (String) -> Float): Int {
             if (width(text) <= broad - .5f) return 1
             var rows = 1
             var row = ""

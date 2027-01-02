@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +85,7 @@ import zone.disinfo.wx.ui.city.inked
 import zone.disinfo.wx.ui.city.paper
 import zone.disinfo.wx.ui.city.rememberFibres
 import zone.disinfo.wx.ui.city.ruler
+import zone.disinfo.wx.ui.city.steadyBars
 
 /*
  * The rooms of the app beside the weather: Plumes, Alerts, Your places and Settings. They have the names of the places, the letters and the paper of the
@@ -119,9 +119,10 @@ internal fun Room(
     val measurer = rememberTextMeasurer(0)
     val fibres = rememberFibres()
     val paper = roomPaper
+    // As on the page of the weather: what the system shows or hides for a moment moves nothing.
+    val insets = steadyBars()
     // No word lies under what the phone has at its sides when it is turned.
-    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).testTag("room_${own.lowercase()}")) {
-        val insets = WindowInsets.safeDrawing
+    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { paper(paper, fibres) }.windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal)).testTag("room_${own.lowercase()}")) {
         val top = insets.getTop(density) / density.density
         val bottom = insets.getBottom(density) / density.density
         val width = maxWidth.value

@@ -16,8 +16,8 @@ internal class CameraScene(
 ) {
     companion object {
         /**
-         * With the boxes in which people stand in any of these [hours]. They are looked for every six minutes, so a new forecast that brings other people
-         * can move the picture; the hour cannot, and neither can a day that is kept: its people stand where the page has room for them.
+         * With the boxes in which people stand in any of these [hours]. They are looked for every six minutes. A new forecast that brings other people
+         * lays the picture anew only at the next opening, see [CityAim]; the hour never does, and neither does a day that is kept: its people stand where the page has room for them.
          */
         fun of(numbers: CityNumbers, hours: Hours, company: Company = Company.Weather, last: Double = 47.0): CameraScene {
             val cast = CityCast(numbers)
@@ -71,9 +71,10 @@ internal object PageCamera {
 
     /**
      * [width] x [height] of the picture's window in dp; [words] the lower edge of the words in it and [names] that of the names of places, 0 if they stand elsewhere; [numberWidth] and
-     * [numberHeight] of the number at full size, 0 if it stands elsewhere; [foot] the upper edge of what covers the bottom.
+     * [numberHeight] of the number at full size, 0 if it stands elsewhere; [foot] the upper edge of what covers the bottom. With [stays] the picture lies as it does there, whatever it costs, and so
+     * does its number; if that look has none, only the number is hung.
      */
-    fun look(width: Double, height: Double, words: Double, names: Double, numberWidth: Double, numberHeight: Double, foot: Double, scene: CameraScene): Look {
+    fun look(width: Double, height: Double, words: Double, names: Double, numberWidth: Double, numberHeight: Double, foot: Double, scene: CameraScene, stays: Look? = null): Look {
         val (mx0, my0, mx1, my1) = scene.master
         val page = scene.pageWidth
         val hasNumber = numberHeight > 0
@@ -86,12 +87,45 @@ internal object PageCamera {
         // The names of places stand on the beam and never over its edge, however far down the bar of the phone pushes them.
         val lintelAt = max(names, if (width < 340) 51.5 else if (width < 385) 50.0 else 55 * min(1.2, max(1.0, width / 600)))
         val gap = if (words != 0.0) GAP else 0.0
+        /** What a place costs; null if it is no better than [limit]. */
+        fun weighed(t: Double, at: List<DoubleArray>, s: Double, x0: Double, y0: Double, limit: Double): Look? {
+            var cost = 60 * (ceiling - s) / ceiling + 4 * t + max(0.0, my0 - y0) * .6 + max(0.0, y0 + height / s - my1) * .6 +
+                if (lintel != null) abs((lintel - y0) * s - lintelAt) * .8 else 0.0
+            val lost = ArrayList<Lost>()
+            boxes.forEachIndexed { k, b ->
+                val p = at[k]
+                val over = words + gap / 2 - (p[1] - y0) * s
+                val under = (p[3] - y0) * s - foot
+                if (b.kind == "frame") {
+                    cost += COST.getValue("frame") * max(0.0, min(p[3], y0) - p[1])
+                    return@forEachIndexed
+                }
+                if (b.kind == "soft" || b.kind == "post") return@forEachIndexed
+                if (over > .5) {
+                    cost += (if (words != 0.0 || b.kind == "life") COST.getValue(b.kind) else 3.0) * over / 10
+                    lost += Lost(b.name, if (words != 0.0) "words" else "top edge", whole(over))
+                }
+                if (b.kind != "hero" && under > .5) {
+                    cost += COST.getValue(b.kind) * under / 10
+                    lost += Lost(b.name, "foot", whole(under))
+                }
+            }
+            if (cost >= limit) return null
+            val number = if (hasNumber) number(width, words, numberWidth, numberHeight, foot, scene, boxes, at, s, x0, y0, stays?.number) else null
+            if (number != null) {
+                cost += number.cost
+                lost += number.hit
+            }
+            return Look(s, x0, y0, t, number?.at, lost, cost)
+        }
+        fun moved(t: Double) = boxes.map { b ->
+            val f = scene.flats[b.flat] ?: ZERO
+            doubleArrayOf(b.box[0] + f[0] * t, b.box[1] + f[1] * t, b.box[2] + f[0] * t, b.box[3] + f[1] * t)
+        }
+        if (stays != null) return checkNotNull(stays.run { weighed(slide, moved(slide), scale, x0, y0, Double.POSITIVE_INFINITY) })
         var best: Look? = null
         for (t in scene.slides) {
-            val at = boxes.map { b ->
-                val f = scene.flats[b.flat] ?: ZERO
-                doubleArrayOf(b.box[0] + f[0] * t, b.box[1] + f[1] * t, b.box[2] + f[0] * t, b.box[3] + f[1] * t)
-            }
+            val at = moved(t)
             for (i in 0..STEPS) {
                 val s = ceiling - (ceiling - floor) * i / STEPS
                 val shown = width / s
@@ -104,34 +138,8 @@ internal object PageCamera {
                 }
                 val y0 = max(need, min(if (lintel != null) lintel - lintelAt / s else 0.0, high))
                 val x0 = max(mx0, min(mx1 - shown, -(shown - page) * pan))
-                var cost = 60 * (ceiling - s) / ceiling + 4 * t + max(0.0, my0 - y0) * .6 + max(0.0, y0 + height / s - my1) * .6 +
-                    if (lintel != null) abs((lintel - y0) * s - lintelAt) * .8 else 0.0
-                val lost = ArrayList<Lost>()
-                boxes.forEachIndexed { k, b ->
-                    val p = at[k]
-                    val over = words + gap / 2 - (p[1] - y0) * s
-                    val under = (p[3] - y0) * s - foot
-                    if (b.kind == "frame") {
-                        cost += COST.getValue("frame") * max(0.0, min(p[3], y0) - p[1])
-                        return@forEachIndexed
-                    }
-                    if (b.kind == "soft" || b.kind == "post") return@forEachIndexed
-                    if (over > .5) {
-                        cost += (if (words != 0.0 || b.kind == "life") COST.getValue(b.kind) else 3.0) * over / 10
-                        lost += Lost(b.name, if (words != 0.0) "words" else "top edge", whole(over))
-                    }
-                    if (b.kind != "hero" && under > .5) {
-                        cost += COST.getValue(b.kind) * under / 10
-                        lost += Lost(b.name, "foot", whole(under))
-                    }
-                }
-                if (best != null && cost >= best.cost) continue
-                val number = if (hasNumber) number(width, words, numberWidth, numberHeight, foot, scene, boxes, at, s, x0, y0) else null
-                if (number != null) {
-                    cost += number.cost
-                    lost += number.hit
-                }
-                if (best == null || cost < best.cost - 1e-9) best = Look(s, x0, y0, t, number?.at, lost, cost)
+                val found = weighed(t, at, s, x0, y0, best?.cost ?: Double.POSITIVE_INFINITY) ?: continue
+                if (best == null || found.cost < best.cost - 1e-9) best = found
             }
         }
         return best!!
@@ -140,11 +148,30 @@ internal object PageCamera {
     private class Hung(val cost: Double, val at: NumberAt, val hit: List<Lost>)
 
     /** At the right as on the approved sheet, or else under the words at the left; never anywhere between. */
-    private fun number(width: Double, words: Double, fullWidth: Double, fullHeight: Double, foot: Double, scene: CameraScene, boxes: List<CameraBox>, at: List<DoubleArray>, s: Double, x0: Double, y0: Double): Hung? {
+    private fun number(width: Double, words: Double, fullWidth: Double, fullHeight: Double, foot: Double, scene: CameraScene, boxes: List<CameraBox>, at: List<DoubleArray>, s: Double, x0: Double, y0: Double, /** It is not looked for. */ stays: NumberAt?): Hung? {
         val old = (scene.number.bottom - y0) * s
         // By itself it keeps as far from the upper edge as from the side.
         val top = if (words == 0.0) SIDE else words + GAP + 4
         val right = min(width - SIDE, (scene.number.right - x0) * s + if (scene.number.right < 380) 0.0 else 1e9)
+        fun hung(k: Double, x: Double, y: Double, left: Boolean): Hung {
+            val w = fullWidth * k
+            val h = fullHeight * k
+            var cost = (1 - k) * 70 + (if (left) 3 else 0) + abs(old - y - h) * .03
+            val hit = ArrayList<Lost>()
+            boxes.forEachIndexed { m, b ->
+                if (b.kind == "frame") return@forEachIndexed
+                val p = at[m]
+                val price = COST.getValue(b.kind)
+                val ox = min(x + w, (p[2] - x0) * s) - max(x, (p[0] - x0) * s)
+                val oy = min(y + h, (p[3] - y0) * s) - max(y, (p[1] - y0) * s) + (if (price > 900) 4 else 0) + b.gap
+                if (ox > 0 && oy > 0) {
+                    cost += (b.cost?.takeIf { it != 0.0 } ?: price) * min(oy, h) / 10
+                    hit += Lost(b.name, "number", whole(oy))
+                }
+            }
+            return Hung(cost, NumberAt(x, y, k), hit)
+        }
+        if (stays != null) return stays.run { hung(size, left, this.top, left == SIDE) }
         var best: Hung? = null
         for (k in SIZES) {
             val w = fullWidth * k
@@ -155,21 +182,8 @@ internal object PageCamera {
                 if (q > 0 && (y + h > old + 5 || y + h > foot - 24)) break
                 for (left in booleanArrayOf(false, true)) {
                     if (scene.number.side == "right" && left || scene.number.side == "left" && !left) continue
-                    val x = if (left) SIDE else right - w
-                    var cost = (1 - k) * 70 + (if (left) 3 else 0) + abs(old - y - h) * .03
-                    val hit = ArrayList<Lost>()
-                    boxes.forEachIndexed { m, b ->
-                        if (b.kind == "frame") return@forEachIndexed
-                        val p = at[m]
-                        val price = COST.getValue(b.kind)
-                        val ox = min(x + w, (p[2] - x0) * s) - max(x, (p[0] - x0) * s)
-                        val oy = min(y + h, (p[3] - y0) * s) - max(y, (p[1] - y0) * s) + (if (price > 900) 4 else 0) + b.gap
-                        if (ox > 0 && oy > 0) {
-                            cost += (b.cost?.takeIf { it != 0.0 } ?: price) * min(oy, h) / 10
-                            hit += Lost(b.name, "number", whole(oy))
-                        }
-                    }
-                    if (best == null || cost < best.cost) best = Hung(cost, NumberAt(x, y, k), hit)
+                    val it = hung(k, if (left) SIDE else right - w, y, left)
+                    if (best == null || it.cost < best.cost) best = it
                 }
             }
         }
@@ -213,10 +227,10 @@ internal object PageLayout {
 
     private fun large(width: Double, height: Double) = clamp(min(width, height) / 640, 1.0, 1.25)
 
-    fun place(w: PressWindow, scene: CameraScene): Placed {
+    fun place(w: PressWindow, scene: CameraScene, /** See [PageCamera.look]. */ stays: PageCamera.Look? = null): Placed {
         require(w.width > 0 && w.height > 0 && w.dots > 0) { "no window" }
         val over = w.words > 0
-        val look = PageCamera.look(w.width, w.height, w.words, if (over) w.names else 0.0, w.numberWidth * w.numberHeight, w.numberHeight, if (over) w.foot else w.height, scene)
+        val look = PageCamera.look(w.width, w.height, w.words, if (over) w.names else 0.0, w.numberWidth * w.numberHeight, w.numberHeight, if (over) w.foot else w.height, scene, stays)
         val s = look.scale
         val x0 = look.x0
         val y0 = look.y0

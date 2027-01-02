@@ -57,21 +57,25 @@ internal object FirstPicture {
         val h = max(1, (height * dots).roundToInt())
         val out = IntArray(w * h)
         val blots by lazy { blots(picture) }
-        val dx = picture.width / ((place[2] - place[0]) * dots)
-        val dy = picture.height / ((place[3] - place[1]) * dots)
+        // The page hangs it as large as the glass, in the middle and from its lower edge. Whole dots are never quite of the glass's shape, and what that makes larger must not lie elsewhere than the print.
+        val by = max(width / w, height / h)
+        val dx = by * picture.width / (place[2] - place[0])
+        val dy = by * picture.height / (place[3] - place[1])
+        val fromLeft = ((width - w * by) / 2 - place[0]) / by * dx
+        val fromTop = (height - h * by - place[1]) / by * dy
         // Where each column falls: its left dot, the share of the right one in 256 parts, and how far it lies beyond the edge.
         val left = IntArray(w)
         val share = IntArray(w)
         val beside = DoubleArray(w)
         for (x in 0 until w) {
-            val u = (x + .5) * dx - place[0] * dots * dx
+            val u = (x + .5) * dx + fromLeft
             val at = clamp(u - .5, 0.0, picture.width - 1.0)
             left[x] = at.toInt()
             share[x] = ((at - at.toInt()) * 256 + .5).toInt()
             beside[x] = max(-u, u - picture.width)
         }
         fun row(y: Int) {
-            val v = (y + .5) * dy - place[1] * dots * dy
+            val v = (y + .5) * dy + fromTop
             val down = clamp(v - .5, 0.0, picture.height - 1.0)
             val over = down.toInt() * picture.width
             val under = min(picture.height - 1, down.toInt() + 1) * picture.width
@@ -86,7 +90,7 @@ internal object FirstPicture {
                     out[y * w + x] = 255 shl 24 or between(between(picture.dots[over + a], picture.dots[over + b], share[x]), between(picture.dots[under + a], picture.dots[under + b], share[x]), low)
                     continue
                 }
-                val u = (x + .5) * dx - place[0] * dots * dx
+                val u = (x + .5) * dx + fromLeft
                 val soft = if (isSoft) 1.0 else clamp((beyond - EDGE) / SOFT, 0.0, 1.0)
                 var c = 255 shl 24
                 for (j in 0..2) {

@@ -98,6 +98,7 @@ import zone.disinfo.wx.ui.city.pageStory
 import zone.disinfo.wx.ui.city.paper
 import zone.disinfo.wx.ui.city.print
 import zone.disinfo.wx.ui.city.rememberFibres
+import zone.disinfo.wx.ui.city.steadyBars
 import zone.disinfo.wx.ui.movePlace
 import zone.disinfo.wx.ui.webTextStyle
 
@@ -110,7 +111,7 @@ internal fun OpenPage(title: String, done: String, onDone: () -> Unit, tag: Stri
     val fibres = rememberFibres()
     val paper = roomPaper
     val sky = if (Wx.colors.dark) NIGHT_SKY else DAY_SKY
-    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    val sides = steadyBars().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(
         Modifier.fillMaxSize().drawBehind {
             paper(paper, fibres)

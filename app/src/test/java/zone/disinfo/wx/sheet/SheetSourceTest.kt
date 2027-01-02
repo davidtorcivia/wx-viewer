@@ -285,6 +285,68 @@ class SheetSourceTest {
         assertEquals(Moves.Nothing, press.moves)
     }
 
+    /** As for a city: another forecast is printed where the last one was, and not for a moment is the glass without it. */
+    @Test
+    fun aNewForecastLaysNothingAnew() {
+        val s = source()
+        page.measure = window()
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        fun at() = (page.sheet as SheetScene).lie.run { listOf<Any?>(scale, width, height, foot, place.left, place.top, place.width, place.height, place.foot, number?.left, number?.right, number?.top, number?.height) }
+        val first = at()
+        for (weather in listOf(Weather.Few, Weather.Overcast, Weather.Snow, Weather.Clear)) {
+            val before = page.sheet
+            page.forecast = told(weather)
+            press.work()
+            press.whole()
+            assertTrue("$weather has come", before !== page.sheet)
+            assertEquals("$weather", first, at())
+        }
+    }
+
+    /** A finished picture can come over the living print of a page that only rests: when there is little memory, or when a new light needs plates that are not there yet. */
+    @Test
+    fun aFinishedPictureLiesWhereThePrintLies() {
+        var most = 0.0
+        for ((w, h) in listOf(360.0 to 640.0, 360.0 to 780.0, 384.0 to 832.0, 393.0 to 851.0, 412.0 to 725.0, 412.0 to 892.0, 430.0 to 932.0, 820.0 to 1180.0)) {
+            val asked = ArrayList<Triple<SheetPlace, Int, Int>>()
+            val here = Thread.currentThread()
+            val s = SheetSource("sample", 40.0, {
+                val pack = SheetKit.open(SheetKit.sample())
+                object : SheetPack by pack {
+                    // The days on the wall are made by another worker meanwhile.
+                    override fun still(state: SheetState, place: SheetPlace, width: Int, height: Int) = pack.still(state, place, width, height).also { if (Thread.currentThread() === here) asked += Triple(place, width, height) }
+                }
+            }, page, { told() }, pictures).also { open += it }
+            page.measure = window(w, h)
+            assertNotNull(s.still(s.still(0f)))
+            val print = (page.sheet as SheetScene).lie
+            val (place, dotsWide, dotsHigh) = asked.single()
+            // As the page hangs it: as large as the glass, in the middle, from its lower edge.
+            val by = maxOf(w / dotsWide, h / dotsHigh)
+            for (share in listOf(0.0, .25, .5, 1.0)) {
+                val x = (dotsWide / 2.0 + (share - .5) * w / by) / dotsWide * place.width + place.left
+                val y = (dotsHigh - (1 - share) * h / by) / dotsHigh * place.height + place.top
+                most = maxOf(most, Math.abs(print.x(x) - share * w), Math.abs(print.y(y) - share * h))
+            }
+            s.close()
+        }
+        assertTrue("$most dp off", most < .05)
+    }
+
+    /** It was only to time the chip. Then the page must not think that there is a print. */
+    @Test
+    fun aPictureThatNobodySawIsNoPrint() {
+        page.measure = window()
+        val press = source().press({ it.run() }) {}
+        press.open()
+        press.whole()
+        assertEquals(0f, page.printed, 0f)
+        press.unseen()
+        assertTrue(page.printed.isNaN())
+    }
+
     @Test
     fun strokesFallOverAStillWhereRainFalls() {
         val s = source()

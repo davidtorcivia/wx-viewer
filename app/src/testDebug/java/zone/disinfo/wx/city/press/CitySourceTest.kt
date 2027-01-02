@@ -326,6 +326,57 @@ class CitySourceTest {
         assertFalse(77 in pictures.read)
     }
 
+    /** Two hours of answers on a page that lies open: another weather, other people, other degrees. The print goes on where it is, and no finished picture has to hide that it is laid anew. */
+    @Test
+    fun aNewForecastLaysNothingAnew() {
+        page.measure = window()
+        val s = scene(forecast = { told(it, Weather.Clear) })
+        val press = s.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        fun at() = page.view!!.placed.run { page.lay.run { listOf<Any?>(width, height, x0, y0, dots, slide) } + listOf(numberLeft, numberRight, numberTop, numberHeight) }
+        val first = at()
+        val strip = page.view!!.placed.page.foot!!.toList()
+        for (weather in listOf(Weather.Rain, Weather.Few, Weather.Snow, Weather.Heat, Weather.Clear)) {
+            page.forecast = told(page.view!!.numbers, weather)
+            // It is thought over beside the press, which prints on meanwhile, and a few times more with the new one.
+            val end = System.nanoTime() + 60_000_000_000
+            var more = 0
+            while (more < 5) {
+                press.work()
+                assertTrue("$weather: the glass is empty for a moment", press.printBetween(0f, 0.0, 824, 1450))
+                assertEquals("$weather", first, at())
+                assertEquals("$weather", strip, page.view!!.placed.page.foot!!.toList())
+                if (page.view!!.forecast.hours.weather(0.0) == weather) more++
+                check(System.nanoTime() < end) { "$weather never comes" }
+            }
+        }
+        // The city goes and comes, as it does when it dresses, with still another forecast.
+        s.close()
+        page.forecast = null
+        val again = scene(forecast = { told(it, Weather.Snow) })
+        again.still(again.still(0f))
+        assertEquals(first, at())
+    }
+
+    /** An unknown chip is timed before the first picture is shown. If a forecast comes meanwhile, the bare page still gets the sharp finished picture and not the small soft one. */
+    @Test
+    fun aPictureThatNobodySawIsNoPrint() {
+        page.measure = window()
+        // Through the door that the app uses, which hands on every word.
+        val press = PackScene(scene()) { throw it }.press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        assertEquals(0f, page.printed, 0f)
+        press.unseen()
+        assertTrue(page.printed.isNaN())
+        press.whole()
+        assertEquals("and the next one counts", 0f, page.printed, 0f)
+    }
+
+    private fun told(numbers: CityNumbers, weather: Weather) =
+        CityForecast(Hours.of(8.0, List(48) { HourSky(weather, .7, null, 60.0) }, listOf(DayLight(numbers.city.sunrise, numbers.city.sunset))))
+
     /** The next start would show the present hour without them, and nobody would come to put them in. */
     @Test
     fun aPictureInWhichSomebodyIsMissingIsNotKept() {
