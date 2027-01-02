@@ -7,6 +7,8 @@ import java.time.LocalDateTime
 import java.time.MonthDay
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToLong
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,18 +57,25 @@ internal sealed interface DayRule {
     }
 }
 
-/** A [day], or the part of it between the clocks [from] and [to], 0 to 24. Where [to] is not after [from], it goes on past midnight and ends on the next day. */
+/**
+ * A [day], or the part of it between the clocks [from] and [to], 0 to 24. Where [to] is not after [from], it goes on past midnight and ends on the next day.
+ *
+ * It begins and ends with a whole hour of the clock: an hour is kept if it is when it begins. So nobody comes or goes in the middle of one.
+ */
 internal data class DressRule(val day: DayRule, val from: Double = 0.0, val to: Double = 24.0) {
     private val passesMidnight get() = to <= from
 
-    fun isOn(date: LocalDate, clock: Double): Boolean =
-        if (passesMidnight) clock >= from && day.isOn(date) || clock < to && day.isOn(date.minusDays(1))
-        else clock >= from && clock < to && day.isOn(date)
+    fun isOn(date: LocalDate, clock: Double): Boolean = floor(clock).let { hour ->
+        if (passesMidnight) hour >= from && day.isOn(date) || hour < to && day.isOn(date.minusDays(1))
+        else hour >= from && hour < to && day.isOn(date)
+    }
 
     /** From when to when it holds if it begins on [date]; null if it does not. */
-    fun span(date: LocalDate): DressSpan? = if (day.isOn(date)) DressSpan(at(date, from), at(if (passesMidnight) date.plusDays(1) else date, to)) else null
+    fun span(date: LocalDate): DressSpan? =
+        if (day.isOn(date)) DressSpan(at(date, from), at(if (passesMidnight) date.plusDays(1) else date, to)).takeIf { it.from < it.until } else null
 
-    private fun at(date: LocalDate, clock: Double): LocalDateTime = date.atStartOfDay().plusSeconds((clock * 3600).roundToLong())
+    /** The first whole hour that does not lie before [clock]. */
+    private fun at(date: LocalDate, clock: Double): LocalDateTime = date.atStartOfDay().plusHours(ceil(clock).toLong())
 }
 
 /** By the clock on the wall; [until] does not belong to it. */

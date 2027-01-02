@@ -105,6 +105,7 @@ class DressDaysTest {
         val kolkata = halloween.on(PageHours(moment, ZoneId.of("Asia/Kolkata"), 48))
         assertTrue(kolkata(13.49))
         assertFalse(kolkata(13.5))
+        assertEquals("nor does a page that begins at half past have another midnight", 13.5, halloween.on(PageHours(moment, ZoneId.of("Asia/Kolkata"), 48)).let { on -> (0 until 480).first { !on(it / 10.0) } / 10.0 }, 0.0)
     }
 
     @Test
@@ -130,6 +131,16 @@ class DressDaysTest {
                 assertEquals("$rule $zone $at", rule.isOn(at.toLocalDate(), at.hour + at.minute / 60.0), on(quarter / 4.0))
             }
         }
+    }
+
+    /** A rule may tell a part of an hour. Nobody comes or goes in the middle of one for it. */
+    @Test
+    fun theAnswerChangesAtWholeHoursOfTheClock() {
+        fun hours(rule: String) = days(rule).on(page("2027-10-31T00:00", "America/New_York")).let { on -> (0 until 480).filter { on(it / 10.0) }.map { it / 10.0 } }
+        fun tenths(from: Int, until: Int) = (from * 10 until until * 10).map { it / 10.0 }
+        assertEquals(tenths(14, 24), hours("""[{"on": "10-31", "from": 13.9}]"""))
+        assertEquals("of the hour that has begun the rest belongs to it", tenths(18, 26), hours("""[{"on": "10-31", "from": 17.5, "to": 1.6}]"""))
+        assertEquals("less than an hour in the middle of one is none", tenths(0, 0), hours("""[{"on": "10-31", "from": 13.2, "to": 13.8}]"""))
     }
 
     @Test
