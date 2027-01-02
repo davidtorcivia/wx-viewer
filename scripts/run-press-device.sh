@@ -17,7 +17,7 @@ timeout 2700 adb shell am instrument -w -r -e press true -e class zone.disinfo.w
 result=${PIPESTATUS[0]}
 set -e
 # The times are worth having whether or not the pictures agree.
-adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I CityPress:I CityPressDeviceTest:I City:I CityScreenDeviceTest:I PaintDeviceTest:I PaintedMapDeviceTest:I CityWeatherDeviceTest:I SheetPress:I SheetSource:I SheetPressDeviceTest:I Sheets:W paint:W AndroidRuntime:E > "$output/times.txt" || true
+adb logcat -d -s PressBench:I PressParityTest:I River:I LiveRiverDeviceTest:I CityPress:I CityPressDeviceTest:I City:I CityScreenDeviceTest:I PaintDeviceTest:I PaintedMapDeviceTest:I CityWeatherDeviceTest:I SheetPress:I SheetSource:I SeenPicture:I SheetPressDeviceTest:I Sheets:W paint:W AndroidRuntime:E > "$output/times.txt" || true
 cat "$output/times.txt"
 if [ "$result" != 0 ]; then
   # What the map, the chip and Android's drawing said: a failure here is seldom seen twice.
