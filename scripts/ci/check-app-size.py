@@ -34,7 +34,7 @@ CITY_LIMIT = 1_000_000
 CITIES_LIMIT = 16_000_000  # It was 5, for five cities, then 8. Whose decision this is: docs/app-size.md.
 # The cities laid open, for a quick first picture. The owner on 25 December 2026: lift the limit as needed, the point is to keep things small; on 28 December: dramatically quicker.
 QUICK_LIMIT = 2_500_000
-QUICKS_LIMIT = 28_000_000
+QUICKS_LIMIT = 32_000_000  # It was 16, then 28 until the twentieth city.
 # The sharp first pictures of the cities. The owner on 28 December 2026: still too slow to the first picture.
 LOOK_LIMIT = 3_000_000
 LOOKS_LIMIT = 32_000_000

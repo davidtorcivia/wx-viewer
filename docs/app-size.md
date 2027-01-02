@@ -21,7 +21,7 @@ for all places without a city, 39.35 MB ([land sheets](land-sheets.md)). **The s
 | --- | ---: | ---: | ---: | ---: | ---: |
 | the app without cities and settings | 7.42 | 17.98 | 7.01 | 14.88 | 8 / 20 |
 | cities: Atlanta 0.98, Augusta 0.91, the river 0.89, San Diego 0.80, Phoenix 0.80, Los Angeles 0.79, New York 0.78, Minneapolis 0.77, Philadelphia 0.77, Dallas 0.75, Miami 0.72, Detroit 0.72, Boston 0.72, New Orleans 0.72, Denver 0.68, Houston 0.60, Washington 0.59, Seattle 0.58, San Francisco 0.51, Chicago 0.49 | - | 14.56 | - | 14.56 | - / 16, and 1 for each |
-| the same laid open: Atlanta 2.05, Philadelphia 1.90, Minneapolis 1.79, Augusta 1.73, Phoenix 1.71, Los Angeles 1.69, Dallas 1.68, San Diego 1.59, New Orleans 1.55, Detroit 1.53, Denver 1.52, Miami 1.39, New York 1.38, Boston 1.27, Houston 1.18, Washington 1.12, Seattle 1.06, San Francisco 1.05, Chicago 0.93 | - | 28.16 | - | 28.16 | - / 28, and 2.5 for each |
+| the same laid open: Atlanta 2.05, Philadelphia 1.90, Minneapolis 1.79, Augusta 1.73, Phoenix 1.71, Los Angeles 1.69, Dallas 1.68, San Diego 1.59, New Orleans 1.55, Detroit 1.53, Denver 1.52, Miami 1.39, New York 1.38, Boston 1.27, Houston 1.18, Washington 1.12, Seattle 1.06, San Francisco 1.05, Chicago 0.93 | - | 28.16 | - | 28.16 | - / 32, and 2.5 for each |
 | their first pictures: New York 2.57, Washington 1.57, Boston 1.55, Augusta 1.50, Seattle 1.47, Atlanta 1.45, Los Angeles 1.37, San Diego 1.29, Phoenix 1.26, Philadelphia 1.25, Miami 1.19, Denver 1.18, San Francisco 1.13, Houston 1.10, Chicago 1.09, Minneapolis 1.08, New Orleans 1.07, Detroit 1.03, Dallas 0.98 | - | 25.11 | - | 25.11 | - / 32, and 3 for each |
 | settings: plains 3.91, lakes 3.77, marsh 3.48, rockies 3.13, southwest 2.85, south 2.78, maine 2.59, appalachia 2.49, midwest 2.47, hillcountry 2.26, northwest 2.19, hawaii 2.03, florida 2.02, alaska 1.87, california 1.52 | 39.17 | 39.35 | 39.17 | 39.35 | - / 48, and 4 for each |
 | **together, added up from the rows** | **114.42** | **125.16** | **114.01** | **122.06** | |
@@ -30,7 +30,7 @@ for all places without a city, 39.35 MB ([land sheets](land-sheets.md)). **The s
 up to 1.0 MB (1,000,000 bytes) for a city as before, and 8 MB for all cities together; it was 5, over which the sixth city would have gone.
 The point is to keep things small, so whoever adds weight still says what weighs, and a limit is raised only when the owner says so.
 
-**On 2 January 2027 the owner let the sums grow for more cities and regions** ("Lift the app limit as needed"): **16 MB for all cities** (it was 8), **28 MB for them laid open** (16), **32 MB for their first pictures** (16) and
+**On 2 January 2027 the owner let the sums grow for more cities and regions** ("Lift the app limit as needed"): **16 MB for all cities** (it was 8), **32 MB for them laid open** (16; 28 at first, until the twentieth city), **32 MB for their first pictures** (16) and
 **48 MB for all settings** (32). Since the places are hosted, these four sums hold only the repository and the app that has everything built in; no phone fetches them all. **The limit of each single file stayed as it was**, for that is what a phone
 fetches: 1 MB a city, 2.5 MB laid open, 3 MB of first pictures, 4 MB a setting.
 
@@ -155,7 +155,7 @@ Sizes on the phone / packed, in KB (1 KB = 1,000 bytes).
 
 `scripts/ci/check-app-size.py` prints the table of the parts and fails when a file for a phone, without its cities and settings, is over 8 MB as sent or
 over 20 MB on the phone, or does not hold libraries for exactly one processor type. It also fails when a city is over 1.0 MB or all cities
-together are over 16 MB, an open city over 2.5 MB or all of them over 28 MB, first pictures over 3 MB or all of them over 32 MB, a setting over 4 MB or all settings over 48 MB, or a [dress](holidays.md) over 120 KB or all dresses over 16 MB, and names the heaviest. CI runs it on both ARM files after each build.
+together are over 16 MB, an open city over 2.5 MB or all of them over 32 MB, first pictures over 3 MB or all of them over 32 MB, a setting over 4 MB or all settings over 48 MB, or a [dress](holidays.md) over 120 KB or all dresses over 16 MB, and names the heaviest. CI runs it on both ARM files after each build.
 **The default build has no cities, no settings and no dresses, so there the gate says nothing about them**; it does in a build with `-Pwx.bundlePlaces=true`. The files themselves are held on every push by the unit tests: `CitiesTest` the packs, `QuickPackTest` each `.quick` and
 `.looks`, `SheetsTest` the settings, `DressCatalogueTest` the dresses, of which one over a city may have only 100 KB. The sums of `.quick` and `.looks` are held by the gate alone.
 
