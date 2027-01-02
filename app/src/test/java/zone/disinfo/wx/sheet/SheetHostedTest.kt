@@ -171,9 +171,9 @@ class SheetHostedTest {
     /** What is hosted is not held to what one app may have built in: of all there are a phone fetches those of its places. */
     @Test
     fun aHostMayHaveMoreLandsThanFitIntoOneApp() = runBlocking {
-        // Those the app knows and some it has never heard of, as many as are surely too much for one app, however many it knows by then.
+        // Those the app knows and some it has never heard of, as many as are surely too much for one app, however many it knows by then. A name has letters only.
         val few = maxOf(32_000_000, SheetCatalogue.MOST_OF_ALL) / 3_500_000 + 1
-        val lands = Setting.entries.map { it.land }.let { known -> known + List(maxOf(4, few - known.size)) { "new$it" } }
+        val lands = Setting.entries.map { it.land }.let { known -> known + List(maxOf(4, few - known.size)) { "new${'a' + it}" } }
         fun hosted(version: Int) = list(*lands.map { line(it, 3_500_000, "$version$version".repeat(32), """, "version": $version""") }.toTypedArray())
         assertTrue(lands.size * 3_500_000 > maxOf(32_000_000, SheetCatalogue.MOST_OF_ALL))
         server.files["/sheets/catalogue.json"] = hosted(1).toByteArray()

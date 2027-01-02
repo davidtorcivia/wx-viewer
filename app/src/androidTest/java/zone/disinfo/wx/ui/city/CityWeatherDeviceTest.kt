@@ -21,6 +21,8 @@ import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
@@ -111,10 +113,15 @@ class CityWeatherDeviceTest {
         resetDisplayFixtureCaches()
     }
 
-    /** Holds the glass upright. Left to its sensor, the emulator once lay on its side through a whole test, and then the last of Ten days hangs beyond the edge. */
+    /** Holds the glass upright. Left to its sensor, the emulator once lay on its side through a whole test, and then the last of Ten days hangs beyond the edge.
+     * A test before this one that lets the glass go may have it turn a moment later, so once is not enough: it must stay upright for a while. */
     private fun upright() {
-        glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
-        await("the glass does not stand upright") { rotation() == Surface.ROTATION_0 }
+        var still = 0
+        await("the glass does not stand upright") {
+            still = if (rotation() == Surface.ROTATION_0) still + 1 else 0
+            if (still <= 1) glass.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            still > STILL
+        }
     }
 
     private fun rotation() = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
@@ -411,6 +418,13 @@ class CityWeatherDeviceTest {
         await("nothing is on the glass") { glass.rootInActiveWindow?.getBoundsInScreen(room) != null }
     }
 
+    /** Where the bar of the phone begins, with Back and Home. */
+    private fun foot(): Int {
+        if (Build.VERSION.SDK_INT < 30) return room().bottom
+        val window = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
+        return window.bounds.bottom - window.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
+    }
+
     /** What the prints of Ten days are called, from today on. */
     private fun days(): List<String> {
         var days = emptyList<String>()
@@ -437,12 +451,16 @@ class CityWeatherDeviceTest {
             found?.getBoundsInScreen(room)
             found != null && !room.isEmpty
         }
-        // A sheet that is still on its way is touched where it rests.
-        do {
+        // A sheet that is still on its way is touched where it rests, and never on the bar of the phone below the page: there lies Home.
+        val foot = foot()
+        var same = 0
+        await("$name does not come to rest above the bar of the phone") {
             val was = Rect(room)
-            Thread.sleep(300)
+            Thread.sleep(200)
             find { isIt(it) && it.isVisibleToUser }?.getBoundsInScreen(room)
-        } while (room != was)
+            same = if (room == was) same + 1 else 0
+            same >= 2 && room.exactCenterY() < foot
+        }
         stroke(room.exactCenterX(), room.exactCenterY(), room.exactCenterX(), room.exactCenterY())
     }
 
@@ -553,5 +571,7 @@ class CityWeatherDeviceTest {
         /** So many letters fit into one line of Android's log, and so many dots wide is the picture in the log of the lane. */
         const val LINE = 3500
         const val SMALL = 300
+        /** So often the glass is found upright, a tenth of a second apart, before a test believes it. */
+        const val STILL = 15
     }
 }
