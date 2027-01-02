@@ -30,6 +30,8 @@ internal fun SemanticsNodeInteraction.broughtIntoView(): SemanticsNodeInteractio
 internal fun ComposeTestRule.openPlainRadar(layer: String = "radar") {
     openPaintedMap()
     onNodeWithTag("map_mark").performClick()
+    // The sheet is a window of its own, which a slow phone puts up a moment after the tap.
+    awaitTag("map_sheet")
     onNodeWithTag("map_layer_$layer").performScrollTo().performClick()
     awaitTag("radar_field")
 }
