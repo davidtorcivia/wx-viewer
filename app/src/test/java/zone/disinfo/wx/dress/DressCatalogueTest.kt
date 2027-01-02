@@ -66,7 +66,7 @@ class DressCatalogueTest {
             assertEquals(e.file, e.sha256, PackKit.sha(bytes))
             assertTrue("${e.file}: ${e.bytes}", e.bytes <= if (e.over.kind == DressKind.City) 100_000 else 120_000)
         }
-        assertTrue(all.sumOf { it.bytes.toLong() } <= 16_000_000)
+        assertTrue(all.sumOf { it.bytes.toLong() } <= 32_000_000)
         assertEquals("two of one place at the same hour", emptyList<String>(), bothWorn(all))
     }
 

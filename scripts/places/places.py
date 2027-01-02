@@ -22,7 +22,7 @@ CITY_LIMIT, ALL_LIMIT = 1_000_000, 16_000_000
 LAND_LIMIT, LANDS_LIMIT = 4_000_000, 48_000_000
 LAND_KEYS = ("land", "bytes", "sha256", "version", "bounds")
 # What a place wears on some days: docs/holidays.md. One over a city, one over a region, and all of them together.
-DRESS_LIMITS, DRESSES_LIMIT = {"city": 100_000, "land": 120_000}, 16_000_000
+DRESS_LIMITS, DRESSES_LIMIT = {"city": 100_000, "land": 120_000}, 32_000_000
 # In these years no two dresses of one place may be worn at the same hour. DressCatalogueTest.kt holds the same.
 DRESS_YEARS = range(2027, 2037)
 DRESS_KEYS = ("place", "kind", "day", "on", "over", "bytes", "sha256", "version")
