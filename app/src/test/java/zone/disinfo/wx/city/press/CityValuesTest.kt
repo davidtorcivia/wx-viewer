@@ -34,6 +34,7 @@ class CityValuesTest {
     fun everyNumberOfTheNewCitiesIsThatOfTheWebPress() {
         val asks = PackKit.catalogue.entries.filter { it.engine > 1 }.map { it.city }
         assertTrue("$asks", asks.isNotEmpty())
+        val poured = sortedSetOf<String>()
         for (city in asks) {
             val bytes = PackKit.file(city)
             val told = JSONObject(GZIPInputStream(checkNotNull(javaClass.getResourceAsStream("/values-$city.json.gz")) { "no values of $city" }).reader().readText())
@@ -74,7 +75,12 @@ class CityValuesTest {
                 val same = told.getJSONObject("same")
                 var held = 0
                 for ((k, mine) in here) {
-                    val l = frame.optJSONArray(k) ?: same.optJSONArray(k) ?: continue
+                    var l = frame.optJSONArray(k) ?: same.optJSONArray(k) ?: continue
+                    // Where the web press rains hardest, this app has a downpour besides, unless the city says itself how its rain falls: that much more, and nothing else is another.
+                    if (k == "wx1_" && numbers.city.strokes == null && numbers.story.shafts == null) {
+                        val pour = CityMind.POUR * soft(.88, .98, l.getDouble(2))
+                        if (pour > 0) l = JSONArray(l.toString()).put(2, l.getDouble(2) + pour).also { poured += city }
+                    }
                     held++
                     // The web press fills its lists with nothing, or leaves in them what they held before.
                     if (k in LISTS) for (i in 0 until minOf(l.length(), mine.size)) near("$at $k [$i]", l.getDouble(i), mine[i].toDouble()) else near("$at $k", l, mine)
@@ -100,6 +106,7 @@ class CityValuesTest {
                 rows.getJSONArray("3").let { l -> for (i in 0 until l.length()) near("$at sky [$i]", l.getDouble(i), p.palette[(3 * PressFrame.PALETTE_WIDTH + i / 4 * 16) * 4 + i % 4].toDouble()) }
             }
         }
+        assertTrue("no downpour was seen, $poured", poured.isNotEmpty())
         assertTrue("${wrong.size} are wrong:\n${wrong.take(60).joinToString("\n")}", wrong.isEmpty())
     }
 
