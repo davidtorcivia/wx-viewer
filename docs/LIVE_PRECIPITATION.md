@@ -14,6 +14,8 @@ Minute outlooks can extend two hours, with radar-to-HRRR blending after the firs
 
 The UI, Android worker, and an active Rain watch share one process-wide request coalescer. For the same normalized server, four-decimal coordinates, and endpoint, completed results and errors are retained for at least 120 seconds using a monotonic clock. Concurrent callers share the request. A screen closing does not cancel another consumer's request. Cached results retain their original fetch timestamp and must still pass freshness checks.
 
+An opening of the app gets its rain with the bundle of the place, which always asks the server; the separate request goes out only when the bundle has none, and is then held to the two minutes above. It does not go out either when the server answers the bundle with an error and is being left alone for a while. A failed request leaves the last scan in place until it is ten minutes old.
+
 The visible-screen loop waits for its own fetch to complete before starting its next two-minute delay. This avoids a startup-to-startup timer colliding with the completion-based cache cooldown and accidentally doubling refresh time. This timing correction is included in version `0.1.1-preview` (code 2).
 
 Notification requests use a canonical `within=60`; the user's smaller heads-up preference is applied locally. Changing a slider cannot bypass the two-minute request limit. Storage is bounded to 128 keys and never evicts an unexpired key simply to issue an early duplicate.

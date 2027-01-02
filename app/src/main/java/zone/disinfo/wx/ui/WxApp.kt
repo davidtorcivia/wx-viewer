@@ -57,7 +57,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.WxState
@@ -93,30 +92,20 @@ fun WxApp(
 ) {
     val state = model.state
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(
-        lifecycle,
-        state.place?.id,
-        state.place?.lat,
-        state.place?.lon,
-        state.settings.serverUrl,
-    ) {
+    LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch {
-                NetworkConnectivity.observe(model.getApplication()).collectLatest { availability ->
-                    delay(350)
-                    model.onNetworkChanged(availability)
-                }
+            NetworkConnectivity.observe(model.getApplication()).collectLatest { availability ->
+                delay(350)
+                model.onNetworkChanged(availability)
             }
-            var requestGeneration = -1
-            try {
-                while (isActive) {
-                    requestGeneration = model.refreshRain()
-                    model.awaitRainRefresh(requestGeneration)
-                    delay(120_000)
-                }
-            } finally {
-                model.pauseRain(requestGeneration)
-            }
+        }
+    }
+    // On every page, for a warning may come while somebody reads another one; and only while the app is in front. A new fix a few metres on is no other place.
+    LaunchedEffect(lifecycle, state.place?.id, state.settings.serverUrl) {
+        if (state.place == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch { model.keepRainNew() }
+            launch { model.keepWeatherNew() }
         }
     }
     val pageStates = rememberSaveableStateHolder()
@@ -140,20 +129,6 @@ fun WxApp(
     var hideLocationProblem by remember { mutableStateOf(false) }
     LaunchedEffect(state.locating) { if (state.locating) hideLocationProblem = false }
     var handledNotification by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(
-        lifecycle, page, showSettings, showSearch,
-        state.place?.id, state.place?.lat, state.place?.lon, state.settings.serverUrl,
-    ) {
-        if (page != "Weather" || showSettings || showSearch || state.place == null) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
-                delay(model.visibleWeatherRefreshDelayMillis())
-                model.refreshVisibleWeather()
-                // Failure has no new fetchedAt. Keep retrying at the same restrained cadence.
-                delay(WxViewModel.VISIBLE_REFRESH_MILLIS)
-            }
-        }
-    }
     val placeScroll = rememberLazyListState()
     LaunchedEffect(state.notificationNavigation) {
         if (state.notificationNavigation > handledNotification) {
@@ -178,15 +153,18 @@ fun WxApp(
             else -> page = "Weather"
         }
     }
-    val sunUp by
-        produceState(true, state.place, state.settings.themeMode) {
-            val place = state.place
-            while (state.settings.themeMode == ThemeMode.SKY && place != null) {
-                val now = System.currentTimeMillis()
-                value = webSunAltitude(now, place.lat, place.lon) > DAY_SKY_ALTITUDE
-                delay(60_000L - now % 60_000L)
-            }
+    // Reckoned from the clock of this opening already in the first picture: no day theme of the evening before in the morning, nor one over the night.
+    var minute by remember(state.openedAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    val followsSky = state.settings.themeMode == ThemeMode.SKY && state.place != null
+    LaunchedEffect(state.openedAt, followsSky) {
+        while (followsSky) {
+            minute = System.currentTimeMillis()
+            delay(60_000L - minute % 60_000L)
         }
+    }
+    val sunUp = remember(minute, followsSky, state.place?.lat, state.place?.lon) {
+        state.place?.takeIf { followsSky }?.let { webSunAltitude(minute, it.lat, it.lon) > DAY_SKY_ALTITUDE } != false
+    }
     val painted =
         page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
             radarLayer == null && radarTime == null

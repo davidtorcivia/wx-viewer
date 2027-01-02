@@ -257,6 +257,7 @@ class WeatherHttpClient(
     companion object {
         private const val MAX_RESPONSE_BYTES = 5 * 1024 * 1024
         private const val DEFAULT_READ_TIMEOUT_MS = 25_000
+        const val CONNECTION_MINUTES = 5L
         private val executor =
             Executors.newCachedThreadPool { runnable ->
                 Thread(runnable, "wx-http").apply { isDaemon = true }
@@ -268,6 +269,13 @@ class WeatherHttpClient(
         @Volatile
         internal var answers: Interceptor? = null
 
+        /**
+         * Shuts the connections that nobody uses. The pool keeps one for five minutes, but by a clock that stands still while the phone sleeps: in the
+         * morning it would still trust a line from before the night, and the first request would wait on it for its whole time. Not for the main thread.
+         */
+        fun dropIdleConnections() = sharedOkHttp.connectionPool.evictAll()
+
+        /** Nothing in front of it answers from a store of its own: the client has no cache, and every request goes to the server. */
         internal val sharedOkHttp: OkHttpClient by lazy {
             val dispatcher =
                 Dispatcher().apply {
@@ -277,7 +285,7 @@ class WeatherHttpClient(
             OkHttpClient.Builder()
                 .addInterceptor { chain -> answers?.intercept(chain) ?: chain.proceed(chain.request()) }
                 .dispatcher(dispatcher)
-                .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(8, CONNECTION_MINUTES, TimeUnit.MINUTES))
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(DEFAULT_READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
                 .followRedirects(false)

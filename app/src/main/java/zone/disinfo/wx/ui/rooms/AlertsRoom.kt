@@ -110,11 +110,11 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
     val blocked = remember(state.permissionRevision, settings) { !NotificationManagerCompat.from(context).areNotificationsEnabled() }
     val store = remember { AlertStatusStore(context) }
     val statusRevision by AlertStatusStore.updates.collectAsStateWithLifecycle()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var now by remember(state.openedAt) { mutableLongStateOf(System.currentTimeMillis()) }
     var checkedAt by remember(statusRevision) { mutableLongStateOf(store.lastCheckedAt()) }
     var withoutRadar by remember(statusRevision) { mutableStateOf(store.placesWithoutRadar()) }
     val life = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(life) {
+    LaunchedEffect(life, state.openedAt) {
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // Re-read on resume and tick once per minute for relative time labels instead of 2s polling.
             checkedAt = store.lastCheckedAt()

@@ -24,6 +24,30 @@ class CurrentPlaceTest {
     }
 
     @Test
+    fun anOpeningTakesTheNewestFixAndAsksOnlyIfThatIsTooOld() {
+        val now = 1_768_057_200_000L
+        fun ago(minutes: Int) = now - minutes * 60_000L
+        fun does(saved: Long?, known: Long?) = FixAtOpening.of(saved, known, now)
+        assertEquals("the phone was in a car since", FixAtOpening(true, false, false), does(ago(20), ago(1)))
+        assertEquals("nothing newer is there", FixAtOpening(false, true, true), does(ago(10), ago(10)))
+        assertEquals("newer, and still not new", FixAtOpening(true, true, true), does(ago(10), ago(5)))
+        assertEquals("back after seconds", FixAtOpening(false, false, false), does(ago(1), ago(8)))
+        assertEquals("hours ago: whoever can tell is asked", FixAtOpening(false, true, false), does(ago(300), null))
+        assertEquals(FixAtOpening(false, true, false), does(null, null))
+        assertEquals("a clock that was wrong", FixAtOpening(true, false, false), does(now + 3_600_000, ago(1)))
+        assertEquals(FixAtOpening(false, false, false), does(ago(1), now + 3_600_000))
+    }
+
+    @Test
+    fun anOpeningOnTheSameSpotDoesNotAskForItsNameAgain() {
+        fun at(lat: Double, name: String = "Hoboken, New Jersey") = Place("here", name, lat, -74.0324, true, 5_000)
+        assertTrue("nobody has asked since the start", needsName(at(40.7440), null))
+        assertFalse(needsName(at(40.7445), at(40.7440)))
+        assertTrue("a kilometre on may be the next town", needsName(at(40.7530), at(40.7440)))
+        assertTrue(needsName(at(40.7440, UNNAMED_CURRENT_PLACE), at(40.7440)))
+    }
+
+    @Test
     fun distanceHoldsAtHighLatitudeAndAcrossTheAntimeridian() {
         fun at(lat: Double, lon: Double) = Place("p", "p", lat, lon)
         // 0.03 degrees of longitude is 3.3 km at the equator and 1.1 km at 70 north.

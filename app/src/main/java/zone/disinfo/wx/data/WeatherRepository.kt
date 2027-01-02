@@ -180,8 +180,13 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
 
     /** Parsed-only LRU lookup, safe during navigation and initial composition. */
     fun peekCachedForecast(place: Place): CachedForecast? = synchronized(cacheLock) {
-        val key = forecastCacheKey(serverUrl, place)
-        val forecast = parsed[key] ?: return@synchronized null
+        var key = forecastCacheKey(serverUrl, place)
+        val forecast = parsed[key]
+            ?: HereSaved.standsFor(place, hereSaved[serverUrl])?.let { before ->
+                key = forecastCacheKey(serverUrl, before)
+                parsed[key]
+            }
+            ?: return@synchronized null
         val age = cacheAgeMillis(forecast.fetchedAt)
         if (age > DisplayCache.MAX_AGE_MILLIS) {
             parsed.remove(key)
@@ -202,7 +207,7 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
             val migrated = legacyRaw?.let(::legacyPayload)
             // A concurrent startup migration may have moved the preference after the first read.
             migrated ?: DisplayCache.read("forecast", key)
-        } ?: return@withContext null
+        } ?: readBeside(place, "forecast") ?: return@withContext null
         val forecast = try {
             WeatherParser.forecast(payload.bytes.toString(Charsets.UTF_8), payload.fetchedAt)
         } catch (_: Exception) { return@withContext null }
@@ -218,6 +223,16 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
             }
         }
         CachedForecast(forecast, payload.ageMillis)
+    }
+
+    /** What was saved for "Here" when the phone was last asked where it is, if that is the same place. */
+    private suspend fun readBeside(place: Place, namespace: String): CachedPayload? {
+        if (!place.isCurrent) return null
+        val saved = synchronized(cacheLock) { hereSaved[serverUrl] }
+            ?: DisplayCache.read("here", serverUrl)?.let { HereSaved.read(it.bytes) }
+            ?: return null
+        synchronized(cacheLock) { hereSaved.putIfAbsent(serverUrl, saved) }
+        return HereSaved.standsFor(place, saved)?.let { DisplayCache.read(namespace, forecastCacheKey(serverUrl, it)) }
     }
 
     suspend fun search(query: String): List<Place> =
@@ -239,7 +254,7 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
             ?.takeIf { cacheAgeMillis(it.second) <= DisplayCache.MAX_AGE_MILLIS }
             ?.let { return@withContext it.first }
         val generation = DisplayCache.generation
-        val payload = DisplayCache.read("history", key) ?: return@withContext null
+        val payload = DisplayCache.read("history", key) ?: readBeside(place, "history") ?: return@withContext null
         val parsed = try { WeatherParser.history(payload.bytes.toString(Charsets.UTF_8)) }
                      catch (_: Exception) { return@withContext null }
         if (DisplayCache.generation != generation) return@withContext null
@@ -288,6 +303,10 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
         val key = forecastCacheKey(serverUrl, place)
         rememberForecast(key, forecast)
         DisplayCache.write("forecast", key, body.toByteArray(), fetchedAt, expectedGeneration = generation)
+        if (place.isCurrent) {
+            synchronized(cacheLock) { hereSaved[serverUrl] = place }
+            DisplayCache.write("here", serverUrl, HereSaved.write(place), fetchedAt, expectedGeneration = generation)
+        }
     }
 
     private fun rememberForecast(key: String, forecast: Forecast) = synchronized(cacheLock) {
@@ -308,6 +327,8 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
         private val parsed = LinkedHashMap<String, Forecast>(32, .75f, true)
         private val histories = LinkedHashMap<String, Pair<WeatherHistory, Long>>(32, .75f, true)
         private val liveResults = LinkedHashMap<String, Pair<Forecast, Long>>(32, .75f, true)
+        /** For each server the point for which the weather of "Here" was last saved. */
+        private val hereSaved = HashMap<String, Place>()
         private val networkLocks = Array(32) { Mutex() }
         private val migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -364,6 +385,7 @@ class WeatherRepository(context: Context, serverUrl: String = DEFAULT_SERVER_URL
             parsed.clear()
             histories.clear()
             liveResults.clear()
+            hereSaved.clear()
         }
     }
 }

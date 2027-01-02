@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import zone.disinfo.wx.diag.WxDiag
+import zone.disinfo.wx.location.FixAtOpening
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.ui.DAY_SKY_ALTITUDE
 import zone.disinfo.wx.ui.WxApp
@@ -30,7 +31,7 @@ import zone.disinfo.wx.ui.WxTheme
 import zone.disinfo.wx.ui.webSunAltitude
 import zone.disinfo.wx.widget.WxWidget
 
-/** Android's own last fix is good enough within this age, so an older saved one is worth renewing. */
+/** Somebody who taps the button for it is content with Android's own last fix within this age. */
 private const val RECENT_FIX_MILLIS = 15 * 60_000L
 
 class MainActivity : ComponentActivity() {
@@ -158,6 +159,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         WxDiag.setForeground(true, "onStart")
+        // Here and not in onResume, which also comes after a dialog or the shade of the notifications.
+        model.opened()
     }
 
     override fun onResume() {
@@ -177,11 +180,25 @@ class MainActivity : ComponentActivity() {
         if (!allowed || activeListener != null || pendingBackgroundRequest) return
         // Back from Android settings: finish the request that sent the person there.
         if (newlyAllowed && model.state.locationNeedsSettings) locate()
-        else if (model.state.settings.locationEnabled) {
-            val measuredAt = model.state.settings.currentPlace?.updatedAt ?: 0
-            if (System.currentTimeMillis() - measuredAt !in 0..RECENT_FIX_MILLIS)
-                locate(quiet = true)
-        }
+        else if (model.state.settings.locationEnabled) renewFix()
+    }
+
+    /** "Here" is where the phone is now, and not where it was when the app was last open. */
+    private fun renewFix() {
+        val known =
+            try {
+                val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+                listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                    .mapNotNull { manager.getLastKnownLocation(it) }
+                    .maxByOrNull { it.time }
+            } catch (_: Exception) {
+                // The permission has just gone, or this phone has no such provider.
+                null
+            }
+        val does = FixAtOpening.of(model.state.settings.currentPlace?.updatedAt, known?.time, System.currentTimeMillis())
+        if (does.takesKnown && known != null)
+            model.locationRefreshed(known.latitude, known.longitude, known.time)
+        if (does.asks) locate(quiet = true, isThrifty = does.isThrifty)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -276,9 +293,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** A [quiet] request renews the saved position without showing progress or problems. */
+    /** A [quiet] request renews the saved position without showing progress or problems. [isThrifty]: see [FixAtOpening]. */
     @Suppress("DEPRECATION")
-    private fun locate(quiet: Boolean = false) {
+    private fun locate(quiet: Boolean = false, isThrifty: Boolean = false) {
         cancelLocation()
         if (!quiet) model.setLocating(true)
         fun failed(message: String) {
@@ -298,8 +315,10 @@ class MainActivity : ComponentActivity() {
                 failed("Turn on device location, then try again")
                 return
             }
+            // A quiet request comes only when the last one is known to be too old.
             val recent =
-                providers
+                if (quiet) null
+                else providers
                     .mapNotNull { manager.getLastKnownLocation(it) }
                     .filter { System.currentTimeMillis() - it.time in 0..RECENT_FIX_MILLIS }
                     .maxByOrNull { it.time }
@@ -323,7 +342,8 @@ class MainActivity : ComponentActivity() {
                         Unit
                 }
             activeListener = listener
-            providers.forEach { manager.requestSingleUpdate(it, listener, Looper.getMainLooper()) }
+            val asked = providers.filter { isThrifty && it == LocationManager.NETWORK_PROVIDER }.ifEmpty { providers }
+            asked.forEach { manager.requestSingleUpdate(it, listener, Looper.getMainLooper()) }
             handler.postDelayed(
                 {
                     if (activeListener != null) {
@@ -359,6 +379,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         WxDiag.setForeground(false, "onStop")
+        // A turn of the phone only exchanges the glass.
+        if (!isChangingConfigurations) model.left()
         // A foreground request must not become an unbounded background subscription.
         if (activeListener != null) {
             cancelLocation()

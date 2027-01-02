@@ -17,7 +17,7 @@ object AirRepository {
 
     suspend fun seed(server: String, place: Place, body: String, now: Long = System.currentTimeMillis()): AirReport? =
         runCatching {
-            val report = OutlookParser.air(body)
+            val report = OutlookParser.air(body, now)
             val url = key(server, place)
             if (kept.size > 32) kept.clear()
             kept[url] = now to report
@@ -27,16 +27,17 @@ object AirRepository {
 
     fun clearMemoryCache() = kept.clear()
 
-    suspend fun report(server: String, place: Place, now: Long = System.currentTimeMillis()): AirReport? =
+    /** [anew]: somebody has just opened the app or pulled, and gets what the server says now and not what it said ten minutes ago. */
+    suspend fun report(server: String, place: Place, now: Long = System.currentTimeMillis(), anew: Boolean = false): AirReport? =
         withContext(Dispatchers.IO) {
             val url = key(server, place)
-            kept[url]?.takeIf { now - it.first < FRESH_MILLIS }?.second?.let { return@withContext it }
+            kept[url]?.takeIf { !anew && now - it.first < FRESH_MILLIS }?.second?.let { return@withContext it }
             if (!DisplayCache.isOnline()) {
                 val cached = DisplayCache.read("air", url) ?: return@withContext null
-                return@withContext runCatching { OutlookParser.air(cached.bytes.toString(Charsets.UTF_8)) }.getOrNull()
+                return@withContext runCatching { OutlookParser.air(cached.bytes.toString(Charsets.UTF_8), cached.fetchedAt) }.getOrNull()
             }
             val body = http.get(url).body
-            OutlookParser.air(body).also {
+            OutlookParser.air(body, now).also {
                 if (kept.size > 32) kept.clear()
                 kept[url] = now to it
                 DisplayCache.write("air", url, body.toByteArray(), now)

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
@@ -428,6 +429,26 @@ class ManualRefreshLifecycleE2eTest {
         awaitManualCompletion(request)
         assertFalse(request.load.isCancelled)
         compose.assertShows(current, temperature("FIRST", current))
+    }
+
+    /** The forecast is a minute old, so the usual round is not due for long. */
+    @Test
+    fun comingBackAsksAtOnceAndATurnOfThePhoneDoesNot() {
+        seedForecasts()
+        launchAndSettle()
+        val before = onSettledWeather { captureRequest() }
+        val (openedAt, shown) = onMain { model.state.openedAt to model.state.forecast }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        val back = onMain {
+            assertTrue("Coming back must ask", captureRequest().generation > before.generation)
+            assertTrue("The clock of the pages is that of this opening", model.state.openedAt > openedAt)
+            assertEquals("What is saved stays until the answer is there", shown, model.state.forecast)
+            model.state.openedAt
+        }
+        onSettledWeather { Unit }
+        scenario!!.recreate()
+        onMain { assertEquals("A turn of the phone is no opening", back, model.state.openedAt) }
     }
 
     private fun launchAndSettle() {

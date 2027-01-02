@@ -97,7 +97,7 @@ data class AirQuality(val aqi: Int, val fineParticles: Boolean, val main: AirRea
 
 data class PollenDay(val date: String, val tree: Int?, val grass: Int?, val weed: Int?, val plants: List<String>)
 
-data class AirReport(val air: AirQuality?, val pollen: List<PollenDay>)
+data class AirReport(val air: AirQuality?, val pollen: List<PollenDay>, /** When the server said it. */ val fetchedAt: Long = 0)
 
 internal object OutlookParser {
     private fun time(value: Double?): Long? =
@@ -235,7 +235,7 @@ internal object OutlookParser {
         )
     }
 
-    fun air(body: String): AirReport {
+    fun air(body: String, fetchedAt: Long = 0): AirReport {
         val root = JSONObject(body)
         val air = root.optJSONObject("air")
         val main = air?.string("main")
@@ -255,6 +255,7 @@ internal object OutlookParser {
                     (0 until (plants?.length() ?: 0)).mapNotNull { plants?.opt(it) as? String },
                 )
             },
+            fetchedAt,
         )
     }
 }

@@ -1,6 +1,7 @@
 package zone.disinfo.wx
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +31,7 @@ import zone.disinfo.wx.dress.Dresses
 import zone.disinfo.wx.location.UNNAMED_CURRENT_PLACE
 import zone.disinfo.wx.location.currentPlace
 import zone.disinfo.wx.location.isSamePlace
+import zone.disinfo.wx.location.needsName
 import zone.disinfo.wx.sheet.Sheets
 import zone.disinfo.wx.ui.city.SeenPictures
 import zone.disinfo.wx.widget.WxWidget
@@ -66,6 +69,11 @@ data class WxState(
     val networkAvailability: NetworkAvailability = NetworkAvailability.UNKNOWN,
     val clearingCache: Boolean = false,
     val cacheClearStatus: String? = null,
+    /**
+     * When the app was last opened. Whoever keeps a time of its own on the page reads the clock anew for each: what was drawn before the app went out of sight
+     * is on the glass again at once, and a wait for the next minute may have slept with the phone.
+     */
+    val openedAt: Long = System.currentTimeMillis(),
 ) {
     val places: List<Place> =
         listOfNotNull(settings.currentPlace?.takeIf { settings.locationEnabled }) + settings.places
@@ -86,13 +94,16 @@ data class WxState(
         )
 }
 
+/** Of the live rain in the bundle of a place. [Refused]: the server is in trouble, and has enough to do without another request. */
+internal enum class BundledRain { There, Lacking, Refused }
+
 /** Warnings without an expiry stay until the next successful check replaces them. */
 internal fun List<OfficialAlert>.unexpired(now: Long = System.currentTimeMillis()) = filter {
     it.expiresAt == null || it.expiresAt > now
 }
 
 class WxViewModel(application: Application) : AndroidViewModel(application) {
-    companion object { internal const val VISIBLE_REFRESH_MILLIS = 5 * 60_000L }
+    companion object { internal const val VISIBLE_REFRESH_MILLIS = RefreshPace.EVERY_MILLIS }
     private val store = SettingsStore(application)
     private val initial = store.load()
     var state by
@@ -105,16 +116,26 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         )
         private set
 
-    private data class LoadTarget(val server: String, val id: String, val lat: Double, val lon: Double)
-
     private var loadJob: Job? = null
-    private var loadTarget: LoadTarget? = null
+
+    /** What an opening asks for, and what is still owed. */
+    private val openings = Openings(SystemClock::elapsedRealtime)
+    private val pace = openings.pace
+
+    /** What the last request found of the network; null until it has looked. */
+    private var askedOn: NetworkAvailability? = null
+
+    /** Asks every few seconds for the rest of a forecast that the server is still making. */
+    private var buildingJob: Job? = null
+
+    /** The phone may have slept since the lines to the server were opened. */
+    private var hasOldLines = false
     private var searchJob: Job? = null
     private var generation = 0
     private var rainGeneration = 0
     private var rainJob: Job? = null
     private var chipJob: Job? = null
-    private var lastChipKey: Pair<String, List<String>>? = null
+    private var lastChipKey: Pair<String, List<Place>>? = null
     private var lastChipCompletedAt = 0L
     private var warningJob: Job? = null
     private var placeNameJob: Job? = null
@@ -125,18 +146,19 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         Dresses.of(application).keep(initial.holidays)
+        openings.owe(state.places)
         refresh()
-        refreshChipTemperatures()
+        refreshChipTemperatures(isStart = true)
     }
 
-    private fun refreshChipTemperatures(force: Boolean = false) {
+    private fun refreshChipTemperatures(force: Boolean = false, isStart: Boolean = false) {
         if (state.clearingCache) return
         val server = state.settings.serverUrl
         val places = state.places
-        val chipKey = server to places.map { "${it.id}:${it.lat}:${it.lon}" }
-        if (!force && chipKey == lastChipKey) {
+        val chipKey = server to places
+        if (!force && lastChipKey.let { it != null && it.first == server && areSamePlaces(it.second, places) }) {
             if (chipJob?.isActive == true) return
-            if (System.currentTimeMillis() - lastChipCompletedAt in 0..15_000L) return
+            if (System.currentTimeMillis() - lastChipCompletedAt in 0..15_000L && !openings.isOwed(places, state.place?.id)) return
         }
         chipJob?.cancel()
         lastChipKey = chipKey
@@ -152,7 +174,8 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
             val cached = snapshots.mapValues { (_, snapshot) ->
                 snapshot?.forecast?.let { it.currentTemperature() }
             }
-            if (state.settings.serverUrl != server || state.places != places) return@launch
+            fun isCurrent() = state.settings.serverUrl == server && areSamePlaces(state.places, places)
+            if (!isCurrent()) return@launch
             val activeTemperature =
                 state.forecast
                     ?.takeIf { state.place?.id == selectedId }
@@ -165,7 +188,11 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     .orEmpty()
             state = state.copy(
                 placeTemperatures = cached + activeTemperature,
-                placeTemperatureLabels = snapshots.mapValues { it.value?.forecast?.temperatureLabel(true) } +
+                // One of a moment ago keeps what was said of it: it does not turn into a saved one and back with every opening.
+                placeTemperatureLabels = snapshots.mapValues { (id, saved) ->
+                    if (saved != null && saved.ageMillis < VISIBLE_REFRESH_MILLIS && id in state.placeTemperatureLabels) state.placeTemperatureLabels[id]
+                    else saved?.forecast?.temperatureLabel(true)
+                } +
                     activeTemperature.keys.associateWith { state.forecast?.temperatureLabel(state.cached) },
             )
             if (
@@ -177,14 +204,18 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
             // The selected location is already being fetched by refresh(). Its updates feed
             // the chip as well, avoiding a duplicate forecast request at every app launch.
             // Reordering or renaming places should not refetch every fresh chip forecast.
-            val needsRefresh = places.filter { place ->
-                place.id != selectedId &&
-                    (snapshots[place.id]?.ageMillis ?: Long.MAX_VALUE) >= 5 * 60_000
-            }
+            val asked = HashSet<String>()
+            fun due() = openings.due(places.filter { it.id !in asked }, state.place?.id) { snapshots[it.id]?.ageMillis }
             // In painted mode, saved-place chips sit inside PlacesRoom rather than on the weather
             // page's top bar, so wait briefly for the active place's bundle & pack to land first.
-            if (needsRefresh.isNotEmpty() && state.settings.paintedMap != false) delay(2_500)
-            for (batch in needsRefresh.chunked(2)) {
+            if (due().isNotEmpty() && state.settings.paintedMap != false) {
+                // Once the city stands, only the request of the active place goes first.
+                if (isStart) delay(2_500) else withTimeoutOrNull(2_500) { loadJob?.join() }
+            }
+            while (isCurrent()) {
+                // Looked up anew for each two: somebody may have gone on to one of them, and the one that was left still owes its temperature.
+                val batch = due().take(2).ifEmpty { break }
+                batch.mapTo(asked) { it.id }
                 val readings = coroutineScope {
                     batch
                         .map { place ->
@@ -193,10 +224,11 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                                     try {
                                         repository.forecast(place, pollBuilding = false).let {
                                             it.currentTemperature() to it.temperatureLabel(false)
-                                        }
+                                        }.also { openings.told(place.id) }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Exception) {
+                                        openings.failed(place.id)
                                         cached[place.id] to "saved"
                                     }
                                 Triple(place.id, reading.first, reading.second)
@@ -204,7 +236,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         .awaitAll()
                 }
-                if (state.settings.serverUrl == server && state.places == places)
+                if (isCurrent())
                     state = state.copy(
                         placeTemperatures = state.placeTemperatures + readings.associate { it.first to it.second },
                         placeTemperatureLabels = state.placeTemperatureLabels + readings.associate { it.first to it.third },
@@ -216,7 +248,39 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openNotification(id: String) {
         state = state.copy(notificationNavigation = state.notificationNavigation + 1)
-        if (state.selectedPlaceId == id) refresh() else selectPlace(id)
+        if (state.selectedPlaceId == id) askForOpening() else selectPlace(id)
+    }
+
+    /**
+     * Somebody has come back to the app, after a second or a night, on whatever page. Called before its first picture. All is asked for at once, however young
+     * it is; what is there stays until the answer comes. The very first start asks in init, and a turn of the phone is no opening.
+     */
+    fun opened() {
+        val away = openings.comeBack(state.places) ?: return
+        if (away >= WeatherHttpClient.CONNECTION_MINUTES * 60_000) hasOldLines = true
+        // What the network was when the app was left says nothing of now.
+        lastNetworkAvailability = null
+        state = state.copy(openedAt = System.currentTimeMillis(), airReport = state.airReport.whileItHolds())
+        showWarnings(state.warnings)
+        // A worker may have found another position meanwhile; the weather of the former one is not asked for first.
+        adopt(store.load())
+        askForOpening()
+    }
+
+    /** The app is out of sight, and not only turned: nothing goes on asking. A single request that is on its way may still end, for the widget and the next opening. */
+    fun left() {
+        openings.leave(isBuilding = buildingJob?.isActive == true)
+        buildingJob?.cancel()
+        chipJob?.cancel()
+    }
+
+    private fun askForOpening() {
+        if (!openings.needsRequest(state.place?.let { Wanted(state.settings.serverUrl, it) })) {
+            refreshChipTemperatures()
+            return
+        }
+        refresh()
+        refreshChipTemperatures(force = true)
     }
 
     fun selectPlace(id: String) {
@@ -227,26 +291,32 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
-    fun refresh() = loadWeather(userInitiated = false)
+    fun refresh() {
+        pace.startAfresh()
+        loadWeather(userInitiated = false)
+    }
 
     /** Pulls and accessibility retries share the selected place's existing in-flight work. */
-    fun refreshFromGesture() = loadWeather(userInitiated = true)
+    fun refreshFromGesture() {
+        pace.startAfresh()
+        loadWeather(userInitiated = true)
+    }
 
-    private fun loadWeather(userInitiated: Boolean) {
+    private fun loadWeather(userInitiated: Boolean, isRound: Boolean = false) {
         if (state.clearingCache) return
         val place = state.place ?: run {
             generation++
             rainGeneration++
             loadJob?.cancel()
             rainJob?.cancel()
-            loadTarget = null
+            openings.ask(null)
             state = state.copy(loading = false, refreshing = false)
             return
         }
         Cities.of(getApplication()).look(place, state.places)
         Sheets.of(getApplication()).look(place, state.places)
-        val target = LoadTarget(state.settings.serverUrl, place.id, place.lat, place.lon)
-        if (userInitiated && loadTarget == target && loadJob?.isActive == true) {
+        val target = Wanted(state.settings.serverUrl, place)
+        if (userInitiated && openings.isAsked(target) && loadJob?.isActive == true) {
             if (!state.refreshing) {
                 state = state.copy(refreshing = true, refreshRevision = state.refreshRevision + 1)
             }
@@ -254,40 +324,68 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val token = ++generation
         loadJob?.cancel()
-        loadTarget = target
+        openings.ask(target)
+        askedOn = null
+        val dropsLines = hasOldLines
+        hasOldLines = false
         // The rain of the former request ends here, and this one owns its own from the first moment on. It asks for it
         // only when it is known that the bundle does not bring it.
-        val bundled = CompletableDeferred<Boolean>()
+        val bundled = CompletableDeferred<BundledRain>()
         refreshRain(bundled)
         val activeRainRequest = rainJob
         val repository = WeatherRepository(getApplication(), target.server)
         val hot = repository.peekCachedForecast(place)
+        // Of two of one age the one on the page stays: it may have a newer observation already.
         val retainedForecast =
-            hot?.forecast
-                ?: state.forecast?.takeIf {
+            younger(
+                state.forecast?.takeIf {
                     System.currentTimeMillis() - it.fetchedAt in 0..DisplayCache.MAX_AGE_MILLIS
-                }
+                },
+                hot?.forecast,
+            )
         state =
             state.copy(
                 forecast = retainedForecast,
-                cached = hot != null || retainedForecast != null && state.cached,
+                cached = retainedForecast != null,
                 loading = true,
                 refreshing = userInitiated,
                 refreshRevision = state.refreshRevision + if (userInitiated) 1 else 0,
                 error = null,
             )
+        var isAnswered = false
+        var isBusy = false
+        fun publish(answer: Forecast) {
+            if (token != generation) return
+            isAnswered = true
+            publishForecast(place.id, answer)
+        }
+        /** The server is still making the rest, and [job] asks for it every few seconds: only as long as somebody sees the app. */
+        fun waitFor(answer: Forecast, job: Job?) {
+            if (token != generation || !answer.building && !answer.dailyBuilding) return
+            if (openings.waitsForRest()) buildingJob = job else job?.cancel()
+        }
+        fun unanswered(error: Exception) {
+            if (token != generation) return
+            state =
+                state.copy(
+                    loading = false,
+                    cached = state.forecast != null,
+                    error =
+                        if (state.forecast != null) "Update unavailable"
+                        else error.message ?: "The weather server couldn't be reached",
+                )
+        }
         loadJob = viewModelScope.launch {
             try {
                 coroutineScope {
-                    val cached =
+                    val saved =
                         hot
                             ?: withContext(Dispatchers.IO) {
                                 repository.cachedForecast(place)
                             }
                     if (token != generation) return@coroutineScope
-                    if (cached != null) {
-                        state = state.copy(forecast = cached.forecast, cached = true)
-                    }
+                    val kept = younger(state.forecast, saved?.forecast)
+                    if (kept !== state.forecast) state = state.copy(forecast = kept, cached = true)
                     launch {
                         val savedHistory = repository.cachedHistory(place)
                         if (token == generation && state.history == null && savedHistory != null) {
@@ -296,13 +394,15 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val availability =
                         withContext(Dispatchers.IO) {
+                            if (dropsLines) runCatching { WeatherHttpClient.dropIdleConnections() }
                             NetworkConnectivity.status(getApplication())
                         }
                     if (token != generation) return@coroutineScope
+                    askedOn = availability
                     state = state.copy(networkAvailability = availability)
                     launch { activeRainRequest?.join() }
                     if (availability == NetworkAvailability.OFFLINE) {
-                        bundled.complete(false)
+                        bundled.complete(BundledRain.Lacking)
                         state =
                             state.copy(
                                 loading = false,
@@ -321,7 +421,21 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                             repository.placeBundle(place)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (unreached: WeatherUnreachableException) {
+                            // The single requests would meet the same silence. All is asked for again in some seconds.
+                            bundled.complete(BundledRain.Lacking)
+                            if (token == generation) state = state.copy(warningsUnavailable = true)
+                            unanswered(unreached)
+                            return@coroutineScope
+                        } catch (refused: Exception) {
+                            val status = (refused as? WeatherHttpException)?.statusCode
+                            if (!pace.mayAskSingly(status)) {
+                                isBusy = status == RefreshPace.BUSY
+                                bundled.complete(BundledRain.Refused)
+                                if (token == generation) state = state.copy(warningsUnavailable = true)
+                                unanswered(refused)
+                                return@coroutineScope
+                            }
                             null
                         }
                     if (token != generation) return@coroutineScope
@@ -335,30 +449,31 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                             state = state.copy(warningsUnavailable = true)
                         }
                         if (bundle.nowcast != null) state = state.copy(rainNowcast = bundle.nowcast, rainStatus = null)
-                        bundled.complete(bundle.nowcast != null)
+                        bundled.complete(if (bundle.nowcast != null) BundledRain.There else BundledRain.Lacking)
                         val fc = bundle.forecast
                         if (fc != null) {
-                            publishForecast(place.id, fc)
+                            publish(fc)
                             WxWidget.update(getApplication(), place.id)
                             if (fc.building || fc.dailyBuilding) {
-                                launch {
+                                // Not begun yet, so that nothing goes out if nobody waits for it.
+                                val rest = launch(start = CoroutineStart.LAZY) {
                                     try {
                                         val finished =
                                             repository.forecast(
                                                 place,
                                                 pollBuilding = true,
-                                                onUpdate = { partial ->
-                                                    if (token == generation) publishForecast(place.id, partial)
-                                                },
+                                                onUpdate = ::publish,
                                             )
                                         if (token == generation) {
-                                            publishForecast(place.id, finished)
+                                            publish(finished)
                                             WxWidget.update(getApplication(), place.id)
                                         }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Exception) {}
                                 }
+                                waitFor(fc, rest)
+                                rest.start()
                             } else {
                                 state = state.copy(loading = false)
                             }
@@ -370,12 +485,10 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                                     val result =
                                         repository.forecast(
                                             place,
-                                            onUpdate = { partial ->
-                                                if (token == generation) publishForecast(place.id, partial)
-                                            },
+                                            onUpdate = { publish(it); waitFor(it, coroutineContext[Job]) },
                                         )
                                     if (token == generation) {
-                                        publishForecast(place.id, result)
+                                        publish(result)
                                         WxWidget.update(getApplication(), place.id)
                                         state = state.copy(loading = false)
                                         prefetchPlumes(target.server, result.station)
@@ -383,33 +496,23 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
-                                    if (token == generation)
-                                        state =
-                                            state.copy(
-                                                loading = false,
-                                                cached = state.forecast != null,
-                                                error =
-                                                    if (state.forecast != null) "Update unavailable"
-                                                    else e.message ?: "The weather server couldn't be reached",
-                                            )
+                                    unanswered(e)
                                 }
                             }
                         }
                         return@coroutineScope
                     }
                     // Legacy fallback for custom servers without /api/place-bundle.
-                    bundled.complete(false)
+                    bundled.complete(BundledRain.Lacking)
                     launch {
                         try {
                             val result =
                                 repository.forecast(
                                     place,
-                                    onUpdate = { partial ->
-                                        if (token == generation) publishForecast(place.id, partial)
-                                    },
+                                    onUpdate = { publish(it); waitFor(it, coroutineContext[Job]) },
                                 )
                             if (token == generation) {
-                                publishForecast(place.id, result)
+                                publish(result)
                                 // Someone may have left the app before this arrived.
                                 WxWidget.update(getApplication(), place.id)
                                 state = state.copy(loading = false)
@@ -418,15 +521,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            if (token == generation)
-                                state =
-                                    state.copy(
-                                        loading = false,
-                                        cached = state.forecast != null,
-                                        error =
-                                            if (state.forecast != null) "Update unavailable"
-                                            else e.message ?: "The weather server couldn't be reached",
-                                    )
+                            unanswered(e)
                         }
                     }
                     launch {
@@ -455,7 +550,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     launch {
                         try {
-                            val air = AirRepository.report(target.server, place)
+                            val air = AirRepository.report(target.server, place, anew = !isRound)
                             if (token == generation && air != null) state = state.copy(airReport = air)
                         } catch (e: CancellationException) {
                             throw e
@@ -475,11 +570,24 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 // Superseded place/server requests must never finish a newer refresh indicator.
-                if (token == generation) state = state.copy(loading = false, refreshing = false)
+                if (token == generation) {
+                    state = state.copy(loading = false, refreshing = false, airReport = state.airReport.whileItHolds())
+                    if (isAnswered) {
+                        val isBack = pace.hasFailed
+                        pace.answer()
+                        // The others were asked in vain at the same time as this one.
+                        if (isBack) askForgiven()
+                    } else pace.fail(isWorthSoon = askedOn != NetworkAvailability.OFFLINE && !isBusy)
+                }
             }
         }
         // However it ends, even before it began: the rain is then asked for on its own, and waits no longer.
-        loadJob?.invokeOnCompletion { bundled.complete(false) }
+        loadJob?.invokeOnCompletion { bundled.complete(BundledRain.Lacking) }
+    }
+
+    private fun askForgiven() {
+        openings.forgive()
+        if (openings.isInFront) refreshChipTemperatures(force = true)
     }
 
     /** Quietly prefetches the active place's REFS ensemble run after first paint so Plumes opens instantly. */
@@ -522,7 +630,22 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Only called by the visible Weather page; a manual pull can adopt this same request. */
+    /**
+     * As long as the app is in front, on any page: the weather of the place shown is asked for whenever it is due. The opening itself has asked already.
+     * [RefreshPace] says when; here it is only waited for.
+     */
+    internal suspend fun keepWeatherNew() = coroutineScope {
+        // Those of an opening stop when another place is chosen meanwhile, and are still wanted.
+        if (openings.isOwed(state.places, state.place?.id)) refreshChipTemperatures()
+        while (true) {
+            pace.awaitDue()
+            // Apart from this loop: a slow temperature of another place does not hold up the next try for this one.
+            launch(start = CoroutineStart.UNDISPATCHED) { refreshVisibleWeather() }
+            if (!pace.isBusy) delay(RefreshPace.SOON_MILLIS.first())
+        }
+    }
+
+    /** Only called by the visible app; a manual pull can adopt this same request. */
     internal suspend fun refreshVisibleWeather() {
         if (state.clearingCache) return
         val place = state.place ?: return
@@ -533,12 +656,11 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
             // remain frozen while the selected place receives visible-screen updates.
             refreshChipTemperatures()
             ownedChips = chipJob
-            if (visibleWeatherRefreshDelayMillis() == 0L) {
-                val target = LoadTarget(state.settings.serverUrl, place.id, place.lat, place.lon)
-                if (loadTarget == target && loadJob?.isActive == true) {
+            if (pace.waitMillis() == 0L || visibleWeatherRefreshDelayMillis() == 0L) {
+                if (openings.isAsked(Wanted(state.settings.serverUrl, place)) && loadJob?.isActive == true) {
                     loadJob?.join()
                 } else {
-                    loadWeather(userInitiated = false)
+                    loadWeather(userInitiated = false, isRound = !pace.hasFailed)
                     ownedJob = loadJob
                     ownedJob?.join()
                 }
@@ -561,14 +683,18 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         return (VISIBLE_REFRESH_MILLIS - age).coerceAtLeast(0)
     }
 
-    private fun publishForecast(placeId: String, forecast: Forecast) {
-        if (state.forecast === forecast && !state.cached) return
+    private fun publishForecast(placeId: String, answer: Forecast) {
+        openings.told(placeId)
+        if (state.forecast === answer && !state.cached) return
+        val forecast = answer.orFuller(state.forecast)
+        val isKept = forecast !== answer
         val temp = forecast.currentTemperature()
-        val label = forecast.temperatureLabel(false)
+        val label = forecast.temperatureLabel(isKept && answer.observation == null)
         state =
             state.copy(
                 forecast = forecast,
-                cached = false,
+                // Kept because the answer is not whole yet, it goes on saying its age.
+                cached = isKept,
                 placeTemperatureLabels = state.placeTemperatureLabels + (placeId to label),
                 placeTemperatures = state.placeTemperatures + (placeId to temp),
             )
@@ -579,12 +705,11 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         val previous = lastNetworkAvailability ?: state.networkAvailability
         lastNetworkAvailability = availability
         state = state.copy(networkAvailability = availability)
-        if (previous == availability) return
-        if (
-            availability == NetworkAvailability.OFFLINE || previous == NetworkAvailability.OFFLINE
-        ) {
+        // A request that is on its way looks at the network itself, and is not sent off a second time.
+        if (availability != NetworkAvailability.OFFLINE && loadJob?.isActive == true && askedOn != NetworkAvailability.OFFLINE) return
+        if (RefreshPace.isWorthAsking(previous, availability, askedOn.takeIf { pace.hasFailed })) {
             refresh()
-            refreshChipTemperatures(force = true)
+            askForgiven()
         }
     }
 
@@ -592,6 +717,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
     fun clearDownloadedData() {
         if (state.clearingCache) return
         state = state.copy(clearingCache = true, cacheClearStatus = null, loading = false, refreshing = false)
+        pace.hold()
         viewModelScope.launch {
             try {
                 generation++
@@ -642,30 +768,39 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(cacheClearStatus = error.message ?: "Couldn't clear downloaded data")
             } finally {
                 state = state.copy(clearingCache = false)
+                // Nothing is there any more, so it is due at once.
+                pace.forget()
             }
         }
     }
 
-    /** [bundled]: whether the rain came with the whole bundle of the place, as soon as that is known; then nobody asks for it again. */
-    fun refreshRain(bundled: Deferred<Boolean>? = null): Int {
+    /** [bundled]: what became of the rain in the bundle of the place, as soon as that is known. Only where it is [BundledRain.Lacking] is it asked for. */
+    internal fun refreshRain(bundled: Deferred<BundledRain>? = null): Int {
         rainJob?.cancel()
         val token = ++rainGeneration
         val place = state.place ?: return token
         val server = state.settings.serverUrl
+        fun failed(isOffline: Boolean) {
+            if (token != rainGeneration) return
+            val kept = state.rainNowcast.whileItHolds()
+            state = state.copy(rainNowcast = kept, rainStatus = rainTrouble(kept, isOffline))
+        }
         rainJob = viewModelScope.launch {
-            if (bundled?.await() == true) return@launch
+            when (bundled?.await()) {
+                BundledRain.There -> return@launch
+                BundledRain.Refused -> {
+                    failed(isOffline = false)
+                    return@launch
+                }
+                else -> Unit
+            }
             try {
                 if (
                     withContext(Dispatchers.IO) {
                         NetworkConnectivity.status(getApplication()) == NetworkAvailability.OFFLINE
                     }
                 ) {
-                    if (token == rainGeneration)
-                        state =
-                            state.copy(
-                                rainNowcast = null,
-                                rainStatus = "Live precipitation unavailable",
-                            )
+                    failed(isOffline = true)
                     return@launch
                 }
                 val result = RainNowcastRepository(server).fetch(place)
@@ -679,16 +814,25 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (token == rainGeneration)
-                    state =
-                        state.copy(
-                            rainNowcast = null,
-                            rainStatus =
-                                "Live rain temporarily unavailable; showing model guidance",
-                        )
+                failed(isOffline = false)
             }
         }
         return token
+    }
+
+    /** As long as the app is in front: the rain of the place shown, two minutes after each answer. */
+    internal suspend fun keepRainNew() {
+        var requested = -1
+        try {
+            while (true) {
+                // An opening has asked with the whole bundle; a second request beside it would only cost.
+                requested = if (rainJob?.isActive == true) rainGeneration else refreshRain()
+                awaitRainRefresh(requested)
+                delay(RainRequestCache.MIN_INTERVAL_MILLIS)
+            }
+        } finally {
+            pauseRain(requested)
+        }
     }
 
     /** Start the next visible-screen cooldown after this fetch has completed, not at dispatch. */
@@ -786,9 +930,6 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         adopt(store.load())
         if (state.settings.currentPlace?.name == UNNAMED_CURRENT_PLACE &&
             placeNameJob?.isActive != true) nameCurrentPlace()
-        val stale =
-            state.forecast?.let { System.currentTimeMillis() - it.fetchedAt > 5 * 60_000L } == true
-        if (stale && !state.loading) refresh()
     }
 
     /** The one place settings reach the screen, so its weather always follows the place shown. */
@@ -796,6 +937,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         val previous = state.settings
         if (next == previous) return
         val before = state.place
+        val placesBefore = state.places
         state = state.copy(settings = next)
         Dresses.of(getApplication()).keep(next.holidays)
         val after = state.place
@@ -805,13 +947,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
         state = state.copy(selectedPlaceId = after?.id.orEmpty())
         val serverChanged = next.serverUrl != previous.serverUrl
-        if (
-            serverChanged ||
-                next.places != previous.places ||
-                next.currentPlace != previous.currentPlace ||
-                next.locationEnabled != previous.locationEnabled
-        )
-            refreshChipTemperatures()
+        if (serverChanged || !areSamePlaces(placesBefore, state.places)) refreshChipTemperatures()
         if (serverChanged) {
             searchJob?.cancel()
             state =
@@ -819,11 +955,13 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val moved =
             before?.id != after?.id || before != null && after != null && !isSamePlace(before, after)
-        if (serverChanged || moved) state = state.withoutWeather()
-        if (serverChanged || moved || before?.lat != after?.lat || before?.lon != after?.lon)
+        // A fix a few metres on keeps its weather, and the request that is on its way for it; the next one goes out with the new point.
+        if (serverChanged || moved) {
+            state = state.withoutWeather()
             refresh()
+        }
         val fix = next.currentPlace
-        if (fix != null && fix.updatedAt != previous.currentPlace?.updatedAt) nameCurrentPlace()
+        if (fix != null && fix.updatedAt != previous.currentPlace?.updatedAt && needsName(fix, namedAt)) nameCurrentPlace()
     }
 
     fun setLocating(active: Boolean) {
@@ -850,7 +988,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         saveFix(lat, lon, measuredAt)
         state = state.copy(locating = false)
         if (state.selectedPlaceId != "here") selectPlace("here")
-        else if (generation == requests) refresh()
+        else if (generation == requests && !state.loading) refresh()
     }
 
     /** A position found quietly on return to the app. The place being read stays selected. */
@@ -865,6 +1003,9 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         val fix = currentPlace(lat, lon, measuredAt, state.settings.currentPlace)
         updateSettings(state.settings.copy(locationEnabled = true, currentPlace = fix))
     }
+
+    /** Where the current position was when the server last gave its name. */
+    private var namedAt: Place? = null
 
     private fun nameCurrentPlace() {
         val place = state.settings.currentPlace?.takeIf { state.settings.locationEnabled } ?: return
@@ -881,6 +1022,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                         server == state.settings.serverUrl &&
                         latest?.updatedAt == place.updatedAt
                 ) {
+                    namedAt = place
                     updateSettings(state.settings.copy(currentPlace = latest.copy(name = name)))
                 }
             } catch (e: CancellationException) {

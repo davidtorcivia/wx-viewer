@@ -1654,7 +1654,7 @@ private class NativeRadarController(
         // Reproject existing values during the gesture; refresh grid/town candidates at idle.
         if (!disposed) style?.let { renderNumbers(it) }
     }
-    private var alertJob: Job? = null
+    private val alertRounds = WarningRounds(scope) { loadAlerts() }
     private var alertRequestJob: Job? = null
     private var alertsCenter: LatLng? = null
     private val gridCache = linkedMapOf<String, RadarGrid>()
@@ -1785,8 +1785,12 @@ private class NativeRadarController(
         if (value) {
             map?.triggerRepaint()
             updateWindParticles(grid)
-            if (style != null) updateLayers()
+            if (style != null) {
+                updateLayers()
+                alertRounds.begin()
+            }
         } else {
+            alertRounds.rest()
             snapshotJob?.cancel()
             windView?.pause()
         }
@@ -1859,7 +1863,7 @@ private class NativeRadarController(
         snapshotJob?.cancel()
         nowcastJob?.cancel()
         numbersJob?.cancel()
-        alertJob?.cancel()
+        alertRounds.rest()
         alertRequestJob?.cancel()
         nowcastBusy = false
         style = null
@@ -1879,15 +1883,10 @@ private class NativeRadarController(
                 absence.begin()
                 error(null)
                 updateLayers()
-                loadAlerts()
                 updateScale()
                 updateNumbers()
-                alertJob = scope.launch {
-                    while (isActive) {
-                        delay(120_000)
-                        loadAlerts()
-                    }
-                }
+                // Out of sight nobody asks; the return does it.
+                if (resumed) alertRounds.begin()
             }
         }
     }
@@ -2885,7 +2884,7 @@ private class NativeRadarController(
         nowcastJob?.cancel()
         cancelGridRequests()
         numbersJob?.cancel()
-        alertJob?.cancel()
+        alertRounds.rest()
         alertRequestJob?.cancel()
         windView?.setGrid(null, null, null, false)
         session.save()
