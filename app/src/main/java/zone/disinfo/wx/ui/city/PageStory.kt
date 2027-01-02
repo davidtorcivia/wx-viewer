@@ -1,6 +1,7 @@
 package zone.disinfo.wx.ui.city
 
 import java.time.LocalDate
+import java.time.ZoneId
 import zone.disinfo.wx.city.press.Hours
 
 /** One line of Details: "Wind", "7 mph, gusts 11". Optional [link] opens a companion room (e.g. "Plumes"). */
@@ -89,6 +90,8 @@ internal class PageStory(
     val place: String,
     /** What the press prints: every hour of the axis, to the evening of the last day. */
     val sky: Hours,
+    /** The place's own, by which its days begin and end. */
+    val zone: ZoneId,
     /** Up to 48; the first is now. Where no forecast is here yet, that one alone, without words and number. */
     val hours: List<PageHour>,
     /** From today to the last day of the forecast, at most ten, for Ten days. */

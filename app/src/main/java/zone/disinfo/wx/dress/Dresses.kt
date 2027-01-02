@@ -1,6 +1,7 @@
 package zone.disinfo.wx.dress
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -45,13 +46,22 @@ internal object DressHost {
 internal class Dress(
     val day: String,
     val sha256: String,
-    /** By the hours of the page, 0 is its first. Cheap enough to ask with every picture, from any thread. */
+    /** By the hours of the page as its forecast counts them now, 0 is the first; after another forecast it may answer otherwise. Cheap enough to ask with every picture, from any thread. */
     val isWorn: (Double) -> Boolean,
     private val bytes: () -> ByteArray,
     private val refused: (Refusal) -> Unit,
 ) {
+    /** It could not be read: it was let go meanwhile, or spoilt on the disk. */
+    @Volatile var isLost = false
+        private set
+
     /** The whole file, whose checksum has been found right. To be called when an hour is dressed and the first picture stands, on a worker. Throws [PackRefused]. */
-    fun read(): ByteArray = bytes()
+    fun read(): ByteArray = try {
+        bytes()
+    } catch (e: PackRefused) {
+        isLost = true
+        throw e
+    }
 
     /** Says that it was refused while it was read: then it is not given again, unless only memory was short. The page goes on without it. From any thread. */
     fun refuse(why: Refusal) = refused(why)
@@ -104,7 +114,8 @@ internal class Dresses(
     fun keep(on: Boolean) {
         if (isOn == on) return
         isOn = on
-        if (!on) after { empty() }
+        // The list is read while the page opens its pack, so that nobody waits for it.
+        if (on) scope.launch { all() } else after { empty() }
         news.update { it + 1 }
     }
 
@@ -155,13 +166,24 @@ internal class Dresses(
         return all().filter { it.days.next(wall(ZoneOffset.ofHours(-12)), until) != null }.sortedBy { it.days.next(wall(ZoneOffset.ofHours(-12)), until) }
     }
 
-    /** What the page with these [hours] wears over [base]: of two days the nearer one. Null on most days. It looks at the disk, so not on the main thread. */
-    fun of(base: DressBase, hours: PageHours): Dress? {
+    /** What the page with these [hours] wears over [base]: of two days the nearer one. Null on most days. It looks at the disk, so not on the main thread. The hours are asked for again with every picture. */
+    fun of(base: DressBase, hours: () -> PageHours): Dress? {
         if (isOn != true) return null
+        val page = hours()
         return all().filter { it.over == base && it.sha256 !in broken }
-            .mapNotNull { e -> e.days.next(hours)?.let { e to it } }.sortedBy { it.second }
+            .mapNotNull { e -> e.days.next(page)?.let { e to it } }.sortedBy { it.second }
             .firstOrNull { (e) -> store.has(e.stored) || isBuiltIn(e) }
-            ?.let { (e) -> Dress(e.day, e.sha256, e.days.on(hours), { bytes(e) }, { refuse(e, it) }) }
+            ?.let { (e) -> Dress(e.day, e.sha256, worn(e.days, hours), { bytes(e) }, { refuse(e, it) }) }
+    }
+
+    /** Reckoned anew only when the page has other hours. Off is off at once, whatever is open. */
+    private fun worn(days: DressDays, hours: () -> PageHours): (Double) -> Boolean {
+        var last = hours().let { it to days.on(it) }
+        return { hour ->
+            val page = hours()
+            val now = last.takeIf { it.first == page } ?: (page to days.on(page)).also { last = it }
+            isOn == true && now.second(hour)
+        }
     }
 
     private fun bytes(entry: DressEntry): ByteArray {
@@ -186,6 +208,7 @@ internal class Dresses(
 
     private fun refuse(entry: DressEntry, why: Refusal) {
         if (why == Refusal.Big || why == Refusal.Closed || !broken.add(entry.sha256)) return
+        Log.w(TAG, "${entry.file} is not worn: $why")
         news.update { it + 1 }
         scope.launch {
             for (d in store.of(entry.name)) if (d.sha256 == entry.sha256) {
@@ -207,6 +230,8 @@ internal class Dresses(
     }
 
     companion object {
+        private const val TAG = "Dresses"
+
         /** Days from which on a dress is fetched. */
         const val BEFORE = 14L
         /** For a hundred of them. Nobody has so many at once. */

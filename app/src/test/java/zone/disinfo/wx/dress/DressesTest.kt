@@ -16,6 +16,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -81,6 +82,8 @@ class DressesTest {
         line(nyc, "thanksgiving", """[{"nth": [11, 4, 4]}]""", thanksgiving) to thanksgiving,
         line(rockies, "christmas", """[{"on": "12-24"}, {"on": "12-25"}]""", snow) to snow,
     )
+
+    private fun Dresses.of(base: DressBase, page: PageHours) = of(base) { page }
 
     private fun here() = folder.list().orEmpty().filter { it.endsWith(".dress") }.map { it.substringBefore('.') }.toSet()
     private fun asked() = server.asked.map { it.path.substringAfterLast('/').substringBefore('.') }
@@ -295,6 +298,55 @@ class DressesTest {
         val next = door().also { it.keep(true) }
         look(by = next)
         assertNull(next.of(nyc, page("2027-10-25T10:00")))
+    }
+
+    @Test
+    fun whenTheClockGoesOnTheSameDressFollowsThePage() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val dress = PageDress(dresses, page("2027-10-30T20:00"))
+        val worn = dress.wear(nyc)!!
+        fun hours() = (0..240).filter { worn.isWorn(it.toDouble()) }
+        assertEquals((4..27).toList(), hours())
+        dress.hours = page("2027-10-30T23:00")
+        assertEquals((1..24).toList(), hours())
+        assertEquals("a picture of such an hour is not remembered", listOf(false, true, true, false), listOf(0f, 1f, 24.5f, 25f).map(dress::isWorn))
+        assertFalse("nothing need be opened again", dress.isAnother())
+        dress.hours = page("2027-11-01T00:00")
+        assertEquals(emptyList<Int>(), hours())
+        assertFalse("nor when the day is over", dress.isAnother())
+        dress.hours = page("2027-10-31T00:00")
+        dresses.keep(false)
+        assertEquals("off is off at once", emptyList<Int>(), hours())
+        assertFalse(dress.isAnother())
+    }
+
+    @Test
+    fun aPageOpensItsSceneAgainOnlyForAnotherDress() {
+        hostAll()
+        dresses.keep(true)
+        val dress = PageDress(dresses, page("2027-10-25T10:00"))
+        assertFalse("nobody has opened anything yet", dress.isAnother())
+        assertNull(dress.wear(nyc))
+        assertFalse(dress.isAnother())
+        look()
+        assertTrue("one has come", dress.isAnother())
+        dress.turn()
+        assertEquals(1, dress.turned.value)
+        assertFalse("it has been said already", dress.isAnother())
+        val worn = dress.wear(nyc)!!
+        assertFalse(dress.isAnother())
+        // It was gone when the press wanted it, and came once more.
+        store.of("nyc-halloween").forEach(store::drop)
+        assertThrows(PackRefused::class.java) { worn.read() }
+        assertFalse(dress.isAnother())
+        look()
+        assertTrue(dress.isAnother())
+        // A broken one: the press goes on without it, and nothing is opened again for that.
+        dress.turn()
+        dress.wear(nyc)!!.refuse(Refusal.Damaged)
+        assertFalse(dress.isAnother())
     }
 
     @Test

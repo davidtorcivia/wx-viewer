@@ -30,11 +30,20 @@ import zone.disinfo.wx.city.press.StripLand
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.city.press.whole
+import zone.disinfo.wx.dress.Dress
+import zone.disinfo.wx.dress.DressBase
+import zone.disinfo.wx.dress.DressKind
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.print.SceneSource
 import zone.disinfo.wx.print.Strokes
+
+/**
+ * THE PLACE OF THE DRESS, for a land. Whatever a place wears on a day is handed in here beside its [pack], and nowhere else: docs/holidays.md. The press that can print a dress answers with a pack
+ * that knows of it. Until it does, the land is that of every day.
+ */
+internal fun dressed(pack: SheetPack, @Suppress("UNUSED_PARAMETER") dress: Dress?): SheetPack = pack
 
 /**
  * One land on one page: finished pictures first, then the press. It [open]s its pack with the first question that needs it, on a worker, and closes it. As soon as the page has a size it says
@@ -48,6 +57,8 @@ internal class SheetSource(
     /** Those who read for the press, and one for what no picture waits for. */
     private val workers: (many: Int) -> ExecutorService = ::quiet,
     private val programs: ProgramShelf? = null,
+    private val wear: (DressBase) -> Dress? = { null },
+    private val over: (SheetPack, Dress?) -> SheetPack = ::dressed,
 ) : SceneSource {
     private val begun = System.nanoTime()
     private val readers = workers(READERS)
@@ -65,7 +76,7 @@ internal class SheetSource(
             if (closed) throw PackRefused(Refusal.Closed, "$land was let go")
             pack?.let { return it }
         }
-        val made = open()
+        val made = open().let { over(it, wear(DressBase(DressKind.Land, land, it.sha256))) }
         synchronized(door) {
             if (!closed) return made.also { pack = it }
         }

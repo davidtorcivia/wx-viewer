@@ -24,6 +24,9 @@ import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
+import zone.disinfo.wx.dress.Dress
+import zone.disinfo.wx.dress.DressBase
+import zone.disinfo.wx.dress.DressKind
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
@@ -96,6 +99,23 @@ class SheetSourceTest {
         assertSame(page.sheet, page.scene)
         assertEquals(0f, page.printed, 0f)
         assertEquals("one pack for all", 1, opened)
+    }
+
+    /** The one place where the press of the lands gets what the page wears: beside the pack, once, and not before the pack is open. */
+    @Test
+    fun theDressIsAskedForWithTheOpenPackAndGoesToTheOnePlaceForIt() {
+        val dress = Dress("christmas", "", { true }, { error("read before an hour is dressed") }, {})
+        val asked = ArrayList<DressBase>()
+        val given = ArrayList<Dress?>()
+        val file = SheetKit.open(SheetKit.sample())
+        val s = SheetSource("sample", 40.0, { file }, page, { told() }, pictures, wear = { asked += it; dress }, over = { pack, d -> given += d; dressed(pack, d) }).also { open += it }
+        assertEquals(0, asked.size)
+        page.measure = window()
+        s.still(s.still(0f))
+        s.still(s.still(7f))
+        s.press({ it.run() }) {}.run { open(); whole() }
+        assertEquals(listOf(DressBase(DressKind.Land, "sample", file.sha256)), asked)
+        assertEquals(listOf<Dress?>(dress), given)
     }
 
     @Test
