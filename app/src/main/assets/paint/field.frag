@@ -22,18 +22,12 @@ vec4 scan(sampler2D s, vec4 at, vec4 open, vec2 p) {
     vec4 in_ = vec4(uv, 1. - uv) * (u_flow.zw / at.zw).xyxy + (1. - open) * 1e4;
     float known = smoothstep(0., 24., min(min(in_.x, in_.y), min(in_.z, in_.w)));
     vec4 r = vec4(0);
-    if (u_coarse <= 0.) {
-        ivec2 size = textureSize(s, 0);
-        vec2 g = uv * vec2(size) - .5; ivec2 i = ivec2(floor(g)); vec2 f = g - vec2(i);
-        vec4 wx = b3(f.x), wy = b3(f.y);
-        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) r += wx[x] * wy[y] * texelFetch(s, clamp(i + ivec2(x - 1, y - 1), ivec2(0), size - 1), 0);
-    } else {
-        vec2 size = vec2(textureSize(s, 0)) * exp2(-u_coarse), g = uv * size - .5, i = floor(g), f = g - i;
-        vec4 wx = b3(f.x), wy = b3(f.y);
-        vec2 sx = wx.xz + wx.yw, sy = wy.xz + wy.yw;
-        vec4 e = (vec4(i.x - .5, i.x + 1.5, i.y - .5, i.y + 1.5) + vec4(wx.yw / sx, wy.yw / sy)) / size.xxyy;
-        r = (textureLod(s, e.xz, u_coarse) * sx.x + textureLod(s, e.yz, u_coarse) * sx.y) * sy.x + (textureLod(s, e.xw, u_coarse) * sx.x + textureLod(s, e.yw, u_coarse) * sx.y) * sy.y;
-    }
+    float lod = max(0., u_coarse);
+    vec2 size = vec2(textureSize(s, 0)) * exp2(-lod), g = uv * size - .5, i = floor(g), f = g - i;
+    vec4 wx = b3(f.x), wy = b3(f.y);
+    vec2 sx = wx.xz + wx.yw, sy = wy.xz + wy.yw;
+    vec4 e = (vec4(i.x - .5, i.x + 1.5, i.y - .5, i.y + 1.5) + vec4(wx.yw / sx, wy.yw / sy)) / size.xxyy;
+    r = (textureLod(s, e.xz, lod) * sx.x + textureLod(s, e.yz, lod) * sx.y) * sy.x + (textureLod(s, e.xw, lod) * sx.x + textureLod(s, e.yw, lod) * sx.y) * sy.y;
     float l = r.r * 5. / max(r.g, 1e-3), top = r.a * 5.;
     l = max(l, mix(l, top, .8 * u_far * smoothstep(3.9, 4.4, top)));
     return vec4(l, r.b / max(r.g, 1e-3), r.g, known);

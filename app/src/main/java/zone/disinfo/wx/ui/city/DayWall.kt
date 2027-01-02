@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui.city
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,8 +24,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import java.util.WeakHashMap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -41,6 +44,7 @@ import zone.disinfo.wx.city.press.DayAt
 import zone.disinfo.wx.city.press.DayPrint
 import zone.disinfo.wx.print.fall
 import zone.disinfo.wx.print.rememberFall
+import zone.disinfo.wx.ui.Wx
 
 /**
  * Where the days hang: one framed print for each, on a wall of paper that follows the last hour. All in dp. A print shows the page of its day in small, as broad as it is and from the
@@ -130,10 +134,14 @@ internal class GlassSeat(private val turn: PageTurn, private val page: CityPage)
 @Composable
 internal fun DayWall(lie: PageLie, turn: PageTurn, days: List<Long>, frames: DayFrames, page: CityPage, seat: GlassSeat, motion: Boolean) {
     val fibres = rememberFibres()
+    val dark = Wx.colors.dark
+    val wallColor = if (dark) NIGHT_WALL else WALL
+    val edgeColor = if (dark) NIGHT_EDGE else EDGE
     val view = page.scene
     val strokes = remember(view) { days.associateWith { d -> view?.hour(d)?.let { view.strokes(it.toFloat()) } } }
     val falls by remember(strokes) { derivedStateOf { turn.nearWall && strokes.values.any { it != null } } }
     val seconds = if (falls && motion) rememberFall() else null
+    val windowHole = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         val broad = lie.width - lie.panel
         val dp = density
@@ -151,13 +159,15 @@ internal fun DayWall(lie: PageLie, turn: PageTurn, days: List<Long>, frames: Day
         val foot = if (lie.beside) size.height else (lie.foot + if (lie.rows == FootRows.Fold) 0f else 28f) * dp
         val seen = if (!frames.isThere) emptyList() else days.indices.filter { i -> frames.outside(i, gone).let { it.right > lie.panel && it.left < lie.width } }
         val open = seen.firstOrNull { it == turn.day && seat.at == turn.place }
-        clipPath(Path().apply { addRect(Rect(left, 0f, size.width, foot)) }) {
+        clipRect(left, 0f, size.width, foot) {
             if (edge > left) shade(edge, -7 * dp, foot)
             // The frame in which the glass hangs is a window in the paper.
-            clipPath(Path().apply { open?.let { addRect(frames.inside(it, gone).times(dp)) } }, ClipOp.Difference) {
-                paper(WALL, fibres, Offset(edge, 0f), Size(size.width - edge, foot))
-                if (edge > left) drawRect(EDGE, Offset(edge, 0f), Size(dp, foot))
-                for (i in seen) print(frames.outside(i, gone).times(dp))
+            windowHole.rewind()
+            open?.let { windowHole.addRect(frames.inside(it, gone).times(dp)) }
+            clipPath(windowHole, ClipOp.Difference) {
+                paper(wallColor, fibres, Offset(edge, 0f), Size(size.width - edge, foot))
+                if (edge > left) drawRect(edgeColor, Offset(edge, 0f), Size(dp, foot))
+                for (i in seen) print(frames.outside(i, gone).times(dp), dark)
             }
             for (i in seen) {
                 val print = page.prints[days[i]] ?: continue
@@ -175,9 +185,15 @@ internal fun DrawScope.clipRect(r: Rect, draw: DrawScope.() -> Unit) = clipRect(
 
 internal fun Rect.times(by: Float) = Rect(left * by, top * by, right * by, bottom * by)
 
+private val dayImageCache = WeakHashMap<Bitmap, ImageBitmap>()
+
+private fun cachedImage(bitmap: Bitmap): ImageBitmap = synchronized(dayImageCache) {
+    dayImageCache.getOrPut(bitmap) { bitmap.asImageBitmap() }
+}
+
 /** Lays [print] so that its page of [wide] x [high] dp begins [at] this place, and shows of it what lies in [window]. */
 internal fun DrawScope.picture(print: DayPrint, window: Rect, at: Offset, wide: Float, high: Float, alpha: Float = 1f) = clipRect(window) {
-    val image = print.picture.asImageBitmap()
+    val image = cachedImage(print.picture)
     // Half a dot more at every side, so that no paper shines through where the numbers are rounded.
     drawImage(
         image, IntOffset.Zero, IntSize(image.width, image.height), IntOffset(at.x.roundToInt(), at.y.roundToInt()),
@@ -185,22 +201,20 @@ internal fun DrawScope.picture(print: DayPrint, window: Rect, at: Offset, wide: 
     )
 }
 
-/** The margin of a print and the little shade under it. */
-internal fun DrawScope.print(p: Rect) {
-    // Many thin ones over each other are soft: a shade 5 dp under the print, 3 narrower at each side, that fades over 9.
-    for (i in 0 until SHADES) {
-        val out = (4.5f - 9f * i / (SHADES - 1)) * density
-        val at = p.inflate(out - 3 * density).translate(0f, 5 * density)
-        if (at.width > 0 && at.height > 0) drawRoundRect(SHADE, at.topLeft, at.size, CornerRadius(maxOf(0f, out + 2 * density)))
-    }
-    drawRect(SHADE_CLOSE, p.topLeft + Offset(0f, density), p.size)
-    drawRect(MARGIN, p.topLeft, p.size)
-    drawRect(EDGE, p.topLeft, p.size, style = Stroke(.75f * density))
+/** The margin of a print and two crisp layered drop-shadow passes under it (5x less overdraw). */
+internal fun DrawScope.print(p: Rect, dark: Boolean = false) {
+    val outer = p.inflate(1.2f * density).translate(0f, 4.5f * density)
+    if (outer.width > 0 && outer.height > 0) drawRoundRect(if (dark) SHADE_NIGHT_OUTER else SHADE_OUTER, outer.topLeft, outer.size, CornerRadius(4.5f * density))
+    val close = p.deflate(0.8f * density).translate(0f, 2f * density)
+    if (close.width > 0 && close.height > 0) drawRoundRect(if (dark) SHADE_NIGHT_CLOSE else SHADE_CLOSE, close.topLeft, close.size, CornerRadius(2f * density))
+    drawRect(if (dark) NIGHT_MARGIN else MARGIN, p.topLeft, p.size)
+    drawRect(if (dark) NIGHT_EDGE else EDGE, p.topLeft, p.size, style = Stroke(.75f * density))
 }
 
-private const val SHADES = 11
-private val SHADE = Color(40, 34, 20, 8)
-private val SHADE_CLOSE = Color(40, 34, 20, 30)
+private val SHADE_OUTER = Color(40, 34, 20, 26)
+private val SHADE_CLOSE = Color(40, 34, 20, 44)
+private val SHADE_NIGHT_OUTER = Color(6, 12, 20, 72)
+private val SHADE_NIGHT_CLOSE = Color(6, 12, 20, 110)
 
 /** The soft shade that an edge of paper throws, [way] pixels to its side. */
 internal fun DrawScope.shade(edge: Float, way: Float, high: Float) =

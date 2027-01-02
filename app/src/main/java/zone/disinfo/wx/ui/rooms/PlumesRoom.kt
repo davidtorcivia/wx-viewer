@@ -1,5 +1,6 @@
 package zone.disinfo.wx.ui.rooms
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -63,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -126,6 +129,15 @@ private fun rememberRuns(server: String, station: String?, network: NetworkAvail
         if (station == null) return@LaunchedEffect
         for (subject in Subject.entries) if (subject !in runs.data) EnsembleRepository.peek(server, station, "refs", cycle, subject.of.api)?.let { runs.data[subject] = it }
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Prime all plume parameters in ONE gzipped HTTP/2 request (/api/refs/:station/:run/all)
+            // before launching per-subject observers, which then hit memory cache immediately.
+            try {
+                EnsembleRepository.fetchAllRefs(server, station, cycle, force = revision > 0)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Individual observers below handle building/fallback/error states cleanly.
+            }
             coroutineScope {
                 for (subject in Subject.entries) launch {
                     try {
@@ -224,9 +236,11 @@ internal fun PlumesRoom(state: WxState, doors: PageDoors, onTop: (Boolean) -> Un
                 val figures = subject.figures(value, units)
                 val degrees = subject == Subject.Temperature
                 val high = big
+                val highPx = with(LocalDensity.current) { high.dp.toPx() }
+                val numeralPath = remember(numeral, figures, degrees, highPx) { numeral.path(figures, degrees, highPx) }
                 Canvas(
                     Modifier.size((numeral.width(figures, degrees) * high).dp, high.dp).testTag("plume_value").semantics { contentDescription = subject.says(value, units) }
-                ) { drawPath(numeral.path(figures, degrees, size.height), at.ink) }
+                ) { drawPath(numeralPath, at.ink) }
                 RoomText(subject.unit(units), at, Face.LINE, Modifier.align(Alignment.Bottom).padding(start = 6.dp))
             }
             if (says != null) RoomText(
@@ -295,14 +309,16 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
     val turn by rememberUpdatedState(onTurn)
     val letters = min(at.lie.letters, 1.4f)
     val touch = LocalHapticFeedback.current
+    val view = LocalView.current
     val aside = rememberCoroutineScope()
     val sheet = remember { WashSheet(aside) }
     val label = roomStyle(at, Face.HOUR, 14f * letters)
     val strong = roomStyle(at, Face.TEMPERATURE, 16f * letters)
+    val ink = RiverInk.of(at.isPale)
     val under = remember(river, units, zone) { riverMarks(river.now, river.last, units, zone).map { (h, word) -> Triple(h, word, river.at(h.toFloat())?.let { river.subject.says(it.value, units) }.orEmpty()) } }
     val value = river.at((hour ?: river.rest).toFloat())?.let { riverWhen(river.subject, hour ?: river.rest, river.now, units, zone) + ", " + river.subject.says(it.value, units) + if (hour == null) "" else ", ${river.subject.says(it.low, units)} to ${river.subject.says(it.high, units)}" }.orEmpty()
     val peakWord = remember(river, units, zone) { river.peak?.let { "${river.subject.says(it.value, units)} at ${units.hourText(river.now + (it.hour * ENSEMBLE_HOUR).toLong(), zone)}" } }
-    Canvas(
+    Box(
         Modifier.fillMaxSize().clipToBounds().then(if (isHere) Modifier.testTag("plume_river") else Modifier)
             .pointerInput(river) {
                 val axis = RiverAxis(size.width / density, river.last, letters)
@@ -337,13 +353,21 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                     val first = slides ?: return@awaitEachGesture
                     if (held) touch.performHapticFeedback(HapticFeedbackType.LongPress)
                     val sure = held || holds
-                    if (sure) read(at(first.position.x))
+                    var ticked = was
+                    fun select(h: Int) {
+                        if (h != ticked) {
+                            ticked = h
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        read(h)
+                    }
+                    if (sure) select(at(first.position.x))
                     var last: PointerInputChange = first
                     // What is read is taken from the pages, up and down too.
                     val ended = drag(first.id) {
                         it.consume()
                         last = it
-                        if (sure || it.uptimeMillis - since > PlumeHand.WAITS) read(at(it.position.x))
+                        if (sure || it.uptimeMillis - since > PlumeHand.WAITS) select(at(it.position.x))
                     }
                     val flung = if (sure || !ended) 0 else PlumeHand.flung((last.position.x - down.position.x) / density, last.uptimeMillis - since)
                     if (flung != 0) {
@@ -372,5 +396,9 @@ private fun RiverView(at: RoomLie, low: Float, river: River, units: DisplayUnits
                 progressBarRangeInfo = ProgressBarRangeInfo((hour ?: 0).toFloat(), 0f..river.last.toFloat())
                 setProgress { to -> true.also { read(to.roundToInt().coerceIn(0, river.last).takeIf { h -> h > 0 }) } }
             }
-    ) { river(river, RiverInk.of(at.isPale), units, hour, marks.dp.toPx(), low.dp.toPx(), letters, measurer, label, strong, under, sheet, peakWord) }
+            .drawWithCache {
+                val geometry = RiverGeometry.build(river, ink, units, size, marks.dp.toPx(), low.dp.toPx(), letters, density, measurer, label, strong, under, peakWord)
+                onDrawBehind { drawRiver(geometry, hour, measurer, label, sheet) }
+            }
+    )
 }

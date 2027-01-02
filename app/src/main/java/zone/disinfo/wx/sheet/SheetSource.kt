@@ -25,6 +25,7 @@ import zone.disinfo.wx.city.press.DayAt
 import zone.disinfo.wx.city.press.DayLook
 import zone.disinfo.wx.city.press.DayPrint
 import zone.disinfo.wx.city.press.PictureCase
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.city.press.StripLand
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
@@ -46,6 +47,7 @@ internal class SheetSource(
     private val pictures: PictureCase = PictureCase.System,
     /** Those who read for the press, and one for what no picture waits for. */
     private val workers: (many: Int) -> ExecutorService = ::quiet,
+    private val programs: ProgramShelf? = null,
 ) : SceneSource {
     private val begun = System.nanoTime()
     private val readers = workers(READERS)
@@ -209,7 +211,7 @@ internal class SheetSource(
                 throw ChipRefused("$land was let go")
             }
         }
-        return Press(pack().press(Mind(), mine, wake), wake)
+        return Press(pack().press(Mind(), mine, programs, wake), wake)
     }
 
     /** The press asks only while it prints, and before that [Press] has seen to it that there is a lie. */

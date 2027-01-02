@@ -7,7 +7,8 @@ import org.json.JSONObject
 
 /** The drawn figures of the big number, as the web page has them. Everything is told in shares of their height. */
 internal class Numeral(text: String) {
-    private class Figure(val width: Float, val outlines: List<FloatArray>)
+    private class Contour(val startX: Float, val startY: Float, val curves: FloatArray)
+    private class Figure(val width: Float, val outlines: List<Contour>)
 
     private val figures: Map<Char, Figure>
     private val gaps: Map<String, Float>
@@ -17,7 +18,13 @@ internal class Numeral(text: String) {
         val g = all.getJSONObject("g")
         figures = g.keys().asSequence().associate { name ->
             val a = g.getJSONArray(name)
-            name[0] to Figure(a.getDouble(0).toFloat() / HIGH, List(a.length() - 1) { i -> a.getString(i + 1).split(' ', ',').map { it.toFloat() / 10 / HIGH }.toFloatArray() })
+            name[0] to Figure(
+                a.getDouble(0).toFloat() / HIGH,
+                List(a.length() - 1) { i ->
+                    val o = a.getString(i + 1).split(' ', ',').map { it.toFloat() / 10 / HIGH }.toFloatArray()
+                    Contour(o[0], o[1], curves(o))
+                },
+            )
         }
         val k = all.getJSONObject("k")
         gaps = k.keys().asSequence().associateWith { k.getDouble(it).toFloat() / HIGH }
@@ -54,8 +61,8 @@ internal class Numeral(text: String) {
     fun path(text: String, degrees: Boolean, high: Float): Path = Path().also { path ->
         lay(text, degrees) { f, x ->
             for (o in f.outlines) {
-                path.moveTo((x + o[0]) * high, o[1] * high)
-                val c = curves(o)
+                path.moveTo((x + o.startX) * high, o.startY * high)
+                val c = o.curves
                 for (i in c.indices step 6) path.cubicTo((x + c[i]) * high, c[i + 1] * high, (x + c[i + 2]) * high, c[i + 3] * high, (x + c[i + 4]) * high, c[i + 5] * high)
                 path.close()
             }
@@ -65,7 +72,9 @@ internal class Numeral(text: String) {
     companion object {
         private const val HIGH = 100f
         /** The point was never cut with the figures: a small leaning lozenge of the same knife. */
-        private val POINT = Figure(14.5f / HIGH, listOf(floatArrayOf(7f, 82.5f, 14.5f, 90.5f, 7.5f, 100.6f, 0f, 92.4f).map { it / HIGH }.toFloatArray()))
+        private val POINT = floatArrayOf(7f, 82.5f, 14.5f, 90.5f, 7.5f, 100.6f, 0f, 92.4f).map { it / HIGH }.toFloatArray().let { o ->
+            Figure(14.5f / HIGH, listOf(Contour(o[0], o[1], curves(o))))
+        }
         /** The cosine of the bend from which on a point is a corner. */
         private const val CORNER = .91f
         /** So many times longer than its neighbour a side is a straight stroke. */
@@ -114,6 +123,10 @@ internal class Numeral(text: String) {
         /** The room before the degree sign, by the figure it follows. */
         private val DEGREE = mapOf('0' to 4f, '1' to 7f, '2' to 6f, '3' to 6f, '4' to 6f, '5' to 7f, '6' to 9f, '7' to 6.5f, '8' to 5.5f, '9' to 4.5f)
 
-        fun of(context: Context) = Numeral(context.assets.open("page/digits.json").use { String(it.readBytes()) })
+        @Volatile private var cached: Numeral? = null
+
+        fun of(context: Context): Numeral = cached ?: synchronized(this) {
+            cached ?: Numeral(context.applicationContext.assets.open("page/digits.json").use { String(it.readBytes()) }).also { cached = it }
+        }
     }
 }

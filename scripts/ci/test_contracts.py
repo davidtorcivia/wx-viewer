@@ -109,11 +109,11 @@ class InstrumentationContractTest(unittest.TestCase):
                 found = re.search(r'^----- begin page-failed-example.jpg -----\n(.*?)^----- end page-failed-example.jpg -----$', run.stdout, re.M | re.S)
                 self.assertEqual(base64.b64decode(found.group(1)) if found else None, picture if code else None)
 
-    def test_the_press_lane_may_stand_apart_only_while_painted_pages_are_off_by_default(self):
-        # Whoever switches them on for everybody must first make the press lane one of those that hold back changes.
+    def test_painted_pages_are_always_on_and_press_workflow_covers_them(self):
+        # Owner directive (30 Dec 2026): painted pages are always on in every build; press.yml covers all painted-page paths.
         app = (HERE.resolve().parents[1] / 'app/src/main/java/zone/disinfo/wx/ui/WxApp.kt').read_text()
-        rule = 'fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =\n    settings.paintedMap ?: debug\n'
-        self.assertTrue(rule in app or 'press' in coverage.LANES)
+        rule = 'fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean = true'
+        self.assertTrue(rule in app)
 
     def test_the_app_s_press_is_held_against_the_web_without_a_device(self):
         root = HERE.resolve().parents[1]

@@ -406,8 +406,8 @@ internal class MapRain(
     private enum class Part { FLOW, MEAN, LOCAL }
 
     private companion object {
-        /** Scans at a time; the pictures themselves go over three connections. */
-        const val ATONCE = 3
+        /** Scans at a time; multiplexed over shared HTTP/2 connection pool. */
+        const val ATONCE = 6
         /** Seconds in which the server may still find the motion of a scan. */
         const val YOUNG = 900
     }

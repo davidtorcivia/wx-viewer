@@ -76,8 +76,8 @@ internal class PaintHairs(val data: ByteBuffer, val corners: Int, val count: Int
         /** dp of half a width that fill a byte. */
         private const val BROAD = 4f
 
-        /** dp from one square of the dice to the next. */
-        fun seed(zoom: Double) = line(zoom, 4.0, 5.2, 6.0, 6.6)
+        /** dp from one square of the dice to the next, adapting cleanly across regional and street zooms. */
+        fun seed(zoom: Double) = line(zoom, 4.0, 5.2, 6.0, 6.4, 9.0, 8.2, 11.0, 10.5)
         /** How much longer they are nearer the ground. */
         fun longer(zoom: Double) = line(zoom, 4.0, 1.0, 6.0, 1.35, 9.0, 1.8).toFloat()
 

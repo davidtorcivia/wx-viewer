@@ -59,6 +59,8 @@ def kind(name):
         return "cities"
     if QUICK.match(name):
         return "cities, laid open"
+    if LOOK.match(name):
+        return "first pictures of the cities"
     if SETTING.match(name):
         return "settings"
     if name.startswith("assets/"):

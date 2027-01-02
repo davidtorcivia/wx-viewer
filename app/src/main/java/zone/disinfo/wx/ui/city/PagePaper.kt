@@ -43,20 +43,50 @@ internal val EDGE = Color(53, 50, 45, 140)
 /** Ink on paper, and the blue of the number there. */
 internal val SUMI = Color(0xff071426)
 internal val NUMBER = Color(0xff1e426c)
+internal val DAY_RULE = Color(53, 50, 45, 158)
+
+/** Aizome indigo-dyed night paper tokens shared across sheets, walls, and rooms. */
+internal val NIGHT_PAPER = Color(0xff202c39)
+internal val NIGHT_CARD = Color(0xff2a3745)
+internal val NIGHT_WALL = Color(0xff1b2633)
+internal val NIGHT_MARGIN = Color(0xff273545)
+internal val NIGHT_EDGE = Color(243, 236, 216, 62)
+internal val NIGHT_INK = Color(0xfff3ecd8)
+internal val NIGHT_NUMBER = Color(0xff9cc0e6)
+internal val NIGHT_RULE = Color(243, 236, 216, 96)
 
 internal val WordInk.colour get() = Color(red, green, blue)
 
-/** The fibres of the paper, laid over any of its colours; null for the moment in which they are read. */
+/** Process-wide cache of decoded paper fibres and density-scaled shader brushes. */
+internal object PaperFibres {
+    @Volatile private var sheet: androidx.compose.ui.graphics.ImageBitmap? = null
+    private val brushes = java.util.concurrent.ConcurrentHashMap<Int, Brush>()
+
+    fun peek(density: Float): Brush? = brushes[density.toBits()]
+
+    fun load(context: android.content.Context, density: Float): Brush? {
+        val key = density.toBits()
+        brushes[key]?.let { return it }
+        val bitmap = sheet ?: synchronized(this) {
+            sheet ?: context.applicationContext.assets.open("page/paper.webp").use(BitmapFactory::decodeStream)?.asImageBitmap()?.also { sheet = it }
+        } ?: return null
+        return brushes.getOrPut(key) {
+            val shader = ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated)
+            shader.setLocalMatrix(Matrix().apply { setScale(SHEET * density / bitmap.width, SHEET * density / bitmap.height) })
+            ShaderBrush(shader)
+        }
+    }
+}
+
+/** The fibres of the paper, laid over any of its colours; immediate if preloaded, else loaded once off Main. */
 @Composable
 internal fun rememberFibres(): Brush? {
     val context = LocalContext.current
     val density = LocalDensity.current.density
-    val fibres by produceState<Brush?>(null, density) {
-        value = withContext(Dispatchers.IO) {
-            val sheet = context.assets.open("page/paper.webp").use(BitmapFactory::decodeStream) ?: return@withContext null
-            val shader = ImageShader(sheet.asImageBitmap(), TileMode.Repeated, TileMode.Repeated)
-            shader.setLocalMatrix(Matrix().apply { setScale(SHEET * density / sheet.width, SHEET * density / sheet.height) })
-            ShaderBrush(shader)
+    val initial = PaperFibres.peek(density)
+    val fibres by produceState(initial, density) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { PaperFibres.load(context, density) }
         }
     }
     return fibres

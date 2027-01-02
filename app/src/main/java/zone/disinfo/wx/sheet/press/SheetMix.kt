@@ -280,7 +280,11 @@ internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val tol
     /** Sun, moon, and their light on the water: where, and how strong. Null: under, or hidden. */
     class Shine(val x: Double, val y: Double, val strength: Double, val onWater: Double)
 
-    val stars: Double get() = sky * sm((-4 - hour.sun) / 8)
+    val stars: Double get() {
+        val m = hour.moon
+        val moonDim = if (m != null) 1.0 - 0.45 * m.lit.toDouble() else 1.0
+        return sky * sm((-4 - hour.sun) / 8) * moonDim * (1.0 - hour.smoke * 0.85)
+    }
 
     val sun: Shine?
         get() {

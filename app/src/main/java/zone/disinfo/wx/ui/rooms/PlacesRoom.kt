@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -131,12 +132,29 @@ internal fun OpenPage(title: String, done: String, onDone: () -> Unit, tag: Stri
 }
 
 /** What hangs on the wall for one place, from what is saved of it, and what it was made of. */
-private class Print(val of: Any, val picture: Bitmap?, val line: String)
+private class Print(val of: Any, val image: ImageBitmap?, val width: Int, val height: Int, val luma: IntArray?, val line: String)
 
 /** The prints that hung last, so that a wall that is opened again hangs at once. A few small pictures, and no more. */
 private val hung = LruCache<String, Print>(8)
 
 private const val QUARTER = 900_000L
+private const val LUMA_GRID = 12
+
+/** Samples a coarse luminance grid off the main thread so [Hanging] never calls [Bitmap.getPixel] during draw. */
+private fun sampleLuma(picture: Bitmap): IntArray {
+    val grid = IntArray(LUMA_GRID * LUMA_GRID)
+    val w = picture.width
+    val h = picture.height
+    for (gy in 0 until LUMA_GRID) {
+        val py = ((gy + .5f) / LUMA_GRID * h).toInt().coerceIn(0, h - 1)
+        for (gx in 0 until LUMA_GRID) {
+            val px = ((gx + .5f) / LUMA_GRID * w).toInt().coerceIn(0, w - 1)
+            val c = picture.getPixel(px, py)
+            grid[gy * LUMA_GRID + gx] = ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+        }
+    }
+    return grid
+}
 
 @Composable
 private fun rememberPrint(state: WxState, place: Place): Print? {
@@ -149,7 +167,10 @@ private fun rememberPrint(state: WxState, place: Place): Print? {
             val now = System.currentTimeMillis()
             val of = listOf(place.lat, place.lon, forecast?.fetchedAt, forecast?.observation, now / QUARTER, units)
             hung[place.id]?.takeIf { it.of == of } ?: pageStory(place, forecast, null, emptyList(), units, now).let { story ->
-                Print(of, roomStill(context, place, story.sky), if (forecast == null) "" else story.stops.firstOrNull()?.headline?.joinToString(" ").orEmpty()).also { hung.put(place.id, it) }
+                val bmp = roomStill(context, place, story.sky)
+                val luma = bmp?.let(::sampleLuma)
+                val image = bmp?.asImageBitmap()
+                Print(of, image, bmp?.width ?: 0, bmp?.height ?: 0, luma, if (forecast == null) "" else story.stops.firstOrNull()?.headline?.joinToString(" ").orEmpty()).also { hung.put(place.id, it) }
             }
         }
     }
@@ -226,9 +247,13 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
     val print = rememberPrint(state, place)
     val numeral = remember { Numeral.of(context) }
     val fibres = rememberFibres()
+    val density = LocalDensity.current
     val dark = Wx.colors.dark
     val temperature = (if (place.id == state.place?.id) state.forecast?.observation?.tempF else null) ?: state.placeTemperatures[place.id]
     val degrees = temperature?.let { units.toTemp(it).roundToInt() }
+    val highDp = if (frame.width > 200) if (frame.height > 250) 62 else 50 else if (frame.width > 136) 40 else 32
+    val highPx = with(density) { highDp.dp.toPx() }
+    val numeralPath = remember(numeral, degrees, highPx) { degrees?.let { numeral.path(it, highPx) } }
     // A temperature that is not of now says so, as it did beside the name.
     val line = listOfNotNull(print?.line?.takeIf { it.isNotEmpty() }, state.placeTemperatureLabels[place.id]).joinToString(", ")
     Column(
@@ -237,21 +262,19 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
     ) {
         Canvas(Modifier.fillMaxWidth().height(frame.height.dp)) {
             val rim = 6.dp.toPx()
-            print(Rect(Offset.Zero, size))
+            print(Rect(Offset.Zero, size), dark)
             val inside = Size(size.width - 2 * rim, size.height - 2 * rim)
-            val picture = print?.picture
-            if (picture != null) {
-                val (x, y, right, low) = crop(picture.width to picture.height, inside.width to inside.height)
-                drawImage(picture.asImageBitmap(), IntOffset(x.roundToInt(), y.roundToInt()), IntSize((right - x).toInt(), (low - y).toInt()), IntOffset(rim.roundToInt(), rim.roundToInt()), IntSize(inside.width.roundToInt(), inside.height.roundToInt()), filterQuality = FilterQuality.Medium)
+            val image = print?.image
+            if (image != null) {
+                val (x, y, right, low) = crop(print.width to print.height, inside.width to inside.height)
+                drawImage(image, IntOffset(x.roundToInt(), y.roundToInt()), IntSize((right - x).toInt(), (low - y).toInt()), IntOffset(rim.roundToInt(), rim.roundToInt()), IntSize(inside.width.roundToInt(), inside.height.roundToInt()), filterQuality = FilterQuality.Medium)
             } else translate(rim, rim) { paper(if (dark) NIGHT_SKY else WALL, fibres, size = inside) }
-            if (degrees != null) {
-                val high = (if (frame.width > 200) if (frame.height > 250) 62 else 50 else if (frame.width > 136) 40 else 32).dp.toPx()
-                val path = numeral.path(degrees, high)
-                val left = inside.width - 8.dp.toPx() - numeral.width(degrees) * high
-                val (pale, mixed) = if (picture == null) dark to false else behind(picture, inside, Rect(left, 8.dp.toPx(), inside.width - 8.dp.toPx(), 8.dp.toPx() + high))
+            if (degrees != null && numeralPath != null) {
+                val left = inside.width - 8.dp.toPx() - numeral.width(degrees) * highPx
+                val (pale, mixed) = if (image == null || print.luma == null) dark to false else behind(print.luma, print.width, print.height, inside, Rect(left, 8.dp.toPx(), inside.width - 8.dp.toPx(), 8.dp.toPx() + highPx))
                 translate(rim + left, rim + 8.dp.toPx()) {
-                    drawPath(path, if (pale) SUMI else PAPER, if (mixed) .6f else .2f, Stroke((if (mixed) 4 else 2).dp.toPx(), join = StrokeJoin.Round))
-                    drawPath(path, if (pale) PAPER else SUMI)
+                    drawPath(numeralPath, if (pale) SUMI else PAPER, if (mixed) .6f else .2f, Stroke((if (mixed) 4 else 2).dp.toPx(), join = StrokeJoin.Round))
+                    drawPath(numeralPath, if (pale) PAPER else SUMI)
                 }
             }
         }
@@ -260,18 +283,27 @@ private fun Hanging(state: WxState, place: Place, frame: Frame, words: Float, on
     }
 }
 
-/** Whether the picture is dark behind the degrees, which stand at [place] of a frame [inside] large, and whether it is both dark and light there. */
-private fun behind(picture: Bitmap, inside: Size, place: Rect): Pair<Boolean, Boolean> {
-    val (x, y, right) = crop(picture.width to picture.height, inside.width to inside.height)
+/** Whether the picture is dark behind the degrees, using its pre-sampled off-Main luminance grid. */
+private fun behind(luma: IntArray, width: Int, height: Int, inside: Size, place: Rect): Pair<Boolean, Boolean> {
+    if (width <= 0 || height <= 0 || inside.width <= 0f) return false to false
+    val (x, y, right) = crop(width to height, inside.width to inside.height)
     val scale = (right - x) / inside.width
-    val lights = ArrayList<Int>()
+    var sum = 0
+    var minL = 255
+    var maxL = 0
+    var count = 0
     for (i in 0 until 6) for (j in 0 until 4) {
-        val c = picture.getPixel(
-            (x + (place.left + place.width * (i + .5f) / 6) * scale).toInt().coerceIn(0, picture.width - 1), (y + (place.top + place.height * (j + .5f) / 4) * scale).toInt().coerceIn(0, picture.height - 1),
-        )
-        lights += ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+        val px = (x + (place.left + place.width * (i + .5f) / 6) * scale) / width
+        val py = (y + (place.top + place.height * (j + .5f) / 4) * scale) / height
+        val gx = (px * LUMA_GRID).toInt().coerceIn(0, LUMA_GRID - 1)
+        val gy = (py * LUMA_GRID).toInt().coerceIn(0, LUMA_GRID - 1)
+        val v = luma[gy * LUMA_GRID + gx]
+        sum += v
+        if (v < minL) minL = v
+        if (v > maxL) maxL = v
+        count++
     }
-    return (lights.average() < MIDDLE) to (lights.min() < MIDDLE - 40 && lights.max() > MIDDLE + 40)
+    return (sum.toDouble() / count < MIDDLE) to (minL < MIDDLE - 40 && maxL > MIDDLE + 40)
 }
 
 /** Dark letters and pale ones are read equally well on a grey as light as this. */

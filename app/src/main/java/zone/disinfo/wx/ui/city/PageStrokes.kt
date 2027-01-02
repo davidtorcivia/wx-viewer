@@ -1,8 +1,8 @@
 package zone.disinfo.wx.ui.city
 
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
@@ -61,7 +61,7 @@ internal class PagePull(open: Boolean = false) {
 
     /** It lets go with [speed] upwards, dp a millisecond. A slow stroke counts by its way: a finger's breadth is meant. */
     fun release(scope: CoroutineScope, speed: Float) =
-        go(scope, if (abs(speed) > .3f) speed > 0 else if (open) (1 - at) * high < FINGER else at * high > FINGER, abs(speed))
+        go(scope, if (abs(speed) > .3f) speed > 0 else if (open) (1 - at) * high < FINGER else at * high > FINGER, speed)
 
     fun go(scope: CoroutineScope, to: Boolean, speed: Float = 0f) {
         open = to
@@ -69,13 +69,22 @@ internal class PagePull(open: Boolean = false) {
         running?.cancel()
         running = scope.launch {
             val end = if (to) 1f else 0f
-            if (still) at = end else animate(at, end, animationSpec = tween((420 - speed * 120).coerceIn(220f, 420f).toInt(), easing = EASE)) { v, _ -> at = v }
+            if (still) {
+                at = end
+            } else {
+                val velocity = if (high > 0f) (speed * 1000f / high).coerceIn(-6f, 6f) else 0f
+                animate(
+                    initialValue = at,
+                    targetValue = end,
+                    initialVelocity = velocity,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                ) { v, _ -> at = v.coerceIn(0f, 1f) }
+            }
         }
     }
 
     private companion object {
         const val FINGER = 36f
-        val EASE = CubicBezierEasing(.22f, .8f, .24f, 1f)
     }
 }
 

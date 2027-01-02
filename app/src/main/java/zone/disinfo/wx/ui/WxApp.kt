@@ -11,19 +11,15 @@ import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -38,19 +34,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -71,8 +62,8 @@ import kotlinx.coroutines.launch
 import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
-import zone.disinfo.wx.city.press.AssetStock
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.location.LocationAccess
 import zone.disinfo.wx.map.screen.MapDoors
 import zone.disinfo.wx.map.screen.MapFrame
@@ -85,11 +76,13 @@ import zone.disinfo.wx.ui.city.PageLie
 import zone.disinfo.wx.ui.city.PageNotice
 import zone.disinfo.wx.ui.city.footSign
 import zone.disinfo.wx.ui.city.WarningTexts
-import zone.disinfo.wx.ui.city.hasCityPage
 import zone.disinfo.wx.ui.rooms.AlertsRoom
+import zone.disinfo.wx.ui.rooms.OpenPage
 import zone.disinfo.wx.ui.rooms.PlacesRoom
 import zone.disinfo.wx.ui.rooms.PlumesRoom
 import zone.disinfo.wx.ui.rooms.SettingsRoom
+import zone.disinfo.wx.ui.rooms.SheetWord
+import zone.disinfo.wx.ui.rooms.roomInk
 
 @Composable
 fun WxApp(
@@ -185,7 +178,6 @@ fun WxApp(
             else -> page = "Weather"
         }
     }
-    var heroSky by remember { mutableStateOf<HeroSky?>(null) }
     val sunUp by
         produceState(true, state.place, state.settings.themeMode) {
             val place = state.place
@@ -197,20 +189,16 @@ fun WxApp(
         }
     val painted =
         page == "Radar" && !showSettings && state.place != null && !plainRadar && !cannotPaint &&
-            radarLayer == null && radarTime == null && paintedMapWanted(state.settings)
-    // The weather of a place with a city: the same switch, and a page that has its own names, signs and row of pages.
-    var noPicture by remember(state.place?.id) { mutableStateOf(false) }
-    val hasCity = paintedMapWanted(state.settings) && !noPicture && state.place?.let { hasCityPage(it) } == true
+            radarLayer == null && radarTime == null
+    // Painted pages only: every place opens on its city print or regional land sheet.
+    val hasCity = state.place != null
     val cityPage = page == "Weather" && !showSettings && hasCity
-    // The other pages in the hand of that page, by the same switch.
-    val rooms = paintedMapWanted(state.settings)
-    val stock = LocalContext.current
-    LaunchedEffect(rooms) { if (rooms) AssetStock(stock).prepare() }
-    val room = rooms && (showSettings || state.place != null && page in listOf("Plumes", "Alerts"))
-    val whole = painted || cityPage || room
+    val plainRadarPage = page == "Radar" && !showSettings && !painted && state.place != null
+    val whole = !plainRadarPage
     var cityTop by remember { mutableStateOf(true) }
     var wantsDays by rememberSaveable { mutableStateOf(false) }
     val go = { title: String ->
+        WxDiag.log("nav", "tap_tab $page->$title showSettings=$showSettings")
         // A map link from Plumes picks the layer once; the tab always opens live radar.
         radarLayer = null
         radarTime = null
@@ -241,289 +229,216 @@ fun WxApp(
         state.settings.themeMode,
         sunUp,
         // The map is printed on the paper of the day or on that of the night, as the theme is.
-        if (painted) null else if (cityPage || room) cityTop else heroSky?.night,
+        if (painted || plainRadarPage) null else cityTop,
         toTheFoot = whole,
     ) {
-        Scaffold(
-            topBar = {
-                if (whole) return@Scaffold
-                val paper = heroSky?.color ?: MaterialTheme.colorScheme.surface
-                val ink = heroSky?.ink ?: MaterialTheme.colorScheme.onSurface
-                // Room for a name and its status at any text size, so the page stays put as statuses come and go.
-                val chipHeight =
-                    with(LocalDensity.current) { 17.sp.toDp() + 14.sp.toDp() + 12.dp }.coerceAtLeast(48.dp)
-                Column(Modifier.background(paper).statusBarsPadding()) {
-                    LaunchedEffect(state.place?.id, state.places) {
-                        val index = state.places.indexOfFirst { it.id == state.place?.id }
-                        if (index >= 0) placeScroll.animateScrollToItem(index)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(Modifier.weight(1f)) {
-                            LazyRow(
-                                Modifier.fillMaxWidth(),
-                                state = placeScroll,
-                                contentPadding =
-                                    PaddingValues(
-                                        start = 2.dp,
-                                        end = 28.dp,
-                                        top = 2.dp,
-                                        bottom = 2.dp,
-                                    ),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(state.places, key = { it.id }) { place ->
-                                    val selected = state.place?.id == place.id
-                                    val temp =
-                                        if (selected)
-                                            state.forecast?.observation?.tempF
-                                                ?: state.placeTemperatures[place.id]
-                                        else state.placeTemperatures[place.id]
-                                    val temperatureLabel =
-                                        if (selected) state.forecast?.temperatureLabel(state.cached)
-                                        else state.placeTemperatureLabels[place.id]
-                                    val color = if (selected) paper else ink
-                                    Row(
-                                        Modifier.heightIn(min = chipHeight)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (selected) ink else ink.copy(alpha = .06f)
-                                            )
-                                            .clickable(role = Role.Tab) { model.selectPlace(place.id) }
-                                            .semantics { this.selected = selected }
-                                            .padding(start = 6.dp, end = 13.dp, top = 6.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        Box(
-                                            Modifier.size(28.dp)
-                                                .background(temperatureColor(temp), CircleShape)
-                                        )
-                                        // Under the name rather than after the temperature: offline, every
-                                        // chip carries it, and one long row pushes other names off screen.
-                                        Column(Modifier.widthIn(max = 160.dp)) {
-                                            val status = temperatureLabel?.takeIf { temp != null }
-                                            WebText(
-                                                if (place.isCurrent)
-                                                    hereLabel(place.updatedAt, System.currentTimeMillis())
-                                                else place.name.substringBefore(','),
-                                                14f,
-                                                460,
-                                                color = color,
-                                                lineHeight = if (status == null) 14f * 1.35f else 17f,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            status?.let {
-                                                WebText(
-                                                    it,
-                                                    12.5f,
-                                                    460,
-                                                    color = color,
-                                                    lineHeight = 15f,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                        temp?.let {
-                                            WebText(
-                                                degrees(it, state.settings.displayUnits),
-                                                17f,
-                                                620,
-                                                color = color,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (placeScroll.canScrollForward)
-                                // Matches the strip: a fixed height moved the whole page as this came and went.
-                                Box(
-                                    Modifier.matchParentSize()
-                                        .wrapContentWidth(Alignment.End)
-                                        .width(20.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(paper.copy(alpha = 0f), paper)
-                                            )
-                                        )
-                                )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            IconButton(
-                                onClick = {
+        // Keep the heavy GL surfaces (living woodblock print & painted MapLibre map) alive and paused
+        // across tab / Settings transitions so returning to Weather or Radar is instant with zero GL teardown.
+        var cityMounted by remember { mutableStateOf(false) }
+        var mapMounted by remember { mutableStateOf(false) }
+        if (cityPage) cityMounted = true
+        if (painted) mapMounted = true
+        if (state.place == null) {
+            cityMounted = false
+            mapMounted = false
+        }
+        if (cannotPaint) mapMounted = false
+        val otherSurface = painted || plainRadarPage
+        // Keep Weather's SurfaceView alive behind Compose-only rooms if it was already on screen,
+        // but don't recreate it when coming from Radar into Plumes/Alerts/Settings.
+        var keepWeatherSurface by remember { mutableStateOf(false) }
+        if (cityPage) keepWeatherSurface = true
+        else if (otherSurface || state.place == null) keepWeatherSurface = false
+        val weatherSurfaceVisible = cityPage || keepWeatherSurface
+        LaunchedEffect(page, showSettings, showSearch, cityPage, painted, otherSurface, cityMounted, mapMounted) {
+            WxDiag.onRoute(page, showSettings, showSearch, cityPage, painted, otherSurface, cityMounted, mapMounted)
+        }
+
+        val content: @Composable (Modifier) -> Unit = { boxModifier ->
+            Box(boxModifier.fillMaxSize()) {
+                val activePlace = state.place
+                // Only hide Weather's SurfaceView when another SurfaceView (Radar) is active;
+                // opaque Compose rooms (Plumes, Alerts, Settings, Places) sit cleanly over it with zero EGL teardown!
+                if (activePlace != null && (cityPage || cityMounted)) {
+                    CityWeatherScreen(
+                        state,
+                        doors(activePlace),
+                        onNoPicture = {},
+                        onTop = { cityTop = it },
+                        active = cityPage,
+                        surfaceVisible = weatherSurfaceVisible,
+                    )
+                }
+                if (activePlace != null && !cannotPaint && (painted || mapMounted)) {
+                    PaintedMapScreen(
+                        state.settings.serverUrl,
+                        activePlace,
+                        timeZone = state.forecast?.timeZone ?: ZoneId.systemDefault().id,
+                        units = state.settings.displayUnits,
+                        nowcast = state.rainNowcast,
+                        doors =
+                            MapDoors(
+                                state.places,
+                                onPlace = { model.selectPlace(it.id) },
+                                onSearch = {
                                     model.search("")
                                     showSearch = true
                                 },
-                                modifier =
-                                    Modifier.size(48.dp)
-                                        .background(ink.copy(alpha = .06f), CircleShape)
-                                        .testTag("find_place"),
-                            ) {
-                                Icon(Icons.Outlined.Search, "Find a place", Modifier.size(22.dp), tint = ink)
-                            }
-                            IconButton(
-                                onClick = { showSettings = true },
-                                modifier = Modifier.size(48.dp).testTag("settings"),
-                            ) {
-                                Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp), tint = ink)
-                            }
-                        }
-                    }
-                    // Settings and Alerts explain this beside their own location controls.
-                    if (!showSettings && page != "Alerts")
-                        LocationStatus(state, ink, hideLocationProblem, onLocate) {
-                            hideLocationProblem = true
-                        }
-                    Box(Modifier.fillMaxWidth().height(2.dp)) {
-                        if (state.loading)
-                            LinearProgressIndicator(
-                                Modifier.fillMaxSize(),
-                                color = ink,
-                                trackColor = ink.copy(alpha = .15f),
-                            )
-                    }
-                }
-            },
-            bottomBar = {
-                if (!showSettings && !cityPage && !room) {
-                    if (painted) MapTabs(page, go) else WxNavigationBar(page, go)
-                }
-            },
-        ) { padding ->
-            // The map is the whole screen: it runs on behind the system's bars and the page words.
-            Box(if (whole) Modifier else Modifier.padding(padding)) {
-                pageStates.SaveableStateProvider(
-                    if (showSettings) "settings"
-                    else if (painted) "${state.place?.id}:PaintedMap"
-                    else if (cityPage) "${state.place?.id}:City"
-                    else "${state.place?.id}:$page"
-                ) {
-                    when {
-                        showSettings && rooms ->
-                            SettingsRoom(state, model, { showSettings = false }, { cityTop = it }, locate, cannotPaint) { refusedIn = 0 }
-                        showSettings ->
-                            SettingsScreen(
-                                state,
-                                model,
-                                onClose = { showSettings = false },
                                 onLocate = locate,
-                                cannotPaint = cannotPaint,
-                                onPaint = { refusedIn = 0 },
-                            )
-                        room && page == "Alerts" -> {
-                            AlertsRoom(state, model, doors(state.place!!), { cityTop = it }, onEnableNotifications, onEnableBackgroundLocation, locate) { showWarnings = true }
-                            if (showWarnings) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) { WarningTexts(state) { showWarnings = false } }
-                        }
-                        page == "Alerts" -> {
-                            AlertsScreen(
-                                state,
-                                model,
-                                onEnableNotifications,
-                                onEnableBackgroundLocation,
-                                onLocate = locate,
-                                onOpenWarnings = {
-                                    showWarnings = true
-                                    if (!hasCity) page = "Weather"
+                                onSettings = { showSettings = true },
+                                onLayer = {
+                                    radarLayer = it
+                                    plainRadar = true
                                 },
-                            )
-                            if (showWarnings) WarningTexts(state) { showWarnings = false }
-                        }
-                        state.place == null ->
-                            Column(
-                                Modifier.padding(28.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
-                            ) {
-                                Text(
-                                    "Weather, wherever you are",
-                                    style = MaterialTheme.typography.headlineLarge,
+                            ),
+                        onRefused = { refusedIn = android.os.Process.myPid() },
+                        modifier = Modifier.zIndex(if (painted) 1f else -1f),
+                        locating = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true },
+                        active = painted,
+                    )
+                }
+                if (!cityPage && !painted) {
+                    pageStates.SaveableStateProvider(
+                        if (showSettings) "settings" else "${state.place?.id}:$page"
+                    ) {
+                        when {
+                            showSettings ->
+                                SettingsRoom(state, model, { showSettings = false }, { cityTop = it }, locate, cannotPaint) { refusedIn = 0 }
+                            state.place == null ->
+                                OpenPage("WX Viewer", "Find a place", { showSearch = true }, "empty_places_screen") {
+                                    WebText(
+                                        "Weather,\nwherever you are",
+                                        31f,
+                                        580,
+                                        Modifier.padding(top = 14.dp, bottom = 22.dp),
+                                        roomInk,
+                                        35f,
+                                        letterSpacing = -.012f,
+                                    )
+                                    WebText("Save a place to begin.", 17f, 460, Modifier.padding(bottom = 18.dp), roomInk)
+                                    SheetWord("Find a place", "find_place") { showSearch = true }
+                                    SheetWord("Use my location", "locate_place") { locate() }
+                                }
+                            page == "Alerts" -> {
+                                AlertsRoom(state, model, doors(state.place!!), { cityTop = it }, onEnableNotifications, onEnableBackgroundLocation, locate) { showWarnings = true }
+                                if (showWarnings) WarningTexts(state) { showWarnings = false }
+                            }
+                            page == "Radar" ->
+                                RadarScreen(
+                                    state.settings.serverUrl,
+                                    state.place!!,
+                                    radarLayer,
+                                    radarTime,
+                                    onLocate = locate,
+                                    timeZone = state.forecast?.timeZone ?: "UTC",
+                                    displayUnits = state.settings.displayUnits,
                                 )
-                                Text("Save a place to begin")
-                                Button(onClick = { showSearch = true }) { Text("Find a place") }
+                            page == "Plumes" -> PlumesRoom(state, doors(state.place!!), { cityTop = it }) { layer, time ->
+                                radarLayer = layer
+                                radarTime = time
+                                page = "Radar"
                             }
-                        painted ->
-                            PaintedMapScreen(
-                                state.settings.serverUrl,
-                                state.place!!,
-                                timeZone = state.forecast?.timeZone ?: ZoneId.systemDefault().id,
-                                units = state.settings.displayUnits,
-                                nowcast = state.rainNowcast,
-                                doors =
-                                    MapDoors(
-                                        state.places,
-                                        onPlace = { model.selectPlace(it.id) },
-                                        onSearch = {
-                                            model.search("")
-                                            showSearch = true
-                                        },
-                                        onLocate = locate,
-                                        onSettings = { showSettings = true },
-                                        onLayer = {
-                                            radarLayer = it
-                                            plainRadar = true
-                                        },
-                                    ),
-                                onRefused = { refusedIn = android.os.Process.myPid() },
-                                locating = locationState(state, hideLocationProblem, onLocate) { hideLocationProblem = true },
-                            )
-                        page == "Radar" ->
-                            RadarScreen(
-                                state.settings.serverUrl,
-                                state.place!!,
-                                radarLayer,
-                                radarTime,
-                                onLocate = locate,
-                                timeZone = state.forecast?.timeZone ?: "UTC",
-                                displayUnits = state.settings.displayUnits,
-                            )
-                        room && page == "Plumes" -> PlumesRoom(state, doors(state.place!!), { cityTop = it }) { layer, time ->
-                            radarLayer = layer
-                            radarTime = time
-                            page = "Radar"
                         }
-                        page == "Plumes" ->
-                            PlumeScreen(
-                                state.settings.serverUrl,
-                                state.place!!,
-                                state.settings.displayUnits,
-                                onOpenMap = { layer, time ->
-                                    radarLayer = layer
-                                    radarTime = time
-                                    page = "Radar"
-                                },
-                                networkAvailability = state.networkAvailability,
-                                forecastStation = state.forecast?.station,
-                                timeZone = state.forecast?.timeZone,
-                            )
-                        cityPage ->
-                            CityWeatherScreen(
-                                state,
-                                doors(state.place!!),
-                                onNoPicture = { noPicture = true },
-                                onTop = { cityTop = it },
-                            )
-                        else ->
-                            WebWeatherScreen(
-                                state,
-                                model::refreshFromGesture,
-                                onOpenRadar = {
-                                    radarLayer = null
-                                    radarTime = null
-                                    plainRadar = false
-                                    page = "Radar"
-                                },
-                                onFullPlumes = { page = "Plumes" },
-                                onSky = { heroSky = it },
-                                showWarnings = showWarnings,
-                                onWarningsShown = { showWarnings = false },
-                            )
                     }
+                }
+                if (painted) {
+                    Box(Modifier.align(Alignment.BottomCenter).zIndex(2f)) { MapTabs(page, go) }
                 }
             }
+        }
+
+        if (whole) {
+            content(Modifier)
+        } else {
+            Scaffold(
+                topBar = {
+                    val paper = MaterialTheme.colorScheme.surface
+                    val ink = MaterialTheme.colorScheme.onSurface
+                    val chipHeight =
+                        with(LocalDensity.current) { 17.sp.toDp() + 14.sp.toDp() + 12.dp }.coerceAtLeast(48.dp)
+                    Column(Modifier.background(paper).statusBarsPadding()) {
+                        LaunchedEffect(state.place?.id, state.places) {
+                            val index = state.places.indexOfFirst { it.id == state.place?.id }
+                            if (index >= 0) placeScroll.animateScrollToItem(index)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                LazyRow(
+                                    Modifier.fillMaxWidth(),
+                                    state = placeScroll,
+                                    contentPadding = PaddingValues(start = 2.dp, end = 28.dp, top = 2.dp, bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(state.places, key = { it.id }) { place ->
+                                        val selected = state.place?.id == place.id
+                                        val temp =
+                                            if (selected) state.forecast?.observation?.tempF ?: state.placeTemperatures[place.id]
+                                            else state.placeTemperatures[place.id]
+                                        val temperatureLabel =
+                                            if (selected) state.forecast?.temperatureLabel(state.cached)
+                                            else state.placeTemperatureLabels[place.id]
+                                        val color = if (selected) paper else ink
+                                        Row(
+                                            Modifier.heightIn(min = chipHeight)
+                                                .clip(CircleShape)
+                                                .background(if (selected) ink else ink.copy(alpha = .06f))
+                                                .clickable(role = Role.Tab) { model.selectPlace(place.id) }
+                                                .semantics { this.selected = selected }
+                                                .padding(start = 6.dp, end = 13.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Box(Modifier.size(28.dp).background(temperatureColor(temp), CircleShape))
+                                            Column(Modifier.widthIn(max = 160.dp)) {
+                                                val status = temperatureLabel?.takeIf { temp != null }
+                                                WebText(
+                                                    if (place.isCurrent) hereLabel(place.updatedAt, System.currentTimeMillis())
+                                                    else place.name.substringBefore(','),
+                                                    14f, 460, color = color,
+                                                    lineHeight = if (status == null) 14f * 1.35f else 17f,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                )
+                                                status?.let {
+                                                    WebText(it, 12.5f, 460, color = color, lineHeight = 15f, maxLines = 1)
+                                                }
+                                            }
+                                            temp?.let {
+                                                WebText(degrees(it, state.settings.displayUnits), 17f, 620, color = color, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (placeScroll.canScrollForward)
+                                    Box(
+                                        Modifier.matchParentSize()
+                                            .wrapContentWidth(Alignment.End)
+                                            .width(20.dp)
+                                            .background(Brush.horizontalGradient(listOf(paper.copy(alpha = 0f), paper)))
+                                    )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                IconButton(
+                                    onClick = { model.search(""); showSearch = true },
+                                    modifier = Modifier.size(48.dp).background(ink.copy(alpha = .06f), CircleShape).testTag("find_place"),
+                                ) { Icon(Icons.Outlined.Search, "Find a place", Modifier.size(22.dp), tint = ink) }
+                                IconButton(
+                                    onClick = { showSettings = true },
+                                    modifier = Modifier.size(48.dp).testTag("settings"),
+                                ) { Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp), tint = ink) }
+                            }
+                        }
+                        LocationStatus(state, ink, hideLocationProblem, onLocate) { hideLocationProblem = true }
+                        Box(Modifier.fillMaxWidth().height(2.dp)) {
+                            if (state.loading) LinearProgressIndicator(Modifier.fillMaxSize(), color = ink, trackColor = ink.copy(alpha = .15f))
+                        }
+                    }
+                },
+                bottomBar = { WxNavigationBar(page, go) },
+            ) { padding -> content(Modifier.padding(padding)) }
         }
         if (showSearch) {
             val shut = {
@@ -534,7 +449,7 @@ fun WxApp(
                 shut()
                 locate()
             }
-            if (rooms) PlacesRoom(state, model, shut, find) else SearchDialog(state, model, onDismiss = shut, onLocate = find)
+            PlacesRoom(state, model, shut, find)
         }
         if (locationConsent)
             AlertDialog(
@@ -563,9 +478,8 @@ fun WxApp(
     }
 }
 
-/** On in debug builds; elsewhere only for those who have switched it on. */
-internal fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean =
-    settings.paintedMap ?: debug
+/** Painted pages are always on across all builds (debug, preview, and release). */
+internal fun paintedMapWanted(settings: AppSettings, debug: Boolean = BuildConfig.DEBUG): Boolean = true
 
 /** Remembers which weather server the person agreed to send their position to. */
 private class LocationConsent(context: Context) {
@@ -733,117 +647,6 @@ private fun WxNavigationBar(page: String, onSelect: (String) -> Unit) {
             val x = position * cell + (position - .5f) * gap
             clipRect(top = line) {
                 drawCircle(if (colors.dark) colors.advisory else colors.ink, radius, Offset(x, line))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchDialog(
-    state: WxState,
-    model: WxViewModel,
-    onDismiss: () -> Unit,
-    onLocate: () -> Unit,
-) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    val colors = Wx.colors
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        DialogBars(colors.dark)
-        Column(
-            Modifier.fillMaxSize()
-                .background(colors.paper)
-                .safeDrawingPadding()
-                .padding(horizontal = 16.dp)
-        ) {
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                WebText(
-                    "Find a place",
-                    26.5f,
-                    580,
-                    Modifier.weight(1f).semantics { heading() },
-                    lineHeight = 34f,
-                )
-                TextButton(onClick = onDismiss) { WebText("Done", 16f, 620) }
-            }
-            OutlinedTextField(
-                query,
-                {
-                    query = it
-                    model.search(it)
-                },
-                label = { Text("City, ZIP or street address") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(21.dp)) },
-                keyboardOptions =
-                    KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        imeAction = ImeAction.Search,
-                    ),
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .padding(top = 12.dp)
-                        .focusRequester(focus)
-                        .testTag("place_search"),
-            )
-            // In here, after the field: the dialog composes later than the screen that opens it.
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .heightIn(min = 56.dp)
-                    .clickable(role = Role.Button, onClick = onLocate),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Icon(Icons.Outlined.MyLocation, null, Modifier.size(22.dp), tint = colors.ink)
-                WebText("Use my location", 17f, 600)
-            }
-            HorizontalDivider(color = colors.rule)
-            // Reserves its height, so results do not jump when the bar goes away.
-            Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if (state.searching)
-                    LinearProgressIndicator(Modifier.fillMaxSize(), trackColor = colors.sunk)
-            }
-            val searched = query.trim().length >= 2 && !state.searching
-            val message =
-                state.searchError
-                    ?: if (searched && state.searchResults.isEmpty())
-                        "No places match \u201c${query.trim()}\u201d. Try a nearby city or a ZIP code."
-                    else null
-            message?.let {
-                WebText(
-                    it,
-                    15.5f,
-                    modifier =
-                        Modifier.padding(vertical = 18.dp).semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    color =
-                        if (state.searchError != null) MaterialTheme.colorScheme.error
-                        else colors.inkSoft,
-                    lineHeight = 21f,
-                )
-            }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                items(state.searchResults, key = { it.id }) { place ->
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .clickable(role = Role.Button) {
-                                model.addPlace(place)
-                                onDismiss()
-                            }
-                            .heightIn(min = 64.dp)
-                            .padding(vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        WebText(place.name.substringBefore(','), 18f, 600)
-                        val region = place.name.substringAfter(',', "").trim()
-                        if (region.isNotBlank()) WebText(region, 14.5f, color = colors.inkSoft)
-                    }
-                    HorizontalDivider(color = colors.rule)
-                }
             }
         }
     }

@@ -105,30 +105,57 @@ object WeatherParser {
         val start = hourly.number("start") ?: return emptyList()
         val step = hourly.number("step") ?: return emptyList()
         if (epochMillis(start * 1000) == null || step < 60 || step > 86_400) return emptyList()
-        val names =
-            listOf("tmp", "dpt", "wind", "gust", "dir", "cloud", "qpf", "snow", "snowflag", "dbz")
-        val size = names.maxOf { hourly.optJSONArray(it)?.length() ?: 0 }.coerceAtMost(500)
-        fun value(name: String, i: Int) = hourly.optJSONArray(name).number(i)
+        // Hoist all JSONArray and range lookups outside the per-hour loop (avoiding ~4,300 hash lookups).
+        val tmp = hourly.optJSONArray("tmp")
+        val dpt = hourly.optJSONArray("dpt")
+        val wind = hourly.optJSONArray("wind")
+        val gust = hourly.optJSONArray("gust")
+        val dir = hourly.optJSONArray("dir")
+        val cloud = hourly.optJSONArray("cloud")
+        val qpf = hourly.optJSONArray("qpf")
+        val snow = hourly.optJSONArray("snow")
+        val snowflag = hourly.optJSONArray("snowflag")
+        val dbz = hourly.optJSONArray("dbz")
+        val thunder = hourly.optJSONArray("thunder")
+        val tmpSpread = OutlookParser.spreadArrays(hourly, "tmp")
+        val windSpread = OutlookParser.spreadArrays(hourly, "wind")
+        val size =
+            maxOf(
+                tmp?.length() ?: 0,
+                dpt?.length() ?: 0,
+                wind?.length() ?: 0,
+                gust?.length() ?: 0,
+                dir?.length() ?: 0,
+                cloud?.length() ?: 0,
+                qpf?.length() ?: 0,
+                snow?.length() ?: 0,
+                snowflag?.length() ?: 0,
+                dbz?.length() ?: 0,
+            ).coerceAtMost(500)
         // A missing temperature must not hide the precipitation or wind for that hour.
-        return (0 until size).mapNotNull { i ->
-            val at = epochMillis((start + i * step) * 1000) ?: return@mapNotNull null
-            WeatherHour(
-                timeMillis = at,
-                tempF = value("tmp", i),
-                dewpointF = value("dpt", i),
-                windMph = value("wind", i),
-                gustMph = value("gust", i),
-                windFrom = value("dir", i),
-                cloud = value("cloud", i),
-                precipIn = value("qpf", i),
-                snowIn = value("snow", i),
-                snowy = hourly.optJSONArray("snowflag")?.opt(i) as? Boolean,
-                reflectivityDbz = value("dbz", i),
-                tempSpread = OutlookParser.spread(hourly, "tmp", i),
-                windSpread = OutlookParser.spread(hourly, "wind", i),
-                thunder = value("thunder", i),
+        val out = ArrayList<WeatherHour>(size)
+        for (i in 0 until size) {
+            val at = epochMillis((start + i * step) * 1000) ?: continue
+            out.add(
+                WeatherHour(
+                    timeMillis = at,
+                    tempF = tmp.number(i),
+                    dewpointF = dpt.number(i),
+                    windMph = wind.number(i),
+                    gustMph = gust.number(i),
+                    windFrom = dir.number(i),
+                    cloud = cloud.number(i),
+                    precipIn = qpf.number(i),
+                    snowIn = snow.number(i),
+                    snowy = snowflag?.opt(i) as? Boolean,
+                    reflectivityDbz = dbz.number(i),
+                    tempSpread = tmpSpread?.at(i),
+                    windSpread = windSpread?.at(i),
+                    thunder = thunder.number(i),
+                )
             )
         }
+        return out
     }
 
     fun places(body: String): List<Place> =

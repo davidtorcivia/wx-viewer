@@ -4,6 +4,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -14,6 +15,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarPixels
@@ -127,9 +129,12 @@ internal class PaintLines private constructor(
  * the broad waves of the paper (lay); then the brush (paint) and the pen (mark) into a picture of their own; and the
  * picture with the land's ink over it into the window (print). See docs/painted-map.md for what each costs.
  */
-internal class PaintPress(private val text: (String) -> String) {
+internal class PaintPress(
+    private val text: (String) -> String,
+    private val programs: ProgramShelf? = null,
+) {
     private class Texture(val id: Int, val width: Int, val height: Int, val bytes: Int)
-    private class Sheet(val rain: Texture, val flow: Texture?, val mean: Texture?, val scan: PaintScan) {
+    private class Sheet(val rain: Texture, val flow: Texture?, val mean: Texture?, val scan: PaintScan, val hasSnow: Boolean) {
         val bytes = rain.bytes + (flow?.bytes ?: 0) + (mean?.bytes ?: 0)
         val all = listOfNotNull(rain, flow, mean)
     }
@@ -144,32 +149,60 @@ internal class PaintPress(private val text: (String) -> String) {
     private inner class Program(vertex: String, fragment: String) {
         val id = GLES30.glCreateProgram()
         private val places = HashMap<String, Int>()
-        private val units: List<String>
+        private val unitBySampler: HashMap<String, Int>
 
         init {
             val v = whole(vertex, text)
             val f = whole(fragment, text)
-            val parts = listOf(shader(GLES30.GL_VERTEX_SHADER, v, vertex), shader(GLES30.GL_FRAGMENT_SHADER, f, fragment))
-            for (p in parts) GLES30.glAttachShader(id, p)
-            GLES30.glBindAttribLocation(id, 0, "a_at")
-            GLES30.glLinkProgram(id)
-            for (p in parts) GLES30.glDeleteShader(p)
-            val ok = IntArray(1)
-            GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0)
-            if (ok[0] == 0) throw ChipRefused("$fragment: ${GLES30.glGetProgramInfoLog(id)}")
-            units = samplers(v + f)
+            val key = programs?.key(chipIdentity, v, f)
+            var loaded = false
+            if (key != null && canBinary) {
+                val kept = programs.take(key)
+                if (kept != null) {
+                    val buf = ByteBuffer.allocateDirect(kept.bytes.size).order(ByteOrder.nativeOrder()).put(kept.bytes)
+                    buf.position(0)
+                    GLES30.glProgramBinary(id, kept.format, buf, kept.bytes.size)
+                    GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, oneInt, 0)
+                    if (oneInt[0] != 0) loaded = true else programs.drop(key)
+                }
+            }
+            if (!loaded) {
+                val parts = listOf(shader(GLES30.GL_VERTEX_SHADER, v, vertex), shader(GLES30.GL_FRAGMENT_SHADER, f, fragment))
+                for (p in parts) GLES30.glAttachShader(id, p)
+                GLES30.glBindAttribLocation(id, 0, "a_at")
+                if (key != null && canBinary) GLES30.glProgramParameteri(id, GLES30.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GLES30.GL_TRUE)
+                GLES30.glLinkProgram(id)
+                for (p in parts) GLES30.glDeleteShader(p)
+                GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, oneInt, 0)
+                if (oneInt[0] == 0) throw ChipRefused("$fragment: ${GLES30.glGetProgramInfoLog(id)}")
+                if (key != null && canBinary) unkept.add(key to id)
+            }
+            val names = samplers(v + f)
+            unitBySampler = HashMap(names.size * 2)
+            // Bind sampler units once at link time so hot draw calls skip redundant glUniform1i.
+            GLES30.glUseProgram(id)
+            currentProgram = id
+            names.forEachIndexed { idx, name ->
+                unitBySampler[name] = idx
+                val loc = at(name)
+                if (loc >= 0) GLES30.glUniform1i(loc, idx)
+            }
         }
 
         fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
 
         fun texture(name: String, t: Int, target: Int = GLES30.GL_TEXTURE_2D) {
-            val unit = units.indexOf(name)
+            val unit = unitBySampler[name] ?: return
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
             GLES30.glBindTexture(target, t)
-            GLES30.glUniform1i(at(name), unit)
         }
 
         fun whole(name: String, a: Int) = GLES30.glUniform1i(at(name), a)
+
+        fun put(name: String, a: Float) = GLES30.glUniform1f(at(name), a)
+        fun put(name: String, a: Float, b: Float) = GLES30.glUniform2f(at(name), a, b)
+        fun put(name: String, a: Float, b: Float, c: Float) = GLES30.glUniform3f(at(name), a, b, c)
+        fun put(name: String, a: Float, b: Float, c: Float, d: Float) = GLES30.glUniform4f(at(name), a, b, c, d)
 
         fun put(name: String, vararg v: Float) {
             when (v.size) {
@@ -190,6 +223,23 @@ internal class PaintPress(private val text: (String) -> String) {
         val keys = arrayOfNulls<Any>(was.size)
     }
 
+    private var chipIdentity = ""
+    private var canBinary = false
+    private var stood = false
+    private val unkept = ArrayDeque<Pair<String, Int>>()
+    private val shelfIo by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "paint-shelf").apply { isDaemon = true } }
+    }
+    private var shelfIoStarted = false
+
+    private val oneInt = IntArray(1)
+    private val clearBuf = FloatArray(4)
+    private val held = IntArray(4)
+    private val heldLevel = IntArray(4)
+    private var heldCount = 0
+    private var boundFbo = -1
+    private var currentProgram = 0
+
     private lateinit var pulp: Program
     private lateinit var scan: Program
     private lateinit var smaller: Program
@@ -198,15 +248,15 @@ internal class PaintPress(private val text: (String) -> String) {
     private lateinit var paint: Program
     private lateinit var mark: Program
     private lateinit var print: Program
-    /** Made when the first night falls: by day nobody waits for them. */
+    /** Made lazily on first use: opening Rain compiles only 8 programs instead of 14. */
     private val printNight by lazy { Program("print.vert", "printnight.frag") }
     private val hush by lazy { Program("sheet.vert", "hush.frag") }
-    private lateinit var airLay: Program
-    private lateinit var air: Program
-    private lateinit var hair: Program
-    private lateinit var sky: Program
-    private lateinit var cloud: Program
-    private lateinit var strike: Program
+    private val airLay by lazy { Program("sheet.vert", "airlay.frag") }
+    private val air by lazy { Program("sheet.vert", "air.frag") }
+    private val hair by lazy { Program("hair.vert", "hair.frag") }
+    private val sky by lazy { Program("sheet.vert", "sky.frag") }
+    private val cloud by lazy { Program("sheet.vert", "cloud.frag") }
+    private val strike by lazy { Program("strike.vert", "strike.frag") }
     private lateinit var fine: Texture
     private lateinit var broad: Texture
     private lateinit var still: Texture
@@ -215,6 +265,7 @@ internal class PaintPress(private val text: (String) -> String) {
     private var net: Net? = null
     private var netPlan: PaintPlan? = null
     private var picture: Texture? = null
+    private val picturePool = ArrayList<Texture>(2)
     /** The picture half blurred and quite blurred, for the print of the night, and whether they are those of the picture that is there. */
     private var hushed: List<Texture> = emptyList()
     private var isHushed = false
@@ -231,6 +282,7 @@ internal class PaintPress(private val text: (String) -> String) {
     }
     /** What the brush of the air reads: a net of its own, for the rain is there too while the one goes over into the other. */
     private var airNet: List<Texture> = emptyList()
+    private val airNetPool = ArrayList<List<Texture>>(2)
     /** What was laid on it last: while the map rests and only the hairs drift, it is not laid again. */
     private var laid: Any? = null
     private var hairs: Texture? = null
@@ -254,14 +306,17 @@ internal class PaintPress(private val text: (String) -> String) {
         private set
 
     /** Bytes of textures now held. */
-    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + hushed.sumOf { it.bytes } + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity()?.takeIf { on.hairs != 0 } ?: 0) } + airNet.sumOf { it.bytes } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
+    val bytes get() = sheets.values.sumOf { it.bytes } + (net?.all?.sumOf { it.bytes } ?: 0) + (picture?.bytes ?: 0) + picturePool.sumOf { it.bytes } + hushed.sumOf { it.bytes } + halves.values.sumOf { h -> h.all.sumOf { it.bytes } } + (kinds?.second?.bytes ?: 0) + hatches.values.sumOf { it.bytes } + hours.entries.sumOf { (h, on) -> on.all.sumOf { it.bytes } + (h.hairs?.data?.capacity()?.takeIf { on.hairs != 0 } ?: 0) } + airNet.sumOf { it.bytes } + airNetPool.sumOf { l -> l.sumOf { it.bytes } } + (hairs?.bytes ?: 0) + (sparks?.bytes ?: 0) + (strokes?.first?.data?.let { it.size * 4 } ?: 0) + fine.bytes + broad.bytes
 
     /** Throws [ChipRefused] when the chip lacks something. */
     fun open() {
-        val number = IntArray(1)
+        val number = oneInt
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, number, 0)
         finest = number[0]
         lacking(GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty(), finest)?.let { throw ChipRefused(it) }
+        chipIdentity = "${GLES30.glGetString(GLES30.GL_RENDERER).orEmpty()}\n${GLES30.glGetString(GLES30.GL_VERSION).orEmpty()}"
+        GLES30.glGetIntegerv(GLES30.GL_NUM_PROGRAM_BINARY_FORMATS, number, 0)
+        canBinary = programs != null && number[0] > 0
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
         GLES30.glDisable(GLES30.GL_DITHER)
         GLES30.glGenFramebuffers(1, number, 0)
@@ -280,17 +335,44 @@ internal class PaintPress(private val text: (String) -> String) {
         paint = Program("sheet.vert", "paint.frag")
         mark = Program("mark.vert", "mark.frag")
         print = Program("print.vert", "print.frag")
-        airLay = Program("sheet.vert", "airlay.frag")
-        air = Program("sheet.vert", "air.frag")
-        hair = Program("hair.vert", "hair.frag")
-        sky = Program("sheet.vert", "sky.frag")
-        cloud = Program("sheet.vert", "cloud.frag")
-        strike = Program("strike.vert", "strike.frag")
         broad = paper(256, 1)
         fine = paper(512, 0)
         still = texture(1, 1, GLES30.GL_RGB8, 3, true)
         upload(still, RadarPixels(1, 1, 3, byteArrayOf(-128, -128, 0), null))
         check("Opening")
+    }
+
+    /** Marks the cached shader binaries as proven after a successful frame swap. */
+    fun stands() {
+        if (stood) return
+        stood = true
+        programs?.stands()
+    }
+
+    /** Saves one newly compiled program binary off the GL thread. True while more remain. */
+    fun keepNext(): Boolean {
+        val shelf = programs ?: return false
+        val (key, progId) = unkept.removeFirstOrNull() ?: return false
+        GLES30.glGetProgramiv(progId, GLES30.GL_PROGRAM_BINARY_LENGTH, oneInt, 0)
+        val length = oneInt[0]
+        if (length > 0 && length <= 8_000_000) {
+            val bytes = ByteArray(length)
+            val buf = ByteBuffer.wrap(bytes)
+            val fmt = IntArray(1)
+            val written = IntArray(1)
+            GLES30.glGetProgramBinary(progId, length, written, 0, fmt, 0, buf)
+            val actual = written[0]
+            if (actual > 0) {
+                val payload = if (actual == bytes.size) bytes else bytes.copyOf(actual)
+                shelfIoStarted = true
+                shelfIo.execute { shelf.keep(key, ProgramShelf.Kept(fmt[0], payload)) }
+            }
+        }
+        return unkept.isNotEmpty()
+    }
+
+    fun close() {
+        if (shelfIoStarted) shelfIo.shutdown()
     }
 
     private fun shader(kind: Int, source: String, name: String): Int {
@@ -368,18 +450,37 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     private fun aim(to: List<Texture>, level: Int = 0, width: Int = max(1, to[0].width shr level), height: Int = max(1, to[0].height shr level)) {
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
-        for (i in 0 until 4) GLES30.glFramebufferTexture2D(
-            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, to.getOrNull(i)?.id ?: 0, if (i < to.size) level else 0,
-        )
-        GLES30.glDrawBuffers(to.size, IntArray(to.size) { GLES30.GL_COLOR_ATTACHMENT0 + it }, 0)
+        if (boundFbo != frame) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
+            boundFbo = frame
+        }
+        val count = to.size
+        for (i in 0 until 4) {
+            val tid = if (i < count) to[i].id else 0
+            val lvl = if (i < count) level else 0
+            if (held[i] != tid || heldLevel[i] != lvl) {
+                GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, tid, lvl)
+                held[i] = tid
+                heldLevel[i] = lvl
+            }
+        }
+        if (heldCount != count) {
+            GLES30.glDrawBuffers(count, DRAW_BUFFERS[count], 0)
+            heldCount = count
+        }
         GLES30.glViewport(0, 0, width, height)
     }
 
     /** The old picture is not wanted, which spares the chip from fetching it. */
-    private fun forget(n: Int) = GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, n, IntArray(n) { GLES30.GL_COLOR_ATTACHMENT0 + it }, 0)
+    private fun forget(n: Int) = GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, n, DRAW_BUFFERS[n], 0)
 
-    private fun use(p: Program) = p.also { GLES30.glUseProgram(it.id) }
+    private fun use(p: Program): Program {
+        if (currentProgram != p.id) {
+            GLES30.glUseProgram(p.id)
+            currentProgram = p.id
+        }
+        return p
+    }
     private fun sheet() = GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
     private fun paper(size: Int, kind: Int): Texture {
@@ -455,7 +556,7 @@ internal class PaintPress(private val text: (String) -> String) {
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_BASE_LEVEL, 0)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAX_LEVEL, levels - 1)
         free(listOfNotNull(wide, local))
-        val made = Sheet(t, s.flow?.let { raw(it, true) }, s.mean?.let { raw(it, true) }, s)
+        val made = Sheet(t, s.flow?.let { raw(it, true) }, s.mean?.let { raw(it, true) }, s, containsSnow(s.wide) || (s.local != null && containsSnow(s.local)))
         sheets[s] = made
         // The longest unused go first, but never one that this picture needs.
         var sum = sheets.values.sumOf { it.bytes }
@@ -491,8 +592,12 @@ internal class PaintPress(private val text: (String) -> String) {
         if (m == null || a == null || b == null) {
             // Without a scan: plain paper while one may still come, the ruling where nobody ever looks.
             if (over >= 1f) {
-                GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, if (nobody) 0f else 1f), 0)
-                if (to.size > 1) GLES30.glClearBufferfv(GLES30.GL_COLOR, 1, floatArrayOf(0f, 0f, if (nobody) 1f else 0f, 1f), 0)
+                clearBuf[0] = 0f; clearBuf[1] = 0f; clearBuf[2] = 0f; clearBuf[3] = if (nobody) 0f else 1f
+                GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, clearBuf, 0)
+                if (to.size > 1) {
+                    clearBuf[2] = if (nobody) 1f else 0f; clearBuf[3] = 1f
+                    GLES30.glClearBufferfv(GLES30.GL_COLOR, 1, clearBuf, 0)
+                }
             }
             GLES30.glDisable(GLES30.GL_BLEND)
             return
@@ -559,14 +664,19 @@ internal class PaintPress(private val text: (String) -> String) {
         this.camera = camera
     }
 
-    /** The picture into which everything is painted, as large as the map and its margin. */
+    /** The picture into which everything is painted, pooled across MARGIN/ROAM transitions to avoid GPU alloc thrash. */
     private fun canvas(p: PaintPlan, density: Float): Texture {
         val w = (p.width * density).roundToInt()
         val h = (p.height * density).roundToInt()
-        return picture?.takeIf { it.width == w && it.height == h } ?: run {
-            picture?.let { free(listOf(it)) }
-            texture(w, h, GLES30.GL_RGBA8, 4, true).also { picture = it }
+        picture?.let { if (it.width == w && it.height == h) return it }
+        val idx = picturePool.indexOfFirst { it.width == w && it.height == h }
+        val next = if (idx >= 0) picturePool.removeAt(idx) else texture(w, h, GLES30.GL_RGBA8, 4, true)
+        picture?.let { old ->
+            picturePool.add(0, old)
+            while (picturePool.size > 2) free(listOf(picturePool.removeAt(picturePool.lastIndex)))
         }
+        picture = next
+        return next
     }
 
     /**
@@ -578,11 +688,19 @@ internal class PaintPress(private val text: (String) -> String) {
         val p = PaintPlan(camera, rim)
         val out = canvas(p, density)
         val cloudy = layer.kind == PaintAir.Kind.CLOUD
-        val net = airNet.firstOrNull()?.takeIf { it.width == p.columns && it.height == p.rows && airNet.size == if (cloudy) 3 else 2 }?.let { airNet } ?: run {
-            free(airNet)
+        val wantedSize = if (cloudy) 3 else 2
+        val net = airNet.firstOrNull()?.takeIf { it.width == p.columns && it.height == p.rows && airNet.size == wantedSize }?.let { airNet } ?: run {
+            val poolIdx = airNetPool.indexOfFirst { it.size == wantedSize && it[0].width == p.columns && it[0].height == p.rows }
+            val next = if (poolIdx >= 0) airNetPool.removeAt(poolIdx) else {
+                fun net(finer: Int) = texture(p.columns * finer, p.rows * finer, GLES30.GL_RGBA16F, 8, true)
+                listOf(net(1), net(1)) + if (cloudy) listOf(net(FINER)) else emptyList()
+            }
+            if (airNet.isNotEmpty()) {
+                airNetPool.add(0, airNet)
+                while (airNetPool.size > 2) free(airNetPool.removeAt(airNetPool.lastIndex))
+            }
             laid = null
-            fun net(finer: Int) = texture(p.columns * finer, p.rows * finer, GLES30.GL_RGBA16F, 8, true)
-            (listOf(net(1), net(1)) + if (cloudy) listOf(net(FINER)) else emptyList()).also { airNet = it }
+            next.also { airNet = it }
         }
         if (layer.kind.wet) {
             storm(scene, layer, camera, p, net, from, over)
@@ -685,7 +803,7 @@ internal class PaintPress(private val text: (String) -> String) {
 
     private fun clear(t: Texture) {
         aim(listOf(t))
-        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
+        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, ZERO4, 0)
     }
 
     /**
@@ -706,7 +824,7 @@ internal class PaintPress(private val text: (String) -> String) {
             texture(wide, high, GLES30.GL_RG8, 2, true).also { hairs = it }
         }
         aim(listOf(to))
-        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
+        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, ZERO4, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_COLOR)
         for ((hour, there) in sets) {
@@ -754,7 +872,7 @@ internal class PaintPress(private val text: (String) -> String) {
             texture(out.width, out.height, GLES30.GL_RGBA8, 4, false).also { sparks = it }
         }
         aim(listOf(to))
-        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, FloatArray(4), 0)
+        GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, ZERO4, 0)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendEquation(GLES30.GL_MAX)
         use(strike).run {
@@ -950,7 +1068,15 @@ internal class PaintPress(private val text: (String) -> String) {
         aim(listOf(out))
         forget(1)
         sheet()
-        marks(p, n, pal, gaps.size, where, netX, netY, minutes, ahead, stands)
+        if (now != null || before != null) {
+            val anyIce = scene.kinds != null
+            val anySnow = anyIce ||
+                (now?.a?.let { sheets[it]?.hasSnow } == true) ||
+                (now?.b?.let { sheets[it]?.hasSnow } == true) ||
+                (before?.a?.let { sheets[it]?.hasSnow } == true) ||
+                (before?.b?.let { sheets[it]?.hasSnow } == true)
+            marks(p, n, pal, gaps.size, where, netX, netY, minutes, ahead, stands, anySnow, anyIce)
+        }
     }
 
     private fun kinds(k: PaintKinds): Texture {
@@ -960,7 +1086,7 @@ internal class PaintPress(private val text: (String) -> String) {
         return t
     }
 
-    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float, stands: Float) {
+    private fun marks(p: PaintPlan, n: Net, pal: PaintPalette, gaps: Int, where: FloatArray, netX: Float, netY: Float, minutes: Double, ahead: Float, stands: Float, anySnow: Boolean, anyIce: Boolean) {
         GLES30.glEnable(GLES30.GL_BLEND)
         // The picture stays without a hole; the pen only touches its colours.
         GLES30.glColorMask(true, true, true, false)
@@ -982,6 +1108,8 @@ internal class PaintPress(private val text: (String) -> String) {
         m.put("u_strength", .62f - .07f * p.near)
         val far = if (p.near > 0) p.near else -((8.5 - p.camera.zoom) / 4.5).coerceIn(0.0, 1.0).toFloat()
         for (kind in 0..2) {
+            if (kind == 1 && !anySnow) continue
+            if (kind == 2 && !anyIce) continue
             if (kind == 1) GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             else GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_ZERO)
             m.whole("u_kind", kind)
@@ -1017,6 +1145,7 @@ internal class PaintPress(private val text: (String) -> String) {
         val hatched = hatches(lines)
         val f = PaintPlan.fit(camera, this.camera ?: camera, rim)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        boundFbo = 0
         GLES30.glViewport(0, 0, width, height)
         use(if (palette.night) printNight else print).run {
             texture("u_paint", out.id)
@@ -1111,6 +1240,14 @@ internal class PaintPress(private val text: (String) -> String) {
     fun spare() {
         halves.entries.removeAll { (s, h) -> (s !== making).also { if (it) free(h.all) } }
         way = null
+        if (picturePool.isNotEmpty()) {
+            free(picturePool)
+            picturePool.clear()
+        }
+        if (airNetPool.isNotEmpty()) {
+            for (l in airNetPool) free(l)
+            airNetPool.clear()
+        }
         val all = sheets.values.iterator()
         while (all.hasNext()) {
             val s = all.next()
@@ -1121,6 +1258,22 @@ internal class PaintPress(private val text: (String) -> String) {
     }
 
     companion object {
+        private val DRAW_BUFFERS = Array(5) { n -> IntArray(n) { GLES30.GL_COLOR_ATTACHMENT0 + it } }
+        private val ZERO4 = FloatArray(4)
+
+        /** True if any pixel carries a non-zero snow channel (channel 1 of RGB scan crops). */
+        private fun containsSnow(p: RadarPixels): Boolean {
+            if (p.channels < 3) return false
+            val step = p.channels
+            val bytes = p.pixels
+            var i = 1
+            val end = bytes.size
+            while (i < end) {
+                if (bytes[i].toInt() != 0) return true
+                i += step
+            }
+            return false
+        }
         /** Dots for a dp in the picture of the hairs. */
         private const val HAIR = 1.5f
         private const val LEVELS = 6

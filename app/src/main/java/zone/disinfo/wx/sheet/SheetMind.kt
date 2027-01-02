@@ -28,15 +28,15 @@ internal interface SheetMind {
 internal data class SheetState(
     val sun: Float, val isMorning: Boolean, val day: Float?, val moon: MoonAt?, val cloud: Float, val storm: Float, val rain: Float, val snow: Float, val hail: Float, val white: Float, val fog: Float,
     val wind: Float, val month: Int, val clock: Float, val degrees: Float, val stormGoes: Boolean, val whiteGoes: Boolean, val wet: Float, val since: Float?, val tide: Float? = null,
-    val noon: Float? = null, val dust: Float = 0f, val dustGoes: Boolean = false, val after: Float? = null,
+    val noon: Float? = null, val dust: Float = 0f, val dustGoes: Boolean = false, val after: Float? = null, val smoke: Float = 0f,
 ) {
     companion object {
         const val NEVER = 999f
     }
 }
 
-/** The moon while it is up: how far on its [way] from rise to set, and how much of it is [lit]. */
-internal data class MoonAt(val way: Float, val lit: Float)
+/** The moon while it is up: how far on its [way] from rise to set, how much of it is [lit], and its synodic [age] (0 = new, 0.5 = full, 0.5..1 = waning). */
+internal data class MoonAt(val way: Float, val lit: Float, val age: Float = 0.5f)
 
 /** A box in units of the land. */
 internal class SheetBox(val left: Float, val top: Float, val right: Float, val bottom: Float)

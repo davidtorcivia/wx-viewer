@@ -12,3 +12,5 @@ captures/
 *.keystore
 __pycache__/
 *.pyc
+places-host/node_modules/
+places-host/.wrangler/

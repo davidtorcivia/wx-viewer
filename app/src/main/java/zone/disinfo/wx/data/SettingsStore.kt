@@ -11,12 +11,24 @@ class SettingsStore(context: Context) {
 
     fun load(): AppSettings =
         synchronized(lock) {
-            SettingsCodec.decode(prefs.getString("settings", null))
+            val raw = prefs.getString("settings", null)
+            if (cachedPrefs === prefs && raw == cachedRaw) {
+                cached?.let { return it }
+            }
+            SettingsCodec.decode(raw).also {
+                cachedPrefs = prefs
+                cachedRaw = raw
+                cached = it
+            }
         }
 
     fun save(settings: AppSettings) =
         synchronized(lock) {
-            prefs.edit().putString("settings", SettingsCodec.encode(settings)).apply()
+            val encoded = SettingsCodec.encode(settings)
+            prefs.edit().putString("settings", encoded).apply()
+            cachedPrefs = prefs
+            cachedRaw = encoded
+            cached = SettingsCodec.decode(encoded)
         }
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings =
@@ -28,6 +40,9 @@ class SettingsStore(context: Context) {
 
     private companion object {
         val lock = Any()
+        @Volatile var cachedPrefs: android.content.SharedPreferences? = null
+        @Volatile var cachedRaw: String? = null
+        @Volatile var cached: AppSettings? = null
     }
 }
 

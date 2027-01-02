@@ -348,10 +348,13 @@ internal class PressHand(
         Cut(chip.grey(it.width, it.height, it.bytes, smooth), floatArrayOf(it.x.toFloat(), it.y.toFloat(), it.width.toFloat(), it.height.toFloat()))
     }
 
+    private val placesScratch = FloatArray(36)
+
     /** Binds the planes [names], which a program calls by the same names in small letters, and tells it in [at] where they are cut. */
     private fun cutsOf(p: PressChip.Program, at: String, names: List<PlaneName>, of: (PlaneName) -> Cut?) {
-        val places = FloatArray(names.size * 4)
-        names.forEachIndexed { i, name ->
+        val places = if (names.size * 4 <= placesScratch.size) placesScratch else FloatArray(names.size * 4)
+        for (i in names.indices) {
+            val name = names[i]
             val cut = of(name)
             chip.bind(p, name.name.lowercase(), cut?.texture ?: nothing)
             (cut?.at ?: NO_CUT).copyInto(places, i * 4)
@@ -470,7 +473,10 @@ internal class PressHand(
         turnTo(if (old == null) needs else hold!!.needs(old, needs))
         if (!page.lay.same(wanted)) begin(page.lay)
         val on = laid
-        asksMore = moreMaking != null && mind.frame(moment, page).hasMore
+        // Compute PressFrame at most once per print() instead of up to 3x when moreMaking/fade are active.
+        var computed: PressFrame? = null
+        fun frameNow(): PressFrame = computed ?: mind.frame(moment, page).also { computed = it }
+        asksMore = moreMaking != null && frameNow().hasMore
         if (laying != null || opening != null || asksMore || on == null) return false
         fetch()
         // The first picture comes in over a finished one: nobody may be missing in it. Later ones do not wait.
@@ -486,15 +492,16 @@ internal class PressHand(
             hold = null
             turnTo(needs)
             missed = emptySet()
+            computed = null
         }
-        val p = mind.frame(moment, page)
+        val p = frameNow()
         // Whoever comes too late comes in softly, but not while the hours fly: then nobody sees where he was missing. One goes over at a time.
         var hidden = if (missed.isEmpty() || !moment.moving || before == null || abs(moment.hour - before.hour) > SLOW) emptySet() else p.figures.mapNotNullTo(HashSet()) { f -> f.figure.takeIf { it in missed && folk[it] != null } }
         if (hidden.isNotEmpty() && fade == null) {
             goOver(on, moment, page, hidden, LATE)
             hidden = emptySet()
         }
-        print(on, if (fade == null) p else mind.frame(moment, page), hidden, target)
+        print(on, p, hidden, target)
         missed = p.figures.mapNotNullTo(HashSet()) { f -> f.figure.takeIf { it in hidden || !shows(it) } }
         last = moment
         moves = if (p.falls) Moves.Falls else if (p.moves) Moves.Steps else Moves.Nothing

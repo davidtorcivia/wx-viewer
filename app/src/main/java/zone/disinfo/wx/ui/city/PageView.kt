@@ -1,8 +1,10 @@
 package zone.disinfo.wx.ui.city
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -58,6 +61,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -70,6 +75,7 @@ import zone.disinfo.wx.city.press.PressWindow
 import zone.disinfo.wx.city.press.WordInk
 import zone.disinfo.wx.sheet.PageLook
 import zone.disinfo.wx.sheet.SceneInks
+import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.land.rememberMotion
 import zone.disinfo.wx.ui.land.stepsTo
 
@@ -83,9 +89,11 @@ internal enum class PageSheet { None, Details, TenDays }
  * While the hours turn nothing here is composed but the words, when they change: whatever follows the finger reads [turn] where it is drawn.
  */
 @Composable
-internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, /** The picture of the last time, on which the page stands until there is a scene. */ seen: PageLook? = null, /** Told whether Ten days lies over the picture. */ onWall: (Boolean) -> Unit = {}, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
+internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: PageDoors, modifier: Modifier = Modifier, /** The picture of the last time, on which the page stands until there is a scene. */ seen: PageLook? = null, /** Told whether Ten days lies over the picture. */ onWall: (Boolean) -> Unit = {}, /** False while another tab sits over this page: keeps the GL woodblock press resident without intercepting input or Back. */ active: Boolean = true, picture: @Composable BoxScope.(hour: () -> Float, isSeen: Boolean) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val hostView = LocalView.current
+    val dark = Wx.colors.dark
     val motion = rememberMotion()
     val scope = rememberCoroutineScope()
     val measurer = rememberTextMeasurer(0)
@@ -97,6 +105,13 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     LaunchedEffect(reading) { reading.follow() }
     val seat = remember(turn, page) { GlassSeat(turn, page) }
     LaunchedEffect(seat) { seat.follow() }
+    // Subtle printmaker tick when dragging across hour/day stops.
+    LaunchedEffect(turn, active) {
+        if (!active) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { turn.stop }.distinctUntilChanged().drop(1).collect {
+            if (!turn.rests) hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
     SideEffect {
         turn.still = !motion
         pull.still = !motion
@@ -147,7 +162,11 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         val onPicture = view != null && !lie.beside
         val inks = remember(view, turn) { PageInks(view, seat, page) }
         val away by remember(turn) { derivedStateOf { turn.stop > 0 } }
-        val low = if (onPicture) PAPER else SUMI
+        val paperWall = if (dark) NIGHT_WALL else WALL
+        val paperEdge = if (dark) NIGHT_EDGE else EDGE
+        val paperInk = if (dark) NIGHT_INK else SUMI
+        val paperNumber = if (dark) NIGHT_NUMBER else NUMBER
+        val low = if (onPicture) PAPER else paperInk
         /** Letters that begin [left] dp from the edge of the page: in the ink of the picture, and on paper in one of their own. */
         val inked = remember(inks, lie, fibres) {
             { left: Float, ink: () -> Color, onPaper: Color, parted: () -> Parted? ->
@@ -156,23 +175,35 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
         }
         // A line has the ink of that side of a storm's edge on which its middle lies.
         val middle = lie.left + (lie.room - 2 * lie.left) * .4f
-        val wordInk = remember(inked, onPicture) { { y: Float -> inked(0f, if (onPicture) ({ inks.words(middle, y) }) else ({ SUMI }), SUMI) { null } } }
-        val nameInk = remember(inked, onPicture) { inked(0f, if (onPicture) ({ inks.top(lie.width / 2, lie.names + 11 * lie.letters) }) else ({ SUMI }), SUMI) { null } }
+        val wordInk = remember(inked, onPicture, paperInk) { { y: Float -> inked(0f, if (onPicture) ({ inks.words(middle, y) }) else ({ paperInk }), paperInk) { null } } }
+        val nameInk = remember(inked, onPicture, paperInk) { inked(0f, if (onPicture) ({ inks.top(lie.width / 2, lie.names + 11 * lie.letters) }) else ({ paperInk }), paperInk) { null } }
         val links = remember(turn, doors) { PageLinks({ turn.travel(scope, 0) }, doors.onPage, { sheet = PageSheet.TenDays; pull.go(scope, false) }) }
         val touches by rememberUpdatedState(
             PageTouches(
-                { at -> story.stops.size > 1 && !pull.open && at.y / density.density < lie.foot && at.x / density.density > lie.panel }, { details(true) }, { if (pull.open) details(false) }, { doors.onRefresh?.invoke() },
+                { at -> story.stops.size > 1 && !pull.open && at.y / density.density < lie.foot && at.x / density.density > lie.panel },
+                { details(true) },
+                { if (pull.open) details(false) },
+                {
+                    doors.onRefresh?.let {
+                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        it()
+                    }
+                },
             )
         )
 
         val wall = remember { Animatable(if (sheet == PageSheet.TenDays) 1f else 0f) }
-        LaunchedEffect(sheet) { (if (sheet == PageSheet.TenDays) 1f else 0f).let { if (motion) wall.animateTo(it, tween(260)) else wall.snapTo(it) } }
+        LaunchedEffect(sheet) {
+            val target = if (sheet == PageSheet.TenDays) 1f else 0f
+            if (motion) wall.animateTo(target, spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium))
+            else wall.snapTo(target)
+        }
         val walled by rememberUpdatedState(onWall)
         LaunchedEffect(sheet) { walled(sheet == PageSheet.TenDays) }
         val daysSeen by remember { derivedStateOf { wall.value > 0 } }
         val daysAlone by remember { derivedStateOf { wall.value >= 1 } }
 
-        Box(Modifier.fillMaxSize().pageStrokes(turn, pull, scope) { touches }.then(if (sheet == PageSheet.TenDays) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(Modifier.fillMaxSize().then(if (active) Modifier.pageStrokes(turn, pull, scope) { touches } else Modifier).then(if (!active || sheet == PageSheet.TenDays) Modifier.clearAndSetSemantics {} else Modifier)) {
             val frames = remember(lie, view) { DayFrames(lie, if (lie.beside) 0f else view?.seat?.run { top + height }?.toFloat() ?: lie.words) }
             Box(
                 Modifier.offset(x = lie.panel.dp).width(broad.dp).fillMaxHeight().graphicsLayer {
@@ -185,52 +216,55 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
                     translationX = if (hangs) (at.x - lie.panel) * this.density else 0f
                     translationY = at.y * this.density
                 },
-            ) { picture(seat::hour, !daysAlone) }
-            DayWall(lie, turn, days, frames, page, seat, motion)
-            if (lie.beside || view == null) Canvas(Modifier.width((if (lie.beside) lie.panel + 8 else lie.width).dp).fillMaxHeight()) {
-                val wide = (if (lie.beside) lie.panel else lie.width) * this.density
-                paper(WALL, fibres, size = size.copy(width = wide))
-                if (lie.beside) {
-                    drawRect(EDGE, Offset(wide, 0f), size.copy(width = this.density))
-                    shade(wide + this.density, 7 * this.density, size.height)
-                }
-            }
-            Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
-            if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
-                numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
-                    val ink = remember(inked, digits.start, digits.onPaper) {
-                        inked(digits.start, if (digits.onPaper) ({ NUMBER }) else inks::number, if (lie.beside && !digits.onPaper) SUMI else NUMBER) {
-                            if (digits.onPaper || seat.at != null) null else inks.parted(digits.start - lie.panel, digits.top, density.density)
-                        }
+            ) { picture(seat::hour, active && !daysAlone) }
+            if (active) {
+                DayWall(lie, turn, days, frames, page, seat, motion)
+                if (lie.beside || view == null) Canvas(Modifier.width((if (lie.beside) lie.panel + 8 else lie.width).dp).fillMaxHeight()) {
+                    val wide = (if (lie.beside) lie.panel else lie.width) * this.density
+                    paper(paperWall, fibres, size = size.copy(width = wide))
+                    if (lie.beside) {
+                        drawRect(paperEdge, Offset(wide, 0f), size.copy(width = this.density))
+                        shade(wide + this.density, 7 * this.density, size.height)
                     }
-                    // Not half behind the sheet of Details.
-                    Number(lie, digits, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
                 }
-            }
-            PlacesRow(lie, doors, nameInk)
-            HourStrip(lie, story, turn, scene?.strip, low, if (onPicture) NOW_ON_DARK else NOW_ON_PAPER, motion)
-            if (lie.rows == FootRows.One && !lie.beside) Canvas(Modifier.offset(y = (lie.foot + lie.reel).dp).width(lie.width.dp).height(1.dp)) {
-                drawRect(low.copy(alpha = .22f), Offset(PageLie.SIDE * this.density, 0f), size.copy(width = size.width - 2 * PageLie.SIDE * this.density))
-            }
-            PagesRow(lie, PageLie.WEATHER, story.stops.size > 1, away, low, links::go)
-            if (story.stops.size > 1 && !pull.open) DetailsDoor(lie, wordInk(lie.date + 8.5f * lie.letters)) { details(true) }
-            if (pull.seen) Box(Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp).clipToBounds()) {
-                Box(
-                    Modifier.align(Alignment.BottomStart).heightIn(max = (if (lie.beside) lie.height - 20 else lie.foot - lie.namesFoot - 14).dp)
-                        .onSizeChanged { pull.high = it.height / density.density }.offset { IntOffset(0, ceil((1 - pull.at) * 1.02f * pull.high * this.density).roundToInt()) },
-                ) {
-                    val number = view?.seat?.run { top + height }?.toFloat()?.takeIf { !lie.beside && lie.type <= 1.4f }
-                    DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4) { details(false) }
+                Hours(story, turn, Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp)) { details(it) }
+                if (view != null || lie.beside || isLate) Told(lie, story, reading, doors, motion, wordInk) { stop ->
+                    numberPlace(lie, story.stops[stop], numeral, view)?.let { digits ->
+                        val ink = remember(inked, digits.start, digits.onPaper, paperInk, paperNumber) {
+                            inked(digits.start, if (digits.onPaper) ({ paperNumber }) else inks::number, if (lie.beside && !digits.onPaper) paperInk else paperNumber) {
+                                if (digits.onPaper || seat.at != null) null else inks.parted(digits.start - lie.panel, digits.top, density.density)
+                            }
+                        }
+                        // Not half behind the sheet of Details.
+                        Number(lie, digits, Modifier.graphicsLayer { alpha = if (!lie.beside && pull.open && lie.foot - pull.high < digits.top + digits.high + 2) 0f else 1f }.then(ink))
+                    }
+                }
+                PlacesRow(lie, doors, nameInk)
+                HourStrip(lie, story, turn, scene?.strip, low, if (onPicture || dark) NOW_ON_DARK else NOW_ON_PAPER, motion)
+                if (lie.rows == FootRows.One && !lie.beside) Canvas(Modifier.offset(y = (lie.foot + lie.reel).dp).width(lie.width.dp).height(1.dp)) {
+                    drawRect(low.copy(alpha = .22f), Offset(PageLie.SIDE * this.density, 0f), size.copy(width = size.width - 2 * PageLie.SIDE * this.density))
+                }
+                PagesRow(lie, PageLie.WEATHER, story.stops.size > 1, away, low, links::go)
+                if (story.stops.size > 1 && !pull.open) DetailsDoor(lie, wordInk(lie.date + 8.5f * lie.letters)) { details(true) }
+                if (pull.seen) Box(Modifier.offset(x = lie.panel.dp).width(broad.dp).height((if (lie.beside) lie.height else lie.foot).dp).clipToBounds()) {
+                    Box(
+                        Modifier.align(Alignment.BottomStart).heightIn(max = (if (lie.beside) lie.height - 20 else lie.foot - lie.namesFoot - 14).dp)
+                            .onSizeChanged { pull.high = it.height / density.density }.offset { IntOffset(0, ceil((1 - pull.at) * 1.02f * pull.high * this.density).roundToInt()) },
+                    ) {
+                        val number = view?.seat?.run { top + height }?.toFloat()?.takeIf { !lie.beside && lie.type <= 1.4f }
+                        DetailsSheet(lie, { story.stops[reading.number.coerceIn(story.stops.indices)] }, fibres, inks::sky, if (number == null) Float.MAX_VALUE else lie.foot - number - 4, onClose = { details(false) }, onLink = doors.onPage)
+                    }
                 }
             }
         }
-        if (daysSeen) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wall.value }) {
-            TenDays(lie, story, doors, remember(story, scene?.strip) { DayPrints(story.days, scene?.strip) }, fibres, { sheet = PageSheet.None }) { day ->
+        val dayPrints = remember(story, scene?.strip) { DayPrints(story.days, scene?.strip) }
+        if (active && daysSeen) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wall.value }) {
+            TenDays(lie, story, doors, dayPrints, fibres, { sheet = PageSheet.None }) { day ->
                 sheet = PageSheet.None
                 turn.travel(scope, if (day === story.days.first()) 0 else turn.stopAt(day.at.toFloat()))
             }
         }
-        BackHandler(sheet != PageSheet.None) { if (sheet == PageSheet.Details) details(false) else sheet = PageSheet.None }
+        BackHandler(active && sheet != PageSheet.None) { if (sheet == PageSheet.Details) details(false) else sheet = PageSheet.None }
     }
 }
 

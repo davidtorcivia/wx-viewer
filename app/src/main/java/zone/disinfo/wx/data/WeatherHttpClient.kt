@@ -7,12 +7,20 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 data class WeatherHttpResponse(val body: String, val cacheStatus: String? = null)
 
@@ -24,13 +32,14 @@ class HttpReply(val code: Int, val header: (String) -> String?, private val open
 }
 
 /**
- * Bounded HTTPS transport; cancellation disconnects the active socket. Clients share one set of
- * slots unless given their own, so slow bulk downloads can be kept from delaying live weather.
+ * Bounded HTTPS transport backed by a single shared HTTP/2 [OkHttpClient] (with TLS session reuse,
+ * connection pooling, transparent gzip on JSON, and instant cancellation). Custom [connect] lambdas
+ * keep using [HttpURLConnection] for isolated unit-test fixtures.
  */
 class WeatherHttpClient(
     private val slots: Semaphore = sharedSlots,
-    /** Tests lead an address to a server of their own here. */
-    private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    /** Tests lead an address to a server of their own here; null uses the shared HTTP/2 client. */
+    private val connect: ((URL) -> HttpURLConnection)? = null,
 ) {
     /** Waiting for a slot has its own allowance, equal to the one the request itself then gets. */
     suspend fun get(
@@ -116,19 +125,97 @@ class WeatherHttpClient(
         readTimeoutMs: Int,
         headers: Map<String, String>,
         take: (reply: HttpReply, wanted: () -> Boolean) -> T?,
+    ): T {
+        val parsed = URL(url)
+        require(parsed.protocol == "https" && parsed.userInfo == null && parsed.ref == null) {
+            "HTTPS required"
+        }
+        val custom = connect
+        if (custom != null) return getLegacy(parsed, custom, readTimeoutMs, headers, take)
+        val probe = runCatching { parsed.openConnection() as? HttpURLConnection }.getOrNull()
+        if (probe != null && isCustomHandler(probe)) {
+            return getLegacy(parsed, { probe }, readTimeoutMs, headers, take)
+        }
+        return getOkHttp(url, readTimeoutMs, headers, take)
+    }
+
+    private fun isCustomHandler(conn: HttpURLConnection): Boolean {
+        val name = conn.javaClass.name
+        return !name.startsWith("sun.") &&
+            !name.startsWith("java.") &&
+            !name.startsWith("javax.") &&
+            !name.startsWith("com.android.") &&
+            !name.startsWith("com.google.") &&
+            !name.startsWith("org.conscrypt.") &&
+            !name.startsWith("libcore.")
+    }
+
+    private suspend fun <T : Any> getOkHttp(
+        url: String,
+        readTimeoutMs: Int,
+        headers: Map<String, String>,
+        take: (reply: HttpReply, wanted: () -> Boolean) -> T?,
     ): T =
         suspendCancellableCoroutine { continuation ->
-            val parsed = URL(url)
-            require(parsed.protocol == "https" && parsed.userInfo == null && parsed.ref == null) {
-                "HTTPS required"
-            }
+            val requestBuilder =
+                Request.Builder().url(url).header("User-Agent", "WX-Viewer-Android/1.0")
+            headers.forEach { (name, value) -> requestBuilder.header(name, value) }
+            val client =
+                if (readTimeoutMs == DEFAULT_READ_TIMEOUT_MS) sharedOkHttp
+                else
+                    sharedOkHttp
+                        .newBuilder()
+                        .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                        .build()
+            val call = client.newCall(requestBuilder.build())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!continuation.isActive) return
+                        val wrapped =
+                            if (e is SocketTimeoutException) WeatherTimeoutException(e)
+                            else WeatherUnreachableException(e)
+                        continuation.resumeWithException(wrapped)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { res ->
+                            try {
+                                if (!continuation.isActive) return
+                                val body = res.body
+                                val reply =
+                                    HttpReply(
+                                        code = res.code,
+                                        header = { name -> res.header(name) },
+                                        open = { body?.byteStream() ?: java.io.ByteArrayInputStream(ByteArray(0)) },
+                                    )
+                                val result = take(reply) { continuation.isActive } ?: return
+                                if (continuation.isActive) continuation.resume(result)
+                            } catch (error: Exception) {
+                                if (continuation.isActive) continuation.resumeWithException(error)
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+    private suspend fun <T : Any> getLegacy(
+        parsed: URL,
+        custom: (URL) -> HttpURLConnection,
+        readTimeoutMs: Int,
+        headers: Map<String, String>,
+        take: (reply: HttpReply, wanted: () -> Boolean) -> T?,
+    ): T =
+        suspendCancellableCoroutine { continuation ->
             val active = AtomicReference<HttpURLConnection?>(null)
             val future = executor.submit {
                 var connection: HttpURLConnection? = null
                 var finished = false
                 try {
                     if (!continuation.isActive) return@submit
-                    connection = connect(parsed)
+                    connection = custom(parsed)
                     active.set(connection)
                     if (!continuation.isActive) return@submit
                     connection.apply {
@@ -156,7 +243,6 @@ class WeatherHttpClient(
                     if (continuation.isActive) continuation.resumeWithException(error)
                 } finally {
                     active.set(null)
-                    // A fully read connection goes back to the pool for the next request.
                     if (!finished) connection?.disconnect()
                 }
             }
@@ -168,11 +254,29 @@ class WeatherHttpClient(
 
     companion object {
         private const val MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+        private const val DEFAULT_READ_TIMEOUT_MS = 25_000
         private val executor =
             Executors.newCachedThreadPool { runnable ->
                 Thread(runnable, "wx-http").apply { isDaemon = true }
             }
-        private val sharedSlots = Semaphore(4)
+        private val sharedSlots = Semaphore(12)
+
+        internal val sharedOkHttp: OkHttpClient by lazy {
+            val dispatcher =
+                Dispatcher().apply {
+                    maxRequests = 32
+                    maxRequestsPerHost = 12
+                }
+            OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(DEFAULT_READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
     }
 }
 

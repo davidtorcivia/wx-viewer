@@ -32,7 +32,7 @@ internal class Haste {
     }
 
     private companion object {
-        const val SLOW = 200f
-        const val FAST = 700f
+        const val SLOW = 280f
+        const val FAST = 880f
     }
 }

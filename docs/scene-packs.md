@@ -4,9 +4,9 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and small f
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 28 December 2026.** Eight packs are built into the app and read by it, in every build alike. A place whose city the press of the kit can print has a page of its
+**State on 30 December 2026.** All eight packs remain in the repository for tests and optional bundled builds (`-Pwx.bundlePlaces=true`), while default builds (`wx.bundlePlaces=false`) package only `assets/cities/catalogue.json` and fetch `<city>.pack`, `<city>.quick`, and `<city>.looks` on demand from Cloudflare R2 + Worker at `https://packs.disinfo.zone` (`CityHost.ADDRESS`). A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago and San Francisco follow.** The eighth pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. No city lies around Denver, so it has the plain page. The debug app also has a screen of its own for [Boston](#boston). Nothing is downloaded. No phone has shown the page yet.
+([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago and San Francisco follow.** The eighth pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. Places outside all city circles receive their regional land sheet ([land sheets](land-sheets.md)). The debug app also has a screen of its own for [Boston](#boston). Live Cloudflare endpoints and JVM unit tests have been verified; no real phone has shown the page yet.
 
 ## What is in a pack
 
@@ -251,15 +251,19 @@ Chicago likewise on 26 December 2026, thirteen moments at 412 x 892 dp: mean at 
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.
 Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
 
-## From built in to hosted
+## Hosting on Cloudflare R2 + Worker (`places-host/`)
 
-1. `scripts/places/host <empty folder>` writes the files as a host needs them: `<city>.<version>.<first 12 of SHA-256>.pack`
-   and `catalogue.json`.
-2. Put them on any host of plain files. The packs never change: `Cache-Control: public, max-age=31536000, immutable`. The catalogue: a few minutes, with an
-   `ETag`. No `Content-Encoding`, no redirects; `Range` should work, but need not.
-3. Set `CityHost.ADDRESS`, and leave the packs out of the build, but not the catalogue: `androidResources { ignoreAssetsPattern = "!*.pack" }` in
-   `app/build.gradle.kts`. The files stay in the repository, for the tests. One test, `thisVersionAsksNobodyForAnything`, says that there is no
-   address; it changes with the decision.
+City packs, `.quick` caches, `.looks` first pictures, and regional `.sheets` files are hosted on Cloudflare R2 (`wx-places`) behind the Worker in `places-host/` at `https://packs.disinfo.zone`.
+
+1. **Publish new or updated packs/sheets** with one command (uses Wrangler CLI; never commits secrets or account IDs):
+   ```sh
+   scripts/places/publish                    # sync changed cities + regions + catalogues to R2
+   scripts/places/publish --city boston      # publish one city (pack + quick + looks + catalogue)
+   scripts/places/publish --region plains    # publish one regional sheet + catalogue
+   scripts/places/publish --deploy           # also redeploy the Cloudflare Worker
+   ```
+2. **Headers:** immutable binary blobs are served with `Cache-Control: public, max-age=31536000, immutable`, `Accept-Ranges: bytes`, and HTTP `206` Range support; `cities/catalogue.json` and `sheets/catalogue.json` are served with `Cache-Control: public, max-age=300, stale-while-revalidate=3600` and strong `ETag` (`304 Not Modified`).
+3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
 
 ## What was tested, and what was not
 

@@ -13,6 +13,7 @@ import android.opengl.Matrix
 import android.os.Build
 import android.os.Handler
 import android.view.Surface
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Drawn
 import zone.disinfo.wx.print.LiveStage
@@ -73,9 +74,9 @@ internal class PaintGlass private constructor(
         }
         if (made == null || made == EGL14.EGL_NO_SURFACE) return
         if (EGL14.eglMakeCurrent(display, made, made, context)) surface = made else EGL14.eglDestroySurface(display, made)
-        // More than sixty pictures a second nobody sees; a glass that can may beat as slowly and save the battery.
+        // Clear any OS 60 Hz frame-rate ceiling so LTPO panels ramp smoothly to 90-120 Hz on pan/zoom and idle down at rest.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window is Surface && window.isValid)
-            runCatching { window.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+            runCatching { window.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
         if (land != null) {
             // A view that was out of sight may have taken the news of new pictures for itself.
             listen()
@@ -119,7 +120,11 @@ internal class PaintGlass private constructor(
             if (e != GLES30.GL_NO_ERROR) throw ChipRefused("Painting: GL error 0x${Integer.toHexString(e)}")
             unchecked--
         }
-        if (EGL14.eglSwapBuffers(display, surface)) return Drawn.Shown
+        if (EGL14.eglSwapBuffers(display, surface)) {
+            press.stands()
+            press.keepNext()
+            return Drawn.Shown
+        }
         return when (val e = EGL14.eglGetError()) {
             EGL14.EGL_CONTEXT_LOST -> Drawn.Lost
             EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW -> Drawn.NoWindow
@@ -144,6 +149,7 @@ internal class PaintGlass private constructor(
 
     override fun close() {
         letGo()
+        press.close()
         end(display, context, dot, surface)
     }
 
@@ -174,7 +180,7 @@ internal class PaintGlass private constructor(
          * On the thread that will paint. [ready] gets the glass for the map as soon as it is there;
          * it is null when the map draws for itself. Throws [ChipRefused] when this phone lacks what the press needs.
          */
-        fun open(text: (String) -> String, handler: Handler, ready: ((SurfaceTexture) -> Unit)?, came: () -> Unit): PaintGlass {
+        fun open(text: (String) -> String, handler: Handler, ready: ((SurfaceTexture) -> Unit)?, came: () -> Unit, programs: ProgramShelf? = null): PaintGlass {
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             var context: EGLContext = EGL14.EGL_NO_CONTEXT
             var dot: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -186,7 +192,7 @@ internal class PaintGlass private constructor(
                 if (context == EGL14.EGL_NO_CONTEXT) throw ChipRefused("No context")
                 dot = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
                 if (dot == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, dot, dot, context)) throw ChipRefused("No surface")
-                val glass = PaintGlass(display, config, context, dot, PaintPress(text).apply { open() })
+                val glass = PaintGlass(display, config, context, dot, PaintPress(text, programs).apply { open() })
                 if (ready != null) ready(glass.glass(handler, came))
                 return glass
             } catch (e: ChipRefused) {

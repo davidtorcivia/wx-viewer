@@ -1,5 +1,9 @@
 package zone.disinfo.wx.ui.rooms
 
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -23,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.ui.Credits
 import zone.disinfo.wx.ui.DownloadedData
 import zone.disinfo.wx.ui.LocationFix
@@ -34,9 +40,9 @@ import zone.disinfo.wx.ui.SwitchRow
 import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.city.pageName
 import zone.disinfo.wx.ui.degrees
-import zone.disinfo.wx.ui.paintedMapWanted
 import zone.disinfo.wx.ui.webTextStyle
 import zone.disinfo.wx.ui.wind
+import zone.disinfo.wx.wallpaper.WxWallpaperService
 
 /** What a word on the page of Settings opens. */
 internal enum class Setting(val title: String) {
@@ -82,6 +88,7 @@ internal fun darkWord(mode: ThemeMode) = when (mode) {
 internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Unit, onTop: (Boolean) -> Unit, onLocate: () -> Unit, cannotPaint: Boolean, onPaint: () -> Unit) {
     val settings = state.settings
     val units = settings.displayUnits.asPreferences()
+    val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf<Setting?>(null) }
     val dark = Wx.colors.dark
     LaunchedEffect(dark) { onTop(dark) }
@@ -100,10 +107,33 @@ internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Uni
         }
         line("settings_dark", "The page turns dark ", darkWord(settings.themeMode), Setting.Dark)
         line("settings_here", "Where I am is ", if (state.locating) "being looked for" else if (settings.locationEnabled) "shown" else "not shown", Setting.Here)
-        line("settings_pages", "The pages are ", if (cannotPaint) "painted, but not the radar" else "painted", Setting.Pages)
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).pointerInput(Unit) { detectTapGestures { launchLiveWallpaper(context) } }.drawBehind { cut(ink, 0f) },
+            Alignment.CenterStart,
+        ) {
+            Sentence(
+                listOf(Piece("Live wallpaper — "), Piece("set as wallpaper") { launchLiveWallpaper(context) }, Piece(".")),
+                style,
+                Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("settings_wallpaper"),
+            )
+        }
+        if (cannotPaint) line("settings_pages", "The radar could not be painted — ", "try again", Setting.Pages)
         line("settings_source", "The weather comes from ", settings.serverUrl.substringAfter("://").trimEnd('/'), Setting.Server)
-        line("settings_kept", "Up to ", "96 MB", Setting.Data, " of it is kept on this phone.")
+        line("settings_kept", "Offline packs and ", "kept data", Setting.Data, " on this phone.")
         line("settings_credits", "Read about ", "privacy and credits", Setting.Credits)
+        if (WxDiag.enabled) {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).pointerInput(Unit) { detectTapGestures { WxDiag.flush("manual_tap", includeThreads = true) } }.drawBehind { cut(ink, 0f) },
+                Alignment.CenterStart,
+            ) {
+                Sentence(
+                    listOf(Piece("Diagnostic log (${WxDiag.sessionId}) — "), Piece("send now") { WxDiag.flush("manual_tap", includeThreads = true) }, Piece(".")),
+                    style,
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("settings_diag"),
+                )
+            }
+            if (WxDiag.lastStatus.isNotEmpty()) Note(WxDiag.lastStatus)
+        }
         // What came of clearing is said where it was asked for, and here when the sheet is gone.
         state.cacheClearStatus?.let { Note(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
@@ -133,16 +163,29 @@ internal fun SettingsRoom(state: WxState, model: WxViewModel, onClose: () -> Uni
                     if (state.locationError != null) LocationProblem(state, onLocate) else if (settings.locationEnabled) PillAction(LocationFix.REFRESH.label, enabled = !state.locating, onClick = onLocate)
                 }
                 Setting.Pages -> {
-                    SwitchRow("Painted pages", "", paintedMapWanted(settings), {
+                    Note("This phone could not draw the painted radar, so the Radar page fell back to plain radar.")
+                    PillAction("Try painted radar again") {
                         onPaint()
-                        model.updateSettings(model.state.settings.copy(paintedMap = it))
-                    }, tag = "painted_map_switch")
-                    if (cannotPaint) Note("This phone could not draw it, so the Radar page shows the plain radar. Switch it off and on to try again.")
+                        shut()
+                    }
                 }
                 Setting.Server -> ServerChoice(state, model)
                 Setting.Data -> DownloadedData(state, model)
                 Setting.Credits -> Credits()
             }
         }
+    }
+}
+
+private fun launchLiveWallpaper(context: Context) {
+    val direct = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+        putExtra(
+            WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+            ComponentName(context, WxWallpaperService::class.java),
+        )
+    }
+    val launched = runCatching { context.startActivity(direct) }.isSuccess
+    if (!launched) {
+        runCatching { context.startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
     }
 }

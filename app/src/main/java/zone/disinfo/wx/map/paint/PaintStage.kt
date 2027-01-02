@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
@@ -16,11 +17,14 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.VisibleForTesting
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
+import zone.disinfo.wx.city.press.ProgramShelf
+import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.print.LiveBeat
 
 /**
@@ -38,6 +42,7 @@ internal class PaintStage(
     private val tell: (PaintLoop.State) -> Unit,
 ) : SurfaceHolder.Callback, ComponentCallbacks2 {
     private val app = context.applicationContext
+    private val programs = ProgramShelf(File(app.cacheDir, "paint-programs"), Build.FINGERPRINT)
     private val main = Handler(context.mainLooper)
     private val thread = HandlerThread("paint", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
@@ -56,10 +61,10 @@ internal class PaintStage(
 
     private val loop = PaintLoop(
         open = {
-            PaintGlass.open(::text, handler, if (captures) ({ glass -> main.post { lend(glass) } }) else null) {
+            PaintGlass.open(::text, handler, if (captures) ({ glass -> main.post { lend(glass) } }) else null, {
                 // At once, not with the next picture of the screen: the map has already waited for its turn.
                 turn()
-            }
+            }, programs = programs)
         },
         steps = steps,
         alone = alone,
@@ -67,7 +72,10 @@ internal class PaintStage(
             if (captures) flight.shown(it, System.nanoTime())
             watch?.invoke(it)
         },
-        tell = { main.post { if (!closed) tell(it) } },
+        tell = {
+            WxDiag.onRadarState(it.toString())
+            main.post { if (!closed) tell(it) }
+        },
     )
     private lateinit var frames: Choreographer
     private val frame = Choreographer.FrameCallback { beat.frame(it) }
@@ -327,6 +335,7 @@ internal class PaintStage(
     private fun text(name: String) = app.assets.open("paint/$name").use { it.readBytes().decodeToString() }
 
     fun resume() {
+        WxDiag.log("rd_stage", "resume")
         front = true
         main.removeCallbacks(looking)
         if (way.waiting && lent != null) main.post(looking)
@@ -334,32 +343,44 @@ internal class PaintStage(
             loop.resume()
             beat.wake()
         }
+        main.post { if (front && !closed) libre?.triggerRepaint() }
     }
 
     fun pause() {
+        WxDiag.log("rd_stage", "pause")
         front = false
+        loop.pauseImmediate()
         way.look(SystemClock.uptimeMillis(), false)
         main.removeCallbacks(looking)
-        handler.post { loop.pause() }
+        handler.postAtFrontOfQueue { loop.pause() }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        WxDiag.log("rd_stage", "surfaceCreated")
+    }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        WxDiag.log("rd_stage", "surfaceChanged ${width}x${height}")
         val surface = holder.surface
         handler.post {
             loop.window(surface, width, height)
             beat.wake()
         }
+        // Prompt MapLibre to push a frame onto the lent SurfaceTexture immediately after visibility returns.
+        if (front) main.post { if (front && !closed) libre?.triggerRepaint() }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        val t0 = SystemClock.uptimeMillis()
+        WxDiag.log("rd_stage", "surfaceDestroyed_start")
+        loop.pauseImmediate()
         val gone = CountDownLatch(1)
-        handler.post {
+        handler.postAtFrontOfQueue {
             loop.window(null, 0, 0)
             gone.countDown()
         }
-        gone.await(1, TimeUnit.SECONDS)
+        val ok = gone.await(1, TimeUnit.SECONDS)
+        WxDiag.log("rd_stage", "surfaceDestroyed_end ok=$ok ms=${SystemClock.uptimeMillis() - t0}")
     }
 
     @Deprecated("Older systems still call it")

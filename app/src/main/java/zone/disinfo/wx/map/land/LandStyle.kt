@@ -55,8 +55,10 @@ internal object LandStyle {
     }
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
+    @Volatile private var cachedAsset: String? = null
+
     fun read(context: Context): String =
-        context.assets.open(ASSET).use { it.readBytes().decodeToString() }
+        cachedAsset ?: context.assets.open(ASSET).use { it.readBytes().decodeToString() }.also { cachedAsset = it }
 
     /** Where the style looks for the ring of the place until it is told. */
     private const val NOWHERE = "\"coordinates\":[0,-90]"
@@ -164,6 +166,8 @@ internal object LandStyle {
                 sides = choice ?: listOf(if (anchor == "left") Side.RIGHT else Side.MIDDLE),
                 reach = stops(o.opt("text-radial-offset") ?: 0, great),
                 yields = layer.getString("id") in listOf("name-state", "name-nation"),
+                minZoom = layer.optDouble("minzoom", 0.0),
+                maxZoom = layer.optDouble("maxzoom", 24.0),
             )
         // The one question the style asks of a town: is its rank among the first four?
         return if ("[\"case\",$GREAT" in o.toString()) listOf(of(true, 0..4), of(false, 5..Int.MAX_VALUE))

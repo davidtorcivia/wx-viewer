@@ -1,12 +1,31 @@
-# What is needed until the first picture of a place stands: made ready when the app is installed, not while somebody waits.
+# What is needed until the first picture of a place stands, and for rooms and the painted map: made ready when the app is installed, not while somebody waits.
 HSPLzone/disinfo/wx/*;->**(**)**
+HSPLzone/disinfo/wx/data/*;->**(**)**
 HSPLzone/disinfo/wx/ui/*;->**(**)**
 HSPLzone/disinfo/wx/ui/city/*;->**(**)**
 HSPLzone/disinfo/wx/ui/land/*;->**(**)**
+HSPLzone/disinfo/wx/ui/rooms/*;->**(**)**
 HSPLzone/disinfo/wx/print/*;->**(**)**
 HSPLzone/disinfo/wx/city/**;->**(**)**
 HSPLzone/disinfo/wx/sheet/**;->**(**)**
+HSPLzone/disinfo/wx/map/**;->**(**)**
+HSPLzone/disinfo/wx/wallpaper/*;->**(**)**
+HSPLzone/disinfo/wx/widget/*;->**(**)**
+HSPLandroidx/activity/*;->**(**)**
+HSPLandroidx/activity/compose/*;->**(**)**
+HSPLandroidx/lifecycle/*;->**(**)**
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/platform/**;->**(**)**
+HSPLandroidx/compose/ui/graphics/**;->**(**)**
+HSPLandroidx/compose/ui/layout/**;->**(**)**
+HSPLandroidx/compose/ui/text/**;->**(**)**
+HSPLandroidx/compose/foundation/text/**;->**(**)**
+Lzone/disinfo/wx/data/*;
 Lzone/disinfo/wx/ui/city/*;
+Lzone/disinfo/wx/ui/rooms/*;
 Lzone/disinfo/wx/print/*;
 Lzone/disinfo/wx/city/**;
 Lzone/disinfo/wx/sheet/**;
+Lzone/disinfo/wx/map/**;
+Lzone/disinfo/wx/wallpaper/*;
+Lzone/disinfo/wx/widget/*;

@@ -10,6 +10,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import zone.disinfo.wx.city.press.PressChip
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.sheet.SheetPlace
@@ -27,9 +28,10 @@ import zone.disinfo.wx.sheet.SheetPlace
  */
 internal class SheetPress(
     private val file: SheetFile, private val hourAt: (Float) -> SheetHour, private val placeAt: (Int, Int) -> SheetPlace?, private val worker: Executor, private val wake: () -> Unit,
+    private val programs: ProgramShelf? = null,
 ) : ScenePress {
     private val table = file.table
-    val chip = PressChip()
+    val chip = PressChip(programs)
     private val shelf = SheetShelf(file, chip, worker, wake)
 
     /* ------------------------------------------------------------ programs */
@@ -115,7 +117,7 @@ internal class SheetPress(
 
     /** [asks]: textures that the corners read; [PressChip] counts only those that the dots read. */
     private fun program(name: String, vertex: String, fragment: String, vararg asks: String): PressChip.Program =
-        chip.program(name, vertex, fragment).let { PressChip.Program(it.id, it.name, it.units + asks, it.shaders) }.also { making += it }
+        chip.program(name, vertex, fragment, asks.toList()).also { making += it }
 
     /** What a program is told only once. */
     private fun settle(p: PressChip.Program) {
@@ -153,13 +155,21 @@ internal class SheetPress(
 
     override fun work(): Boolean {
         var isNew = false
-        val next = making.firstOrNull()
-        if (next != null) {
-            chip.finish(next)
-            settle(next)
-            chip.check(next.name)
-            making.removeFirst()
-            isNew = making.isEmpty()
+        if (making.isNotEmpty()) {
+            // Batch shader link finishes within a 12 ms frame budget (loads all cached binaries in 1 tick!).
+            val deadline = System.nanoTime() + 12_000_000L
+            while (making.isNotEmpty()) {
+                val next = making.first()
+                chip.finish(next)
+                settle(next)
+                chip.check(next.name)
+                making.removeFirst()
+                if (making.isEmpty()) {
+                    isNew = true
+                    break
+                }
+                if (System.nanoTime() >= deadline) break
+            }
         }
         val cuts = hanging
         if (cuts != null && cuts.isThere && making.isEmpty()) {
@@ -174,21 +184,28 @@ internal class SheetPress(
                 isNew = true
             }
         }
-        shelf.work()?.let {
-            if (shelf.isNeeded(it)) {
+        val uploaded = shelf.work()
+        if (uploaded != null) {
+            if (shelf.isNeeded(uploaded)) {
                 isNew = true
                 isStale = true
             }
+        } else if (hasPrinted && making.isEmpty() && !shelf.isReady && hanging == null) {
+            if (chip.keepNext { job -> worker.execute { runCatching(job) } }) wake()
+            else chip.rest()
         }
         GLES30.glBindVertexArray(bare)
-        chip.check("making")
+        if (!hasPrinted || uploaded != null || making.isNotEmpty()) chip.check("making")
         if (making.isNotEmpty() || shelf.isReady || hanging?.isThere == true) wake()
         return isNew
     }
 
+    private var hungPaper: FloatArray? = null
+
     /** What the two programs for cuts must know of these. */
     private fun hanged(c: SheetCuts) {
         val h = c.head
+        hungPaper = FloatArray(3) { h.paper[it] / 255f }
         val inks = FloatArray(160)
         val grains = FloatArray(160)
         h.inks.forEachIndexed { i, (ink, grain) ->
@@ -230,6 +247,7 @@ internal class SheetPress(
         hung?.free()
         hung = null
         hungAt = null
+        hungPaper = null
     }
 
     /* ------------------------------------------------------------ what is needed */
@@ -319,7 +337,10 @@ internal class SheetPress(
         tick(step)
         // Where nothing moves there are no beats: whoever comes or goes does it with the finger.
         draw(width, height, isAtOnce = step < 0 || !hasPrinted || moves == Moves.Nothing)
-        if (!hasPrinted) Log.i(TAG, "${file.land} lives after ${(System.nanoTime() - begun) / 1_000_000} ms, ${bytes / 1_000_000} MB")
+        if (!hasPrinted) {
+            programs?.stands()
+            Log.i(TAG, "${file.land} lives after ${(System.nanoTime() - begun) / 1_000_000} ms, ${bytes / 1_000_000} MB")
+        }
         hasPrinted = true
         return true
     }
@@ -372,6 +393,11 @@ internal class SheetPress(
     private val g = FloatArray(16)
     private val gi = IntArray(4)
     private val boxes = FloatArray(16)
+    private val shareScratch = FloatArray(4)
+    private val nightsScratch = FloatArray(4)
+    private val nkScratch = FloatArray(20)
+    private val washesScratch = FloatArray(20)
+    private val bodyAt = FloatArray(4)
     private var w = 0f
     private var h = 0f
     private var dot = 0f
@@ -423,7 +449,8 @@ internal class SheetPress(
         var isMid = false
         if (hung != null) {
             isLaidOut = false
-            for (p in listOfNotNull(cut, leaf)) blow(p, hung)
+            cut?.let { blow(it, hung) }
+            leaf?.let { blow(it, hung) }
             hung.cuts.draws.forEachIndexed { i, d ->
                 // What the ground answers lies on the wet yard and under everything that stands on it.
                 if (!isWet && d.mode == SheetCuts.Mode.Solid && d.from > 0) {
@@ -446,7 +473,7 @@ internal class SheetPress(
         shower(STROKES, 2)
         flakes(3, hail = false)
         GLES30.glBindVertexArray(bare)
-        chip.check("printing")
+        if (!hasPrinted) chip.check("printing")
 
         val isRain = m.rain != null
         val isSnow = hour.snow * table.snow.amount >= FAINT || hour.hail * table.hail.amount >= FAINT
@@ -486,10 +513,10 @@ internal class SheetPress(
         chip.aim(to)
         chip.blend(false)
         chip.use(mixer)
-        val share = FloatArray(4)
-        val nights = FloatArray(4)
-        val nk = FloatArray(20) { 1f }
-        val washes = FloatArray(20)
+        val share = shareScratch.apply { fill(0f) }
+        val nights = nightsScratch.apply { fill(0f) }
+        val nk = nkScratch.apply { fill(1f) }
+        val washes = washesScratch.apply { fill(0f) }
         for (i in 0..3) {
             val e = m.weights.getOrNull(i)
             chip.bind(mixer, "l$i", on(e?.light?.plate))
@@ -520,6 +547,19 @@ internal class SheetPress(
         mixer.four("view", view)
         mixer.two("sheet", table.width, table.height)
         mixer.four("at", 0f, 0f, 0f, 0f)
+        // Atmospheric tint: warm ochre smoke/AQI veil when smoky, or civil/nautical cobalt-rose twilight.
+        val sm = m.hour.smoke.toFloat().coerceIn(0f, 1f)
+        val sunDeg = m.hour.sun.toFloat()
+        val twi = if (sunDeg in -12f..0f && m.hour.cloud < 0.55) {
+            (1f - kotlin.math.abs(sunDeg + 5f) / 7f).coerceIn(0f, 1f) * (1f - m.hour.cloud.toFloat() * 0.8f) * 0.16f
+        } else 0f
+        if (sm > 0.04f) {
+            mixer.four("atmo", 0.74f, 0.57f, 0.36f, (sm * 0.45f).coerceAtMost(0.45f))
+        } else if (twi > 0.01f) {
+            mixer.four("atmo", 0.25f, 0.24f, 0.42f, twi)
+        } else {
+            mixer.four("atmo", 0f, 0f, 0f, 0f)
+        }
         chip.draw()
 
         chip.blend(true)
@@ -532,15 +572,21 @@ internal class SheetPress(
 
     private fun heaven() {
         val sky = table.heaven
-        sky.stars?.let { bodies(2, floatArrayOf(0f, 0f, .7f, 1f), it.ink, m.stars, it.count * 4, it.top, it.bottom) }
+        sky.stars?.let {
+            bodyAt[0] = 0f; bodyAt[1] = 0f; bodyAt[2] = .7f; bodyAt[3] = 1f
+            bodies(2, bodyAt, it.ink, m.stars, it.count * 4, it.top, it.bottom)
+        }
         m.sun?.let { s ->
             val b = checkNotNull(sky.sun)
-            bodies(0, floatArrayOf(s.x.toFloat(), s.y.toFloat(), b.radius, 1f), b.ink, s.strength)
+            bodyAt[0] = s.x.toFloat(); bodyAt[1] = s.y.toFloat(); bodyAt[2] = b.radius; bodyAt[3] = 1f
+            bodies(0, bodyAt, b.ink, s.strength)
             sky.sunPath?.let { water(it, s) }
         }
         m.moon?.let { s ->
             val b = checkNotNull(sky.moon)
-            bodies(1, floatArrayOf(s.x.toFloat(), s.y.toFloat(), b.radius, checkNotNull(m.hour.moon).lit), b.ink, s.strength)
+            val moon = checkNotNull(m.hour.moon)
+            bodyAt[0] = s.x.toFloat(); bodyAt[1] = s.y.toFloat(); bodyAt[2] = b.radius; bodyAt[3] = moon.lit
+            bodies(1, bodyAt, b.ink, s.strength, phase = moon.age)
             sky.path?.let { water(it, s) }
         }
     }
@@ -549,7 +595,7 @@ internal class SheetPress(
         if (s.onWater > FAINT) lay(p.sheet, Way.Mask, 1, s.onWater, p.ink, 9f, isHidden = m.hidesHeaven)
     }
 
-    private fun bodies(kind: Int, at: FloatArray, ink: FloatArray, strength: Double, count: Int = 1, top: Float = 0f, bottom: Float = 0f) {
+    private fun bodies(kind: Int, at: FloatArray, ink: FloatArray, strength: Double, count: Int = 1, top: Float = 0f, bottom: Float = 0f, phase: Float = 0.5f) {
         if (strength < FAINT) return
         val p = body
         chip.use(p)
@@ -567,6 +613,7 @@ internal class SheetPress(
         p.three("ink", ink)
         p.one("k", strength.toFloat())
         p.one("dot_", dot)
+        p.one("phase", phase)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, count)
     }
@@ -655,7 +702,7 @@ internal class SheetPress(
         p.four("land", f.land)
         p.one("slant", (f.slant * (.6 + .4 * m.hour.wind)).toFloat())
         p.one("hail", if (isHail) 1 else 0)
-        p.three("flake", f.flake ?: hung?.cuts?.head?.paper?.let { q -> FloatArray(3) { q[it] / 255 } } ?: PAPER)
+        p.three("flake", f.flake ?: hungPaper ?: PAPER)
         p.nights(m.falling)
         p.one("first", z[0].toInt() * 2)
         p.two("rr", z[2], z[3])

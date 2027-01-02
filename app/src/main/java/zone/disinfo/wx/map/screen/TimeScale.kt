@@ -1,5 +1,6 @@
 package zone.disinfo.wx.map.screen
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,11 +15,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +61,7 @@ internal fun TimeScale(
     val seek by rememberUpdatedState(onSeek)
     val now by rememberUpdatedState(span)
     val place by rememberUpdatedState(frame)
+    val view = LocalView.current
     // Whole minutes for the ear: the scale itself moves with every picture.
     val minute by remember(clock) { derivedStateOf { Math.floorDiv(clock.shown.toLong(), 60L) * 60 } }
     val said = MapSayings.spoken(clock.live, minute, span, at, if (layer == MapLayer.RAIN) "radar" else layer.said)
@@ -93,10 +97,21 @@ internal fun TimeScale(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    seek(time(down.position.x.toDp().value), true)
+                    val firstT = time(down.position.x.toDp().value)
+                    var lastStep = Math.floorDiv(firstT.toLong(), 300L)
+                    var wasNow = abs(firstT - now.now) <= 300.0
+                    seek(firstT, true)
                     horizontalDrag(down.id) {
                         it.consume()
-                        seek(time(it.position.x.toDp().value), false)
+                        val t = time(it.position.x.toDp().value)
+                        val step = Math.floorDiv(t.toLong(), 300L)
+                        val isNow = abs(t - now.now) <= 150.0
+                        if ((isNow && !wasNow) || step != lastStep) {
+                            lastStep = step
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        wasNow = isNow
+                        seek(t, false)
                     }
                 }
             }
@@ -122,7 +137,12 @@ private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame
         .filter { abs(x(it) - x(span.now)) > 3 * d }.map { it to 3f }.toList() + (span.now to 7f)
 
     val end = stretches.maxOfOrNull { it.to } ?: span.now
-    if (!hand.night) for ((wide, thick) in Halo.rims) {
+    if (hand.night) {
+        val dye = Color(Halo.DYE)
+        drawLine(dye, Offset(x(span.from), y), Offset(x(end), y), 4.2f * d, StrokeCap.Round, alpha = .58f)
+        for ((t, tall) in marks)
+            drawLine(dye, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), 4.2f * d, StrokeCap.Round, alpha = .58f)
+    } else for ((wide, thick) in Halo.rims) {
         drawLine(hand.paper, Offset(x(span.from), y), Offset(x(end), y), (wide + 1) * d, StrokeCap.Round, alpha = thick)
         for ((t, tall) in marks)
             drawLine(hand.paper, Offset(x(t), y - tall * d), Offset(x(t), y + tall * d), (wide + 1) * d, StrokeCap.Round, alpha = thick)
@@ -138,7 +158,8 @@ private fun DrawScope.line(clock: MapClock, span: MapSpan, at: PlaceClock, frame
 
     // The minute on the glass, and its time over it.
     val here = x(clock.shown.coerceIn(span.from, span.end))
-    if (!hand.night) drawCircle(hand.paper, (MapFrame.KNOB + 1.8f) * d, Offset(here, y))
+    if (hand.night) drawCircle(Color(Halo.DYE).copy(alpha = .62f), (MapFrame.KNOB + 2.0f) * d, Offset(here, y))
+    else drawCircle(hand.paper, (MapFrame.KNOB + 1.8f) * d, Offset(here, y))
     drawCircle(hand.red, MapFrame.KNOB * d, Offset(here, y))
     if (span.scan == null) return
     val time = measurer.measure(MapSayings.time(clock.shown, span, at), style, softWrap = false, maxLines = 1)

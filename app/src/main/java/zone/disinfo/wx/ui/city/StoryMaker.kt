@@ -12,16 +12,21 @@ import kotlin.math.roundToLong
 import zone.disinfo.wx.city.press.DayLight
 import zone.disinfo.wx.city.press.HourSky
 import zone.disinfo.wx.city.press.Hours
+import zone.disinfo.wx.city.press.Weather
+import zone.disinfo.wx.data.AirReport
 import zone.disinfo.wx.data.DisplayUnits
 import zone.disinfo.wx.data.Forecast
 import zone.disinfo.wx.data.OfficialAlert
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.data.PrecipTypeHour
 import zone.disinfo.wx.data.RainNowcast
+import zone.disinfo.wx.data.WeatherDay
 import zone.disinfo.wx.data.WeatherHour
 import zone.disinfo.wx.ui.observationRow
 import zone.disinfo.wx.ui.PrecipPeriod
 import zone.disinfo.wx.ui.precipPeriods
 import zone.disinfo.wx.ui.severityRank
+import zone.disinfo.wx.ui.webMoonPhase
 
 private const val HOUR = 3_600_000L
 private const val HOURS = 48
@@ -46,7 +51,16 @@ internal class StoryHour(val at: Int, val time: Long, val told: WeatherHour?, va
  * is of now: the observation goes before the forecast, and of rain the radar before both ([RadarHours]).
  * Hours are counted, never read off a clock, so the change to summer time neither loses nor doubles one.
  */
-internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?, warnings: List<OfficialAlert>, units: DisplayUnits, now: Long): PageStory {
+internal fun pageStory(
+    place: Place,
+    forecast: Forecast?,
+    nowcast: RainNowcast?,
+    warnings: List<OfficialAlert>,
+    units: DisplayUnits,
+    now: Long,
+    airReport: AirReport? = null,
+    precipTypes: List<PrecipTypeHour> = emptyList(),
+): PageStory {
     val zone = forecast?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() } ?: ZoneId.systemDefault()
     val origin = now - Math.floorMod(now, HOUR)
     val start = Instant.ofEpochMilli(origin).atZone(zone)
@@ -62,6 +76,7 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     val clock = start.toLocalTime().toSecondOfDay() / 3600.0
     val gone = (now - origin).toDouble() / HOUR
     val suns = SunDays.of(place.lat, place.lon, origin, clock, DAYS + 1)
+    val yesterdaySun = SunDays.of(place.lat, place.lon, origin - 24 * HOUR, clock, 1).firstOrNull()
     fun night(i: Int): Boolean {
         val c = (i + clock) % 24 + if (i == 0) gone else 0.0
         return suns[((i + clock) / 24).toInt().coerceIn(suns.indices)].run { !seen || c < sunrise || c >= sunset }
@@ -70,7 +85,21 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     // The sky over it.
     val last = told.hours.lastIndex
     val nights = List(last + 1, ::night)
-    val near = bridged(SkyRule.hours(told.hours, nights, told.seen))
+    val air = airReport?.air
+    val baseHaze = if (air != null && air.aqi >= 75) {
+        ((air.aqi - 70.0) / 130.0).coerceIn(0.0, 1.0) * if (air.fineParticles) 1.0 else 0.55
+    } else 0.0
+    val near = bridged(SkyRule.hours(told.hours, nights, told.seen)).mapIndexed { i, sky ->
+        if (sky == null || baseHaze <= 0.0 || i >= 12) sky
+        else {
+            val haze = baseHaze * (1.0 - i / 12.0)
+            if (i < 6 && air != null && air.fineParticles && air.aqi >= 151 && sky.weather in DRY_SKY) {
+                HourSky(Weather.Smoke, ((air.aqi - 120.0) / 130.0).coerceIn(0.35, 1.0), sky.wind, sky.temperature, haze)
+            } else {
+                HourSky(sky.weather, sky.amount, sky.wind, sky.temperature, haze)
+            }
+        }
+    }
     val end = maxOf(last, daily.lastOrNull()?.let { noon(it.first) + 11 } ?: 0)
     // Of a day that the hours speak of only in part, its own sums are the sky of the rest.
     val whole = Instant.ofEpochMilli(origin + last * HOUR).atZone(zone).toLocalDate()
@@ -103,6 +132,27 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
     val warning = warning(warnings, now, zone, words)
     val chances = forecast?.let(::precipPeriods).orEmpty()
     fun part(of: PrecipPeriod) = if (now in of.startMillis until of.endMillis || of.date == today) if (of.night) "tonight" else "today" else PageWords.name(of.date) + if (of.night) " night" else ""
+    fun almanacFor(dayDate: LocalDate, timeMillis: Long): String? {
+        if (forecast == null) return null
+        val idx = ChronoUnit.DAYS.between(today, dayDate).toInt()
+        val sun = suns.getOrNull(idx) ?: return null
+        val prev = if (idx == 0) yesterdaySun else suns.getOrNull(idx - 1)
+        val daylight = when {
+            !sun.seen -> "Polar night"
+            sun === DayLight.ALWAYS -> "24h daylight"
+            else -> {
+                val mins = ((sun.sunset - sun.sunrise) * 60.0).roundToInt().coerceAtLeast(0)
+                val delta = prev?.takeIf { it.seen && it !== DayLight.ALWAYS }?.let { p ->
+                    val d = mins - ((p.sunset - p.sunrise) * 60.0).roundToInt()
+                    if (d == 0) "" else " (${if (d > 0) "+" else ""}${d}m)"
+                }.orEmpty()
+                "${mins / 60}h ${mins % 60}m daylight$delta"
+            }
+        }
+        val moon = webMoonPhase(timeMillis)
+        val pct = (moon.illumination * 100.0).roundToInt()
+        return "$daylight · ${moon.name} $pct%"
+    }
     return PageStory(
         pageName(place),
         Hours.of(clock, all.map { it.sky }, suns, moons, gone, start.dayOfYear),
@@ -122,8 +172,18 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             PageHour(
                 h.at, h.time, if (h.at == 0) "Now" else label, at.hour, if (h.at > 0 && before.toLocalDate() != at.toLocalDate()) PageWords.short(at.toLocalDate()) else null, date, said.headline, said.line, number,
                 listOfNotNull(at.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US), PageWords.date(at.toLocalDate()), words.label(moment), number?.let { "$it°" }).joinToString(", "),
-                PageFacts.hour(h, chances.find { h.time >= it.startMillis && h.time < it.endMillis }?.takeUnless { words.fallsSoon(h.at) }?.let { it to part(it) }, then?.let { it to words.clock(it.turns ?: it.time) }, sun?.let { it to words.clock(it.time) }, units),
+                PageFacts.hour(
+                    h,
+                    chances.find { h.time >= it.startMillis && h.time < it.endMillis }?.takeUnless { words.fallsSoon(h.at) }?.let { it to part(it) },
+                    then?.let { it to words.clock(it.turns ?: it.time) },
+                    sun?.let { it to words.clock(it.time) },
+                    units,
+                    air = airReport,
+                    showAir = h.at < 6,
+                ),
                 PageSpoken.of(if (h.at == 0) "Now" else "$day, $again", number?.let { "$it°" }, listOfNotNull(warning?.says?.takeIf { h.at == 0 }, said.headline.joinToString(" "), said.line)),
+                almanac = almanacFor(at.toLocalDate(), moment),
+                rainRibbon = if (h.at == 0) told.ribbon else null,
             )
         },
         daily.mapIndexed { i, (day, d) ->
@@ -137,16 +197,65 @@ internal fun pageStory(place: Place, forecast: Forecast?, nowcast: RainNowcast?,
             val falls = dayWords.falls(day, d, next)
             val says = dayWords.says(day, d, next)
             val said = dayWords.page(name, d, next)
+            val dayNoon = day.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli()
             PageDay(
                 noon(day), day, name, PageWords.short(day), high, low, says,
                 said.headline, said.line, "$name, ${PageWords.date(day)}", PageFacts.day(d, says, chances.find { it.night && it.date == day }, units),
                 PageSpoken.of("$name, ${PageWords.date(day)}", high?.let { "high $it°" }, listOfNotNull(said.headline.dropLast(1).joinToString(" "), said.line)), dayRain(d).takeIf { falls !== DayFall.DRY },
                 alone(day), from(day),
+                almanac = almanacFor(day, dayNoon),
             )
         },
         warning,
         TenDaysHead.of(today, daily.mapIndexed { i, (day, d) -> day to dayWords.falls(day, d, daily.getOrNull(i + 1)?.takeIf { it.first == day.plusDays(1) }?.second) }),
+        tenDaysContext = tenDaysTrend(daily, today, units),
+        modelSplit = modelSplitCue(hours, precipTypes, units, now),
     )
+}
+
+private val DRY_SKY = setOf(Weather.Clear, Weather.Few, Weather.Overcast)
+
+private fun tenDaysTrend(daily: List<Pair<LocalDate, WeatherDay>>, today: LocalDate, units: DisplayUnits): String? {
+    val withHigh = daily.mapNotNull { (date, d) -> d.highF?.let { date to units.toTemp(it).roundToInt() } }
+    if (withHigh.size < 3) return null
+    val first = withHigh.first().second
+    val peak = withHigh.maxBy { it.second }
+    val trough = withHigh.minBy { it.second }
+    val lows = daily.mapNotNull { (_, d) -> d.lowF?.let { units.toTemp(it).roundToInt() } }
+    val minSpread = if (units.temperatureUnit == zone.disinfo.wx.data.TemperatureUnit.C) 5 else 9
+    fun whenDay(d: LocalDate): String = when {
+        d == today -> "today"
+        d == today.plusDays(1) -> "tomorrow"
+        d.isBefore(today.plusDays(7)) -> PageWords.name(d)
+        else -> PageWords.date(d)
+    }
+    return when {
+        peak.second - first >= minSpread && peak.first != withHigh.first().first ->
+            "Warming from $first° to ${peak.second}° by ${whenDay(peak.first)}"
+        first - trough.second >= minSpread && trough.first != withHigh.first().first ->
+            "Cooling from $first° to ${trough.second}° by ${whenDay(trough.first)}"
+        peak.second - trough.second >= minSpread ->
+            "Highs from ${trough.second}° (${whenDay(trough.first)}) to ${peak.second}° (${whenDay(peak.first)})"
+        else -> {
+            val avgHigh = withHigh.map { it.second }.average().roundToInt()
+            val avgLow = lows.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
+            if (avgLow != null) "Steady highs near $avgHigh° · nights near $avgLow°" else "Steady highs near $avgHigh°"
+        }
+    }
+}
+
+private fun modelSplitCue(hours: List<StoryHour>, precipTypes: List<PrecipTypeHour>, units: DisplayUnits, now: Long): String? {
+    val window = now..(now + 36 * HOUR)
+    val kinds = precipTypes.filter { it.timeMillis in window }.mapNotNull { it.kind }.toSet()
+    val hasRain = "rain" in kinds
+    val hasFrozen = "snow" in kinds || "ip" in kinds || "zr" in kinds
+    if (hasRain && hasFrozen) return "Models split on rain/snow changeover"
+    val widest = hours.take(36).mapNotNull { h ->
+        h.told?.tempSpread?.takeIf { it.p10 != null && it.p90 != null }?.let { it.p90!! - it.p10!! }
+    }.maxOrNull() ?: return null
+    if (widest < 12.0) return null
+    val shown = if (units.temperatureUnit == zone.disinfo.wx.data.TemperatureUnit.C) (widest * 5.0 / 9.0).roundToInt() else widest.roundToInt()
+    return "Models diverge by ${shown}° ahead"
 }
 
 /** Now: what was measured goes before what was expected, as long as it is of this hour; a value that nobody measured stays that of the forecast. No station measures how likely thunder is. */

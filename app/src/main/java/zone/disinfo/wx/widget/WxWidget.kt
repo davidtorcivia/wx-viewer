@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.MainActivity
 import zone.disinfo.wx.R
 import zone.disinfo.wx.alerts.AlertScheduler
@@ -37,6 +38,11 @@ import zone.disinfo.wx.data.SettingsStore
 import zone.disinfo.wx.data.ThemeMode
 import zone.disinfo.wx.data.WeatherRepository
 import zone.disinfo.wx.ui.DAY_SKY_ALTITUDE
+import zone.disinfo.wx.ui.city.DayPart
+import zone.disinfo.wx.ui.city.SeenPictures
+import zone.disinfo.wx.ui.city.pageStory
+import zone.disinfo.wx.ui.paintedMapWanted
+import zone.disinfo.wx.ui.rooms.roomStill
 import zone.disinfo.wx.ui.webSunAltitude
 
 /**
@@ -120,7 +126,7 @@ class WxWidget : AppWidgetProvider() {
                 val nightMode =
                     context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                         Configuration.UI_MODE_NIGHT_YES
-                val sunUp = place == null || webSunAltitude(now, place.lat, place.lon) > -.833
+                val sunUp = place == null || webSunAltitude(now, place.lat, place.lon) > DAY_SKY_ALTITUDE
                 val dark =
                     when (settings.themeMode) {
                         ThemeMode.SYSTEM -> nightMode
@@ -128,17 +134,29 @@ class WxWidget : AppWidgetProvider() {
                         ThemeMode.LIGHT -> false
                         ThemeMode.SKY -> !sunUp
                     }
-                val renderer = WidgetRenderer(context, content, place?.id)
-                val manager = AppWidgetManager.getInstance(context)
-                for (id in ids)
-                    manager.updateAppWidget(
-                        id,
-                        renderer.views(
-                            manager.getAppWidgetOptions(id),
-                            dark,
-                            followsSystem = settings.themeMode == ThemeMode.SYSTEM,
-                        ),
-                    )
+                val backdrop =
+                    if (place != null && paintedMapWanted(settings)) {
+                        runCatching {
+                            val sky = pageStory(place, cached?.forecast, null, emptyList(), settings.displayUnits, now).sky
+                            SeenPictures.of(context).takeWidgetBackdrop(place.lat, place.lon, DayPart.of(sky, 0.0), sky.weather(0.0))
+                                ?: withTimeoutOrNull(1_500L) { roomStill(context, place, sky) }
+                        }.getOrNull()
+                    } else null
+                try {
+                    val renderer = WidgetRenderer(context, content, place?.id, backdrop)
+                    val manager = AppWidgetManager.getInstance(context)
+                    for (id in ids)
+                        manager.updateAppWidget(
+                            id,
+                            renderer.views(
+                                manager.getAppWidgetOptions(id),
+                                dark,
+                                followsSystem = settings.themeMode == ThemeMode.SYSTEM,
+                            ),
+                        )
+                } finally {
+                    backdrop?.recycle()
+                }
                 place != null && (cached == null || cached.ageMillis >= REFRESH_AFTER)
             }
 
@@ -183,6 +201,7 @@ internal class WidgetRenderer(
     private val context: Context,
     private val content: WidgetContent,
     private val placeId: String?,
+    private val backdrop: Bitmap? = null,
 ) {
     private val painter = WidgetPainter(context)
 
@@ -200,7 +219,7 @@ internal class WidgetRenderer(
         val views =
             sizes.map { size ->
                 val pictures =
-                    themes.map { painter.paint(content, size.width, size.height, it, budget) }
+                    themes.map { painter.paint(content, size.width, size.height, it, budget, backdrop) }
                 view(pictures)
             }
         return when {

@@ -3,8 +3,8 @@ package zone.disinfo.wx.ui.city
 import java.time.LocalDate
 import zone.disinfo.wx.city.press.Hours
 
-/** One line of Details: "Wind", "7 mph, gusts 11". */
-internal class PageFact(val name: String, val says: String)
+/** One line of Details: "Wind", "7 mph, gusts 11". Optional [link] opens a companion room (e.g. "Plumes"). */
+internal class PageFact(val name: String, val says: String, val link: String? = null)
 
 /** A place where the page comes to rest: one of the next hours, or a whole day. All words are ready, in the units and by the clock of the reader. */
 internal sealed interface PageStop {
@@ -22,6 +22,8 @@ internal sealed interface PageStop {
     val facts: List<PageFact>
     /** All of it as one sentence, for who listens. */
     val spoken: String
+    /** Local astronomical almanac summary for Details (daylight duration + delta + moon phase). */
+    val almanac: String? get() = null
 }
 
 internal class PageHour(
@@ -41,6 +43,9 @@ internal class PageHour(
     override val title: String,
     override val facts: List<PageFact>,
     override val spoken: String,
+    override val almanac: String? = null,
+    /** Minute-by-minute 60-min intensity ribbon when radar sees active or imminent rain/snow. */
+    val rainRibbon: RadarHours.NowcastRibbon? = null,
 ) : PageStop
 
 internal class PageDay(
@@ -62,6 +67,7 @@ internal class PageDay(
     /** The day by itself for its print in Ten days, from [DAWN] o'clock on, or from now; it begins [from] hours after the axis does. */
     val sky: Hours? = null,
     val from: Int = 0,
+    override val almanac: String? = null,
 ) : PageStop {
     override val date get() = PageWords.date(day)
     override val number get() = high
@@ -90,6 +96,10 @@ internal class PageStory(
     val warning: PageWarning?,
     /** Over Ten days, in one or two lines: "Rain tonight," "again on Sunday". */
     val tenDays: List<String> = listOf(PageLie.TEN_DAYS),
+    /** Temperature trend context line under the Ten days heading. */
+    val tenDaysContext: String? = null,
+    /** Quiet ensemble confidence cue when models diverge sharply or disagree on rain/snow changeover. */
+    val modelSplit: String? = null,
 ) {
     /** Where the page rests: at every hour, then on every day whose noon lies behind the last hour. */
     val stops: List<PageStop> = hours + days.filter { it.at > hours.last().at }

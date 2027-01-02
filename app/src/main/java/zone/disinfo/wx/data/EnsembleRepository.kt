@@ -165,6 +165,96 @@ object EnsembleRepository {
         item.copy(fromCache = true)
     }
 
+    /** Zero disk/JSON work; returns cached precipitation-type hours if already prefetched. */
+    fun peekPrecipitationTypes(server: String, station: String, cycle: EnsembleCycle): List<PrecipTypeHour>? =
+        synchronized(cacheLock) {
+            val id = key(server, station, "refs", cycle, "ptype")
+            val item = ptypeCache[id] ?: return@synchronized null
+            if (cacheAgeMillis(item.second) > DisplayCache.MAX_AGE_MILLIS) {
+                ptypeCache.remove(id)
+                return@synchronized null
+            }
+            item.first
+        }
+
+    /**
+     * Fetches all REFS parameters and precipitation types for [station] / [cycle] in ONE gzipped
+     * HTTP/2 call (`/api/refs/:place/:run/all`), populating the exact same per-parameter memory
+     * and [DisplayCache] entries used by [observe]. Returns false on 400/404 (older server) so
+     * callers fall back seamlessly to individual parameter requests.
+     */
+    suspend fun fetchAllRefs(
+        server: String,
+        station: String,
+        cycle: EnsembleCycle,
+        force: Boolean = false,
+    ): Boolean {
+        if (!DisplayCache.isOnline()) return false
+        val generation = DisplayCache.generation
+        val base = normalizeServerUrl(server)
+        val bulkId = "$base/$station/refs/${cycle.epoch}/__all__"
+        if (!force) {
+            // Skip if temperature is already fresh in memory.
+            val fresh = peek(server, station, "refs", cycle, "3hrly-TMP")
+            if (fresh != null && cacheAgeMillis(fresh.fetchedAt) < REFRESH_MILLIS) return true
+        }
+        val historical = cycle.epoch < EnsembleCycle.latest().epoch
+        return oneAtATime(bulkId, historical) {
+            if (!force) {
+                val fresh = peek(server, station, "refs", cycle, "3hrly-TMP")
+                if (fresh != null && cacheAgeMillis(fresh.fetchedAt) < REFRESH_MILLIS) return@oneAtATime true
+            }
+            val response =
+                try {
+                    http.get(
+                        "$base/api/refs/$station/${cycle.run}/all?date=${cycle.date}",
+                        readTimeoutMs = 130_000,
+                        totalTimeoutMs = 145_000,
+                    )
+                } catch (e: WeatherHttpException) {
+                    if (e.statusCode == 400 || e.statusCode == 404) return@oneAtATime false
+                    throw e
+                }
+            if (response.cacheStatus.equals("STALE", ignoreCase = true))
+                throw IOException("The ensemble server is temporarily returning stale data")
+            requireBuilt(response.body)
+            val fetchedAt = System.currentTimeMillis()
+            val root =
+                withContext(Dispatchers.Default) {
+                    try {
+                        JSONObject(response.body)
+                    } catch (error: Exception) {
+                        throw IOException("The ensemble server returned unreadable data", error)
+                    }
+                }
+            var populated = 0
+            root.keys().forEach { param ->
+                if (DisplayCache.generation != generation) return@forEach
+                if (param == "ptype") {
+                    val arr = root.optJSONArray(param) ?: return@forEach
+                    val raw = arr.toString()
+                    val data = parseTypes(raw)
+                    val id = key(server, station, "refs", cycle, "ptype")
+                    synchronized(cacheLock) {
+                        ptypeCache[id] = data to fetchedAt
+                        while (ptypeCache.size > 24) ptypeCache.remove(ptypeCache.keys.first())
+                    }
+                    DisplayCache.write("ensemble", id, raw.toByteArray(), fetchedAt, expectedGeneration = generation)
+                } else {
+                    val obj = root.optJSONObject(param) ?: return@forEach
+                    val data = withContext(Dispatchers.Default) { parse(obj, cycle, "refs").copy(fetchedAt = fetchedAt) }
+                    if (data.series.isNotEmpty()) {
+                        val id = key(server, station, "refs", cycle, param)
+                        remember(id, data)
+                        DisplayCache.write("ensemble", id, obj.toString().toByteArray(), fetchedAt, expectedGeneration = generation)
+                        populated++
+                    }
+                }
+            }
+            populated > 0
+        }
+    }
+
     suspend fun load(
         server: String,
         station: String,

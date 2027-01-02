@@ -76,9 +76,10 @@ internal fun DrawScope.haloed(text: TextLayoutResult, hand: Survey, at: Offset =
     if (ink) drawText(text, hand.ink, at, shadow = hand.shadow(1.dp.toPx()) ?: Shadow.None, drawStyle = Fill)
 }
 
-/** A sign drawn with the pen, and by day its rim. [thick] 0: filled. */
+/** A sign drawn with the pen, and its paper rim by day or indigo aizome halo by night. [thick] 0: filled. */
 internal fun DrawScope.haloed(sign: Path, thick: Float, hand: Survey, ground: Color = hand.paper) {
-    if (!hand.night) for ((wide, dense) in Halo.rims)
+    if (hand.night) drawPath(sign, Color(Halo.DYE), .58f, Stroke((thick + 3.2f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    else for ((wide, dense) in Halo.rims)
         drawPath(sign, ground, dense, Stroke((thick + wide).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     drawPath(sign, hand.ink, style = if (thick == 0f) Fill else Stroke(thick.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
@@ -118,7 +119,8 @@ internal fun Clearing(text: String, style: TextStyle, modifier: Modifier = Modif
             if (opens) translate(size.width + MapFrame.NOTCH_AWAY.dp.toPx(), word.firstBaseline - style.fontSize.toPx() * .24f) { haloed(Signs.notch(1.dp.toPx()), 0f, hand, ground) }
             if (underlined) {
                 val y = word.firstBaseline + 5.dp.toPx()
-                if (!hand.night) for ((wide, thick) in Halo.rims)
+                if (hand.night) drawLine(Color(Halo.DYE), Offset(0f, y), Offset(size.width, y), 4.6.dp.toPx(), StrokeCap.Round, alpha = .58f)
+                else for ((wide, thick) in Halo.rims)
                     drawLine(ground, Offset(0f, y), Offset(size.width, y), (wide + 1.4f).dp.toPx(), StrokeCap.Round, alpha = thick)
                 drawLine(hand.red, Offset(0f, y), Offset(size.width, y), 1.6.dp.toPx(), StrokeCap.Round)
             }

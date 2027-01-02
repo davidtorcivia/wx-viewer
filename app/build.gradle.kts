@@ -26,6 +26,9 @@ android {
     namespace = "zone.disinfo.wx"
     compileSdk = 35
 
+    val diagLogUrl = providers.gradleProperty("wx.diagLogUrl").getOrElse("")
+    val diagLogToken = providers.gradleProperty("wx.diagLogToken").getOrElse("")
+
     defaultConfig {
         applicationId = "zone.disinfo.wx"
         minSdk = 26
@@ -34,6 +37,8 @@ android {
         versionCode = 10
         versionName = "0.2.7-preview"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "DIAG_LOG_URL", "\"${diagLogUrl.replace("\"", "")}\"")
+        buildConfigField("String", "DIAG_LOG_TOKEN", "\"${diagLogToken.replace("\"", "")}\"")
     }
     buildTypes {
         release {
@@ -56,6 +61,7 @@ android {
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
+            if (diagLogUrl.isNotEmpty()) proguardFiles("diag-rules.pro")
         }
     }
     splits {
@@ -81,8 +87,16 @@ android {
         dex.useLegacyPackaging = false
         jniLibs.useLegacyPackaging = false
     }
-    // The scenes of the cities and the sheets of the lands are packed as tightly as they can be; packed again they would only open slower.
-    androidResources { noCompress += listOf("pack", "quick", "looks", "sheets") }
+    // Hosted cities & regional sheets are served on demand from Cloudflare R2 (packs.disinfo.zone).
+    // The files remain in src/main/assets/ for offline JVM tests and scripts/places/publish.py; pass
+    // -Pwx.bundlePlaces=true to embed all 57.6 MB directly into an offline-only APK.
+    val bundlePlaces = providers.gradleProperty("wx.bundlePlaces").map { it.toBoolean() }.getOrElse(false)
+    androidResources {
+        noCompress += listOf("pack", "quick", "looks", "sheets")
+        if (!bundlePlaces) {
+            ignoreAssetsPattern = "!*.pack:!*.quick:!*.looks:!*.sheets"
+        }
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true
@@ -172,6 +186,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.maplibre.gl:android-sdk:11.8.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // So that a phone makes the parts of the first picture ready before they are asked for (src/main/baseline-prof.txt), however the app got there.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 

@@ -7,6 +7,10 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES30
+import android.os.Build
+import android.os.SystemClock
+import android.view.Surface
+import zone.disinfo.wx.diag.WxDiag
 
 /**
  * A [ScenePress] with a context of its own that prints straight into a window. The context outlives the window: while there
@@ -25,20 +29,36 @@ internal class LiveStage private constructor(
     private var unchecked = true
 
     override fun window(window: Any?, width: Int, height: Int) {
+        val t0 = SystemClock.uptimeMillis()
         this.width = width
         this.height = height
         current(dot)
         if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
         surface = EGL14.EGL_NO_SURFACE
-        if (window == null) return
+        if (window == null) {
+            WxDiag.log("wx_egl", "window(null) ms=${SystemClock.uptimeMillis() - t0}")
+            return
+        }
         // A window that has gone meanwhile is no fault of the chip: draw says so.
         val made = try {
             EGL14.eglCreateWindowSurface(display, config, window, intArrayOf(EGL14.EGL_NONE), 0)
         } catch (e: IllegalArgumentException) {
             EGL14.EGL_NO_SURFACE
         }
-        if (made == null || made == EGL14.EGL_NO_SURFACE) return
-        if (EGL14.eglMakeCurrent(display, made, made, context)) surface = made else EGL14.eglDestroySurface(display, made)
+        if (made == null || made == EGL14.EGL_NO_SURFACE) {
+            WxDiag.log("wx_egl", "window(${width}x${height}) create_failed ms=${SystemClock.uptimeMillis() - t0}")
+            return
+        }
+        if (EGL14.eglMakeCurrent(display, made, made, context)) {
+            surface = made
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window is Surface && window.isValid) {
+                runCatching { window.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+            }
+            WxDiag.log("wx_egl", "window(${width}x${height}) ok ms=${SystemClock.uptimeMillis() - t0}")
+        } else {
+            EGL14.eglDestroySurface(display, made)
+            WxDiag.log("wx_egl", "window(${width}x${height}) makeCurrent_failed ms=${SystemClock.uptimeMillis() - t0}")
+        }
     }
 
     private fun current(surface: EGLSurface) {
@@ -77,12 +97,12 @@ internal class LiveStage private constructor(
 
     override fun draw(hour: Float, step: Double): Drawn {
         if (surface == EGL14.EGL_NO_SURFACE) return Drawn.NoWindow
-        val watched = isWatched && done()
+        val watched = isWatched
         isWatched = false
         val from = System.nanoTime()
         if (!press.printBetween(hour, step, width, height)) return Drawn.NotReady
-        // One that takes longer than anybody waits is slow, however long it is.
-        took = if (watched) (if (done()) System.nanoTime() - from else maxOf(PATIENT, System.nanoTime() - from)) else 0
+        // Present the finished frame to SurfaceFlinger BEFORE checking any timing fence so
+        // frame presentation is never delayed by GPU synchronization.
         if (unchecked) {
             // Asking makes some chips wait, so it is done once after each cutting.
             val e = GLES30.glGetError()
@@ -90,7 +110,22 @@ internal class LiveStage private constructor(
             if (e != GLES30.GL_NO_ERROR) throw ChipRefused("Printing: GL error 0x${Integer.toHexString(e)}")
             unchecked = false
         }
-        if (EGL14.eglSwapBuffers(display, surface)) return Drawn.Shown
+        val sign = if (watched) GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0) else 0L
+        val swapped = EGL14.eglSwapBuffers(display, surface)
+        if (sign != 0L) {
+            val e = GLES30.glClientWaitSync(sign, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, PATIENT)
+            GLES30.glDeleteSync(sign)
+            val ok = e == GLES30.GL_ALREADY_SIGNALED || e == GLES30.GL_CONDITION_SATISFIED
+            took = if (ok) System.nanoTime() - from else maxOf(PATIENT, System.nanoTime() - from)
+        } else {
+            took = 0
+        }
+        if (swapped) {
+            val drawMs = (System.nanoTime() - from) / 1_000_000L
+            if (WxDiag.waitingForWeather) WxDiag.markWeatherFrame("gl_swap_${drawMs}ms")
+            else if (drawMs >= 80L) WxDiag.log("wx_egl", "slow_draw ms=$drawMs ${width}x${height}")
+            return Drawn.Shown
+        }
         return when (val e = EGL14.eglGetError()) {
             EGL14.EGL_CONTEXT_LOST -> Drawn.Lost
             EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW -> Drawn.NoWindow
@@ -103,8 +138,8 @@ internal class LiveStage private constructor(
     override fun close() = end(display, context, dot, surface)
 
     companion object {
-        /** Nanoseconds that the thread waits for the chip when a picture is timed, at most, before it and after it. */
-        private const val PATIENT = 60_000_000L
+        /** Nanoseconds that the thread waits for the chip when a picture is timed, after presentation. */
+        private const val PATIENT = 35_000_000L
 
         /** GL_CONTEXT_LOST, which OpenGL ES 3.0 knows only by its number. */
         private const val LOST = 0x507

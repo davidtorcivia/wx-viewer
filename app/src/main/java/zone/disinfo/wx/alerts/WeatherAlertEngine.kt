@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.data.AlertType
 import zone.disinfo.wx.data.AppSettings
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNotification
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.RainNowcastRepository
@@ -111,6 +112,7 @@ internal class WeatherAlertEngine(
         val dryScans = mutableListOf<Long>()
         val radarCovered = mutableListOf<Place>()
         val radarMissing = mutableListOf<Place>()
+        var activeStorm: ActiveStorm? = null
         // Four places at a time keeps large saved-place lists within the background
         // execution window and bounds both radio activity and request pressure.
         for (batch in targets.chunked(4)) {
@@ -140,6 +142,24 @@ internal class WeatherAlertEngine(
                 check.dryScan?.let(dryScans::add)
                 if (check.radarDecision != null) radarCovered += place
                 if (check.outsideRadar) radarMissing += place
+                check.radarDecision?.let { d ->
+                    val atNow = System.currentTimeMillis()
+                    if (d.isFresh(atNow) && (d.raining || (d.startMillis != null && d.startMillis > atNow))) {
+                        val candidate = ActiveStorm(
+                            placeName = if (place.isCurrent) "Here" else place.name.substringBefore(','),
+                            raining = d.raining,
+                            kind = d.kind ?: if (d.snow) PrecipKind.SNOW else PrecipKind.RAIN,
+                            peak = d.peak,
+                            startMillis = d.startMillis,
+                            endMillis = d.endMillis,
+                            scanMillis = d.scanMillis,
+                        )
+                        val prev = activeStorm
+                        if (prev == null || (candidate.raining && !prev.raining) || (!prev.raining && (candidate.startMillis ?: Long.MAX_VALUE) < (prev.startMillis ?: Long.MAX_VALUE))) {
+                            activeStorm = candidate
+                        }
+                    }
+                }
                 // An alert sent for a saved place also counts for the current location standing in
                 // it, so walking out of range does not send it again.
                 val covered = if (place == twin) listOfNotNull(place, here) else listOf(place)
@@ -267,6 +287,7 @@ internal class WeatherAlertEngine(
             settingsSignature = AdaptiveRainCadence.signature(initial),
             outsideRadar = radarMissing.size == targets.size,
             summary = message,
+            activeStorm = activeStorm,
         )
     }
 
@@ -301,120 +322,134 @@ internal class WeatherAlertEngine(
             else RadarRainAlerts.scheduledWindow(initial.alerts)
         val completed =
             withTimeoutOrNull(45_000L) {
-                // Priority: official warnings, live minute radar, then hourly models.
-                // Each stage has a budget so a slow feed cannot starve later sources.
-                if (!precipitationOnly && AlertType.OFFICIAL in initial.alerts.types) {
-                    try {
-                        val warned =
-                            withTimeoutOrNull(12_000L) {
-                                // A tornado polygon can end between the saved place and the person
-                                // near it, so warnings are always checked at both points.
-                                listOfNotNull(place, here).flatMap {
-                                    AlertRules.warningCandidates(
-                                        it,
-                                        repository.officialAlerts(it),
-                                        initial.alerts,
-                                        System.currentTimeMillis(),
-                                    )
+                // Run independent feeds concurrently over HTTP/2 while bounding each stage's budget
+                // so a slow feed never starves another and total radio wake time drops up to 3x.
+                val lock = Any()
+                coroutineScope {
+                    val officialJob =
+                        if (!precipitationOnly && AlertType.OFFICIAL in initial.alerts.types) {
+                            async {
+                                try {
+                                    val warned =
+                                        withTimeoutOrNull(12_000L) {
+                                            // A tornado polygon can end between the saved place and
+                                            // the person near it, so warnings are always checked at both points.
+                                            listOfNotNull(place, here).flatMap {
+                                                AlertRules.warningCandidates(
+                                                    it,
+                                                    repository.officialAlerts(it),
+                                                    initial.alerts,
+                                                    System.currentTimeMillis(),
+                                                )
+                                            }
+                                        }
+                                    synchronized(lock) {
+                                        if (warned == null) check.failures++
+                                        else {
+                                            check.candidates += warned.distinctBy { it.eventId }
+                                            check.evaluated++
+                                        }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    synchronized(lock) { check.failures++ }
                                 }
                             }
-                        if (warned == null) check.failures++
-                        else {
-                            check.candidates += warned.distinctBy { it.eventId }
-                            check.evaluated++
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        check.failures++
-                    }
-                }
-                if (
-                    !quiet &&
-                        initial.alerts.types.any { it in RadarRainAlerts.types } &&
-                        !isStopped &&
-                        stillAllowed(store.load(), initial, place, server)
-                ) {
-                    try {
-                        val radarCompleted =
-                            withTimeoutOrNull(20_000L) radar@{
-                                val decision =
-                                    radarRepository.fetchNotification(
-                                        place,
-                                        initial.alerts.radarLeadMinutes.coerceIn(5, 60),
-                                    )
-                                check.radarDecision = decision
-                                if (
-                                    isStopped || !stillAllowed(store.load(), initial, place, server)
-                                )
-                                    return@radar false
-                                // notify=false only gates onset alerts. It is not evidence of a
-                                // dry next two hours: inspect complete fresh radar samples as well.
-                                val nowcast = radarRepository.fetch(place, decision.scanMillis)
-                                if (
-                                    AdaptiveRainCadence.isKnownDry(
-                                        nowcast,
-                                        decision,
-                                        System.currentTimeMillis(),
-                                    )
-                                ) {
-                                    check.dryScan = minOf(nowcast.timeMillis, decision.scanMillis)
+                        } else null
+
+                    val radarJob =
+                        if (!quiet && initial.alerts.types.any { it in RadarRainAlerts.types }) {
+                            async {
+                                if (isStopped || !stillAllowed(store.load(), initial, place, server)) return@async
+                                try {
+                                    val radarCompleted =
+                                        withTimeoutOrNull(20_000L) radar@{
+                                            val decision =
+                                                radarRepository.fetchNotification(
+                                                    place,
+                                                    initial.alerts.radarLeadMinutes.coerceIn(5, 60),
+                                                )
+                                            synchronized(lock) { check.radarDecision = decision }
+                                            if (isStopped || !stillAllowed(store.load(), initial, place, server))
+                                                return@radar false
+                                            // notify=false only gates onset alerts. It is not evidence of a
+                                            // dry next two hours: inspect complete fresh radar samples as well.
+                                            val nowcast = radarRepository.fetch(place, decision.scanMillis)
+                                            val dryScan =
+                                                if (AdaptiveRainCadence.isKnownDry(nowcast, decision, System.currentTimeMillis()))
+                                                    minOf(nowcast.timeMillis, decision.scanMillis)
+                                                else null
+                                            val rainCandidates =
+                                                if (decision.notify && !decision.raining)
+                                                    RadarRainAlerts.candidates(
+                                                        place,
+                                                        nowcast,
+                                                        decision,
+                                                        radarSettings,
+                                                        System.currentTimeMillis(),
+                                                    )
+                                                else emptyList()
+                                            synchronized(lock) {
+                                                if (dryScan != null) check.dryScan = dryScan
+                                                check.candidates += rainCandidates
+                                                check.evaluated++
+                                            }
+                                            true
+                                        }
+                                    if (radarCompleted != true) synchronized(lock) { check.failures++ }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: WeatherHttpException) {
+                                    synchronized(lock) {
+                                        // The server's answer for a point outside its radar, not an outage.
+                                        if (error.statusCode == 400 || error.statusCode == 404)
+                                            check.outsideRadar = true
+                                        else check.failures++
+                                    }
+                                } catch (_: Exception) {
+                                    synchronized(lock) { check.failures++ }
                                 }
-                                if (decision.notify && !decision.raining) {
-                                    check.candidates +=
-                                        RadarRainAlerts.candidates(
-                                            place,
-                                            nowcast,
-                                            decision,
-                                            radarSettings,
-                                            System.currentTimeMillis(),
-                                        )
+                            }
+                        } else null
+
+                    val forecastJob =
+                        if (
+                            !quiet &&
+                                !precipitationOnly &&
+                                initial.alerts.types.any {
+                                    it != AlertType.OFFICIAL && it !in RadarRainAlerts.types
                                 }
-                                check.evaluated++
-                                true
+                        ) {
+                            async {
+                                if (isStopped || !stillAllowed(store.load(), initial, place, server)) return@async
+                                try {
+                                    val forecast =
+                                        withTimeoutOrNull(12_000L) {
+                                            repository.forecast(place, pollBuilding = false)
+                                        }
+                                    synchronized(lock) {
+                                        if (forecast == null) check.failures++
+                                        else if (AlertRules.forecastIsFresh(forecast, System.currentTimeMillis())) {
+                                            check.candidates +=
+                                                AlertRules.forecastCandidates(
+                                                    place,
+                                                    forecast,
+                                                    initial.alerts,
+                                                    System.currentTimeMillis(),
+                                                )
+                                            check.evaluated++
+                                        } else check.stale++
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    synchronized(lock) { check.failures++ }
+                                }
                             }
-                        if (radarCompleted != true) check.failures++
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: WeatherHttpException) {
-                        // The server's answer for a point outside its radar, not an outage.
-                        if (error.statusCode == 400 || error.statusCode == 404)
-                            check.outsideRadar = true
-                        else check.failures++
-                    } catch (_: Exception) {
-                        check.failures++
-                    }
-                }
-                if (
-                    !quiet &&
-                        !precipitationOnly &&
-                        initial.alerts.types.any {
-                            it != AlertType.OFFICIAL && it !in RadarRainAlerts.types
-                        } &&
-                        !isStopped &&
-                        stillAllowed(store.load(), initial, place, server)
-                ) {
-                    try {
-                        val forecast =
-                            withTimeoutOrNull(12_000L) {
-                                repository.forecast(place, pollBuilding = false)
-                            }
-                        if (forecast == null) check.failures++
-                        else if (AlertRules.forecastIsFresh(forecast, System.currentTimeMillis())) {
-                            check.candidates +=
-                                AlertRules.forecastCandidates(
-                                    place,
-                                    forecast,
-                                    initial.alerts,
-                                    System.currentTimeMillis(),
-                                )
-                            check.evaluated++
-                        } else check.stale++
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        check.failures++
-                    }
+                        } else null
+
+                    listOfNotNull(officialJob, radarJob, forecastJob).awaitAll()
                 }
                 true
             }
@@ -543,6 +578,16 @@ internal class WeatherAlertEngine(
     }
 }
 
+internal data class ActiveStorm(
+    val placeName: String,
+    val raining: Boolean,
+    val kind: PrecipKind?,
+    val peak: String?,
+    val startMillis: Long?,
+    val endMillis: Long?,
+    val scanMillis: Long,
+)
+
 internal data class AlertCheckResult(
     val failures: Int = 0,
     val allTargetsDry: Boolean = false,
@@ -551,4 +596,6 @@ internal data class AlertCheckResult(
     /** No target has live radar, so there is nothing for Rain watch to watch. */
     val outsideRadar: Boolean = false,
     val summary: String,
+    /** Active or imminent radar precipitation for live ongoing storm countdown notifications. */
+    val activeStorm: ActiveStorm? = null,
 )

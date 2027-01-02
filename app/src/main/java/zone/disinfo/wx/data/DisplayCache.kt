@@ -31,7 +31,12 @@ object DisplayCache {
     const val MAX_BYTES = 64L * 1024 * 1024
     private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
     private const val MAGIC = 0x57584331
+    private const val TOUCH_INTERVAL_MILLIS = 60_000L
+    private data class EntryMeta(val size: Long, var lastUsed: Long, val fetchedAt: Long, var lastTouchedDisk: Long)
     private val lock = Mutex()
+    private val index = HashMap<String, EntryMeta>()
+    private var indexedDir: File? = null
+    private var totalBytes = 0L
     @Volatile private var application: Context? = null
     @Volatile var generation: Long = 0L
         private set
@@ -46,16 +51,37 @@ object DisplayCache {
     } ?: true
 
     suspend fun sizeBytes(): Long = withContext(Dispatchers.IO) {
-        lock.withLock { directory()?.listFiles()?.sumOf { it.length() } ?: 0L }
+        lock.withLock {
+            val directory = directory() ?: return@withLock 0L
+            ensureIndex(directory)
+            totalBytes
+        }
     }
 
     suspend fun read(namespace: String, key: String): CachedPayload? = withContext(Dispatchers.IO) {
         lock.withLock {
             val directory = directory() ?: return@withLock null
             val identity = "$namespace\n$key"
-            val file = File(directory, digest(identity))
+            val name = digest(identity)
+            if (indexedDir == directory && name !in index) return@withLock null
+            val file = File(directory, name)
             val payload = readFile(file, identity)
-            if (payload == null) file.delete() else file.setLastModified(System.currentTimeMillis())
+            if (payload == null) {
+                file.delete()
+                index.remove(name)?.let { totalBytes = (totalBytes - it.size).coerceAtLeast(0L) }
+            } else {
+                val now = System.currentTimeMillis()
+                val existing = index[name]
+                if (existing != null) {
+                    existing.lastUsed = now
+                    if (now - existing.lastTouchedDisk >= TOUCH_INTERVAL_MILLIS) {
+                        file.setLastModified(now)
+                        existing.lastTouchedDisk = now
+                    }
+                } else {
+                    file.setLastModified(now)
+                }
+            }
             payload
         }
     }
@@ -77,6 +103,7 @@ object DisplayCache {
             val temporary = File(directory, "$name.tmp")
             try {
                 if (!directory.exists() && !directory.mkdirs()) return@withLock
+                ensureIndex(directory)
                 DataOutputStream(temporary.outputStream().buffered()).use { output ->
                     output.writeInt(MAGIC)
                     output.writeLong(fetchedAt)
@@ -85,8 +112,16 @@ object DisplayCache {
                     output.write(bytes)
                 }
                 val destination = File(directory, name)
-                if (!temporary.renameTo(destination)) temporary.delete()
-                trim(directory)
+                if (!temporary.renameTo(destination)) {
+                    temporary.delete()
+                    return@withLock
+                }
+                val now = System.currentTimeMillis()
+                val size = destination.length()
+                index.remove(name)?.let { totalBytes = (totalBytes - it.size).coerceAtLeast(0L) }
+                index[name] = EntryMeta(size, now, fetchedAt, now)
+                totalBytes += size
+                if (totalBytes > MAX_BYTES) trimIndexed(directory)
             } catch (_: Exception) {
                 temporary.delete()
                 // Storage pressure must never break a successful weather request.
@@ -97,11 +132,62 @@ object DisplayCache {
     suspend fun clear() = withContext(Dispatchers.IO) {
         lock.withLock {
             generation++
+            index.clear()
+            totalBytes = 0L
             directory()?.listFiles()?.forEach { it.delete() }
         }
     }
 
     private fun directory(): File? = application?.let { File(it.filesDir, "display-cache-v1") }
+
+    private fun ensureIndex(directory: File) {
+        if (indexedDir == directory) return
+        index.clear()
+        totalBytes = 0L
+        indexedDir = directory
+        val files = directory.listFiles() ?: return
+        for (file in files) {
+            if (!file.isFile || file.name.endsWith(".tmp")) {
+                file.delete()
+                continue
+            }
+            val fetchedAt = try {
+                DataInputStream(file.inputStream().buffered()).use {
+                    if (it.readInt() != MAGIC) null else it.readLong()
+                }
+            } catch (_: Exception) { null }
+            if (fetchedAt == null || cacheAgeMillis(fetchedAt) > RETENTION_MILLIS) {
+                file.delete()
+                continue
+            }
+            val size = file.length()
+            val mod = file.lastModified()
+            index[file.name] = EntryMeta(size, mod, fetchedAt, mod)
+            totalBytes += size
+        }
+        if (totalBytes > MAX_BYTES) trimIndexed(directory)
+    }
+
+    private fun trimIndexed(directory: File) {
+        val now = System.currentTimeMillis()
+        val iterator = index.entries.iterator()
+        while (iterator.hasNext()) {
+            val (name, meta) = iterator.next()
+            if (cacheAgeMillis(meta.fetchedAt, now) > RETENTION_MILLIS) {
+                File(directory, name).delete()
+                totalBytes = (totalBytes - meta.size).coerceAtLeast(0L)
+                iterator.remove()
+            }
+        }
+        if (totalBytes <= MAX_BYTES) return
+        val byOldest = index.entries.sortedBy { it.value.lastUsed }
+        for ((name, meta) in byOldest) {
+            if (totalBytes <= MAX_BYTES) break
+            File(directory, name).delete()
+            totalBytes = (totalBytes - meta.size).coerceAtLeast(0L)
+            index.remove(name)
+        }
+    }
 
     private fun readFile(file: File, expectedIdentity: String): CachedPayload? = try {
         if (!file.isFile || file.length() > MAX_ENTRY_BYTES + 65_550) null
@@ -118,20 +204,6 @@ object DisplayCache {
         }
     } catch (_: Exception) {
         null
-    }
-
-    private fun trim(directory: File) {
-        val files = directory.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
-        var used = 0L
-        for (file in files) {
-            val expired = try {
-                DataInputStream(file.inputStream().buffered()).use {
-                    it.readInt() != MAGIC || cacheAgeMillis(it.readLong()) > RETENTION_MILLIS
-                }
-            } catch (_: Exception) { true }
-            if (expired || used + file.length() > MAX_BYTES) file.delete()
-            else used += file.length()
-        }
     }
 
     private fun digest(value: String): String =

@@ -3,6 +3,7 @@ package zone.disinfo.wx.ui.rooms
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -39,6 +40,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -68,6 +70,9 @@ import zone.disinfo.wx.ui.Wx
 import zone.disinfo.wx.ui.city.CARD
 import zone.disinfo.wx.ui.city.FINGER
 import zone.disinfo.wx.ui.city.Face
+import zone.disinfo.wx.ui.city.NIGHT_CARD
+import zone.disinfo.wx.ui.city.NIGHT_INK
+import zone.disinfo.wx.ui.city.NIGHT_PAPER
 import zone.disinfo.wx.ui.city.PAPER
 import zone.disinfo.wx.ui.city.PageDoors
 import zone.disinfo.wx.ui.city.PageLie
@@ -84,10 +89,6 @@ import zone.disinfo.wx.ui.city.ruler
  * page of a city, and the five pages in their foot.
  */
 
-/** Paper when the page is dark, a sheet on it, and the ink there. */
-private val NIGHT_PAPER = Color(0xff202c39)
-private val NIGHT_CARD = Color(0xff2a3745)
-private val NIGHT_INK = Color(0xfff3ecd8)
 internal val SEAL = Color(0xffb93a22)
 
 internal val roomPaper: Color @Composable get() = if (Wx.colors.dark) NIGHT_PAPER else PAPER
@@ -174,12 +175,12 @@ internal fun Sentence(pieces: List<Piece>, style: TextStyle, modifier: Modifier 
 @Composable
 internal fun RoomSheet(title: String, onClose: () -> Unit, tag: String = "room_sheet", done: String = "Close", content: @Composable ColumnScope.() -> Unit) =
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        DialogBars(true)
+        DialogBars(Wx.colors.dark)
         val fibres = rememberFibres()
         val card = roomCard
         Box(Modifier.fillMaxSize().background(Color(0x59071426)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = done, onClick = onClose), Alignment.BottomCenter) {
             Column(
-                Modifier.fillMaxWidth().padding(top = 56.dp).drawBehind { paper(card, fibres) }.clickable(remember { MutableInteractionSource() }, null, enabled = false) {}
+                Modifier.fillMaxWidth().padding(top = 56.dp).drawBehind { paper(card, fibres) }.pointerInput(Unit) { detectTapGestures {} }
                     .safeDrawingPadding().imePadding().widthIn(max = 640.dp).padding(horizontal = 26.dp).testTag(tag)
             ) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

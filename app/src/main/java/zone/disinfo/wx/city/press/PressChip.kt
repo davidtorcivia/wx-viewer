@@ -17,7 +17,11 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
     }
 
     class Program(val id: Int, val name: String, val units: List<String>, val shaders: List<Int>, /** Under which it is to be kept; null if it is, or if nothing is. */ var key: String? = null) {
-        private val places = HashMap<String, Int>()
+        private val places = HashMap<String, Int>(32)
+        private val unitBySampler = HashMap<String, Int>(units.size * 2).apply {
+            units.forEachIndexed { i, sampler -> put(sampler, i) }
+        }
+        fun unitOf(sampler: String): Int = unitBySampler[sampler] ?: -1
         fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
         fun one(name: String, v: Int) = GLES30.glUniform1i(at(name), v)
         fun one(name: String, v: Float) = GLES30.glUniform1f(at(name), v)
@@ -38,8 +42,9 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
     private var frame = 0
     /** What is held in [frame] now. */
     private val held = IntArray(TARGETS)
-    /** Kinds of targets that this chip has said it can print into. */
-    private val checked = HashSet<List<Boolean>>()
+    /** Kinds of targets that this chip has said it can print into, packed as a bitmask (zero allocation). */
+    private val checked = HashSet<Int>()
+    private var currentProgram = 0
     private val one = IntArray(1)
     private var transfer: ByteBuffer = direct(0)
 
@@ -125,9 +130,9 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
     /**
      * Gives the text to the chip without waiting: many chips make several programs at once. [finish] asks what became of it.
      */
-    fun program(name: String, vertex: String, fragment: String): Program {
+    fun program(name: String, vertex: String, fragment: String, asks: List<String> = emptyList()): Program {
         val key = shelf?.takeIf { keeps }?.key(chip, vertex, fragment)
-        if (key != null) kept(name, key, fragment)?.let { return it }
+        if (key != null) kept(name, key, fragment, asks)?.let { return it }
         val id = GLES30.glCreateProgram()
         if (key != null) GLES30.glProgramParameteri(id, GLES30.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GLES30.GL_TRUE)
         val shaders = listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment).map { (kind, text) ->
@@ -138,7 +143,8 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
             }
         }
         GLES30.glLinkProgram(id)
-        return Program(id, name, PressPrograms.samplers(fragment), shaders, key).also { if (key != null) unkept += it }
+        val units = if (asks.isEmpty()) PressPrograms.samplers(fragment) else PressPrograms.samplers(fragment) + asks
+        return Program(id, name, units, shaders, key).also { if (key != null) unkept += it }
     }
 
     private val chip by lazy { listOf(GLES30.GL_VENDOR, GLES30.GL_RENDERER, GLES30.GL_VERSION).joinToString(" ") { GLES30.glGetString(it).orEmpty() } }
@@ -147,12 +153,15 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
     private val unkept = ArrayDeque<Program>()
 
     /** The program as it was compiled another time, or null. The chip may refuse it at any time, after an update of the system for one. */
-    private fun kept(name: String, key: String, fragment: String): Program? {
+    private fun kept(name: String, key: String, fragment: String, asks: List<String>): Program? {
         val it = shelf?.take(key) ?: return null
         val id = GLES30.glCreateProgram()
         GLES30.glProgramBinary(id, it.format, direct(it.bytes.size).put(it.bytes).flip(), it.bytes.size)
         GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, one, 0)
-        if (one[0] != 0) return Program(id, name, PressPrograms.samplers(fragment), emptyList())
+        if (one[0] != 0) {
+            val units = if (asks.isEmpty()) PressPrograms.samplers(fragment) else PressPrograms.samplers(fragment) + asks
+            return Program(id, name, units, emptyList())
+        }
         GLES30.glDeleteProgram(id)
         // A refusal is no fault of the press.
         while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
@@ -184,14 +193,18 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
         GLES30.glGetProgramiv(p.id, GLES30.GL_LINK_STATUS, one, 0)
         if (one[0] == 0) throw ChipRefused("${p.name}: ${p.shaders.joinToString(" ") { GLES30.glGetShaderInfoLog(it).orEmpty() }} ${GLES30.glGetProgramInfoLog(p.id)}")
         p.shaders.forEach(GLES30::glDeleteShader)
-        GLES30.glUseProgram(p.id)
+        use(p)
         p.units.forEachIndexed { i, sampler -> p.one(sampler, i) }
     }
 
-    fun use(p: Program) = GLES30.glUseProgram(p.id)
+    fun use(p: Program) {
+        if (currentProgram == p.id) return
+        currentProgram = p.id
+        GLES30.glUseProgram(p.id)
+    }
 
     fun bind(p: Program, sampler: String, t: Texture) {
-        val unit = p.units.indexOf(sampler)
+        val unit = p.unitOf(sampler)
         check(unit >= 0) { "${p.name} reads no $sampler" }
         check(!t.isGone) { "${p.name} reads $sampler, which is gone" }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
@@ -200,14 +213,32 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
 
     /* ---------------------------------------------------------------- printing */
 
+    /** Zero-allocation single-target aim. */
+    fun aim(sheet: Texture) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
+        hold(0, sheet.id)
+        hold(1, 0)
+        hold(2, 0)
+        GLES30.glDrawBuffers(1, OUTPUTS, 0)
+        val mask = 1 or (if (sheet.bytes == sheet.width * sheet.height) 8 else 0)
+        if (checked.add(mask)) {
+            val e = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            if (e != GLES30.GL_FRAMEBUFFER_COMPLETE) throw ChipRefused("Cannot print into 1 sheets: 0x${Integer.toHexString(e)}")
+        }
+        GLES30.glViewport(0, 0, sheet.width, sheet.height)
+    }
+
     /** What is printed from now on goes into [sheets], up to three at once. */
     fun aim(vararg sheets: Texture) {
+        if (sheets.size == 1) return aim(sheets[0])
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame)
         // One that is still held here from before could be the one that is read now.
         for (i in 0 until TARGETS) hold(i, sheets.getOrNull(i)?.id ?: 0)
         GLES30.glDrawBuffers(sheets.size, OUTPUTS, 0)
+        var mask = sheets.size
+        for (i in sheets.indices) if (sheets[i].bytes == sheets[i].width * sheets[i].height) mask = mask or (8 shl i)
         // Asked once for each kind: it makes some chips wait.
-        if (checked.add(sheets.map { it.bytes == it.width * it.height })) {
+        if (checked.add(mask)) {
             val e = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
             if (e != GLES30.GL_FRAMEBUFFER_COMPLETE) throw ChipRefused("Cannot print into ${sheets.size} sheets: 0x${Integer.toHexString(e)}")
         }
@@ -215,6 +246,7 @@ internal class PressChip(/** Where programs lie that were compiled before. */ pr
     }
 
     private fun hold(i: Int, id: Int) {
+        if (held[i] == id) return
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0 + i, GLES30.GL_TEXTURE_2D, id, 0)
         held[i] = id
     }

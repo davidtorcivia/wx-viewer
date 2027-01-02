@@ -2,13 +2,6 @@ package zone.disinfo.wx.ui.rooms
 
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +18,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -33,15 +30,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -55,10 +52,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
 import zone.disinfo.wx.alerts.AlertStatusStore
@@ -111,17 +109,19 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
     // The app reloads on return from Android settings, when permission may have changed.
     val blocked = remember(state.permissionRevision, settings) { !NotificationManagerCompat.from(context).areNotificationsEnabled() }
     val store = remember { AlertStatusStore(context) }
+    val statusRevision by AlertStatusStore.updates.collectAsStateWithLifecycle()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var checkedAt by remember { mutableLongStateOf(store.lastCheckedAt()) }
-    var withoutRadar by remember { mutableStateOf(store.placesWithoutRadar()) }
+    var checkedAt by remember(statusRevision) { mutableLongStateOf(store.lastCheckedAt()) }
+    var withoutRadar by remember(statusRevision) { mutableStateOf(store.placesWithoutRadar()) }
     val life = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(life) {
         life.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Re-read on resume and tick once per minute for relative time labels instead of 2s polling.
+            checkedAt = store.lastCheckedAt()
+            withoutRadar = store.placesWithoutRadar()
             while (true) {
                 now = System.currentTimeMillis()
-                checkedAt = store.lastCheckedAt()
-                withoutRadar = store.placesWithoutRadar()
-                delay(2000)
+                delay(60_000L - now % 60_000L)
             }
         }
     }
@@ -131,71 +131,83 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
     val watch by RainWatchController.state.collectAsStateWithLifecycle()
     var watchError by remember(settings) { mutableStateOf<String?>(null) }
     val motion = rememberMotion()
+    val alertPages = AlertPage.entries
+    val pager = rememberPagerState(page.ordinal) { alertPages.size }
+    val fling = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = .15f)
+    val pagerScope = rememberCoroutineScope()
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { idx -> alertPages.getOrNull(idx)?.let { page = it } } }
+    LaunchedEffect(page) {
+        if (pager.currentPage != page.ordinal) {
+            if (motion) pager.animateScrollToPage(page.ordinal) else pager.scrollToPage(page.ordinal)
+        }
+    }
+    fun turnTo(target: AlertPage) {
+        page = target
+        pagerScope.launch { if (motion) pager.animateScrollToPage(target.ordinal) else pager.scrollToPage(target.ordinal) }
+    }
+    val chosen = alertPages[pager.targetPage.coerceIn(alertPages.indices)]
 
     Room(doors, "Alerts", onTop) { at ->
         val lie = at.lie
         // All eight are seen at once, beside the sentence or under it where it leaves room for that; else they stand in one row that can be pulled aside.
         val isBeside = at.panel > 0
-        val list = AlertPage.entries.size * EACH * lie.letters + 8
+        val list = alertPages.size * EACH * lie.letters + 8
         val isList = !isBeside && at.foot - lie.date - list >= SENTENCE * lie.letters
         val strip = if (isBeside) 0f else if (isList) list else 62 * lie.letters
-        val turn by rememberUpdatedState { by: Int -> page = AlertPage.entries[(page.ordinal + by).coerceIn(AlertPage.entries.indices)] }
-        Column(
-            Modifier.offset(y = lie.date.dp).width(lie.room.dp).height((at.foot - strip - lie.date).dp)
-                .pointerInput(Unit) {
-                    var way = 0f
-                    detectHorizontalDragGestures({ way = 0f }, { if (abs(way) > 48 * density) turn(if (way < 0) 1 else -1) }) { change, by ->
-                        change.consume()
-                        way += by
-                    }
-                }
-                .verticalScroll(rememberScrollState()).padding(horizontal = lie.left.dp).testTag("alerts_screen"),
-        ) {
-            RoomText(alertState(page, settings, blocked, here.works, checkedAt, now), at, Face.DATE, Modifier.testTag("alert_check_status").semantics { liveRegion = LiveRegionMode.Polite })
-            AnimatedContent(Triple(page, settings, blocked), Modifier.padding(top = 4.dp), { if (motion && initialState.first != targetState.first) fadeIn() togetherWith fadeOut() else EnterTransition.None togetherWith ExitTransition.None }, label = "alert") { (page, settings, blocked) ->
+        HorizontalPager(
+            pager,
+            Modifier.offset(y = lie.date.dp).width(lie.room.dp).height((at.foot - strip - lie.date).dp).testTag("alerts_screen"),
+            flingBehavior = fling,
+            key = { alertPages[it] },
+        ) { index ->
+            val current = alertPages[index]
+            val isHere = index == pager.currentPage
+            fun Modifier.hereTag(tag: String) = if (isHere) testTag(tag) else this
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = lie.left.dp)) {
+                RoomText(alertState(current, settings, blocked, here.works, checkedAt, now), at, Face.DATE, Modifier.hereTag("alert_check_status").semantics { liveRegion = LiveRegionMode.Polite })
                 val lead = lie.leadStyle(LocalDensity.current).copy(color = at.ink)
                 Sentence(
                     when {
                         !settings.alerts.enabled -> listOf(Piece("Alerts are off."))
                         blocked -> listOf(Piece("Android is holding back every alert from this app."))
-                        !page.isOn(settings) -> listOf(Piece(page.off))
-                        else -> alertSentence(page, settings).map { word -> Piece(word.text, word.choice?.let { { choice = it } }) }
+                        !current.isOn(settings) -> listOf(Piece(current.off))
+                        else -> alertSentence(current, settings).map { word -> Piece(word.text, word.choice?.let { { choice = it } }) }
                     },
-                    lead, Modifier.fillMaxWidth().testTag("alert_sentence"),
+                    lead, Modifier.fillMaxWidth().padding(top = 4.dp).hereTag("alert_sentence"),
                 )
-            }
-            if (settings.alerts.enabled && !blocked) {
-                Under(page, at, state, withoutRadar, warnings.isNotEmpty(), now)
-                if (page == AlertPage.Warnings) {
-                    for (warning in warnings) RoomWord(warning.title.substringBefore(" issued ") + warning.expiresAt?.let { " until " + units.timeOf(it, state.forecast?.timeZone) }.orEmpty(), at, "alerts_warning_${warning.id}", face = Face.LINE, onClick = onOpenWarnings)
-                }
-                if (page == AlertPage.Rain) {
-                    val status = watchError ?: compactWatchSummary(watch.summary).takeIf { it != "Off" }?.let { if (watch.active) "$it, until ${units.timeOf(watch.expiresAt)}." else it }
-                    status?.let { RoomText(it, at, Face.LINE, Modifier.padding(top = 4.dp).testTag("rain_watch_status").semantics { liveRegion = LiveRegionMode.Polite }) }
-                }
-                if (page == AlertPage.WithMe) RoomText(state.locationError ?: (if (settings.backgroundLocationEnabled) moving else here).text, at, Face.LINE, Modifier.padding(top = 4.dp))
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                when {
-                    !settings.alerts.enabled -> RoomWord("Turn alerts on", at, "turn_alerts_on", onClick = onEnableNotifications)
-                    blocked -> RoomWord("Open Android settings", at, "alerts_blocked") {
-                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                if (settings.alerts.enabled && !blocked) {
+                    Under(current, at, state, withoutRadar, warnings.isNotEmpty(), now, isHere)
+                    if (current == AlertPage.Warnings) {
+                        for (warning in warnings) RoomWord(warning.title.substringBefore(" issued ") + warning.expiresAt?.let { " until " + units.timeOf(it, state.forecast?.timeZone) }.orEmpty(), at, if (isHere) "alerts_warning_${warning.id}" else "", face = Face.LINE, onClick = onOpenWarnings)
                     }
-                    else -> {
-                        RoomWord(if (page.isOn(settings)) "Turn this off" else "Turn this on", at, "alert_turn") {
-                            val on = !page.isOn(settings)
-                            // The position of the phone needs the person's word first.
-                            if (page == AlertPage.WithMe && on && settings.currentPlace == null) choice = AlertChoice.Where else model.updateSettings(page.turned(model.state.settings, on))
+                    if (current == AlertPage.Rain) {
+                        val status = watchError ?: compactWatchSummary(watch.summary).takeIf { it != "Off" }?.let { if (watch.active) "$it, until ${units.timeOf(watch.expiresAt)}." else it }
+                        status?.let { RoomText(it, at, Face.LINE, Modifier.padding(top = 4.dp).hereTag("rain_watch_status").semantics { liveRegion = LiveRegionMode.Polite }) }
+                    }
+                    if (current == AlertPage.WithMe) RoomText(state.locationError ?: (if (settings.backgroundLocationEnabled) moving else here).text, at, Face.LINE, Modifier.padding(top = 4.dp))
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    when {
+                        !settings.alerts.enabled -> RoomWord("Turn alerts on", at, if (isHere) "turn_alerts_on" else "", onClick = onEnableNotifications)
+                        blocked -> RoomWord("Open Android settings", at, if (isHere) "alerts_blocked" else "") {
+                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                         }
-                        if (page == AlertPage.Rain && page.isOn(settings)) {
-                            if (watch.active) RoomWord("Stop watching", at, "stop_rain_watch") {
-                                RainWatchController.stop(context)
-                                watchError = null
-                            } else RoomWord("Watch closely", at, "start_rain_watch") { watchError = context.findActivity()?.let(RainWatchController::start) }
+                        else -> {
+                            RoomWord(if (current.isOn(settings)) "Turn this off" else "Turn this on", at, if (isHere) "alert_turn" else "") {
+                                val on = !current.isOn(settings)
+                                // The position of the phone needs the person's word first.
+                                if (current == AlertPage.WithMe && on && settings.currentPlace == null) choice = AlertChoice.Where else model.updateSettings(current.turned(model.state.settings, on))
+                            }
+                            if (current == AlertPage.Rain && current.isOn(settings)) {
+                                if (watch.active) RoomWord("Stop watching", at, if (isHere) "stop_rain_watch" else "") {
+                                    RainWatchController.stop(context)
+                                    watchError = null
+                                } else RoomWord("Watch closely", at, if (isHere) "start_rain_watch" else "") { watchError = context.findActivity()?.let(RainWatchController::start) }
+                            }
                         }
                     }
+                    RoomWord("All alerts", at, if (isHere) "alerts_all" else "") { all = true }
                 }
-                RoomWord("All alerts", at, "alerts_all") { all = true }
             }
         }
         if (!isBeside) Box(Modifier.offset(y = (at.foot - strip).dp).width(lie.room.dp).height(strip.dp).drawBehind { cut(at.ink, 0f) })
@@ -203,17 +215,17 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
         if (isBeside) {
             val top = max(lie.top, 4f)
             Box(Modifier.offset(at.panel.dp, top.dp).width((lie.width - at.panel).dp).height((lie.height - top - lie.bottom).dp).verticalScroll(rememberScrollState()), Alignment.CenterStart) {
-                PageList(at, Modifier.fillMaxWidth().padding(horizontal = 24.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
+                PageList(at, Modifier.fillMaxWidth().padding(horizontal = 24.dp), chosen, { alertValue(it, settings, warnings.size) }, ::turnTo)
             }
-        } else if (isList) PageList(at, under.width(lie.room.dp).padding(horizontal = lie.left.dp), page, { alertValue(it, settings, warnings.size) }) { page = it }
-        else Pages(at, under, page, { alertValue(it, settings, warnings.size) }) { page = it }
+        } else if (isList) PageList(at, under.width(lie.room.dp).padding(horizontal = lie.left.dp), chosen, { alertValue(it, settings, warnings.size) }, ::turnTo)
+        else Pages(at, under, chosen, { alertValue(it, settings, warnings.size) }, ::turnTo)
     }
 
     if (all) RoomSheet("All alerts", { all = false }) {
         NotificationStatus(state, here, store, checkedAt, ::save, onEnableNotifications)
-        for (each in AlertPage.entries) Row(
+        for (each in alertPages) Row(
             Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(each == page, role = Role.Button) {
-                page = each
+                turnTo(each)
                 all = false
             }.testTag("alerts_all_${each.name.lowercase()}"),
             verticalAlignment = Alignment.CenterVertically,
@@ -234,7 +246,7 @@ internal fun AlertsRoom(state: WxState, model: WxViewModel, doors: PageDoors, on
 
 /** The small line under a sentence. */
 @Composable
-private fun Under(page: AlertPage, at: RoomLie, state: WxState, withoutRadar: Set<String>, isWarned: Boolean, now: Long) {
+private fun Under(page: AlertPage, at: RoomLie, state: WxState, withoutRadar: Set<String>, isWarned: Boolean, now: Long, isHere: Boolean = true) {
     val watched = state.settings.alerts.run { enabledPlaceIds.map { "saved:$it" } + if (currentLocationEnabled) listOf("current") else emptyList() }
     val text = when {
         page == AlertPage.Rain && watched.any { it in withoutRadar } -> "No live radar in one of these places."
@@ -243,7 +255,7 @@ private fun Under(page: AlertPage, at: RoomLie, state: WxState, withoutRadar: Se
         !page.isOn(state.settings) -> null
         else -> alertAhead(page, state.forecast, state.settings.displayUnits, now)
     } ?: return
-    RoomText(text, at, Face.LINE, Modifier.padding(top = 4.dp).testTag("alert_line"))
+    RoomText(text, at, Face.LINE, Modifier.padding(top = 4.dp).then(if (isHere) Modifier.testTag("alert_line") else Modifier))
 }
 
 /** How high each of them is in the list, and how much the sentence and its words need over it, in dp of plain letters. */

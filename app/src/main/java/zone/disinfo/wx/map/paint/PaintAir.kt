@@ -251,23 +251,35 @@ internal class AirNet(val ground: AirGround, val layers: List<FloatArray>, val d
             val layers = if (m.uv) 2 else 1
             // First along the rows, then along the columns: the numbers, and how much of them is known at all.
             val lines = Array(layers + 1) { FloatArray((last - first + 1) * columns) }
-            for (r in first..last) for (i in 0 until columns) {
-                val s = across[i]
-                val at = r * m.nx + s.first
-                var known = 0f
-                val sum = FloatArray(layers)
-                for (n in s.parts.indices) {
-                    val a = grid.bytes[at + n].toInt()
-                    if (a == NOTHING) continue
-                    val b = if (layers == 2) grid.bytes[at + n + m.nx * m.ny].toInt() else 0
-                    if (b == NOTHING) continue
-                    known += s.parts[n]
-                    sum[0] += s.parts[n] * a
-                    if (layers == 2) sum[1] += s.parts[n] * b
+            val planeStride = m.nx * m.ny
+            val gridBytes = grid.bytes
+            for (r in first..last) {
+                val rowBase = (r - first) * columns
+                val rNx = r * m.nx
+                for (i in 0 until columns) {
+                    val s = across[i]
+                    val parts = s.parts
+                    val at = rNx + s.first
+                    var known = 0f
+                    var sum0 = 0f
+                    var sum1 = 0f
+                    for (n in parts.indices) {
+                        val a = gridBytes[at + n].toInt()
+                        if (a == NOTHING) continue
+                        val w = parts[n]
+                        if (layers == 2) {
+                            val b = gridBytes[at + n + planeStride].toInt()
+                            if (b == NOTHING) continue
+                            sum1 += w * b
+                        }
+                        known += w
+                        sum0 += w * a
+                    }
+                    val o = rowBase + i
+                    lines[0][o] = sum0
+                    if (layers == 2) lines[1][o] = sum1
+                    lines[layers][o] = known
                 }
-                val o = (r - first) * columns + i
-                for (l in 0 until layers) lines[l][o] = sum[l]
-                lines[layers][o] = known
             }
             val out = Array(layers + 1) { FloatArray(size) }
             for (j in 0 until rows) {

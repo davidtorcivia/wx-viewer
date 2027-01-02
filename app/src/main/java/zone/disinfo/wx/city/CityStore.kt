@@ -4,6 +4,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /** The phone's storage cannot take it. Another one than an [IOException] of the network, after which one would try again. */
@@ -31,10 +34,63 @@ internal class CityStore(
 ) {
     class Stored(val file: File, val city: String, val version: Int, val sha256: String)
 
+    @Volatile private var knownLengths: Map<String, Long>? = null
+
+    private fun lengths(): Map<String, Long> {
+        knownLengths?.let { return it }
+        val map = files().associate { it.name to it.length() }
+        knownLengths = map
+        return map
+    }
+
+    private fun invalidateIndex() {
+        knownLengths = null
+    }
+
     private fun name(entry: CityEntry) = "${entry.city}.${entry.version}.${entry.sha256}"
     private fun file(entry: CityEntry) = File(folder, name(entry) + PACK)
     private fun part(entry: CityEntry) = File(folder, name(entry) + PART)
     private fun bad(entry: CityEntry) = File(folder, name(entry) + BAD)
+    private fun sidecarFile(city: String, version: Int, sha256: String, suffix: String) = File(folder, "$city.$version.$sha256$suffix")
+
+    @Synchronized
+    fun hasSidecar(entry: CityEntry, suffix: String): Boolean = sidecarFile(entry.city, entry.version, entry.sha256, suffix).length() > 0L
+
+    /** Opens a validated cached sidecar (`.quick` or `.looks`) for a fetched [pack], or null if absent/invalid. */
+    fun openSidecar(pack: Stored, suffix: String): QuickPack? {
+        val f = sidecarFile(pack.city, pack.version, pack.sha256, suffix)
+        if (!f.isFile || f.length() <= 0L) return null
+        val opened = QuickPack.of(pack.sha256) { f.inputStream().buffered() }
+        if (opened == null) f.delete()
+        return opened
+    }
+
+    /** Atomically stores a validated sidecar (`.quick` or `.looks`) for [entry]; returns true if kept. */
+    @Synchronized
+    fun keepSidecar(entry: CityEntry, suffix: String, bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        val target = sidecarFile(entry.city, entry.version, entry.sha256, suffix)
+        val tmp = File(folder, "${name(entry)}$suffix$TEMPORARY")
+        return try {
+            folder.mkdirs()
+            write(tmp, false).use { it.write(bytes) }
+            if (QuickPack.of(entry.sha256) { tmp.inputStream().buffered() } == null) {
+                tmp.delete()
+                return false
+            }
+            tmp.setLastModified(now())
+            if (!replaceFile(tmp, target)) {
+                tmp.delete()
+                false
+            } else {
+                invalidateIndex()
+                true
+            }
+        } catch (_: IOException) {
+            tmp.delete()
+            false
+        }
+    }
 
     private fun files(): List<File> = folder.listFiles().orEmpty().toList()
 
@@ -45,8 +101,21 @@ internal class CityStore(
     @Synchronized
     fun size(): Long = files().sumOf { it.length() }
 
+    /** Total bytes kept on disk for [city], including any `.quick`/`.looks` sidecars. */
     @Synchronized
-    fun has(entry: CityEntry): Boolean = file(entry).length() == entry.bytes.toLong()
+    fun bytesOf(city: String): Long =
+        files().filter { it.name.startsWith("$city.") && !it.name.endsWith(PART) && !it.name.endsWith(BAD) && !it.name.endsWith(TEMPORARY) }.sumOf { it.length() }
+
+    /** Removes all fetched packs and sidecars for [city] from disk. */
+    @Synchronized
+    fun dropCity(city: String) {
+        for (p in of(city)) drop(p)
+        files().filter { it.name.startsWith("$city.") && (it.name.endsWith(PART) || it.name.endsWith(BAD)) }.forEach { it.delete() }
+        invalidateIndex()
+    }
+
+    @Synchronized
+    fun has(entry: CityEntry): Boolean = lengths()[name(entry) + PACK] == entry.bytes.toLong()
 
     /** The packs of [city], the newest first. */
     @Synchronized
@@ -62,6 +131,7 @@ internal class CityStore(
         }
         if (bytes == null || sha256(bytes) != pack.sha256) {
             pack.file.delete()
+            invalidateIndex()
             return null
         }
         pack.file.setLastModified(now())
@@ -71,6 +141,9 @@ internal class CityStore(
     @Synchronized
     fun drop(pack: Stored) {
         pack.file.delete()
+        sidecarFile(pack.city, pack.version, pack.sha256, QuickPack.ENDING).delete()
+        sidecarFile(pack.city, pack.version, pack.sha256, QuickPack.LOOKS).delete()
+        invalidateIndex()
     }
 
     /** What this pack turned out to be shall not be fetched again today. */
@@ -113,6 +186,7 @@ internal class CityStore(
         }
         if (over > 0) return false
         out.forEach { it.delete() }
+        if (out.isNotEmpty()) invalidateIndex()
         return true
     }
 
@@ -121,16 +195,23 @@ internal class CityStore(
     fun tidy(catalogue: CityCatalogue, shown: String?) {
         val names = catalogue.entries.mapTo(HashSet()) { name(it) }
         val packs = stored()
-        for (p in packs) if (p.city != shown && packs.any { it.city == p.city && it.version > p.version }) p.file.delete()
+        for (p in packs) if (p.city != shown && packs.any { it.city == p.city && it.version > p.version }) drop(p)
         for (f in files()) {
-            val stem = f.name.removeSuffix(PART).removeSuffix(BAD).removeSuffix(TEMPORARY)
+            val stem = f.name.removeSuffix(PART).removeSuffix(BAD).removeSuffix(TEMPORARY).removeSuffix(QuickPack.ENDING).removeSuffix(QuickPack.LOOKS)
             if (stem != f.name && stem !in names) f.delete()
         }
+        invalidateIndex()
     }
+
+    private var clearEpoch = 0L
 
     /** Everything, but not the count of what came over networks that cost money: that has been paid. */
     @Synchronized
-    fun clear() = files().filter { it.name != ALLOWANCE }.forEach { it.delete() }
+    fun clear() {
+        clearEpoch++
+        files().filter { it.name != ALLOWANCE }.forEach { it.delete() }
+        invalidateIndex()
+    }
 
     /** How much of it is here from an earlier time. */
     @Synchronized
@@ -149,6 +230,8 @@ internal class CityStore(
     inner class Writer(private val entry: CityEntry) : AutoCloseable {
         private var out: OutputStream? = null
         private var closed = false
+        private var opened = false
+        private var openedAt = 0L
         private var size = 0L
 
         /** Goes on after the first [from] bytes; 0 begins anew. */
@@ -158,6 +241,8 @@ internal class CityStore(
                 if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder")
                 out?.close()
                 out = write(part(entry), from > 0)
+                opened = true
+                openedAt = clearEpoch
                 size = from.toLong()
             }
         }
@@ -178,6 +263,7 @@ internal class CityStore(
                 // What is missing is found when the pack is checked.
             }
             out = null
+            if (opened && openedAt != clearEpoch) part(entry).delete()
         }
 
         private inline fun onDisk(work: () -> Unit) = try {
@@ -201,7 +287,8 @@ internal class CityStore(
             // The name must not be on the disk before the bytes are.
             FileOutputStream(part, true).use { it.fd.sync() }
             part.setLastModified(now())
-            if (!part.renameTo(file(entry))) throw StorageRefused()
+            if (!replaceFile(part, file(entry))) throw StorageRefused()
+            invalidateIndex()
             return Finished.Right
         } catch (e: IOException) {
             part.delete()
@@ -223,15 +310,15 @@ internal class CityStore(
         try {
             folder.mkdirs()
             write(temporary, false).use { it.write(text.toByteArray()) }
-            if (!temporary.renameTo(File(folder, name))) temporary.delete()
+            if (!replaceFile(temporary, File(folder, name))) temporary.delete()
         } catch (_: IOException) {
             temporary.delete()
         }
     }
 
     companion object {
-        /** A dozen cities. */
-        const val MAX_BYTES = 12_000_000L
+        /** Fits all hosted cities plus their .quick and .looks sidecars comfortably on device once fetched. */
+        const val MAX_BYTES = 64_000_000L
         /** This much of the phone's storage is left to others. */
         const val RESERVE = 50_000_000L
         const val CONDEMNED = 24 * 3_600_000L
@@ -246,5 +333,19 @@ internal class CityStore(
         private fun roomAt(folder: File): Long = generateSequence(folder.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0
 
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        internal fun replaceFile(from: File, to: File): Boolean = try {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            } catch (_: IOException) {
+                false
+            }
+        } catch (_: IOException) {
+            false
+        }
     }
 }

@@ -520,11 +520,9 @@ internal class RadarImageHttpException(val status: Int) :
 /** [crop] and [grid]: which ground it covers, as the server says for a picture and for a sheet of numbers. */
 internal data class RadarPngResponse(val bytes: ByteArray, val crop: String?, val grid: String? = null)
 
-private val radarImageExecutor =
-    Executors.newFixedThreadPool(3) { Thread(it, "wx-radar-images").apply { isDaemon = true } }
-
 internal suspend fun loadRadarPixels(url: String, needsBounds: Boolean = true): RadarPixels =
     withContext(Dispatchers.Default) {
+        var freshlyDecoded: RadarPixels? = null
         val packed =
             RadarAssetCache.get(url) {
                 val response = fetchRadarAsset(url)
@@ -535,17 +533,19 @@ internal suspend fun loadRadarPixels(url: String, needsBounds: Boolean = true): 
                     data.writeUTF(response.crop.orEmpty())
                     data.write(response.bytes)
                 }
-                // Validate before retaining a response that a server may have truncated.
-                decodeRadarPng(
-                    response.bytes,
-                    if (needsBounds) RadarBounds.parse(response.crop) else null,
-                )
+                // Decode and validate ONCE on cache miss instead of decoding a second time below.
+                freshlyDecoded =
+                    decodeRadarPng(
+                        response.bytes,
+                        if (needsBounds) RadarBounds.parse(response.crop) else null,
+                    )
                 output.toByteArray()
             }
-        DataInputStream(ByteArrayInputStream(packed)).use { input ->
-            val crop = input.readUTF()
-            decodeRadarPng(input.readBytes(), if (needsBounds) RadarBounds.parse(crop) else null)
-        }
+        freshlyDecoded
+            ?: DataInputStream(ByteArrayInputStream(packed)).use { input ->
+                val crop = input.readUTF()
+                decodeRadarPng(input.readBytes(), if (needsBounds) RadarBounds.parse(crop) else null)
+            }
     }
 
 internal suspend fun fetchRadarAsset(
@@ -553,66 +553,62 @@ internal suspend fun fetchRadarAsset(
     maxBytes: Int = 5 * 1024 * 1024,
     accept: String = "image/png",
 ): RadarPngResponse {
+    val parsed = URL(url)
+    require(parsed.protocol == "https" && parsed.userInfo == null && parsed.ref == null) {
+        "HTTPS required"
+    }
     val response =
         withTimeoutOrNull(35_000) {
             suspendCancellableCoroutine<RadarPngResponse> { continuation ->
-                val parsed = URL(url)
-                require(
-                    parsed.protocol == "https" && parsed.userInfo == null && parsed.ref == null
-                ) {
-                    "HTTPS required"
-                }
-                val active = AtomicReference<HttpURLConnection?>(null)
-                val future = radarImageExecutor.submit {
-                    var connection: HttpURLConnection? = null
-                    try {
-                        if (!continuation.isActive) return@submit
-                        connection = parsed.openConnection() as HttpURLConnection
-                        active.set(connection)
-                        if (!continuation.isActive) return@submit
-                        connection.apply {
-                            connectTimeout = 12_000
-                            readTimeout = 25_000
-                            instanceFollowRedirects = false
-                            useCaches = false
-                            setRequestProperty("Accept", accept)
-                            setRequestProperty("User-Agent", "WX-Viewer-Android/1.0")
+                val request =
+                    okhttp3.Request.Builder()
+                        .url(url)
+                        .header("Accept", accept)
+                        .header("User-Agent", "WX-Viewer-Android/1.0")
+                        .build()
+                val call = zone.disinfo.wx.data.WeatherHttpClient.sharedOkHttp.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(
+                    object : okhttp3.Callback {
+                        override fun onFailure(call: okhttp3.Call, e: IOException) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
                         }
-                        val code = connection.responseCode
-                        if (code !in 200..299) throw RadarImageHttpException(code)
-                        if (connection.contentLengthLong > maxBytes)
-                            throw IOException("Radar image is too large")
-                        val data = ByteArrayOutputStream()
-                        connection.inputStream.use { stream ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                if (!continuation.isActive) return@submit
-                                val count = stream.read(buffer)
-                                if (count == -1) break
-                                if (data.size() + count > maxBytes)
-                                    throw IOException("Radar image is too large")
-                                data.write(buffer, 0, count)
+
+                        override fun onResponse(call: okhttp3.Call, res: okhttp3.Response) {
+                            res.use { r ->
+                                try {
+                                    if (!continuation.isActive) return
+                                    if (r.code !in 200..299) throw RadarImageHttpException(r.code)
+                                    val body = r.body ?: throw IOException("Radar image is empty")
+                                    if (body.contentLength() > maxBytes)
+                                        throw IOException("Radar image is too large")
+                                    val data = ByteArrayOutputStream()
+                                    body.byteStream().use { stream ->
+                                        val buffer = ByteArray(8192)
+                                        while (true) {
+                                            if (!continuation.isActive) return
+                                            val count = stream.read(buffer)
+                                            if (count == -1) break
+                                            if (data.size() + count > maxBytes)
+                                                throw IOException("Radar image is too large")
+                                            data.write(buffer, 0, count)
+                                        }
+                                    }
+                                    if (continuation.isActive)
+                                        continuation.resume(
+                                            RadarPngResponse(
+                                                data.toByteArray(),
+                                                r.header("X-Crop"),
+                                                r.header("X-Grid"),
+                                            )
+                                        )
+                                } catch (e: Exception) {
+                                    if (continuation.isActive) continuation.resumeWithException(e)
+                                }
                             }
                         }
-                        if (continuation.isActive)
-                            continuation.resume(
-                                RadarPngResponse(
-                                    data.toByteArray(),
-                                    connection.getHeaderField("X-Crop"),
-                                    connection.getHeaderField("X-Grid"),
-                                )
-                            )
-                    } catch (e: Exception) {
-                        if (continuation.isActive) continuation.resumeWithException(e)
-                    } finally {
-                        active.set(null)
-                        connection?.disconnect()
                     }
-                }
-                continuation.invokeOnCancellation {
-                    active.getAndSet(null)?.disconnect()
-                    future.cancel(true)
-                }
+                )
             }
         } ?: throw IOException("Radar image request timed out")
     currentCoroutineContext().ensureActive()

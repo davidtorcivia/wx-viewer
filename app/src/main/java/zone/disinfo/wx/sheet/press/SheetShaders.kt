@@ -84,9 +84,7 @@ void main(){
     const val LAND_F = HD + """in vec2 uv;
 uniform sampler2D plate;
 out vec4 o;
-void main(){
-  o=vec4(texelFetch(plate,ivec2(gl_FragCoord.xy),0).rgb,1.);
-}
+void main(){o=vec4(texelFetch(plate,ivec2(gl_FragCoord.xy),0).rgb,1.);}
 """
 
     /** A sheet of its own, or the whole window if `at` has no width. */
@@ -107,7 +105,7 @@ void main(){
     /** The land of an hour: up to four lights by weight, and over them the light that comes as a front. */
     const val MIX_F = HD + CH + FR + """in vec2 uv,p;
 uniform sampler2D l0,l1,l2,l3,l4,glow,steps,open;
-uniform vec4 w,nb,nk[5],wa[5];
+uniform vec4 w,nb,nk[5],wa[5],atmo;
 uniform float nf,og;
 uniform int bare,pair;
 uniform vec2 sheet;
@@ -153,6 +151,10 @@ void main(){
     if(og>0.&&st<2.5)c=mix(c,nite(texture(open,q).rgb,g,nb.x,nk[0],wa[0]),og);
   }
   if(s>0.)c=mix(c,nite(texture(l4,q).rgb,g,nf,nk[4],wa[4]),s);
+  if(atmo.a>0.){
+    float skyW=st<.5?1.:mix(.55,.18,clamp((st-.5)/2.,0.,1.));
+    c=mix(c,atmo.rgb,clamp(atmo.a*skyW,0.,.65));
+  }
   o=vec4(c,1.);
 }
 """
@@ -230,16 +232,19 @@ uniform vec4 view,body;
 uniform vec2 size,sheet;
 uniform vec3 ink;
 uniform int kind;
-uniform float k,dot_;
+uniform float k,dot_,phase;
 out vec4 o;
 void main(){
   vec2 p=view.xy+vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/size/view.zw;
   if(texture(steps,p/sheet).r>.17)discard;
   float R=kind==2?.7:body.z,r=length(q),e=dot_/R,c=clamp((1.-r)/e+.5,0.,1.);
   if(kind==1&&body.w<.99){
-    // the lit part of the moon
-    float x=sqrt(max(0.,1.-q.y*q.y))*(1.-2.*body.w);
-    c*=clamp((q.x-x)/e+.5,0.,1.);
+    // Exact waxing (phase < 0.5) and waning (phase > 0.5) lunar terminator with faint earthshine
+    float ph=phase;
+    float x=sqrt(max(0.,1.-q.y*q.y))*(ph<.5?(1.-4.*ph):(4.*ph-3.));
+    float lit_=ph<.5?(q.x-x):-(q.x-x);
+    float limb=ph>.47&&ph<.53?1.:clamp(lit_/e+.5,0.,1.);
+    c*=max(limb,.06*(1.-body.w));
   }
   c*=a*k*(1.-side(p,0.));
   if(c<=0.)discard;

@@ -110,13 +110,31 @@ internal object OutlookParser {
         return ValueRange(low, high).takeIf { low <= high }
     }
 
-    fun spread(hourly: JSONObject, name: String, index: Int): HourSpread? {
-        val rows = hourly.optJSONObject("range")?.optJSONObject(name) ?: return null
-        fun at(key: String) = rows.optJSONArray(key).number(index)
-        return HourSpread(at("p10"), at("p25"), at("p75"), at("p90")).takeIf {
-            it.p10 != null && it.p90 != null
+    internal class SpreadArrays(
+        private val p10: JSONArray?,
+        private val p25: JSONArray?,
+        private val p75: JSONArray?,
+        private val p90: JSONArray?,
+    ) {
+        fun at(index: Int): HourSpread? {
+            val lo = p10.number(index) ?: return null
+            val hi = p90.number(index) ?: return null
+            return HourSpread(lo, p25.number(index), p75.number(index), hi)
         }
     }
+
+    fun spreadArrays(hourly: JSONObject, name: String): SpreadArrays? {
+        val rows = hourly.optJSONObject("range")?.optJSONObject(name) ?: return null
+        return SpreadArrays(
+            rows.optJSONArray("p10"),
+            rows.optJSONArray("p25"),
+            rows.optJSONArray("p75"),
+            rows.optJSONArray("p90"),
+        )
+    }
+
+    fun spread(hourly: JSONObject, name: String, index: Int): HourSpread? =
+        spreadArrays(hourly, name)?.at(index)
 
     fun odds(root: JSONObject): PrecipitationOdds? {
         val odds = root.optJSONObject("odds") ?: return null

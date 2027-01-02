@@ -24,7 +24,7 @@ import zone.disinfo.wx.city.press.mix
 internal class SheetHours(private val hours: Hours, private val lat: Double) {
     /** One whole hour. */
     private class Told(
-        val cloud: Double, val storm: Double, val rain: Double, val snow: Double, val white: Double, val fog: Double, val wind: Double, val wet: Double, val degrees: Double,
+        val cloud: Double, val storm: Double, val rain: Double, val snow: Double, val white: Double, val fog: Double, val wind: Double, val wet: Double, val degrees: Double, val smoke: Double = 0.0,
     )
 
     private val last = if (hours.until.isInfinite()) MOST else hours.until.toInt().coerceIn(1, MOST) - 1
@@ -56,7 +56,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
         if (look.picture == SheetPicture.Fog) maxOf(air.fog, air.smoke) else 0.0,
         // A storm bends the trees also where nobody has told of a wind.
         if (sky.weather == Weather.Thunder) maxOf(STORM_WIND, look.wind.toDouble()) else look.wind.toDouble(),
-        clamp(air.wet), sky.temperature ?: MILD,
+        clamp(air.wet), sky.temperature ?: MILD, clamp(air.smoke),
     )
 
     /** How much of the sky is closed: SkyRule has put it into the amount, each weather with its own measure. */
@@ -113,6 +113,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
             stormGoes = b.storm < a.storm, whiteGoes = b.white < a.white, wet = of { it.wet },
             since = if (storm != null) (h - storm.start).toFloat() else if (isStorm) 1f else null, noon = noon.toFloat(),
             after = if (isStorm) null else storms.lastOrNull { it.endInclusive < h && wish == null }?.let { h - it.endInclusive }?.takeIf { it < REMEMBERED }?.toFloat() ?: SheetState.NEVER,
+            smoke = of { it.smoke },
         )
     }
 
@@ -138,7 +139,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
         val night = hours.night(hour) ?: return null
         val at = if (clock < 12) clock + 24 else clock
         if (at < night.from || at > night.to) return null
-        return MoonAt(((at - night.from) / (night.to - night.from)).toFloat(), ((1 - cos(2 * PI * night.age)) / 2).toFloat())
+        return MoonAt(((at - night.from) / (night.to - night.from)).toFloat(), ((1 - cos(2 * PI * night.age)) / 2).toFloat(), night.age.toFloat())
     }
 
     private companion object {

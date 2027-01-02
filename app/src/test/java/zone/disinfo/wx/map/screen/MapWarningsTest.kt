@@ -109,14 +109,14 @@ class MapWarningsTest {
     }
 
     @Test
-    fun `the painted map is on in debug, off in release, and stays as it was chosen`() {
+    fun `painted pages are always enabled across debug and release builds`() {
         val fresh = SettingsCodec.decode(SettingsCodec.encode(AppSettings()))
         assertNull(fresh.paintedMap)
         assertEquals(true, paintedMapWanted(fresh, debug = true))
-        assertEquals(false, paintedMapWanted(fresh, debug = false))
+        assertEquals(true, paintedMapWanted(fresh, debug = false))
         for (chosen in listOf(true, false)) {
             val back = SettingsCodec.decode(SettingsCodec.encode(AppSettings(paintedMap = chosen)))
-            assertEquals(chosen, paintedMapWanted(back, debug = !chosen))
+            assertEquals(true, paintedMapWanted(back, debug = !chosen))
         }
     }
 }

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wx viewer</string>
+    <string name="wallpaper_name">WX Living Print</string>
+    <string name="wallpaper_description">Live weather-accurate woodblock print of your active place</string>
 </resources>

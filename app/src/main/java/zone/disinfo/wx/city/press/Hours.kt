@@ -66,15 +66,17 @@ internal class Air(
         private const val RAIN = 3
         private const val FALL = 6
         private const val LIE = 7
+        private const val SMOKE = 9
         private const val WIND = 11
         private const val WET = 12
 
         /** [weather] by itself, [amount] 0..1 of it, with the [wind] it brings if none is told. */
-        fun of(weather: Weather, amount: Double, wind: Double? = null): Air = Air(numbers(weather, amount, wind), weather, has = mapOf(weather to much(amount)))
+        fun of(weather: Weather, amount: Double, wind: Double? = null, smoke: Double = 0.0): Air =
+            Air(numbers(weather, amount, wind, smoke), weather, has = mapOf(weather to much(amount)))
 
         private fun much(amount: Double) = if (amount.isNaN()) .6 else amount.coerceIn(0.0, 1.0)
 
-        private fun numbers(weather: Weather, amount: Double, wind: Double?): DoubleArray {
+        private fun numbers(weather: Weather, amount: Double, wind: Double?, smoke: Double = 0.0): DoubleArray {
             val a = much(amount)
             fun air(few: Double = 0.0, lid: Double = 0.0, fog: Double = 0.0, rain: Double = 0.0, drizzle: Double = 0.0, bolt: Double = 0.0, fall: Double = 0.0, lie: Double = 0.0, ice: Double = 0.0, smoke: Double = 0.0, heat: Double = 0.0, wind: Double = 5.0, wet: Double = 0.0) =
                 doubleArrayOf(few, lid, fog, rain, drizzle, bolt, fall, lie, ice, smoke, heat, wind, wet)
@@ -94,6 +96,7 @@ internal class Air(
                 Weather.Smoke -> air(smoke = .35 + .65 * a, wind = 3.0)
             }
             if (wind != null && wind.isFinite() && wind >= 0) v[WIND] = wind
+            if (smoke > 0.0 && smoke.isFinite()) v[SMOKE] = maxOf(v[SMOKE], smoke.coerceIn(0.0, 1.0))
             return v
         }
 
@@ -149,15 +152,15 @@ internal class Air(
 
         private fun frontOf(spell: Spell, fronts: List<FrontFacts>): FrontFacts? = if (fronts.isEmpty()) null else fronts.firstOrNull { it.at == spell.from }
 
-        private fun Spell.numbers() = numbers(weather, amount, wind)
+        private fun Spell.numbers() = numbers(weather, amount, wind, smoke)
     }
 }
 
 /** One weather that lasts from hour [from] of the forecast to the next [Spell]. [wind] in miles an hour, null as the weather brings it. */
-internal class Spell(val from: Double, val weather: Weather, val amount: Double = .6, val wind: Double? = null)
+internal class Spell(val from: Double, val weather: Weather, val amount: Double = .6, val wind: Double? = null, val smoke: Double = 0.0)
 
 /** One hour of a forecast as the app knows it. */
-internal class HourSky(val weather: Weather, val amount: Double = .6, val wind: Double? = null, /** Degrees Fahrenheit. */ val temperature: Double? = null)
+internal class HourSky(val weather: Weather, val amount: Double = .6, val wind: Double? = null, /** Degrees Fahrenheit. */ val temperature: Double? = null, val smoke: Double = 0.0)
 
 /** The sun of one day, by the clock of the place. Not [seen]: it stays under the edge of the land, and noon is no more than a dawn. */
 internal class DayLight(val sunrise: Double, val sunset: Double, val seen: Boolean = true) {
@@ -236,7 +239,7 @@ internal class Hours(
             var last: HourSky? = null
             hours.forEachIndexed { i, h ->
                 val l = last
-                if (l == null || l.weather != h.weather || l.amount != h.amount || l.wind != h.wind) spells += Spell(i.toDouble(), h.weather, h.amount, h.wind)
+                if (l == null || l.weather != h.weather || l.amount != h.amount || l.wind != h.wind || l.smoke != h.smoke) spells += Spell(i.toDouble(), h.weather, h.amount, h.wind, h.smoke)
                 last = h
             }
             return Hours(start, spells, days, nights, hours.mapIndexedNotNull { i, h -> h.temperature?.let { i.toDouble() to it } }, gone, hours.size.toDouble(), day)

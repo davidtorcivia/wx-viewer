@@ -83,7 +83,13 @@ internal class LiveBeat(private val clock: Clock, private val tick: Tick) {
         asked = false
         clock.remove(waited)
         val rest = tick.at(nanos)
-        if (rest >= 0) clock.postDelayed(waited, rest)
+        when {
+            rest < 0 -> Unit
+            // Schedule directly onto the next Choreographer vsync without double-waiting behind postDelayed.
+            rest <= 14L -> ask()
+            // Wake ahead of the target vsync edge so postFrame() lands on time instead of slipping a full frame.
+            else -> clock.postDelayed(waited, (rest - 8L).coerceAtLeast(1L))
+        }
     }
 
     fun stop() {
@@ -191,10 +197,10 @@ internal class LivePace {
         return another
     }
 
-    /** Pictures a second of what falls. */
+    /** Pictures a second of ambient falling weather (interactive gestures, transitions, and tilt run at native vsync). */
     val often: Int get() = if (cost <= EASY) 24 else if (cost <= SHARP) 14 else 7
 
-    /** The same for a sheet, in which everything moves. */
+    /** The same for ambient regional sheet motion (interactive gestures and tilt run at native vsync). */
     val lively: Int get() = if (cost * 5 / 2 <= THIRTIETH) 30 else 15
 
     /** The chip has as much rest again, and half as much more if it is slow: nanoseconds from one picture to the next at least. */
@@ -202,9 +208,9 @@ internal class LivePace {
 
     companion object {
         const val NOT = Long.MAX_VALUE
-        private const val EASY = 8_000_000L
+        private const val EASY = 10_000_000L
         /** What is taken for granted while nobody knows. */
-        private const val GOOD = 15_000_000L
+        private const val GOOD = 8_000_000L
         /** So long a picture may take on the finest glass: half of the time between two steps of what falls. */
         private const val SHARP = 32_000_000L
         private const val THIRTIETH = 1_000_000_000L / 30
@@ -234,6 +240,8 @@ internal class LiveLoop(
     private val watch: Watch = Watch(System::nanoTime),
     /** Asks for a window of this share of the finest. */
     private val glass: (Float) -> Unit = {},
+    /** Optional upper fps cap (0 = native display refresh; e.g. 24 for live wallpaper battery savings). */
+    private val maxFps: Int = 0,
 ) {
     fun interface Watch {
         fun nanos(): Long
@@ -261,7 +269,7 @@ internal class LiveLoop(
     private var window: Any? = null
     private var width = 0
     private var height = 0
-    private var running = false
+    @Volatile private var running = false
     private var shownHour = Float.NaN
     private var shownStep = Double.NaN
     private var shownAt = 0L
@@ -280,6 +288,11 @@ internal class LiveLoop(
     fun resume() {
         running = true
         shownHour = Float.NaN
+    }
+
+    /** Stops scheduling new GL draws immediately from the main thread before surface teardown. */
+    fun pauseImmediate() {
+        running = false
     }
 
     /** The wood stays on the press, so that coming back is quick. */
@@ -389,17 +402,24 @@ internal class LiveLoop(
         }
     }
 
-    /** The step of this moment; of what falls, one of as many as the chip has time for. */
+    /** The step of this moment; of what falls, native display vsync (when [often] == 0) or capped steps/sec. */
     private fun step(nanos: Long, chip: LiveChip): Double {
         val steps = nanos % (STEP * STEPS) / STEP.toDouble()
         val often = often(chip)
-        return if (often == 7) floor(steps) else floor(steps * often / 7) * 7 / often
+        return when (often) {
+            0 -> steps
+            7 -> floor(steps)
+            else -> floor(steps * often / 7) * 7 / often
+        }
     }
 
-    private fun often(chip: LiveChip) = when (chip.moves) {
-        Moves.Falls -> pace.often
-        Moves.Lives -> pace.lively
-        else -> 7
+    private fun often(chip: LiveChip): Int {
+        val raw = when (chip.moves) {
+            Moves.Falls -> pace.often
+            Moves.Lives -> pace.lively
+            else -> 7
+        }
+        return if (maxFps > 0) (if (raw == 0) maxFps else minOf(raw, maxFps)) else raw
     }
 
     /** Nanoseconds that a chip which needs long is still to be left alone. The hand never waits for this. */
@@ -407,12 +427,17 @@ internal class LiveLoop(
 
     /** Milliseconds until something looks different, or until the chip is to be timed. */
     private fun rest(nanos: Long, chip: LiveChip, moving: Boolean): Long {
-        // One picture goes over into another: a chip that is slow has half as much rest again.
-        if (chip.hurries) return maxOf(0, (shownAt + pace.cost * 3 / 2 - nanos) / 1_000_000)
+        // One picture goes over into another: run at native display vsync on fast chips, paced on slow chips.
+        if (chip.hurries) return if (pace.cost <= 6_000_000L && maxFps == 0) 0L else maxOf(0, (shownAt + pace.cost * 3 / 2 - nanos) / 1_000_000)
         if (!moving) return NEVER
         val asks = if (chip.moves == null) LivePace.NOT else pace.until(nanos).let { if (it == LivePace.NOT) it else maxOf(it, turnedAt + REST - nanos) }
-        val next = if (chip.moves == Moves.Nothing) LivePace.NOT else (STEP * 7 / often(chip)).let { every -> maxOf(every - nanos % (STEP * STEPS) % every, early(nanos, chip)) }
-        return minOf(asks, next).let { if (it == LivePace.NOT) NEVER else wait(it) }
+        val rate = often(chip)
+        val next = when {
+            chip.moves == Moves.Nothing -> LivePace.NOT
+            rate == 0 -> maxOf(0L, early(nanos, chip))
+            else -> (STEP * 7 / rate).let { every -> maxOf(every - nanos % (STEP * STEPS) % every, early(nanos, chip)) }
+        }
+        return minOf(asks, next).let { if (it == LivePace.NOT) NEVER else if (it <= 0L) 0L else wait(it) }
     }
 
     private fun wait(nanos: Long) = nanos / 1_000_000 + 1

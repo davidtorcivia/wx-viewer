@@ -2,6 +2,7 @@ package zone.disinfo.wx.sheet
 
 import java.util.concurrent.Executor
 import zone.disinfo.wx.city.press.Pixels
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ScenePress
 
 /** [z] page units (412 to a glass) for one unit of the land, [x] of the land at the left edge of the glass, and its height [foot] that touches the strip of hours. */
@@ -61,4 +62,6 @@ internal interface SheetPack : AutoCloseable {
 
     /** The living press, for the thread of the glass, with its context current. Slow reading goes to [worker]; [wake] says from any thread that something is ready. */
     fun press(mind: SheetMind, worker: Executor, wake: () -> Unit): ScenePress
+
+    fun press(mind: SheetMind, worker: Executor, programs: ProgramShelf?, wake: () -> Unit): ScenePress = press(mind, worker, wake)
 }

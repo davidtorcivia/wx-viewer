@@ -45,21 +45,28 @@ internal class CityFetcher(
     private val address: String,
     private val store: CityStore,
     private val network: CityNetwork,
-    private val http: WeatherHttpClient = WeatherHttpClient(Semaphore(1)),
+    private val http: WeatherHttpClient = WeatherHttpClient(Semaphore(3)),
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val turn = Mutex()
     private val restUntil = HashMap<String, Long>()
+    @Volatile private var catalogueLoaded = false
+    @Volatile private var cachedCatalogue: CityCatalogue? = null
+
+    fun invalidateCatalogue() {
+        catalogueLoaded = false
+        cachedCatalogue = null
+    }
 
     /** After this returns [Fetched.Here] the pack lies in the store. [forShown]: somebody waits for it on the screen. */
-    suspend fun fetch(entry: CityEntry, use: CityUse, forShown: Boolean): Fetched = turn.withLock {
+    suspend fun fetch(entry: CityEntry, use: CityUse, forShown: Boolean, allowMetered: Boolean = false): Fetched = turn.withLock {
         // Whoever waited for his turn may find it done by the one before.
         if (store.has(entry)) return Fetched.Here
         if (store.isCondemned(entry)) return Fetched.Damaged
-        if (resting(entry.hosted)) return Fetched.Resting
+        if (!allowMetered && resting(entry.hosted)) return Fetched.Resting
         val result = try {
-            attempts(entry, use, forShown)
+            attempts(entry, use, forShown, allowMetered)
         } catch (_: StorageRefused) {
             // A full phone needs its last bytes more than we need half a city.
             store.forget(entry)
@@ -69,16 +76,61 @@ internal class CityFetcher(
         result
     }
 
-    private suspend fun attempts(entry: CityEntry, use: CityUse, forShown: Boolean): Fetched {
+    /**
+     * Best-effort fetch of an optional `.quick` or `.looks` sidecar for a hosted `kit` city pack.
+     * Validated by parent pack SHA-256 + CRC32 in [QuickPack.of]; failure never blocks the pack itself.
+     */
+    suspend fun fetchSidecar(entry: CityEntry, suffix: String, allowMetered: Boolean = false): Boolean {
+        if (store.hasSidecar(entry, suffix)) return true
+        val remote = "${entry.city}.${entry.version}.${entry.sha256.take(12)}$suffix"
+        if ((!allowMetered && resting(remote)) || !network.isOnline() || (!allowMetered && !mayTake(1))) return false
+        return try {
+            val bytes = http.load("$address/$remote", totalTimeoutMs = 45_000) { reply ->
+                if (reply.code != 200) {
+                    reply.body.close()
+                    return@load ByteArray(0)
+                }
+                val told = reply.header("Content-Length")?.trim()?.toLongOrNull()
+                if (told != null && (told !in 1..MAX_SIDECAR_BYTES || (!allowMetered && !mayTake(told.toInt())))) {
+                    reply.body.close()
+                    return@load ByteArray(0)
+                }
+                val out = ByteArrayOutputStream(told?.toInt()?.coerceIn(4096, MAX_SIDECAR_BYTES.toInt()) ?: 65536)
+                reply.body.use { stream ->
+                    val buf = ByteArray(16 shl 10)
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        if (out.size() + n > MAX_SIDECAR_BYTES) return@load ByteArray(0)
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            }
+            if (bytes.isNotEmpty()) spend(bytes.size)
+            if (bytes.isNotEmpty() && store.keepSidecar(entry, suffix, bytes)) true
+            else {
+                rest(remote)
+                false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            rest(remote)
+            false
+        }
+    }
+
+    private suspend fun attempts(entry: CityEntry, use: CityUse, forShown: Boolean, allowMetered: Boolean): Fetched {
         var tries = 0
         while (true) {
             var begun = store.begun(entry)
             if (begun < entry.bytes) {
                 if (!network.isOnline()) return Fetched.Offline
-                if (!mayTake(entry.bytes - begun)) return Fetched.Metered
+                if (!allowMetered && !mayTake(entry.bytes - begun)) return Fetched.Metered
                 // Whoever only added a place does not push out the city of another one he saved.
                 if (!store.makeRoom((entry.bytes - begun).toLong(), use.shown, use.saved, evenSaved = forShown, keep = entry)) return Fetched.NoRoom
-                val result = request(entry, begun)
+                val result = request(entry, begun, allowMetered)
                 if (result != Fetched.Here) {
                     val brought = store.begun(entry) > begun
                     if (result != Fetched.Interrupted || !brought || ++tries >= TRIES) return result
@@ -104,13 +156,13 @@ internal class CityFetcher(
     /** Whether the last answer went on from where we were. */
     @Volatile private var resumed = false
 
-    private suspend fun request(entry: CityEntry, begun: Int): Fetched {
+    private suspend fun request(entry: CityEntry, begun: Int, allowMetered: Boolean): Fetched {
         val writer = store.Writer(entry)
         return try {
             http.load(
                 "$address/${entry.hosted}",
                 if (begun > 0) mapOf("Range" to "bytes=$begun-") else emptyMap(),
-            ) { take(it, entry, begun, writer) }
+            ) { take(it, entry, begun, writer, allowMetered) }
         } catch (e: StorageRefused) {
             throw e
         } catch (e: CancellationException) {
@@ -124,7 +176,7 @@ internal class CityFetcher(
         }
     }
 
-    private fun take(reply: HttpReply, entry: CityEntry, begun: Int, writer: CityStore.Writer): Fetched {
+    private fun take(reply: HttpReply, entry: CityEntry, begun: Int, writer: CityStore.Writer, allowMetered: Boolean): Fetched {
         val from = when (reply.code) {
             200 -> 0
             206 -> begun
@@ -143,7 +195,7 @@ internal class CityFetcher(
             return Fetched.Refused.also { reply.body.close() }
         }
         // It would send all of it again, and that may be more than was allowed.
-        if (!mayTake(rest)) return Fetched.Metered.also { reply.body.close() }
+        if (!allowMetered && !mayTake(rest)) return Fetched.Metered.also { reply.body.close() }
         resumed = from > 0
         writer.begin(from)
         var left = rest
@@ -155,6 +207,7 @@ internal class CityFetcher(
                     if (count < 0) break
                     left -= count
                     if (left < 0) {
+                        writer.close()
                         store.forget(entry)
                         return Fetched.Refused
                     }
@@ -167,8 +220,14 @@ internal class CityFetcher(
         return if (left == 0) Fetched.Here else Fetched.Interrupted
     }
 
-    /** The host's catalogue, as it was last seen; null if there is none yet. */
-    fun catalogue(): CityCatalogue? = store.text(CityCatalogue.FILE)?.let { CityCatalogue.read(it.substringAfter('\n')) }
+    /** The host's catalogue, as it was last seen; null if there is none yet. Memory-cached after first read. */
+    fun catalogue(): CityCatalogue? {
+        if (catalogueLoaded) return cachedCatalogue
+        val parsed = store.text(CityCatalogue.FILE)?.let { CityCatalogue.read(it.substringAfter('\n')) }
+        cachedCatalogue = parsed
+        catalogueLoaded = true
+        return parsed
+    }
 
     /** Asks the host whether its catalogue is still the same, not more often than every [CATALOGUE_AGE]. */
     suspend fun refreshCatalogue() = turn.withLock {
@@ -206,7 +265,11 @@ internal class CityFetcher(
             rest(CityCatalogue.FILE)
             return
         }
-        if (result != old) store.keepText(CityCatalogue.FILE, result)
+        if (result != old) {
+            store.keepText(CityCatalogue.FILE, result)
+            cachedCatalogue = CityCatalogue.read(result.substringAfter('\n'))
+            catalogueLoaded = true
+        }
         store.keepText(SEEN, now().toString())
     }
 
@@ -240,5 +303,6 @@ internal class CityFetcher(
         private const val TRIES = 3
         private const val PAUSE = 1_000L
         private const val SEEN = "seen"
+        private const val MAX_SIDECAR_BYTES = 4_000_000L
     }
 }

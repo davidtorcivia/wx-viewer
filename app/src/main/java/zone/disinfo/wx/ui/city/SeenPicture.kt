@@ -9,8 +9,10 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
@@ -32,6 +34,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import zone.disinfo.wx.BuildConfig
 import zone.disinfo.wx.city.press.CityPage
 import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.Weather
@@ -137,7 +140,7 @@ internal class SeenShelf(private val folder: File, private val most: Int = 40, p
                 it.writeInt(picture.size)
                 it.write(picture)
             }
-            if (!made.renameTo(file(key))) throw IOException("cannot be renamed")
+            if (!zone.disinfo.wx.city.CityStore.replaceFile(made, file(key))) throw IOException("cannot be renamed")
             file(key).setLastModified(now())
         } catch (_: IOException) {
             // The page can do without it.
@@ -159,41 +162,130 @@ internal class SeenShelf(private val folder: File, private val most: Int = 40, p
 internal class Seen(val picture: ImageBitmap, val look: SeenLook)
 
 internal class SeenPictures private constructor(context: Context) {
-    // Another version of the app may print otherwise.
-    private val all = File(context.cacheDir, "seen")
-    private val folder = File(all, context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString())
-    private val shelf = SeenShelf(folder)
-    @Volatile private var last = SoftReference<Pair<SeenKey, Seen>>(null)
+    private val app = context.applicationContext
+    // Key by VERSION_CODE (zero PackageManager Binder IPC on cold start).
+    private val all by lazy { File(app.cacheDir, "seen") }
+    private val folder by lazy { File(all, BuildConfig.VERSION_CODE.toString()) }
+    private val widgetFolder by lazy { File(folder, "widget") }
+    private val shelf by lazy { SeenShelf(folder) }
+    private val sizePrefs by lazy { app.getSharedPreferences("wx_seen_size", Context.MODE_PRIVATE) }
+    private val memory = object : LinkedHashMap<SeenKey, SoftReference<Seen>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SeenKey, SoftReference<Seen>>?): Boolean = size > 6
+    }
+    private val memoryLock = Any()
 
     private fun told(how: String) = Log.i(TAG, "a remembered picture, $how, ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after the start of the app")
 
-    /** Quick enough for the first picture of a page: it reads one small file, and nothing if it is the last one. */
-    fun take(key: SeenKey): Seen? {
-        last.get()?.let { (of, seen) -> if (of == key) return seen.also { told("at hand") } }
-        val (look, bytes) = shelf.take(key) ?: return null
-        val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-        told("read")
-        return Seen(picture.asImageBitmap(), look).also { last = SoftReference(key to it) }
+    fun recordWindowSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (sizePrefs.getInt("w", 0) == width && sizePrefs.getInt("h", 0) == height) return
+        sizePrefs.edit().putInt("w", width).putInt("h", height).apply()
     }
 
-    fun isFresh(key: SeenKey) = last.get()?.first == key && shelf.isFresh(key)
+    /** Cold-start preloader called from WxApplication on IO so frame 1 hits [peek] synchronously. */
+    fun preload(place: Place, sky: Hours) {
+        val w = sizePrefs.getInt("w", 0)
+        val h = sizePrefs.getInt("h", 0)
+        if (w <= 0 || h <= 0) return
+        val part = DayPart.of(sky, 0.0)
+        val weather = sky.weather(0.0)
+        val exact = SeenKey(place.lat, place.lon, w, h, part, weather)
+        if (take(exact) != null) return
+        take(SeenKey(place.lat, place.lon, w, h, part, null))
+    }
+
+    /** Memory-only lookup safe for the main thread; never performs Binder IPC, disk I/O, or JPEG decoding. */
+    fun peek(key: SeenKey): Seen? = synchronized(memoryLock) {
+        memory[key]?.get()?.let { return it }
+        if (key.weather == null) {
+            memory.entries.lastOrNull { it.key.stem == key.stem }?.value?.get()
+        } else null
+    }
+
+    /** Reads from memory or disk; call from Dispatchers.IO. */
+    fun take(key: SeenKey): Seen? {
+        peek(key)?.let { return it.also { told("at hand") } }
+        val (look, bytes) = shelf.take(key) ?: return null
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        told("read")
+        return Seen(picture.asImageBitmap(), look).also { remember(key, it) }
+    }
+
+    /** Size-independent cached woodblock print for [WxWidget] (cropped above bottom hour strip). */
+    fun takeWidgetBackdrop(lat: Double, lon: Double, part: DayPart, weather: Weather?): Bitmap? {
+        val stem = widgetStem(lat, lon, part)
+        val file = if (weather != null) File(widgetFolder, "${stem}_$weather.jpg").takeIf { it.isFile } else null
+        val chosen = file ?: widgetFolder.listFiles { f -> f.name.startsWith("${stem}_") && f.name.endsWith(".jpg") }?.maxByOrNull { it.lastModified() } ?: return null
+        return try {
+            if (System.currentTimeMillis() - chosen.lastModified() > 12 * 86_400_000L) {
+                chosen.delete()
+                return null
+            }
+            BitmapFactory.decodeFile(chosen.path)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isFresh(key: SeenKey) = peek(key) != null && shelf.isFresh(key)
 
     /** Not for the main thread. */
     fun keep(key: SeenKey, look: SeenLook, picture: Bitmap) {
-        last = SoftReference(key to Seen(picture.asImageBitmap(), look))
+        remember(key, Seen(picture.asImageBitmap(), look))
         if (shelf.isFresh(key)) return
         val bytes = ByteArrayOutputStream()
         if (picture.compress(Bitmap.CompressFormat.JPEG, QUALITY, bytes)) shelf.keep(key, look, bytes.toByteArray())
+        keepWidgetCopy(key, picture)
         all.listFiles()?.filter { it != folder }?.forEach { it.deleteRecursively() }
+    }
+
+    private fun keepWidgetCopy(key: SeenKey, picture: Bitmap) {
+        val w = picture.width
+        val h = (picture.height * 0.78f).roundToInt().coerceIn(1, picture.height)
+        if (w <= 0 || h <= 0) return
+        val targetW = minOf(w, 480)
+        val targetH = maxOf(1, (h.toFloat() * targetW / w).roundToInt())
+        val cropped = runCatching {
+            val crop = Bitmap.createBitmap(picture, 0, 0, w, h)
+            val scaled = if (targetW < w) Bitmap.createScaledBitmap(crop, targetW, targetH, true).also { if (it !== crop) crop.recycle() } else crop
+            scaled
+        }.getOrNull() ?: return
+        try {
+            widgetFolder.mkdirs()
+            val out = ByteArrayOutputStream()
+            if (cropped.compress(Bitmap.CompressFormat.JPEG, 86, out)) {
+                val target = File(widgetFolder, "${widgetStem(key.lat, key.lon, key.part)}_${key.weather}.jpg")
+                val tmp = File(target.path + ".tmp")
+                tmp.writeBytes(out.toByteArray())
+                if (!zone.disinfo.wx.city.CityStore.replaceFile(tmp, target)) tmp.delete()
+                widgetFolder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(24)?.forEach { it.delete() }
+            }
+        } catch (_: Exception) {
+        } finally {
+            cropped.recycle()
+        }
+    }
+
+    private fun widgetStem(lat: Double, lon: Double, part: DayPart): String =
+        CRC32().apply { update("${(lat * 100).roundToInt()} ${(lon * 100).roundToInt()}".toByteArray()) }.value.toString(16) + "_$part"
+
+    fun clear() {
+        synchronized(memoryLock) { memory.clear() }
+        all.deleteRecursively()
+    }
+
+    private fun remember(key: SeenKey, seen: Seen) = synchronized(memoryLock) {
+        memory[key] = SoftReference(seen)
     }
 
     companion object {
         const val TAG = "SeenPicture"
         /** Read twice as fast as WebP, and nobody looks at it for long. */
         private const val QUALITY = 88
-        private var made: SeenPictures? = null
+        @Volatile private var made: SeenPictures? = null
 
-        fun of(context: Context): SeenPictures = synchronized(this) { made ?: SeenPictures(context.applicationContext).also { made = it } }
+        fun of(context: Context): SeenPictures = made ?: synchronized(this) { made ?: SeenPictures(context.applicationContext).also { made = it } }
     }
 }
 
@@ -209,10 +301,28 @@ internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> F
     val context = LocalContext.current
     val size = LocalWindowInfo.current.containerSize
     val pictures = remember { SeenPictures.of(context) }
-    val before = remember(place.id, size) { arrayOfNulls<Seen>(1) }
-    val seen = remember(place.id, size, told) {
+    LaunchedEffect(size) {
+        if (size.width > 0 && size.height > 0) withContext(Dispatchers.IO) { pictures.recordWindowSize(size.width, size.height) }
+    }
+    val key = remember(place.id, size, told) {
+        if (size.width > 0 && Snapshot.withoutReadObservation { page.printed.isNaN() })
+            seenKey(place, size, sky, Snapshot.withoutReadObservation(hour), told)
+        else null
+    }
+    var seen by remember(place.id, size) { androidx.compose.runtime.mutableStateOf(key?.let(pictures::peek)) }
+    LaunchedEffect(key) {
+        val target = key ?: return@LaunchedEffect
         // Over a living print nothing old is laid.
-        (if (size.width > 0 && Snapshot.withoutReadObservation { page.printed.isNaN() }) pictures.take(seenKey(place, size, sky, Snapshot.withoutReadObservation(hour), told)) else null)?.also { before[0] = it } ?: before[0]
+        if (!Snapshot.withoutReadObservation { page.printed.isNaN() }) return@LaunchedEffect
+        val hot = pictures.peek(target)
+        if (hot != null) {
+            seen = hot
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) { pictures.take(target) }
+        if (loaded != null && Snapshot.withoutReadObservation { page.printed.isNaN() }) {
+            seen = loaded
+        }
     }
     val now by rememberUpdatedState(sky)
     LaunchedEffect(place.id, size, turn, page, told) {
@@ -221,13 +331,13 @@ internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> F
             printed ?: return@collectLatest
             // Everybody in the picture has come by then.
             delay(REST)
-            val key = seenKey(place, size, now, printed, true)
+            val saveKey = seenKey(place, size, now, printed, true)
             val scene = page.scene ?: return@collectLatest
             // The edge of a storm is somewhere else the next time.
-            if (page.wish != null || pictures.isFresh(key) || scene.front(printed, null) != null) return@collectLatest
+            if (page.wish != null || withContext(Dispatchers.IO) { pictures.isFresh(saveKey) } || scene.front(printed, null) != null) return@collectLatest
             val look = SeenLook.of(scene, printed)
             val copy = glass.copy() ?: return@collectLatest
-            withContext(Dispatchers.IO + NonCancellable) { pictures.keep(key, look, copy) }
+            withContext(Dispatchers.IO + NonCancellable) { pictures.keep(saveKey, look, copy) }
         }
     }
     return seen

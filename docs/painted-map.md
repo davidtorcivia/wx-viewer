@@ -35,11 +35,7 @@ There is no sentence about the rain on the map. The same sentence is told to Tal
 in a text that holds no minute and no age, so that it is said again only when the weather is another. A touched spot is told
 once, from a node of its own (`map_reading`), and nothing is said when it goes.
 
-- **Switch:** Settings, Pages, "Painted pages" (`AppSettings.paintedMap`; the same switch gives a place whose city can be printed its painted weather page). Until somebody chooses, it is on in debug builds
-  and off in all others (`paintedMapWanted`). A phone that cannot paint gets the plain radar without asking. Settings says
-  so; the switch, or the next start of the app, tries again.
-  Before it is on from the start in a build that is not for debugging, the press lane must hold back changes like every other
-  device lane: `scripts/ci/test_contracts.py` fails until then.
+- **Always on (30 December 2026):** Painted pages are now the sole UI mode across debug, preview, and release builds (`paintedMapWanted` always returns `true`). A phone whose GPU cannot run OpenGL ES 3 falls back to plain radar automatically and offers a retry in Settings.
 - **Time:** the scale runs from two hours before now to an hour after it; the forecast ends an hour after the last scan
   (`MapSpan`). `MapClock` is live, playing or held.
   Live creeps on with the motion, at most four times a second and only as often as the picture changes. When the last
@@ -481,6 +477,8 @@ more of them at the border and under the warning, none on the lake and none beyo
 and the blue ink of the waters on both. Close by it holds all the weather that went by in half a minute against the pace above, and asks for one clear edge
 between flat paper and the wash. It opens with the smoke of last time on a server that has smoke but no cloud, no snow depth and no lightning, and looks that these three are not offered. It fails where land and paint do not come in one picture, and the log says it for every page. Its pictures are `map-*.png`. Both run in the
 press lane (`scripts/run-press-device.sh`), which must pass there.
+
+- **Net & brush optimizations (30 December 2026):** `field.frag` uses a 4-tap hardware-bilinear cubic B-spline at all zooms (4× fewer texture fetches close by); `paint.frag` emits bare washi early on dry/unmasked pixels and skips distant gap superellipse `pow()` math; `PaintPress` caches compiled GLES3 program binaries in `cacheDir/paint-programs`, compiles air/cloud/lightning shaders lazily, reuses pooled air/picture textures during drags, and skips instanced snow/ice marks when a scan has none. `NumberDesk` batches rendered road queries into one viewport snapshot + off-Main `RoadIndex` spatial grid instead of 40–172 main-thread MapLibre IPC round-trips, `MapOffer` uses a single `GET /api/radar/offers` call with fallback, and `PaintedMapScreen` displays a paper-etched cartographic distance scale bar at rest. None of the phone frame times have been measured on hardware yet.
 
 ## Limits
 

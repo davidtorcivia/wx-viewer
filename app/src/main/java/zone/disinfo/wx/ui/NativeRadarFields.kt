@@ -186,6 +186,8 @@ internal suspend fun loadRadarGrid(base: String, frame: RadarFrame, box: RadarBo
     val meta = frame.grid ?: return null
     val url = "$base/api/radar/field/${frame.field}/grid.bin?v=3&w=%.0f&s=%.0f&e=%.0f&n=%.0f&step=%s"
         .format(Locale.US, box.west, box.south, box.east, box.north, step.toString())
+    var freshlyDecoded: RadarGrid? = null
+    var emptyMiss = false
     val packed = RadarAssetCache.get(url) {
         val response = fetchRadarAsset(url, 16 * 1024 * 1024, "application/octet-stream")
         val output = ByteArrayOutputStream()
@@ -195,9 +197,11 @@ internal suspend fun loadRadarGrid(base: String, frame: RadarFrame, box: RadarBo
             it.writeUTF(if (part == null) "" else response.grid.orEmpty())
             if (part != null) it.write(response.bytes)
         }
-        if (part != null) decodeRadarGrid(response.bytes, part)
+        if (part != null) freshlyDecoded = decodeRadarGrid(response.bytes, part) else emptyMiss = true
         output.toByteArray()
     }
+    if (emptyMiss) return null
+    freshlyDecoded?.let { return it }
     val input = DataInputStream(ByteArrayInputStream(packed))
     val part = radarGridPart(meta, input.readUTF()) ?: return null
     return decodeRadarGrid(input.readBytes(), part)

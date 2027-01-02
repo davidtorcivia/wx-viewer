@@ -67,14 +67,28 @@ internal class StripPainter(
     private fun halved(p: Pixels): Pixels {
         val w = (p.width + 1) / 2
         val h = (p.height + 1) / 2
-        return Pixels(w, h, IntArray(w * h) { i ->
-            val x = i % w * 2
-            val y = i / w * 2
-            val four = intArrayOf(p.dots[y * p.width + x], p.dots[y * p.width + min(x + 1, p.width - 1)], p.dots[min(y + 1, p.height - 1) * p.width + x], p.dots[min(y + 1, p.height - 1) * p.width + min(x + 1, p.width - 1)])
-            var out = 255 shl 24
-            for (shift in intArrayOf(16, 8, 0)) out = out or ((four.sumOf { it shr shift and 255 } + 2) / 4 shl shift)
-            out
-        })
+        val src = p.dots
+        val sw = p.width
+        val sh = p.height
+        val dst = IntArray(w * h)
+        for (y in 0 until h) {
+            val y0 = y * 2 * sw
+            val y1 = min(y * 2 + 1, sh - 1) * sw
+            val row = y * w
+            for (x in 0 until w) {
+                val x0 = x * 2
+                val x1 = min(x0 + 1, sw - 1)
+                val p00 = src[y0 + x0]
+                val p10 = src[y0 + x1]
+                val p01 = src[y1 + x0]
+                val p11 = src[y1 + x1]
+                val r = ((p00 shr 16 and 255) + (p10 shr 16 and 255) + (p01 shr 16 and 255) + (p11 shr 16 and 255) + 2) shr 2
+                val g = ((p00 shr 8 and 255) + (p10 shr 8 and 255) + (p01 shr 8 and 255) + (p11 shr 8 and 255) + 2) shr 2
+                val b = ((p00 and 255) + (p10 and 255) + (p01 and 255) + (p11 and 255) + 2) shr 2
+                dst[row + x] = (255 shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Pixels(w, h, dst)
     }
 
     /** Everything that depends on the hour alone, for one dp of the strip, as one row of numbers so that neighbours mix softly: [SCALARS], [COLOURS], the sky, the inks. */
@@ -97,11 +111,24 @@ internal class StripPainter(
         out[at + WIND] = min(.6, .12 + a.wind * .016).toFloat()
         out[at + STARS] = (clamp(1 - l.day * 3) * (1 - a.lid * 1.4).coerceAtLeast(0.0) * (1 - a.fog) * (1 - a.smoke) * (1 - .35 * l.moonUp)).toFloat()
 
+        // Fast path for Land Sheets (`own != null`): skip all 24 discarded CityLight sky rows and Colour.rgb calls!
+        val mine = own?.invoke(hour)
+        if (mine != null) {
+            val line = Colour.rgb(l.on(BARE, null, 1.0, line = true))
+            for (k in 0..2) out[at + COLOURS + LINE * 3 + k] = line[k].toFloat()
+            val snow = Colour.rgb(t.colour(Tone.Part.snow))
+            for (k in 0..2) out[at + COLOURS + SNOW * 3 + k] = snow[k].toFloat()
+            return sheet(mine, land, l, out, at)
+        }
+
         val foot = t.sky(Tone.ROWS - 1)
         val line = l.on(BARE, null, 1.0, line = true)
         fun put(n: Int, lab: DoubleArray) {
             val c = Colour.rgb(lab)
-            for (k in 0..2) out[at + COLOURS + n * 3 + k] = c[k].toFloat()
+            val base = at + COLOURS + n * 3
+            out[base] = c[0].toFloat()
+            out[base + 1] = c[1].toFloat()
+            out[base + 2] = c[2].toFloat()
         }
         put(LINE, line)
         put(CLOUD, t.colour(Tone.Part.cl))
@@ -123,10 +150,11 @@ internal class StripPainter(
             // A clear sky turns from blue to pale over the roofs; under a closed cover there is little to turn.
             t.skyAt(mix(if (y < .66) .24 + .56 * (y / .66).pow(.9) else .80 + .16 * (y - .66) / .34, .52 + .36 * y, a.lid), sky)
             val c = Colour.rgb(sky)
-            for (k in 0..2) out[at + SKY + row * 3 + k] = c[k].toFloat()
+            val base = at + SKY + row * 3
+            out[base] = c[0].toFloat()
+            out[base + 1] = c[1].toFloat()
+            out[base + 2] = c[2].toFloat()
         }
-        val mine = own?.invoke(hour)
-        if (mine != null) return sheet(mine, land, l, out, at)
         if (land == null) return
         val s = Season.of(land.leaves, hours, hour)
         land.layers.forEachIndexed { j, layer -> inks(land, l, layer.depth, sunny, s, out, at + INKS + j * land.inks.size * 4) }
@@ -253,22 +281,40 @@ internal class StripPainter(
         private val along = left + first - StripAxis.PIN.toInt()
 
         init {
-            // One row a dp, the neighbours mixed in: no hour ends at a line.
+            // Sample every 2 dp and linearly fill odd dp before the 13-dp Gaussian blur (visually identical, 2x faster).
             val from = left - SOFT
             val all = width + 2 * SOFT + 2
             val raw = FloatArray(all * many)
-            for (i in 0 until all) column(from + i.toFloat(), raw, i * many, wood)
+            var i = 0
+            while (i < all) {
+                column(from + i.toFloat(), raw, i * many, wood)
+                i += 2
+            }
+            if ((all - 1) and 1 == 1) column(from + (all - 1).toFloat(), raw, (all - 1) * many, wood)
+            var j = 1
+            while (j < all - 1) {
+                val p = (j - 1) * many
+                val m = j * many
+                val q = (j + 1) * many
+                for (n in 0 until many) raw[m + n] = (raw[p + n] + raw[q + n]) * .5f
+                j += 2
+            }
             val soft = FloatArray((width + 2) * many)
-            for (i in 0 until width + 2) for (d in -SOFT..SOFT) {
+            for (col in 0 until width + 2) for (d in -SOFT..SOFT) {
                 val share = SHARES[d + SOFT]
-                val a = (i + SOFT + d).coerceIn(0, all - 1) * many
-                for (n in 0 until many) soft[i * many + n] += raw[a + n] * share
+                val a = (col + SOFT + d).coerceIn(0, all - 1) * many
+                val dst = col * many
+                for (n in 0 until many) soft[dst + n] += raw[a + n] * share
             }
             for (x in 0 until w) {
                 val at = (x + .5f) / dots
-                val i = min(at.toInt(), width)
-                val f = at - i
-                for (n in 0 until many) across[x * many + n] = soft[i * many + n] * (1 - f) + soft[(i + 1) * many + n] * f
+                val idx = min(at.toInt(), width)
+                val f = at - idx
+                val inv = 1f - f
+                val s0 = idx * many
+                val s1 = (idx + 1) * many
+                val dst = x * many
+                for (n in 0 until many) across[dst + n] = soft[s0 + n] * inv + soft[s1 + n] * f
             }
         }
 

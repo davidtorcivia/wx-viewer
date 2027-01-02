@@ -249,10 +249,20 @@ internal class PageReading(private val turn: PageTurn) {
     var flies by mutableStateOf(false)
         private set
 
-    /** Follows the page as long as somebody waits for it. */
+    /** Follows the page as long as somebody waits for it: immediate at rest, lightly paced while flying. */
     suspend fun follow() = coroutineScope {
-        launch { snapshotFlow { turn.stop }.collect { number = it; delay(90) } }
-        launch { snapshotFlow { turn.stop }.collect { words = it; delay(200) } }
+        launch {
+            snapshotFlow { turn.stop to turn.rests }.collect { (stop, rests) ->
+                number = stop
+                if (!rests) delay(32)
+            }
+        }
+        launch {
+            snapshotFlow { turn.stop to turn.rests }.collect { (stop, rests) ->
+                words = stop
+                if (!rests) delay(75)
+            }
+        }
         launch {
             var speed = 0f
             var before = turn.place
@@ -264,7 +274,7 @@ internal class PageReading(private val turn: PageTurn) {
                 before = place
                 then = now
                 flies = !turn.still && !turn.nearWall && speed > if (flies) 3.5f else 7f
-                delay(110)
+                delay(90)
                 speed = 0f
                 flies = false
             }

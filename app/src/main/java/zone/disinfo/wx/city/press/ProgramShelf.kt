@@ -69,7 +69,7 @@ internal class ProgramShelf(private val folder: File, /** The system and the app
         val made = File(folder, "$key.new")
         try {
             made.writeBytes(out.toByteArray())
-            if (!made.renameTo(File(folder, key))) throw IOException("cannot be renamed")
+            if (!zone.disinfo.wx.city.CityStore.replaceFile(made, File(folder, key))) throw IOException("cannot be renamed")
         } catch (_: IOException) {
             made.delete()
         }

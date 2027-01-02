@@ -72,7 +72,9 @@ class WordsStage {
         for (l in left) shown += Shown(l, 0f, false)
     }
 
-    fun clear() = shown.clear()
+    fun clear() {
+        shown.clear()
+    }
 
     /** The same line to the eye: its time within 1 dp, all of it within 1.4. */
     private fun alike(a: ArrivalLine, b: ArrivalLine): Boolean {

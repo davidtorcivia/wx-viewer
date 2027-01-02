@@ -58,7 +58,7 @@ internal class PaintLoop(
     private var window: Any? = null
     private var width = 0
     private var height = 0
-    private var running = false
+    @Volatile private var running = false
     private var failures = 0
     private var good = 0
     /** What the paint was laid for, and the camera under which it was last shown. */
@@ -97,6 +97,10 @@ internal class PaintLoop(
         running = true
         paintedScene = null
         last = null
+    }
+
+    fun pauseImmediate() {
+        running = false
     }
 
     fun pause() {
@@ -182,14 +186,15 @@ internal class PaintLoop(
         // only where this one does not reach to the rim any more, and now and then when there is something else to see on it. The wind holds its breath.
         val old = paintedScene
         val news = old == null || scene.air?.tells(old.air) != true || scene.wet && (scene.time != old.time || scene.timeline !== old.timeline) || abs(camera.zoom - (paintedCamera ?: camera).zoom) > BLURS
-        val goes = moved && !arriving && scene.air != null && old?.air?.kind == scene.air.kind && !(news && now - swayed >= DRAGGED) && chip.fills(camera)
+        val goes = moved && !arriving && !scene.running &&
+            ((scene.air != null && old?.air?.kind == scene.air.kind && !(news && now - swayed >= DRAGGED)) || (scene.air == null && old?.air == null && !news)) &&
+            chip.fills(camera)
         val sways = sway(scene, now, goes)
         val stale = arriving || scene !== paintedScene || camera != paintedCamera || sways && now - swayed >= BREEZE - EARLY
         val inking = ink(scene, camera, now)
         val inks = inking.old !== inking.new
         if (!moved && !land && !stale && !inks) return if (sways) ((BREEZE - (now - swayed)) / 1_000_000).coerceAtLeast(1) else NEVER
-        // At most sixty pictures a second, also where the glass could show more: nobody sees them, and the hand feels them.
-        // But a map that shows itself does so as often as the glass can, and its paint may not stay behind.
+        // Keep 60 Hz ceiling when MapLibre captures offscreen or map is stationary; unlock native 90-120 Hz on direct pans.
         if (now < due - EARLY && (captures || !moved)) return FRAME
         val anew = stale && !goes && (!flows || pace.every == 1 || count % pace.every == 0L || paintedScene == null || !chip.fills(camera) || over >= 1f && arriving)
         count++
@@ -201,7 +206,7 @@ internal class PaintLoop(
         val seen = (steady.takeIf { it !== scene.timeline }?.let(scene::of) ?: scene).let { if (sways) it.swayed(blown) else it }
         val soft = over * over * (3 - 2 * over)
         val before = from?.takeIf { over < 1f }?.let { if (again) it.swayed(blown) else seen.of(it.timeline) }
-        return when (chip.draw(seen, camera, pace.density, anew, before, soft, inking, roams = scene.air != null && before == null && (moved || !sways && !scene.running))) {
+        return when (chip.draw(seen, camera, pace.density, anew, before, soft, inking, roams = before == null && (moved || scene.air != null && !sways && !scene.running))) {
             Drawn.Shown -> {
                 land = false
                 step(now)

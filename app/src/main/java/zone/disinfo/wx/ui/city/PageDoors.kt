@@ -30,7 +30,7 @@ internal data class PageDoors(
 }
 
 /** One short line when something is wrong or on its way, and the one thing that can be done about it. [matters]: also beside a warning it is said. */
-internal class PageNotice(val says: String, val act: Pair<String, () -> Unit>? = null, val matters: Boolean = act != null)
+internal data class PageNotice(val says: String, val act: Pair<String, () -> Unit>? = null, val matters: Boolean = act != null)
 
 /** What is said at Now beside the hour itself. In place of the date stands the warning in force, or that nobody knows of any ([isFirst]); [second], what is wrong with the forecast, has the place of the small line then, else that of the date. */
 internal class PageLines(val warning: PageWarning?, doors: PageDoors) {

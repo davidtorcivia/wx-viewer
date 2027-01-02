@@ -25,6 +25,9 @@ data class NameLayer(
     val reach: (Double) -> Float = { 0f },
     /** Below the numbers of the weather. */
     val yields: Boolean = false,
+    /** Zoom bounds from the style so out-of-range layers are skipped without querying MapLibre. */
+    val minZoom: Double = 0.0,
+    val maxZoom: Double = 24.0,
 )
 
 /** Where the words of a name stand, seen from its point. */

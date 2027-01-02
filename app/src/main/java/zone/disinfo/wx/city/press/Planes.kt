@@ -291,12 +291,16 @@ internal class PlaneCache(private val root: File, city: String, private val sha2
     fun read(name: String): PressBlock? {
         val file = file(name)
         if (!file.isFile) return null
-        val bytes = try {
-            if (file.length() <= MAX_FILE) file.readBytes() else null
-        } catch (_: IOException) {
-            null
+        if (file.length() > MAX_FILE) {
+            file.delete()
+            return null
         }
-        return bytes?.let { PlaneBytes.read(it, sha256, name) } ?: null.also { file.delete() }
+        val bytes = try {
+            file.readBytes()
+        } catch (_: IOException) {
+            return null
+        }
+        return PlaneBytes.read(bytes, sha256, name) ?: null.also { file.delete() }
     }
 
     /** False if the disk does not take it. */
@@ -317,7 +321,7 @@ internal fun File.replace(bytes: ByteArray): Boolean {
     val part = File(path + PlaneCache.PART)
     return try {
         FileOutputStream(part).use { it.write(bytes) }
-        part.renameTo(this) || false.also { part.delete() }
+        CityStore.replaceFile(part, this) || false.also { part.delete() }
     } catch (_: IOException) {
         part.delete()
         false

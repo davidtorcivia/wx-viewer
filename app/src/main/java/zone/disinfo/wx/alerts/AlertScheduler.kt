@@ -35,6 +35,7 @@ object AlertScheduler {
     const val FORECAST_CHANNEL = "weather_forecast_v1"
     const val OFFICIAL_CHANNEL = "official_weather_v1"
     const val WATCH_CHANNEL = "rain_watch_v1"
+    const val STORM_LIVE_CHANNEL = "storm_live_v1"
     const val PLACE_ID = "place_id"
     private const val PERIODIC_NAME = "wx-periodic-alerts"
     private const val INITIAL_NAME = "wx-initial-alerts"
@@ -213,6 +214,17 @@ object AlertScheduler {
                     .apply {
                         description =
                             "Shows while the one-hour rain watch you started is running"
+                    },
+                NotificationChannel(
+                        STORM_LIVE_CHANNEL,
+                        "Live storm countdown",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    )
+                    .apply {
+                        description =
+                            "Silent ongoing arrival and clearing progress while precipitation is approaching or falling"
+                        setSound(null, null)
+                        enableVibration(false)
                     },
                 NotificationChannel(
                         RADAR_CHANNEL,

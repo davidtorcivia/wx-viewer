@@ -1,0 +1,4 @@
+# Keep GLSL shaders, hashed river assets, and shell scripts LF even on Windows checkouts.
+app/src/main/assets/paint/* text eol=lf
+scripts/river/* text eol=lf
+scripts/**/*.sh text eol=lf

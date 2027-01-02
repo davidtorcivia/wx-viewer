@@ -84,8 +84,8 @@ class CitiesTest {
     /* The app as it is built */
 
     @Test
-    fun thisVersionAsksNobodyForAnything() {
-        assertEquals("", CityHost.ADDRESS)
+    fun thisVersionHostsCitiesOnCloudflare() {
+        assertEquals("https://packs.disinfo.zone/cities", CityHost.ADDRESS)
     }
 
     @Test

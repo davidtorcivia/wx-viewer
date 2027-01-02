@@ -41,9 +41,9 @@ internal interface PressStock {
     fun hairs(seed: Int): Grey
 
     companion object {
-        /** Tiles that are reckoned, the same dots everywhere; the kit draws the others with a browser's strokes, so they come as pictures. */
+        /** Tiles that are reckoned, the same dots everywhere; skips unused stroke tiles that come from WebP assets. */
         fun reckoned(): Map<String, Grey> {
-            val t = Tiles.make { _, _, _, _, _, _, _ -> }
+            val t = Tiles.makeGrainOnly()
             fun noise(a: FloatArray) = Grey(512, a.size / 512, ByteArray(a.size) { floor(a[it] * 31.875 + 128.5).toInt().coerceIn(0, 255).toByte() })
             return mapOf("tS" to noise(t.streak), "tK" to noise(t.fleck), "tF" to noise(t.teeth), "tQ" to noise(t.felt))
         }
@@ -90,24 +90,28 @@ internal class AssetStock(context: Context) : PressStock {
     private val kept = File(context.applicationContext.cacheDir, "press-grain.$TURN")
     override val programs: ProgramShelf by lazy { shelf(context.applicationContext) }
 
-    override fun grain(): Map<String, Grey> = tiles() + listOf("tB" to "arcs", "tD" to "breaks", "tG" to "pricks").associate { (tile, file) -> tile to picture(file) }
+    override fun grain(): Map<String, Grey> = cachedGrain ?: synchronized(ONCE) {
+        cachedGrain ?: (tiles() + listOf("tB" to "arcs", "tD" to "breaks", "tG" to "pricks").associate { (tile, file) -> tile to picture(file) }).also { cachedGrain = it }
+    }
 
     /** Read, or reckoned once: whoever comes meanwhile waits for it. */
     private fun tiles(): Map<String, Grey> = synchronized(ONCE) { read() ?: PressStock.reckoned().also(::keep) }
 
     /** Reckons the grain now if it has never been, so that the first picture of a city does not wait for it. Takes a while, on a thread of its own. */
     fun prepare() {
-        if (kept.isFile) return
+        if (cachedGrain != null && kept.isFile) return
         thread(name = "press grain", isDaemon = true) {
             try {
-                tiles()
+                grain()
             } catch (e: OutOfMemoryError) {
                 Log.i("CityPress", "The grain has to wait: $e")
             }
         }
     }
 
-    override fun clouds() = mapOf("cu" to picture("clouds"), "dk" to picture("cover"))
+    override fun clouds() = cachedClouds ?: synchronized(ONCE) {
+        cachedClouds ?: mapOf("cu" to picture("clouds"), "dk" to picture("cover")).also { cachedClouds = it }
+    }
 
     override fun hairs(seed: Int): Grey = CanvasCutter().use { PressStock.hairs(seed, it) }
 
@@ -159,6 +163,8 @@ internal class AssetStock(context: Context) : PressStock {
     private companion object {
         /** One for the app: it counts its starts. */
         private var shelf: ProgramShelf? = null
+        @Volatile private var cachedGrain: Map<String, Grey>? = null
+        @Volatile private var cachedClouds: Map<String, Grey>? = null
 
         private fun shelf(app: Context) = synchronized(this) {
             shelf ?: ProgramShelf(File(app.cacheDir, "press-programs"), Build.FINGERPRINT).also { shelf = it }

@@ -175,6 +175,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
             Weather.Snowy -> if (dark(i)) "Clear" else NEW_SNOW
             Weather.Wind -> if (strong(i)) "Strong wind" else "Windy"
             Weather.Heat -> if ((t?.dewpointF ?: 0.0) >= 68) "Hot and humid" else "Very hot"
+            Weather.Smoke -> "Smoky"
             else -> h.sky.weather.name
         }
     }
@@ -183,6 +184,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         Weather.Fog -> "fog from ${clock(j)}"
         Weather.Wind -> "wind from ${clock(j)}"
         Weather.Heat -> "very hot from ${clock(j)}"
+        Weather.Smoke -> "smoke from ${clock(j)}"
         else -> {
             val what = coming(j)
             val short = hours.getOrNull(j + 1)?.run { told != null && sky.weather !in SkyRule.FALLS } == true
@@ -437,7 +439,7 @@ internal class PageWords(private val hours: List<StoryHour>, private val suns: L
         /** Inches of water in the hour: "Light rain", "Light snow". */
         private const val LIGHT = .05
         private const val LIGHT_SNOW = .03
-        private val STRONG = setOf(Weather.Fog, Weather.Wind, Weather.Heat)
+        private val STRONG = setOf(Weather.Fog, Weather.Wind, Weather.Heat, Weather.Smoke)
         private val QUIET = setOf(Weather.Clear, Weather.Few, Weather.Overcast, Weather.Snowy)
         /** What the air feels like. They overlap: a day that moves about a limit still has a word. */
         private val AIR = listOf(

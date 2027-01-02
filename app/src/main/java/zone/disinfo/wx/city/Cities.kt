@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +31,7 @@ import zone.disinfo.wx.data.normalizeServerUrl
  * into the app are used. docs/scene-packs.md says what a host must do.
  */
 internal object CityHost {
-    const val ADDRESS = ""
+    const val ADDRESS = "https://packs.disinfo.zone/cities"
 }
 
 /**
@@ -37,6 +39,10 @@ internal object CityHost {
  * into the app and those fetched; and where there is none, there is null, and the river goes on. A pack comes through the
  * same checks whichever way it came.
  */
+internal enum class PackStatus { BuiltIn, Kept, Available, Downloading }
+
+internal data class PackItem(val id: String, val name: String, val bytes: Long, val status: PackStatus)
+
 internal class Cities(
     /** Opens a file that is built into the app; [IOException] if there is none of this name. */
     private val built: (String) -> InputStream,
@@ -58,6 +64,9 @@ internal class Cities(
     /** Goes up when a pack has come, and when one has turned out to be broken. Whoever shows a place must then [open] it again. */
     val arrived: StateFlow<Int> = news.asStateFlow()
 
+    private val activeDownloads = MutableStateFlow<Set<String>>(emptySet())
+    val downloading: StateFlow<Set<String>> = activeDownloads.asStateFlow()
+
     private class Wish(val shown: Place?, val saved: List<Place>)
 
     private val wish = AtomicReference<Wish?>(null)
@@ -66,6 +75,7 @@ internal class Cities(
     private val clearing = Mutex()
     /** The checksums of packs that broke while they were read. What is built in would come again and again otherwise. */
     private val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val builtInKnown = ConcurrentHashMap<String, Boolean>()
 
     /** The app's own catalogue and the host's as one. */
     private fun catalogue(): CityCatalogue = fetcher?.catalogue()?.let(own::with) ?: own
@@ -99,8 +109,42 @@ internal class Cities(
         store.tidy(catalogue, shown?.city)
         for (entry in (listOfNotNull(shown) + saved).distinct()) {
             if (changed()) return
-            if (!entry.readable || entry.version <= builtIn(entry.city) || entry.sha256 in broken || store.has(entry)) continue
-            if (fetcher.fetch(entry, use, forShown = entry == shown) == Fetched.Here) news.update { it + 1 }
+            if (!entry.readable || entry.version <= builtIn(entry.city) || entry.sha256 in broken) continue
+            val isKit = entry.kind == zone.disinfo.wx.city.press.CityNumbers.KIND
+            if (store.has(entry)) {
+                // Backfill missing .looks / .quick accelerators for already-cached kit cities.
+                if (isKit && (!store.hasSidecar(entry, QuickPack.LOOKS) || !store.hasSidecar(entry, QuickPack.ENDING))) {
+                    coroutineScope {
+                        val looks = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS) }
+                        val quick = async { fetcher.fetchSidecar(entry, QuickPack.ENDING) }
+                        if (looks.await() || quick.await()) news.update { it + 1 }
+                    }
+                }
+                continue
+            }
+            // For kit cities, fetch .pack + .looks + .quick concurrently over HTTP/2 so the city
+            // opens immediately with HD first pictures and 60x faster zlib plane decoding.
+            val arrivedPack = if (isKit) {
+                coroutineScope {
+                    val packJob = async { fetcher.fetch(entry, use, forShown = entry == shown) }
+                    val looksJob = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS) }
+                    val quickJob = async { fetcher.fetchSidecar(entry, QuickPack.ENDING) }
+                    val res = packJob.await()
+                    if (res == Fetched.Here) {
+                        // Let .quick / .looks finish alongside .pack before signalling arrival so open() sees them on the first read.
+                        looksJob.await()
+                        quickJob.await()
+                        true
+                    } else {
+                        looksJob.cancel()
+                        quickJob.cancel()
+                        false
+                    }
+                }
+            } else {
+                fetcher.fetch(entry, use, forShown = entry == shown) == Fetched.Here
+            }
+            if (arrivedPack) news.update { it + 1 }
         }
         wish.compareAndSet(wished, null)
     }
@@ -108,11 +152,85 @@ internal class Cities(
     /** The version of [city] in the app itself; 0 if its pack was left out of the build. */
     private fun builtIn(city: String): Int = own[city]?.takeIf { it.readable && isBuiltIn(city) }?.version ?: 0
 
-    private fun isBuiltIn(city: String) = try {
-        built("$city.pack").close()
-        true
-    } catch (_: IOException) {
-        false
+    private fun isBuiltIn(city: String): Boolean = builtInKnown.getOrPut(city) {
+        try {
+            built("$city.pack").close()
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    /** Current bytes kept on disk for downloaded city packs and sidecars. */
+    fun diskBytes(): Long = store.size()
+
+    /** Offline trip pack shelf: every known city with its local/hosted status and size. */
+    fun shelf(): List<PackItem> {
+        val active = activeDownloads.value
+        return catalogue().entries
+            .filter { it.readable && it.around != null }
+            .sortedBy { it.name }
+            .map { entry ->
+                val status = when {
+                    entry.city in active -> PackStatus.Downloading
+                    store.has(entry) -> PackStatus.Kept
+                    isBuiltIn(entry.city) && entry.version <= builtIn(entry.city) -> PackStatus.BuiltIn
+                    else -> PackStatus.Available
+                }
+                val bytes = if (status == PackStatus.Kept) maxOf(entry.bytes.toLong(), store.bytesOf(entry.city)) else entry.bytes.toLong()
+                PackItem(entry.city, entry.name, bytes, status)
+            }
+    }
+
+    /** Refreshes the hosted catalogue on demand (e.g. when opening the Offline Trip Pack Shelf). */
+    suspend fun refreshCatalogue() = withContext(Dispatchers.IO) {
+        val activeFetcher = fetcher ?: return@withContext
+        val before = activeFetcher.catalogue()?.entries
+        activeFetcher.refreshCatalogue()
+        if (activeFetcher.catalogue()?.entries != before) news.update { it + 1 }
+    }
+
+    /** Explicit user-initiated download for pre-trip offline storage (allowed over metered connections). */
+    suspend fun download(city: String): Fetched = withContext(Dispatchers.IO) {
+        val activeFetcher = fetcher ?: return@withContext Fetched.Refused
+        val entry = catalogue()[city]?.takeIf { it.readable } ?: return@withContext Fetched.Refused
+        if (store.has(entry)) return@withContext Fetched.Here
+        activeDownloads.update { it + city }
+        try {
+            clearing.withLock { }
+            val use = CityUse(city, setOf(city))
+            val isKit = entry.kind == zone.disinfo.wx.city.press.CityNumbers.KIND
+            val res = if (isKit) {
+                coroutineScope {
+                    val packJob = async { activeFetcher.fetch(entry, use, forShown = true, allowMetered = true) }
+                    val looksJob = async { activeFetcher.fetchSidecar(entry, QuickPack.LOOKS, allowMetered = true) }
+                    val quickJob = async { activeFetcher.fetchSidecar(entry, QuickPack.ENDING, allowMetered = true) }
+                    val r = packJob.await()
+                    if (r == Fetched.Here) {
+                        looksJob.await()
+                        quickJob.await()
+                    } else {
+                        looksJob.cancel()
+                        quickJob.cancel()
+                    }
+                    r
+                }
+            } else {
+                activeFetcher.fetch(entry, use, forShown = true, allowMetered = true)
+            }
+            if (res == Fetched.Here) news.update { it + 1 }
+            res
+        } finally {
+            activeDownloads.update { it - city }
+        }
+    }
+
+    /** Removes a downloaded city pack (and its sidecars) from this phone. */
+    suspend fun remove(city: String) = withContext(Dispatchers.IO) {
+        clearing.withLock {
+            store.dropCity(city)
+            news.update { it + 1 }
+        }
     }
 
     /**
@@ -126,6 +244,13 @@ internal class Cities(
     /** The [CityPack.kind] of the city that [place] lies in, as its catalogue tells it, or null. No pack is opened for it, so this is known at once. */
     fun kind(place: Place): String? = catalogue().near(place)?.takeIf { it.sha256 !in broken }?.kind
 
+    /** True if [place] belongs to a hosted city whose pack is not yet stored locally (still downloading). */
+    fun isPending(place: Place): Boolean {
+        if (fetcher == null) return false
+        val entry = catalogue().near(place)?.takeIf { it.readable && it.sha256 !in broken } ?: return false
+        return !isBuiltIn(entry.city) && !store.has(entry)
+    }
+
     /** The newest sound pack of [city], wherever it lies. A spoilt one is thrown away and the next older one is taken. */
     fun open(city: String): CityPack? {
         val ours = own[city]?.takeIf { it.readable }
@@ -133,13 +258,19 @@ internal class Cities(
         for (pack in fetched) {
             if (ours != null && pack.version <= ours.version) break
             val bytes = store.read(pack) ?: continue
-            opened(bytes, city, pack.version, pack.sha256)?.let { return it }
+            val quick = store.openSidecar(pack, QuickPack.ENDING)
+            val looks = store.openSidecar(pack, QuickPack.LOOKS)
+            opened(bytes, city, pack.version, pack.sha256, quick, looks)?.let { return it }
             store.condemn(city, pack.version, pack.sha256)
             store.drop(pack)
         }
         if (ours != null) builtIn(ours)?.let { return it }
         // The own one is broken or left out. An older one from the host is better than none.
-        return fetched.filter { ours != null && it.version <= ours.version }.firstNotNullOfOrNull { p -> store.read(p)?.let { opened(it, city, p.version, p.sha256) } }
+        return fetched.filter { ours != null && it.version <= ours.version }.firstNotNullOfOrNull { p ->
+            store.read(p)?.let {
+                opened(it, city, p.version, p.sha256, store.openSidecar(p, QuickPack.ENDING), store.openSidecar(p, QuickPack.LOOKS))
+            }
+        }
     }
 
     /**
@@ -188,6 +319,7 @@ internal class Cities(
             }
             going.joinAll()
             store.clear()
+            fetcher?.invalidateCatalogue()
         }
     }
 

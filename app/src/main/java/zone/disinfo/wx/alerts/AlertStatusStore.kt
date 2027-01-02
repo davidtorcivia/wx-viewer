@@ -1,6 +1,10 @@
 package zone.disinfo.wx.alerts
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,12 +24,21 @@ class AlertStatusStore(context: Context) {
 
     internal fun save(summary: String, checkedAt: Long) {
         prefs.edit().putString("summary", summary).putLong("checked_at", checkedAt).apply()
+        revisions.update { it + 1 }
     }
 
     internal fun saveRadarCoverage(covered: Set<String>, uncovered: Set<String>) {
         val updated = placesWithoutRadar() - covered + uncovered
-        if (updated != placesWithoutRadar())
+        if (updated != placesWithoutRadar()) {
             prefs.edit().putStringSet("without_radar", updated).apply()
+            revisions.update { it + 1 }
+        }
+    }
+
+    companion object {
+        private val revisions = MutableStateFlow(0L)
+        /** Bumps whenever background alert checks update summary, checked_at, or radar coverage. */
+        val updates: StateFlow<Long> = revisions.asStateFlow()
     }
 }
 

@@ -33,6 +33,11 @@ void main() {
     vec2 q = u_net.xy + g + wave.zw / u_view.w;
     vec4 n = tooth(q);
     float finger = 1. - 4. * abs(n.r), grain = n.a * .64 * (1. - .62 * calm);
+    // Dry/unmasked pixels have zero paint and zero no-radar ruling: emit bare washi early.
+    if (wash.z <= 1e-4 || (l <= 1e-4 && steep <= 1e-4 && was.w > .85)) {
+        o = vec4(u_paper * (1. + (grain * .05 + n.g * .02)), 1.);
+        return;
+    }
     // What falls, told by the data; its border is fingered like every other.
     float lean = (wave.x * .8 + n.r * .5) * min(1., u_stray.x / 6.);
     float ice = smoothstep(.38, .62, rain.w + lean * smoothstep(0., .2, rain.w) * .5), snow = (1. - ice) * smoothstep(.38, .62, rain.z + lean * smoothstep(0., .2, rain.z) * (1. - smoothstep(.8, 1., rain.z))), wet = 1. - ice - snow;
@@ -95,6 +100,7 @@ void main() {
         for (int i = 0; i < u_gaps; i++) {
             vec4 r = u_gap[i];
             vec2 e = abs(s - r.xy) / r.zw;
+            if (max(e.x, e.y) > 3.5) continue;
             float d = (pow(pow(e.x, 3.2) + pow(e.y, 3.2), 1. / 3.2) - 1.) * min(r.z, r.w) + t.x * 3.9 + t2.x * 1.5 + t2.y * .9;
             bare = max(bare, 1. - smoothstep(-4., 8.5, d));
         }

@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -112,76 +113,225 @@ internal object RiverRange {
     }
 }
 
-/** [river] with its scale, the numbers of its last hour, the hours under it, and the hour that is [read]. */
-internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, read: Int?, marks: Float, /** Of the height of the [marks] this belongs to the bar of the system. */ low: Float, letters: Float, measurer: TextMeasurer, label: TextStyle, strong: TextStyle, under: List<Triple<Int, String, String>>, sheet: WashSheet, /** The strongest hour in words. */ peakWord: String?) {
-    val at = RiverPlace(river, size, marks, letters, density)
-    val flat = river.subject.falls
-    val dp = density
-    val end = at.x(river.last.toFloat())
-    fun put(text: String, style: TextStyle, x: Float, middle: Float, align: Float, colour: Color = ink.word) {
-        val laid = measurer.measure(text, style.copy(color = colour), softWrap = false, maxLines = 1)
-        drawText(laid, topLeft = Offset((x - align * laid.size.width).coerceIn(4 * dp, (size.width - laid.size.width - 4 * dp).coerceAtLeast(4 * dp)), middle - laid.size.height / 2f))
-    }
-    val right = river.subject == Subject.Wind
-    val estimate = at.line(river.hours.map { it.hour to it.value })
-    // How warm, wet or windy it may be at the hour that is read, at either end; a number that says the same as the large one is left out, and one whose cut lies under the ring.
-    val range = read?.let { h -> river.at(h.toFloat()) }?.let { now ->
-        val x = at.x(read.toFloat())
-        fun words(value: Double) = (river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "")
-            .takeIf { river.subject.figures(value, units) != river.subject.figures(now.value, units) && abs(at.y(value) - at.y(now.value)) >= RiverRange.LEAST * dp }
-            ?.let { measurer.measure(it, label.copy(color = ink.word), softWrap = false, maxLines = 1) }
-        val high = at.line(river.hours.map { it.hour to it.high })
-        val low = at.line(river.hours.map { it.hour to it.low })
-        listOfNotNull(
-            words(now.high)?.let { it to RiverRange.upper(x, at.y(now.high), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp) { px -> heightAt(high, px, flat) } },
-            words(now.low)?.let { it to RiverRange.lower(x, at.y(now.low), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp, size.height - marks) { px -> heightAt(low, px, flat) } },
-        )
-    }.orEmpty()
-    // The scale: thin cuts in the land with one number each, but none where the estimate runs.
-    // A total is a wash: it stands on one line and tells its range at its end.
-    for (tick in river.ticks) {
-        if (flat && tick != 0.0) continue
-        val y = at.y(tick)
-        drawRect(ink.rule, Offset(0f, y - .4f * dp), Size(end, .8f * dp))
-        val from = if (right) end - 56 * dp else at.x(0f) - 4 * dp
-        // Nor does its number where the water is.
-        val number = y - 20 * dp..y + 2 * dp
-        val isFree = river.hours.none { at.x(it.hour) in from - 6 * dp..from + 44 * dp && at.y(it.high) < number.endInclusive && at.y(it.low) > number.start }
-        // Nor under those of the hour that is read.
-        val isTaken = range.any { (_, box) -> box.top < number.endInclusive && box.bottom > number.start && box.left < from + 60 * dp && box.right > from - 6 * dp }
-        if (tick != 0.0 && isFree && !isTaken) put(tickWord(river, tick, units), label, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f)
-    }
-    if (!river.isDry) clipRect(right = end + 6 * dp) { if (flat) total(river, at, ink, estimate, sheet) else water(river, at, ink, units, estimate, sheet) }
-    // The last hour, each number at its own height; where they would touch only the estimate is said.
-    river.at(river.last.toFloat())?.let { last ->
-        val three = listOf(last.high to false, last.value to true, last.low to false).filter { it.second || river.subject.figures(it.first, units) != river.subject.figures(last.value, units) }
-        val apart = three.zipWithNext().all { (a, b) -> at.y(b.first) - at.y(a.first) >= 18 * letters * dp }
-        for ((value, isEstimate) in if (apart) three else three.filter { it.second }) {
-            val y = at.y(value)
-            put(river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "", if (isEstimate) strong else label, end + 10 * dp, y, 0f)
+/** Precomputed static geometry, paths, and laid-out labels for a [River] at one layout size, so 120 fps hour scrubbing allocates no Paths or static TextLayoutResults. */
+internal class RiverGeometry(
+    val river: River,
+    val ink: RiverInk,
+    val units: DisplayUnits,
+    val size: Size,
+    val marks: Float,
+    val dp: Float,
+    val at: RiverPlace,
+    val flat: Boolean,
+    val end: Float,
+    val foot: Float,
+    val estimate: List<Offset>,
+    val high: List<Offset>,
+    val low: List<Offset>,
+    val deepHigh: List<Offset>,
+    val deepLow: List<Offset>,
+    val washPlace: Rect,
+    val runPaths: List<Path>,
+    val estimatePath: Path?,
+    val ticks: List<TickLine>,
+    val lastLabels: List<Pair<TextLayoutResult, Offset>>,
+    val peakLabel: Pair<TextLayoutResult, Offset>?,
+    val underLabels: List<Pair<TextLayoutResult, Offset>>,
+) {
+    class TickLine(val y: Float, val from: Float, val word: Pair<TextLayoutResult, Offset>?)
+
+    companion object {
+        fun build(
+            river: River,
+            ink: RiverInk,
+            units: DisplayUnits,
+            size: Size,
+            marks: Float,
+            lowInset: Float,
+            letters: Float,
+            dp: Float,
+            measurer: TextMeasurer,
+            label: TextStyle,
+            strong: TextStyle,
+            under: List<Triple<Int, String, String>>,
+            peakWord: String?,
+        ): RiverGeometry {
+            val at = RiverPlace(river, size, marks, letters, dp)
+            val flat = river.subject.falls
+            val end = at.x(river.last.toFloat())
+            val foot = size.height - marks
+            val right = river.subject == Subject.Wind
+            val labelStyled = label.copy(color = ink.word)
+            val strongStyled = strong.copy(color = ink.word)
+            fun measureAt(text: String, style: TextStyle, x: Float, middle: Float, align: Float): Pair<TextLayoutResult, Offset> {
+                val laid = measurer.measure(text, style, softWrap = false, maxLines = 1)
+                val pos = Offset((x - align * laid.size.width).coerceIn(4 * dp, (size.width - laid.size.width - 4 * dp).coerceAtLeast(4 * dp)), middle - laid.size.height / 2f)
+                return laid to pos
+            }
+
+            val estimate = at.line(river.hours.map { it.hour to it.value })
+            val high = at.line(river.hours.map { it.hour to it.high })
+            val low = at.line(river.hours.map { it.hour to it.low })
+            val deepHigh = if (flat) emptyList() else at.line(river.hours.map { it.hour to it.channelHigh })
+            val deepLow = if (flat) emptyList() else at.line(river.hours.map { it.hour to it.channelLow })
+
+            val washPlace: Rect
+            val runPaths: List<Path>
+            val estimatePath: Path?
+            if (river.isDry || estimate.isEmpty()) {
+                washPlace = Rect.Zero
+                runPaths = emptyList()
+                estimatePath = null
+            } else if (flat) {
+                val zero = at.y(0.0)
+                val top = high.minOf { it.y } - AIR * dp
+                washPlace = Rect(high.first().x, top, high.last().x, zero + AIR * dp)
+                runPaths = emptyList()
+                val from = high.indexOfFirst { zero - it.y >= .6f * dp }.coerceAtLeast(1) - 1
+                estimatePath = Path().apply { curve(estimate.drop(from), flat = true) }
+            } else {
+                val top = high.minOf { it.y } - AIR * 2 * dp
+                washPlace = Rect(0f, top, minOf(estimate.last().x, end + 6 * dp), low.maxOf { it.y } + AIR * 2 * dp)
+                runPaths = river.runs.map { run -> Path().apply { curve(at.line(run), false) } }
+                estimatePath = stroke(maxOf(0f, estimate.first().x), minOf(washPlace.right, end), dp) { heightAt(estimate, it, false) }
+            }
+
+            val ticks = buildList {
+                for (tick in river.ticks) {
+                    if (flat && tick != 0.0) continue
+                    val y = at.y(tick)
+                    val from = if (right) end - 56 * dp else at.x(0f) - 4 * dp
+                    val number = y - 20 * dp..y + 2 * dp
+                    val isFree = tick != 0.0 && river.hours.none { at.x(it.hour) in from - 6 * dp..from + 44 * dp && at.y(it.high) < number.endInclusive && at.y(it.low) > number.start }
+                    val word = if (isFree) measureAt(tickWord(river, tick, units), labelStyled, if (right) end - 7 * dp else at.x(0f), y - 9 * letters * dp, if (right) 1f else 0f) else null
+                    add(TickLine(y, from, word))
+                }
+            }
+
+            val lastLabels = buildList {
+                river.at(river.last.toFloat())?.let { last ->
+                    val three = listOf(last.high to false, last.value to true, last.low to false).filter { it.second || river.subject.figures(it.first, units) != river.subject.figures(last.value, units) }
+                    val apart = three.zipWithNext().all { (a, b) -> at.y(b.first) - at.y(a.first) >= 18 * letters * dp }
+                    for ((value, isEstimate) in if (apart) three else three.filter { it.second }) {
+                        add(measureAt(river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "", if (isEstimate) strongStyled else labelStyled, end + 10 * dp, at.y(value), 0f))
+                    }
+                }
+            }
+
+            val peakLabel = peakWord?.let { word ->
+                river.peak?.let { peak ->
+                    val x = at.x(peak.hour)
+                    val over = river.runs.flatten().filter { abs(at.x(it.first) - x) < 50 * dp }.maxOfOrNull { it.second } ?: peak.high
+                    measureAt(word, labelStyled, x, at.y(maxOf(over, peak.high)) - 14 * letters * dp, .5f)
+                }
+            }
+
+            val underLabels = buildList {
+                val broadly = marks - lowInset
+                var free = 0f
+                for ((h, word, value) in under) {
+                    val align = if (h == 0) 0f else .5f
+                    val x = at.x(h.toFloat())
+                    val laidWord = measurer.measure(word, labelStyled, softWrap = false, maxLines = 1)
+                    val laidVal = measurer.measure(value, strongStyled, softWrap = false, maxLines = 1)
+                    val broad = maxOf(laidWord.size.width, laidVal.size.width)
+                    val left = x - if (h == 0) 0f else broad / 2f
+                    if (left < free || left + broad > size.width) continue
+                    free = left + broad + 10 * dp
+                    add(laidWord to Offset((x - align * laidWord.size.width).coerceIn(4 * dp, (size.width - laidWord.size.width - 4 * dp).coerceAtLeast(4 * dp)), foot + broadly * .3f - laidWord.size.height / 2f))
+                    add(laidVal to Offset((x - align * laidVal.size.width).coerceIn(4 * dp, (size.width - laidVal.size.width - 4 * dp).coerceAtLeast(4 * dp)), foot + broadly * .72f - laidVal.size.height / 2f))
+                }
+            }
+
+            return RiverGeometry(
+                river, ink, units, size, marks, dp, at, flat, end, foot, estimate, high, low, deepHigh, deepLow,
+                washPlace, runPaths, estimatePath, ticks, lastLabels, peakLabel, underLabels,
+            )
         }
     }
-    if (read == null && peakWord != null) river.peak?.let { peak ->
-        val x = at.x(peak.hour)
-        val over = river.runs.flatten().filter { abs(at.x(it.first) - x) < 50 * dp }.maxOfOrNull { it.second } ?: peak.high
-        put(peakWord, label, x, at.y(maxOf(over, peak.high)) - 14 * letters * dp, .5f)
+}
+
+/** Draws a precomputed [RiverGeometry] with the live [read] hour overlay at 120 fps. */
+internal fun DrawScope.drawRiver(g: RiverGeometry, read: Int?, measurer: TextMeasurer, label: TextStyle, sheet: WashSheet) {
+    val river = g.river
+    val at = g.at
+    val dp = g.dp
+    val end = g.end
+    val ink = g.ink
+    val units = g.units
+    val range = read?.let { h -> river.at(h.toFloat()) }?.let { now ->
+        val x = at.x(read.toFloat())
+        val labelStyled = label.copy(color = ink.word)
+        fun words(value: Double) = (river.subject.figures(value, units) + if (river.subject == Subject.Temperature) "°" else "")
+            .takeIf { river.subject.figures(value, units) != river.subject.figures(now.value, units) && abs(at.y(value) - at.y(now.value)) >= RiverRange.LEAST * dp }
+            ?.let { measurer.measure(it, labelStyled, softWrap = false, maxLines = 1) }
+        listOfNotNull(
+            words(now.high)?.let { it to RiverRange.upper(x, at.y(now.high), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp) { px -> heightAt(g.high, px, g.flat) } },
+            words(now.low)?.let { it to RiverRange.lower(x, at.y(now.low), Size(it.size.width.toFloat(), it.size.height.toFloat()), dp, end + 4 * dp, g.foot) { px -> heightAt(g.low, px, g.flat) } },
+        )
+    }.orEmpty()
+
+    for (tick in g.ticks) {
+        drawRect(ink.rule, Offset(0f, tick.y - .4f * dp), Size(end, .8f * dp))
+        val word = tick.word ?: continue
+        val numberStart = tick.y - 20 * dp
+        val numberEnd = tick.y + 2 * dp
+        val isTaken = range.any { (_, box) -> box.top < numberEnd && box.bottom > numberStart && box.left < tick.from + 60 * dp && box.right > tick.from - 6 * dp }
+        if (!isTaken) drawText(word.first, topLeft = word.second)
     }
-    val foot = size.height - marks
-    cut(ink.word, foot)
-    val broadly = marks - low
-    var free = 0f
-    for ((h, word, value) in under) {
-        val broad = maxOf(measurer.measure(word, label, softWrap = false).size.width, measurer.measure(value, strong, softWrap = false).size.width)
-        val left = at.x(h.toFloat()) - if (h == 0) 0f else broad / 2f
-        if (left < free || left + broad > size.width) continue
-        free = left + broad + 10 * dp
-        val align = if (h == 0) 0f else .5f
-        put(word, label, at.x(h.toFloat()), foot + broadly * .3f, align)
-        put(value, strong, at.x(h.toFloat()), foot + broadly * .72f, align)
+
+    if (!river.isDry && g.estimate.isNotEmpty()) clipRect(right = end + 6 * dp) {
+        val isNight = ink.word == PAPER
+        val place = g.washPlace
+        if (g.flat) {
+            val zero = at.y(0.0)
+            val top = place.top
+            with(sheet) {
+                lay(river to isNight, place) { width, height ->
+                    Wash.range(width, height, if (river.subject == Subject.Snow) Wash.Pigment.Snow else Wash.Pigment.Rain, isNight) { x ->
+                        val px = place.left + x * dp / Wash.STEP
+                        val upper = heightAt(g.high, px)
+                        if (zero - upper < .6f * dp) null else {
+                            val middle = heightAt(g.estimate, px)
+                            Wash.Column((minOf(upper, middle - 1.6f * dp) - top) / dp * Wash.STEP, (maxOf(heightAt(g.low, px), middle + 1.6f * dp) - top) / dp * Wash.STEP, (middle - top) / dp * Wash.STEP)
+                        }
+                    }
+                }
+            }
+            g.estimatePath?.let { drawPath(it, ink.stroke, style = Stroke(2.4f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
+        } else {
+            val top = place.top
+            val isFahrenheit = units.toTemp(32.0) == 32.0
+            with(sheet) {
+                lay(river to isNight, place) { width, height ->
+                    val colours: (Int) -> Pair<Int, Int> =
+                        if (river.subject == Subject.Wind) (if (isNight) Wash.Pigment.Wind.night else Wash.Pigment.Wind.day).let { { _ -> it } }
+                        else { y -> at.value(top + y * dp / Wash.STEP).let { Wash.warmth((if (isFahrenheit) it else it * 9 / 5 + 32).toFloat(), isNight) } }
+                    Wash.range(width, height, colours, isNight, tear = .3f) { x ->
+                        val px = place.left + x * dp / Wash.STEP
+                        if (px < g.estimate.first().x) null else {
+                            fun up(y: Float) = (y - top) / dp * Wash.STEP
+                            val middle = up(heightAt(g.estimate, px, false))
+                            val upper = minOf(up(heightAt(g.high, px, false)), middle - LEAST)
+                            val lower = maxOf(up(heightAt(g.low, px, false)), middle + LEAST)
+                            Wash.Column(upper, lower, middle, minOf(up(heightAt(g.deepHigh, px, false)), middle - LEAST / 2), maxOf(up(heightAt(g.deepLow, px, false)), middle + LEAST / 2))
+                        }
+                    }
+                }
+            }
+            val hair = Stroke(.9f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            for (path in g.runPaths) drawPath(path, ink.run, style = hair)
+            g.estimatePath?.let { drawPath(it, ink.stroke) }
+        }
     }
+
+    for ((laid, pos) in g.lastLabels) drawText(laid, topLeft = pos)
+    if (read == null) g.peakLabel?.let { (laid, pos) -> drawText(laid, topLeft = pos) }
+    cut(ink.word, g.foot)
+    for ((laid, pos) in g.underLabels) drawText(laid, topLeft = pos)
+
     if (read != null) river.at(read.toFloat())?.let { now ->
         val x = at.x(read.toFloat())
-        // The line leaves out a number that stands in it.
         fun line(from: Float, to: Float) {
             val gap = range.firstOrNull { (_, box) -> x in box.left..box.right && box.center.y in from..to }?.second ?: return drawLine(ink.word, Offset(x, from), Offset(x, to), 1.2f * dp)
             if (gap.top > from) drawLine(ink.word, Offset(x, from), Offset(x, gap.top), 1.2f * dp)
@@ -189,12 +339,17 @@ internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, r
         }
         line(0f, at.y(now.high))
         drawLine(RiverInk.estimate, Offset(x, at.y(now.high)), Offset(x, at.y(now.low)), 1.2f * dp)
-        line(at.y(now.low), foot)
+        line(at.y(now.low), g.foot)
         for (y in listOf(at.y(now.high), at.y(now.low))) drawLine(ink.word, Offset(x - 5 * dp, y), Offset(x + 5 * dp, y), 1.6f * dp)
         for ((words, box) in range) drawText(words, topLeft = box.topLeft)
         drawCircle(RiverInk.estimate, 5.4f * dp, Offset(x, at.y(now.value)))
         drawCircle(RiverInk.of(false).stroke, 5.4f * dp, Offset(x, at.y(now.value)), style = Stroke(1.6f * dp))
     }
+}
+
+/** [river] with its scale, the numbers of its last hour, the hours under it, and the hour that is [read]. */
+internal fun DrawScope.river(river: River, ink: RiverInk, units: DisplayUnits, read: Int?, marks: Float, /** Of the height of the [marks] this belongs to the bar of the system. */ low: Float, letters: Float, measurer: TextMeasurer, label: TextStyle, strong: TextStyle, under: List<Triple<Int, String, String>>, sheet: WashSheet, /** The strongest hour in words. */ peakWord: String?) {
+    drawRiver(RiverGeometry.build(river, ink, units, size, marks, low, letters, density, measurer, label, strong, under, peakWord), read, measurer, label, sheet)
 }
 
 private fun tickWord(river: River, tick: Double, units: DisplayUnits): String {
@@ -220,66 +375,8 @@ internal fun heightAt(points: List<Offset>, x: Float, flat: Boolean = true): Flo
     return u * u * u * a.y + 3 * u * u * t * (a.y + way(i) * d / 3) + 3 * u * t * t * (b.y - way(i + 1) * d / 3) + t * t * t * b.y
 }
 
-/** A total in watercolour, rain green and snow blue, from where it begins to fall, with the pale line of the estimate through it. */
-private fun DrawScope.total(river: River, at: RiverPlace, ink: RiverInk, estimate: List<Offset>, sheet: WashSheet) {
-    val dp = density
-    val high = at.line(river.hours.map { it.hour to it.high })
-    val low = at.line(river.hours.map { it.hour to it.low })
-    val zero = at.y(0.0)
-    val top = high.minOf { it.y } - AIR * dp
-    val place = Rect(high.first().x, top, high.last().x, zero + AIR * dp)
-    val isNight = ink.word == PAPER
-    with(sheet) {
-        lay(river to isNight, place) { width, height ->
-            Wash.range(width, height, if (river.subject == Subject.Snow) Wash.Pigment.Snow else Wash.Pigment.Rain, isNight) { x ->
-                val px = place.left + x * dp / Wash.STEP
-                val upper = heightAt(high, px)
-                if (zero - upper < .6f * dp) null else {
-                    val middle = heightAt(estimate, px)
-                    Wash.Column((minOf(upper, middle - 1.6f * dp) - top) / dp * Wash.STEP, (maxOf(heightAt(low, px), middle + 1.6f * dp) - top) / dp * Wash.STEP, (middle - top) / dp * Wash.STEP)
-                }
-            }
-        }
-    }
-    val from = high.indexOfFirst { zero - it.y >= .6f * dp }.coerceAtLeast(1) - 1
-    drawPath(Path().apply { curve(estimate.drop(from), flat = true) }, ink.stroke, style = Stroke(2.4f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round))
-}
-
 /** So much paper is around a wash, in dp, for the unevenness of its shores. */
 private const val AIR = 6
-
-/** Temperature or wind in watercolour between the banks of eight of ten runs, deepest where the middle half of them lies; over it the runs as hairs of a dry brush, and the estimate in one stroke. */
-private fun DrawScope.water(river: River, at: RiverPlace, ink: RiverInk, units: DisplayUnits, estimate: List<Offset>, sheet: WashSheet) {
-    val dp = density
-    val (high, low) = at.line(river.hours.map { it.hour to it.high }) to at.line(river.hours.map { it.hour to it.low })
-    val (deepHigh, deepLow) = at.line(river.hours.map { it.hour to it.channelHigh }) to at.line(river.hours.map { it.hour to it.channelLow })
-    val top = high.minOf { it.y } - AIR * 2 * dp
-    // It comes from behind the edge of the page, and is brushed out where the forecast ends.
-    val place = Rect(0f, top, minOf(estimate.last().x, at.x(river.last.toFloat()) + 6 * dp), low.maxOf { it.y } + AIR * 2 * dp)
-    val isNight = ink.word == PAPER
-    val isFahrenheit = units.toTemp(32.0) == 32.0
-    with(sheet) {
-        lay(river to isNight, place) { width, height ->
-            val colours: (Int) -> Pair<Int, Int> =
-                if (river.subject == Subject.Wind) (if (isNight) Wash.Pigment.Wind.night else Wash.Pigment.Wind.day).let { { _ -> it } }
-                else { y -> at.value(top + y * dp / Wash.STEP).let { Wash.warmth((if (isFahrenheit) it else it * 9 / 5 + 32).toFloat(), isNight) } }
-            Wash.range(width, height, colours, isNight, tear = .3f) { x ->
-                val px = place.left + x * dp / Wash.STEP
-                if (px < estimate.first().x) null else {
-                    fun up(y: Float) = (y - top) / dp * Wash.STEP
-                    val middle = up(heightAt(estimate, px, false))
-                    // Where all runs agree the water is still seen.
-                    val upper = minOf(up(heightAt(high, px, false)), middle - LEAST)
-                    val lower = maxOf(up(heightAt(low, px, false)), middle + LEAST)
-                    Wash.Column(upper, lower, middle, minOf(up(heightAt(deepHigh, px, false)), middle - LEAST / 2), maxOf(up(heightAt(deepLow, px, false)), middle + LEAST / 2))
-                }
-            }
-        }
-    }
-    val hair = Stroke(.9f * dp, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    for (run in river.runs) drawPath(Path().apply { curve(at.line(run), false) }, ink.run, style = hair)
-    drawPath(stroke(maxOf(0f, estimate.first().x), minOf(place.right, at.x(river.last.toFloat())), dp) { heightAt(estimate, it, false) }, ink.stroke)
-}
 
 /** So many dp the thinnest water is broad on either side of the estimate. */
 private const val LEAST = 4f

@@ -24,7 +24,10 @@ class Tiles(
         private const val M = 511
         private const val TALL = 4096
 
-        fun make(cutter: Cutter): Tiles {
+        /** Only the four reckoned procedural grain maps; avoids computing and discarding stroke tiles when arcs/breaks/pricks come from WebP assets. */
+        internal class GrainOnly(val streak: FloatArray, val fleck: FloatArray, val teeth: FloatArray, val felt: FloatArray, val nextRandom: PrintRandom)
+
+        internal fun makeGrainOnly(): GrainOnly {
             val r = PrintRandom(90211)
             /** Each noise begins where the one before it ends, so all of them can be made side by side. */
             fun white(n: Int): () -> FloatArray {
@@ -78,7 +81,12 @@ class Tiles(
             // The tall one needs the most room, so its parts come two at a time; the small ones run beside it.
             val works = listOf({ streak = mix(*streaks) }, { fleck = mix(*flecks); teeth = mix(*toothed) }, { felt = mix(1.0 to ::smeared, *felts) })
             inBands(works.size) { from, to -> for (i in from until to) works[i]() }
-            return Tiles(streak, fleck, teeth, felt, unit(arcs(r, cutter)), breaks = breaks(r, cutter), pricks = pricks(r, cutter))
+            return GrainOnly(streak, fleck, teeth, felt, r)
+        }
+
+        fun make(cutter: Cutter): Tiles {
+            val g = makeGrainOnly()
+            return Tiles(g.streak, g.fleck, g.teeth, g.felt, unit(arcs(g.nextRandom, cutter)), breaks = breaks(g.nextRandom, cutter), pricks = pricks(g.nextRandom, cutter))
         }
 
         private fun blurAcross(a: FloatArray, w: Int, h: Int, r: Int): FloatArray {

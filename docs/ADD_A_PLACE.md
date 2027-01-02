@@ -49,7 +49,13 @@ for apk in app/build/outputs/apk/preview/*.apk; do bash scripts/verify-preview-a
 python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm*.apk
 ```
 
-**6. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
+**6. Publish to Cloudflare R2** (so every installed app gets the new or updated city without waiting for an APK release):
+```sh
+scripts/places/publish --city <city>      # dry-run first with --dry-run
+```
+This validates SHA-256/sizes, uploads the content-addressed `<city>.<version>.<sha12>.{pack,quick,looks}` blobs to R2 bucket `wx-places`, and updates `cities/catalogue.json` + `manifest.json` on `https://packs.disinfo.zone`.
+
+**7. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
 
 ### A new version of a city that is there
 The same command; without `--lat --lon --km` it keeps its circle. The version must be higher; the kit counts it up with every build. Three things differ:
@@ -94,7 +100,7 @@ own calls, done by a browser, with Boston's hairs in the paper and without words
    is for all phones, nor the debug app: both are several times as heavy.
 2. **Whose key.** Those are signed with a key of the machine. Android refuses to put them over an app with another key; the old one must be removed first, with its settings. For somebody who already has the app make the update with
    `scripts/build-delivery-preview.sh` and the approved key ([BUILDING.md](../BUILDING.md)). If you do not have that key, say so and stop: never make another.
-3. **What to do on the phone**, to be sent along: open Settings, Pages, switch "Painted pages" on (in the preview they are off at first), then search for the town and add it. Slide through the hours, once by day and once in the evening. In
+3. **What to do on the phone**, to be sent along: painted pages are on by default — search for the town and add it. Slide through the hours, once by day and once in the evening. In
    Android's settings "Remove animations" must give a still picture that is whole.
 4. **What to ask**: does it come at once, does it follow the finger, does rain stand still anywhere, are all words easy to read, and is it beautiful.
 
@@ -118,4 +124,8 @@ SHEET_LOOK=<that folder> bash ./gradlew :app:testDebugUnitTest --tests '*SheetLo
 python3 -I scripts/sheets/look.py png <that folder>
 ```
 
-**A new region**, one that is none of the eleven, needs besides: its name in `Setting` and its area in `SettingChoice`, with towns in `SettingChoiceTest`; its ridge for the strip in `SheetSkyline`; its weight in [app-size.md](app-size.md).
+**A new region**, one that is none of the eleven, can be registered and published to Cloudflare R2 in one step:
+```sh
+scripts/places/publish --add-region <region>.sheets --bounds <south> <west> <north> <east>
+```
+And for the app's offline fallback table and ridge silhouette, add its name in `Setting` and its area in `SettingChoice` (with towns in `SettingChoiceTest`), its ridge for the strip in `SheetSkyline`, and its weight in [app-size.md](app-size.md). Existing regions are re-published with `scripts/places/publish --region <region>`.

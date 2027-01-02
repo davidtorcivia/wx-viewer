@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import zone.disinfo.wx.diag.WxDiag
 
 /** The files of the living river: its numbers, its wood, and finished pictures of some hours. */
 internal class RiverSource(context: Context, private val folder: String = "river") : SceneSource {
@@ -74,11 +75,18 @@ internal class RiverSource(context: Context, private val folder: String = "river
 }
 
 /**
- * The window of a living scene and its thread. The thread prints when the screen asks for the next picture, as long as
- * there is something new to show, and sleeps otherwise. Everything here is called on the main thread.
+ * Headless rendering host for a living scene and its GL/Choreographer thread. Shared by both the
+ * in-app [SurfaceView] ([SceneWindow]) and the Android Live Wallpaper ([WxWallpaperService]).
+ * Everything here is called on the main thread.
  */
-private class SceneWindow(context: Context, private val source: SceneSource, meter: LiveMeter?, private val tell: (LiveLoop.State) -> Unit) :
-    SurfaceHolder.Callback, ComponentCallbacks2 {
+internal class SceneHost(
+    context: Context,
+    private val source: SceneSource,
+    meter: LiveMeter? = null,
+    maxFps: Int = 0,
+    private val setFixedSize: (Int, Int) -> Unit = { _, _ -> },
+    private val tell: (LiveLoop.State) -> Unit = {},
+) : ComponentCallbacks2 {
     private val app = context.applicationContext
     private val main = Handler(context.mainLooper)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "river-wood").apply { priority = Thread.NORM_PRIORITY - 1 } }
@@ -89,6 +97,7 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
         tell = { state -> main.post { tell(state) } },
         meter = meter,
         glass = { main.post { share = it; if (!size()) handler.post { loop.stays() } } },
+        maxFps = maxFps,
     )
     private lateinit var frames: Choreographer
     private val frame = Choreographer.FrameCallback { beat.frame(it) }
@@ -124,22 +133,26 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
             beat.wake()
         }
 
-    val view = SurfaceView(context).apply { holder.addCallback(this@SceneWindow) }
-
     init {
         handler.post { frames = Choreographer.getInstance() }
         app.registerComponentCallbacks(this)
     }
 
+    fun wake() = beat.wake()
+
     fun resume() {
+        WxDiag.log("wx_win", "resume")
         handler.post {
+            WxDiag.log("wx_win", "resume_run")
             loop.resume()
             beat.wake()
         }
     }
 
     fun pause() {
-        handler.post { loop.pause() }
+        WxDiag.log("wx_win", "pause")
+        loop.pauseImmediate()
+        handler.postAtFrontOfQueue { loop.pause() }
     }
 
     private val density = context.resources.displayMetrics.density
@@ -165,28 +178,32 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
         val next = glass.size(share)
         if (next == asked) return false
         asked = next
-        view.holder.setFixedSize(next.first, next.second)
+        setFixedSize(next.first, next.second)
         return true
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) = Unit
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        val surface = holder.surface
+    fun attach(surface: android.view.Surface, width: Int, height: Int) {
+        WxDiag.log("wx_win", "surfaceChanged ${width}x${height}")
+        val shareNow = (width.toFloat() / finest.coerceAtLeast(1)).coerceIn(0.25f, 1f)
         handler.post {
-            loop.window(surface, width, height, width.toFloat() / finest)
+            WxDiag.log("wx_win", "surfaceChanged_run ${width}x${height}")
+            loop.window(surface, width, height, shareNow)
             beat.wake()
         }
     }
 
     /** The window is taken away when this returns, so the thread must have let go of it. */
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
+    fun detach() {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        WxDiag.log("wx_win", "surfaceDestroyed_start")
+        loop.pauseImmediate()
         val gone = CountDownLatch(1)
-        handler.post {
+        handler.postAtFrontOfQueue {
             loop.window(null, 0, 0)
             gone.countDown()
         }
-        gone.await(1, TimeUnit.SECONDS)
+        val ok = gone.await(1, TimeUnit.SECONDS)
+        WxDiag.log("wx_win", "surfaceDestroyed_end ok=$ok ms=${android.os.SystemClock.uptimeMillis() - t0}")
     }
 
     @Deprecated("Older systems still call it")
@@ -211,7 +228,6 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
 
     fun close() {
         app.unregisterComponentCallbacks(this)
-        view.holder.removeCallback(this)
         handler.post {
             handler.removeCallbacksAndMessages(null)
             beat.stop()
@@ -220,7 +236,40 @@ private class SceneWindow(context: Context, private val source: SceneSource, met
             thread.quitSafely()
         }
     }
+}
 
+/** In-app [SurfaceView] wrapper over [SceneHost]. */
+private class SceneWindow(context: Context, source: SceneSource, meter: LiveMeter?, tell: (LiveLoop.State) -> Unit) :
+    SurfaceHolder.Callback {
+    val view = SurfaceView(context).apply { holder.addCallback(this@SceneWindow) }
+    val host = SceneHost(context, source, meter, setFixedSize = { w, h -> view.holder.setFixedSize(w, h) }, tell = tell)
+
+    var hour: Float
+        get() = host.hour
+        set(value) { host.hour = value }
+
+    var moving: Boolean
+        get() = host.moving
+        set(value) { host.moving = value }
+
+    fun wake() = host.wake()
+    fun resume() = host.resume()
+    fun pause() = host.pause()
+    fun size(width: Int, height: Int) = host.size(width, height)
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        WxDiag.log("wx_win", "surfaceCreated")
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+        host.attach(holder.surface, width, height)
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) = host.detach()
+
+    fun close() {
+        view.holder.removeCallback(this)
+        host.close()
+    }
 }
 
 /** How many dots a window is printed with. [finest]: the most in its width. */
@@ -269,6 +318,9 @@ internal fun LivingScene(
     meter: LiveMeter? = null,
     onStill: () -> Unit = {},
     glass: LivingGlass? = null,
+    visible: Boolean = true,
+    /** False only when another SurfaceView (e.g. Radar) takes the screen; Compose-only rooms cover the paused surface cleanly with zero EGL teardown. */
+    surfaceVisible: Boolean = visible,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -276,28 +328,51 @@ internal fun LivingScene(
     var state by remember { mutableStateOf(if (tight) LiveLoop.State.Refused("Little memory") else LiveLoop.State.Blank) }
     val report by rememberUpdatedState(onState)
     val now by rememberUpdatedState(hour)
-    LaunchedEffect(state) { report(state) }
+    LaunchedEffect(state) {
+        WxDiag.onWeatherState(state.toString())
+        report(state)
+    }
     LaunchedEffect(source, state is LiveLoop.State.Refused) { source.alone(state is LiveLoop.State.Refused) }
     SceneBox(source, modifier) {
         if (state !is LiveLoop.State.Refused) {
             val window = remember { SceneWindow(context, source, meter) { state = it } }
             val lifecycle = LocalLifecycleOwner.current.lifecycle
+            var started by remember(window) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
             DisposableEffect(window, lifecycle) {
                 val watch = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_START) window.resume() else if (event == Lifecycle.Event.ON_STOP) window.pause()
+                    if (event == Lifecycle.Event.ON_START) started = true
+                    else if (event == Lifecycle.Event.ON_STOP) started = false
                 }
                 lifecycle.addObserver(watch)
                 onDispose { lifecycle.removeObserver(watch) }
             }
+            LaunchedEffect(window, started, visible, surfaceVisible) {
+                val want = started && visible && surfaceVisible
+                WxDiag.log("wx_scene", "effect want=$want started=$started vis=$visible surfVis=$surfaceVisible state=$state")
+                if (want) window.resume() else window.pause()
+            }
             DisposableEffect(window) { onDispose(window::close) }
-            DisposableEffect(window, glass, state is LiveLoop.State.Live) {
-                if (state is LiveLoop.State.Live) glass?.view = window.view
+            DisposableEffect(window, glass, state is LiveLoop.State.Live, visible) {
+                if (state is LiveLoop.State.Live && visible) glass?.view = window.view
                 onDispose { if (glass?.view === window.view) glass.view = null }
             }
             LaunchedEffect(window) { snapshotFlow { now() }.collect { window.hour = it } }
-            LaunchedEffect(window, moving) { window.moving = moving }
-            AndroidView({ window.view }, Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) })
+            LaunchedEffect(window, moving, visible) { window.moving = moving && visible }
+            AndroidView(
+                factory = { window.view.apply { visibility = if (surfaceVisible) android.view.View.VISIBLE else android.view.View.GONE } },
+                modifier = Modifier.fillMaxSize().onSizeChanged { window.size(it.width, it.height) },
+                update = { view ->
+                    val target = if (surfaceVisible) android.view.View.VISIBLE else android.view.View.GONE
+                    if (view.visibility != target) {
+                        val t0 = android.os.SystemClock.uptimeMillis()
+                        if (target != android.view.View.VISIBLE) window.pause()
+                        view.visibility = target
+                        WxDiag.onWeatherSurface("vis=${if (target == android.view.View.VISIBLE) "VISIBLE" else "GONE"} ms=${android.os.SystemClock.uptimeMillis() - t0}")
+                    }
+                },
+            )
         }
+        if (!visible) return@SceneBox
         val prints = state is LiveLoop.State.Live || state is LiveLoop.State.Held
         if (!source.fills) {
             if (!prints) Still(source, hour)
@@ -356,10 +431,10 @@ internal class LivingGlass {
 }
 
 /** Milliseconds in which the finished picture of a city goes from over its living print. */
-private const val AWAY = 350
+private const val AWAY = 160
 
 /** And in which one comes over a living print that has no picture of the hour. */
-private const val BACK = 180
+private const val BACK = 140
 
 /** How wide the sheet lies in a page of this size: a wide page shows all of it, a tall one is filled. */
 internal fun sheetWidth(width: Float, height: Float): Float = if (width / height > .62f) height * 412 / 892 else width

@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -49,6 +50,7 @@ import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
+import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.location.isSamePlace
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.paint.AirInks
@@ -104,9 +106,11 @@ internal class PaintedMapHost(
     val clock: MapClock,
     private val server: String,
     place: Place,
-    val seat: MapSeat,
+    seat: MapSeat,
     night: Boolean = false,
 ) {
+    var seat: MapSeat = seat
+        private set
     /** The map is printed on the paper of the night. Paint and land change together: when the new land is there. */
     var night = night
         set(value) {
@@ -187,6 +191,10 @@ internal class PaintedMapHost(
     var apart by mutableStateOf(false)
         private set
 
+    /** Metres on the ground per dp at the settled camera center, updated on camera rest so zero 60 fps recomposition. */
+    var scaleMetersPerDp by mutableDoubleStateOf(0.0)
+        private set
+
     // Set by the screen.
     var zone: PlaceClock = PlaceClock(java.time.ZoneId.systemDefault())
     var units: DisplayUnits = UnitPreferences()
@@ -225,6 +233,7 @@ internal class PaintedMapHost(
     private var style: Style? = null
     private val sheet = LandStyle.read(context)
     private val sheetByNight by lazy { LandStyle.night(sheet) }
+    private val filterTemplates by lazy { LandStyle.filters(sheet) }
     private val layers = LandStyle.names(sheet)
     private var names = emptyList<LandBox>()
     private var settled = false
@@ -247,6 +256,10 @@ internal class PaintedMapHost(
     private var lastRooms = 0L
     private var ground: RadarBounds? = null
     private var sightJob: Job? = null
+    private var driftJob: Job? = null
+    private var driftKey: Any? = null
+    private var driftAtMs = 0L
+    private var cachedDrift = 0.0
     private var roomsFor: List<Any?>? = null
 
     private val main = Handler(context.mainLooper)
@@ -275,7 +288,7 @@ internal class PaintedMapHost(
         ) { aired() }
     private val airSheet = AirSheet(scope, air, ::ask)
     private val bolts = MapStrikes(scope, ::loadStrikes, { System.currentTimeMillis() / 1000 }) { struck() }
-    private val offer = MapOffer(scope, ::something, { System.currentTimeMillis() / 1000 }) { offers() }
+    private val offer = MapOffer(scope, ::something, { System.currentTimeMillis() / 1000 }, ::somethingAll) { offers() }
     /** The layers of which there is something to show; one that was shown last time stands there until it is known. */
     var offered by mutableStateOf(offer.offered(layer))
         private set
@@ -402,8 +415,8 @@ internal class PaintedMapHost(
         if (old != null && hypot(place.lat - old.lat, (place.lon - old.lon) * cos(Math.toRadians(place.lat))) * 111_200 < STEP) return
         ringed = place
         idleAt = null
-        for ((layer, filter) in LandStyle.filters(LandStyle.round(sheet, place.lon, place.lat)))
-            now.getLayerAs<SymbolLayer>(layer)?.setFilter(Expression.raw(filter))
+        for ((layer, template) in filterTemplates)
+            now.getLayerAs<SymbolLayer>(layer)?.setFilter(Expression.raw(LandStyle.round(template, place.lon, place.lat)))
     }
 
     /** The place for which the names of the land were last sorted. */
@@ -491,6 +504,21 @@ internal class PaintedMapHost(
         val north = max(place.lat + ABOUT, g?.north ?: -85.0)
         offer.look(RadarBounds(west.coerceIn(-180.0, 179.0), south.coerceIn(-85.0, 84.0), east.coerceIn(-179.0, 180.0), north.coerceIn(-84.0, 85.0)))
         offers()
+    }
+
+    /** Single-shot server check (`GET /api/radar/offers`), replacing 6 requests + 350 KB grid downloads. */
+    private suspend fun somethingAll(bounds: RadarBounds): Map<MapLayer, Boolean?>? {
+        MapOfferWarmCache.take(server, bounds)?.let { return it }
+        if (!DisplayCache.isOnline()) throw IOException("Offline")
+        val query = "w=%.2f&s=%.2f&e=%.2f&n=%.2f".format(Locale.US, bounds.west, bounds.south, bounds.east, bounds.north)
+        val obj = nativeWeatherJson("$server/api/radar/offers?$query", 8_000)
+        fun optBool(key: String): Boolean? = if (obj.isNull(key) || !obj.has(key)) null else obj.opt(key) as? Boolean
+        return mapOf(
+            MapLayer.CLOUD to optBool("cloud"),
+            MapLayer.LIGHTNING to optBool("lightning"),
+            MapLayer.SNOW to optBool("snow"),
+            MapLayer.SMOKE to optBool("smoke"),
+        ).also { MapOfferWarmCache.put(server, bounds, it) }
     }
 
     /** The server's answer for one layer. */
@@ -768,17 +796,24 @@ internal class PaintedMapHost(
             }
             return
         }
-        // From here on only of what cannot change any more: it is read beside the main thread.
+        // Single viewport road query on Main -> build local spatial grid off Main (zero IPC round-trips).
+        val roadFeatures = snapshotRoads()
         val of = layer
         val units = units
         val here = air.look(time) ?: return
         fun value(x: Float, y: Float) = here.value(lon(x, y), lat(x, y))?.toFloat()
-        fun marks(work: ((Box) -> Int) -> List<AirMark>) = desk.start(::crossed, { roads.size; work(it) }) {
+        fun marks(work: ((Box) -> Int) -> List<AirMark>) = desk.run({
+            val index = RoadIndex.build(roadFeatures, camera)
+            work(index::count)
+        }) {
             numbersAt = time
             numbers = it
             ask()
         }
-        fun spots(work: ((Box) -> Int) -> List<Pair<Double, Double>>) = desk.start(::crossed, { roads.size; work(it) }) {
+        fun spots(work: ((Box) -> Int) -> List<Pair<Double, Double>>) = desk.run({
+            val index = RoadIndex.build(roadFeatures, camera)
+            work(index::count)
+        }) {
             spotsZoom = camera.zoom
             spots = it
             ask()
@@ -807,16 +842,13 @@ internal class PaintedMapHost(
         }
     }
 
-    /** How many roads run through a box of the glass. MapLibre answers only on the main thread. */
-    private fun crossed(b: Box): Int {
-        val map = libre
-        if (closed || map == null || style == null) return 0
-        val density = app.resources.displayMetrics.density
+    /** One viewport query for all rendered road/border features, later indexed off the main thread. */
+    private fun snapshotRoads(): List<org.maplibre.geojson.Feature> {
+        val m = libre
+        if (closed || m == null || style == null || map.width <= 0 || map.height <= 0) return emptyList()
         return runCatching {
-            map.queryRenderedFeatures(android.graphics.RectF(b.left * density, b.top * density, b.right * density, b.bottom * density), *roads)
-                // A road is drawn twice, its edges and what lies between.
-                .distinctBy { it.geometry() }.size
-        }.getOrDefault(0)
+            m.queryRenderedFeatures(android.graphics.RectF(0f, 0f, map.width.toFloat(), map.height.toFloat()), *roads)
+        }.getOrDefault(emptyList())
     }
 
     private val roads by lazy { LandStyle.roads(sheet).toTypedArray() }
@@ -969,6 +1001,7 @@ internal class PaintedMapHost(
         seat.lon = at.longitude
         seat.zoom = ready.zoom
         seat.save(place)
+        scaleMetersPerDp = 40_075_016.686 * cos(Math.toRadians(at.latitude)) / (PaintCamera.TILE * Math.pow(2.0, seat.zoom))
         away = radarAwayFrom(place, seat.lat, seat.lon, seat.zoom)
         stray()
         rooms(true)
@@ -1087,6 +1120,32 @@ internal class PaintedMapHost(
         }
     }
 
+    /** Switches this live map to another place without tearing down MapLibre or the GL paint stage. */
+    fun switchTo(to: Place, nextSeat: MapSeat) {
+        if (closed) return
+        if (to.id == place.id && to.isCurrent == place.isCurrent) {
+            moved(to)
+            return
+        }
+        seat.save(place)
+        seat = nextSeat
+        place = to
+        touched = null
+        reading?.cancel()
+        spots = emptyList()
+        numbers = emptyList()
+        spotsFor = null
+        desk.stop()
+        away = radarAwayFrom(to, seat.lat, seat.lon, seat.zoom)
+        scaleMetersPerDp = 40_075_016.686 * cos(Math.toRadians(seat.lat)) / (PaintCamera.TILE * Math.pow(2.0, seat.zoom))
+        stray()
+        libre?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(seat.lat, seat.lon), seat.zoom))
+        near()
+        spots()
+        warn()
+        ask()
+    }
+
     /**
      * The phone has found its position anew. The map goes along only if it stood at the person's place, and only when that
      * is really another one.
@@ -1099,6 +1158,7 @@ internal class PaintedMapHost(
         spots()
         val followed = !away && !clockwork()
         away = radarAwayFrom(to, seat.lat, seat.lon, seat.zoom)
+        scaleMetersPerDp = 40_075_016.686 * cos(Math.toRadians(seat.lat)) / (PaintCamera.TILE * Math.pow(2.0, seat.zoom))
         stray()
         if (!isSamePlace(old, to) && followed) libre?.moveCamera(CameraUpdateFactory.newLatLng(LatLng(to.lat, to.lon)))
         ask()
@@ -1166,9 +1226,23 @@ internal class PaintedMapHost(
         clock.play(span, c?.zoom ?: libre?.zoom ?: MapClock.FAR, c?.let { drift(it, span) } ?: 0.0)
     }
 
-    /** dp that the rain goes over the glass in a second of weather. With little motion pictures only follow each other, and nothing runs. */
-    private fun drift(c: PaintCamera, span: MapSpan) =
-        if (still || layer != MapLayer.RAIN) 0.0 else rain.rain?.drift(c, clock.shown.coerceIn(span.first, span.until)) ?: 0.0
+    /** dp that the rain goes over the glass in a second of weather, cached off-Main to keep 60 fps smooth. */
+    private fun drift(c: PaintCamera, span: MapSpan): Double {
+        if (still || layer != MapLayer.RAIN) return 0.0
+        val current = rain.rain ?: return 0.0
+        val t = clock.shown.coerceIn(span.first, span.until)
+        val key = listOf(current, (c.x * 1000).toInt(), (c.y * 1000).toInt(), (c.zoom * 4).toInt(), (t / 60.0).toLong())
+        val nowMs = SystemClock.uptimeMillis()
+        if (key != driftKey && (driftKey == null || nowMs - driftAtMs >= 400L) && driftJob?.isActive != true) {
+            driftKey = key
+            driftAtMs = nowMs
+            driftJob = scope.launch {
+                val speed = withContext(Dispatchers.Default) { current.drift(c, t) }
+                if (!closed) cachedDrift = speed
+            }
+        }
+        return cachedDrift
+    }
 
     /** [first]: the finger has just come down. Then the mark of now is as wide as a fingertip, afterwards a few dp. */
     fun seek(time: Double, first: Boolean) {
@@ -1185,30 +1259,55 @@ internal class PaintedMapHost(
         warn()
     }
 
+    fun setVisible(visible: Boolean) {
+        val target = if (visible) android.view.View.VISIBLE else android.view.View.GONE
+        if (stage.view.visibility == target && map.visibility == target && view.visibility == target) return
+        val t0 = SystemClock.uptimeMillis()
+        if (!visible) pause()
+        val t1 = SystemClock.uptimeMillis()
+        // SurfaceView tracks its own visibility (not its parent FrameLayout's); hide stage.view directly
+        // so SurfaceFlinger destroys Radar's SurfaceControl instead of leaving a frozen frame over Weather.
+        stage.view.visibility = target
+        map.visibility = target
+        view.visibility = target
+        val t2 = SystemClock.uptimeMillis()
+        WxDiag.onRadarSurface("vis=${if (visible) "VISIBLE" else "GONE"} pauseMs=${t1 - t0} setVisMs=${t2 - t1}")
+    }
+
     fun start() {
         if (closed || started) return
         started = true
+        val t0 = SystemClock.uptimeMillis()
         map.onStart()
+        WxDiag.log("rd_host", "start ms=${SystemClock.uptimeMillis() - t0}")
     }
 
     fun resume() {
         if (closed || resumed) return
         resumed = true
+        val t0 = SystemClock.uptimeMillis()
         map.onResume()
+        val t1 = SystemClock.uptimeMillis()
         stage.resume()
+        WxDiag.log("rd_host", "resume mapMs=${t1 - t0} stageMs=${SystemClock.uptimeMillis() - t1}")
     }
 
     fun pause() {
         if (closed || !resumed) return
         resumed = false
+        val t0 = SystemClock.uptimeMillis()
         stage.pause()
+        val t1 = SystemClock.uptimeMillis()
         map.onPause()
+        WxDiag.log("rd_host", "pause stageMs=${t1 - t0} mapMs=${SystemClock.uptimeMillis() - t1}")
     }
 
     fun stop() {
         if (closed || !started) return
         started = false
+        val t0 = SystemClock.uptimeMillis()
         map.onStop()
+        WxDiag.log("rd_host", "stop ms=${SystemClock.uptimeMillis() - t0}")
     }
 
     fun trim() {
@@ -1259,6 +1358,7 @@ internal class PaintedMapHost(
         hatchJob?.cancel()
         frostJob?.cancel()
         sightJob?.cancel()
+        driftJob?.cancel()
         reading?.cancel()
         main.removeCallbacks(idling)
         // The paint lets go of the map's glass first, or the map's thread would wait for nobody.

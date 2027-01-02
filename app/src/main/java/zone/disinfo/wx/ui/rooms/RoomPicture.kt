@@ -36,17 +36,30 @@ private val stills = Mutex()
 /** The whole of a page as it is printed for a wall; no words stand on it. */
 private val WALL_PAGE = RoomWindow(412f, 752f, 0f, 0f, 752f, 1f)
 
+/** Wall thumbnails never exceed this width, cutting bitmap RAM by ~60%. */
+private const val MAX_WIDTH = 420
+
+private fun shrink(bitmap: Bitmap): Bitmap {
+    if (bitmap.width <= MAX_WIDTH) return bitmap
+    val height = (bitmap.height * MAX_WIDTH / bitmap.width).coerceAtLeast(1)
+    val scaled = Bitmap.createScaledBitmap(bitmap, MAX_WIDTH, height, true)
+    if (scaled !== bitmap) bitmap.recycle()
+    return scaled
+}
+
 /** A small finished picture of [place] under [sky], for a print on a wall; null where it has none. Reads files, one after the other. The only place that is asked. */
 internal suspend fun roomStill(context: Context, place: Place, sky: Hours): Bitmap? = withContext(Dispatchers.IO) {
     val cities = Cities.of(context)
     val sheets = Sheets.of(context)
     stills.withLock {
         try {
-            if (cities.kind(place) == CityNumbers.KIND) cities.open(place)?.use { pack ->
+            val raw = if (cities.kind(place) == CityNumbers.KIND) cities.open(place)?.use { pack ->
                 val numbers = CityNumbers.of(pack)
                 (FinishedLooks.sharp(pack, numbers, PictureCase.System) ?: FinishedLooks.of(pack, numbers, PictureCase.System))?.at(CityLight(numbers).at(sky, 0.0))?.let(PictureCase.System::bitmap)?.let {
                     // Under the scene lies the ground of the page's words and hours, which hangs on no wall.
-                    Bitmap.createBitmap(it, 0, 0, it.width, it.height * 3 / 4)
+                    val cropped = Bitmap.createBitmap(it, 0, 0, it.width, it.height * 3 / 4)
+                    if (cropped !== it) it.recycle()
+                    cropped
                 }
             } else landOf(place, cities, sheets)?.let { land ->
                 val forecast = CityForecast(sky)
@@ -58,6 +71,7 @@ internal suspend fun roomStill(context: Context, place: Place, sky: Hours): Bitm
                     }
                 }
             }
+            raw?.let(::shrink)
         } catch (_: IOException) {
             // A broken pack is told by the page that opens it.
             null

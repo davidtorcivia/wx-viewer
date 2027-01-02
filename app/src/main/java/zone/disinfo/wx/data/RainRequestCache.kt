@@ -28,6 +28,17 @@ internal class RainRequestCache(
     private val lock = Any()
     private val entries = linkedMapOf<String, Entry>()
 
+    /** Seeds an already-fetched value from `/api/place-bundle` so immediate duplicate polls hit cache. */
+    fun <T : Any> seed(key: String, value: T) {
+        synchronized(lock) {
+            if (entries.size >= MAX_KEYS && key !in entries) return
+            val created = Entry()
+            created.request = kotlinx.coroutines.CompletableDeferred(Result.success(value as Any))
+            created.completedAt = elapsedRealtime()
+            entries[key] = created
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
     suspend fun <T : Any> get(key: String, request: suspend () -> T): T {
         val entry =

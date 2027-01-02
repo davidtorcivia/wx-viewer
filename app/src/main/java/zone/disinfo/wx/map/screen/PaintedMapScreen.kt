@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +78,7 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.RainNowcast
 import zone.disinfo.wx.data.normalizeServerUrl
 import zone.disinfo.wx.map.paint.PaintLoop
+import zone.disinfo.wx.map.words.Halo
 import zone.disinfo.wx.map.words.PlaceClock
 import zone.disinfo.wx.map.words.RainWordsLayer
 import zone.disinfo.wx.ui.RadarSessions
@@ -88,7 +90,7 @@ private const val ASKED = 120_000L
 private const val FRESH = 300_000L
 
 /** What leads away from the map. */
-internal class MapDoors(
+internal data class MapDoors(
     val places: List<Place>,
     val onPlace: (Place) -> Unit,
     val onSearch: () -> Unit,
@@ -99,7 +101,7 @@ internal class MapDoors(
 )
 
 /** The search for the person's position, or what went wrong with it and what can be done. */
-internal class MapSearchState(val says: String, val actions: List<Pair<String, () -> Unit>> = emptyList())
+internal data class MapSearchState(val says: String, val actions: List<Pair<String, () -> Unit>> = emptyList())
 
 /**
  * The map is the whole screen, behind the system's bars and behind every word. On it lie, each with a thin rim of paper,
@@ -118,6 +120,7 @@ internal fun PaintedMapScreen(
     onRefused: () -> Unit,
     modifier: Modifier = Modifier,
     locating: MapSearchState? = null,
+    active: Boolean = true,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -125,16 +128,17 @@ internal fun PaintedMapScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val server = remember(serverUrl) { normalizeServerUrl(serverUrl) }
     // The person's own position is one place wherever it is: a new fix must not make a new map.
-    val key = "$server|${if (place.isCurrent) "here" else place.id}"
+    val placeKey = "$server|${if (place.isCurrent) "here" else place.id}"
     // The person asked for the map of their position, at this time; it opens or goes there as soon as that is the place.
     var asked by rememberSaveable { mutableLongStateOf(0L) }
-    val seat = remember(key) {
+    val seat = remember(placeKey) {
         MapSeat(context, server, place).also { if (place.isCurrent && System.currentTimeMillis() - asked in 0..ASKED) it.closeTo(place) }
     }
-    val clock = rememberSaveable(key, saver = ClockSaver) { MapClock(speed = seat.speed) }
+    val clock = rememberSaveable(server, saver = ClockSaver) { MapClock(speed = seat.speed) }
     val hand = Survey.now
-    val host = remember(context, key) { PaintedMapHost(context, scope, clock, server, place, seat, hand.night) }
-    LaunchedEffect(host, place) { host.moved(place) }
+    // Keep one live PaintedMapHost per server so switching tabs OR saved places never tears down MapLibre + 14 GLSL shaders.
+    val host = remember(context, server) { PaintedMapHost(context, scope, clock, server, place, seat, hand.night) }
+    LaunchedEffect(host, place, seat) { host.switchTo(place, seat) }
     val motion = skyMotionAllowed()
     val zone = remember(timeZone, units) {
         PlaceClock(
@@ -151,13 +155,23 @@ internal fun PaintedMapScreen(
         host.still = !motion
     }
 
+    val isActive by rememberUpdatedState(active)
+    var lifecycleStarted by remember(host) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    var lifecycleResumed by remember(host) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(host, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> host.start()
-                Lifecycle.Event.ON_RESUME -> host.resume()
-                Lifecycle.Event.ON_PAUSE -> host.pause()
-                Lifecycle.Event.ON_STOP -> host.stop()
+                Lifecycle.Event.ON_START -> {
+                    lifecycleStarted = true
+                    if (isActive) host.start()
+                }
+                Lifecycle.Event.ON_RESUME -> lifecycleResumed = true
+                Lifecycle.Event.ON_PAUSE -> lifecycleResumed = false
+                Lifecycle.Event.ON_STOP -> {
+                    lifecycleStarted = false
+                    host.pause()
+                    host.stop()
+                }
                 Lifecycle.Event.ON_DESTROY -> host.close()
                 else -> Unit
             }
@@ -181,14 +195,21 @@ internal fun PaintedMapScreen(
             host.close()
         }
     }
-    LaunchedEffect(host, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { host.run() } }
+    LaunchedEffect(host, lifecycleStarted, lifecycleResumed, active) {
+        if (active && lifecycleStarted) host.start()
+        if (active && lifecycleResumed) host.resume() else host.pause()
+    }
+    LaunchedEffect(host, lifecycle, active) {
+        if (!active) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { host.run() }
+    }
     val network by
         remember(context) { NetworkConnectivity.observe(context) }
             .collectAsStateWithLifecycle(initialValue = remember(context) { NetworkConnectivity.status(context) })
     val offline = network == NetworkAvailability.OFFLINE
     var wasOffline by remember(host) { mutableStateOf(false) }
-    LaunchedEffect(host, offline) {
-        if (!offline && wasOffline) host.again()
+    LaunchedEffect(host, offline, active) {
+        if (active && !offline && wasOffline) host.again()
         wasOffline = offline
     }
     val refused by rememberUpdatedState(onRefused)
@@ -201,14 +222,15 @@ internal fun PaintedMapScreen(
         late = true
     }
     // The licence of the land asks that its makers are named when the map opens; after that the sign will do.
-    var credited by rememberSaveable(key) { mutableStateOf(false) }
-    LaunchedEffect(host) {
+    var credited by rememberSaveable(server) { mutableStateOf(false) }
+    LaunchedEffect(host, active) {
+        if (!active || credited) return@LaunchedEffect
         delay(6_000)
         credited = true
     }
     // The land lies as it lies and time runs to the right, whatever the language reads.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier.fillMaxSize().background(hand.sheet).testTag("painted_map")) {
+        BoxWithConstraints(modifier.fillMaxSize().then(if (active) Modifier.background(hand.sheet).testTag("painted_map") else Modifier)) {
             val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
             val whole = with(density) {
                 MapFrame(
@@ -232,15 +254,20 @@ internal fun PaintedMapScreen(
             }
             androidx.compose.runtime.key(host) {
                 AndroidView(
-                    factory = { host.view },
+                    factory = {
+                        host.setVisible(active)
+                        host.view
+                    },
                     modifier = Modifier.fillMaxSize(),
-                    update = {
+                    update = { _ ->
+                        host.setVisible(active)
                         host.map.contentDescription =
                             "Weather map near ${place.name}. Double tap for the weather at its middle. " +
                                 "Scroll by dragging two fingers. Zoom by pinching two fingers."
                     },
                 )
             }
+            if (!active) return@BoxWithConstraints
             // Until the first picture stands, the sheet is bare and not black.
             if (host.paint !is PaintLoop.State.Live && !host.apart) Box(Modifier.fillMaxSize().background(hand.sheet))
             RainWordsLayer({ if (host.layer == MapLayer.RAIN) host.words.frame else host.airWords.frame }, host.type, hand.night, Modifier.fillMaxSize())
@@ -267,6 +294,9 @@ internal fun PaintedMapScreen(
             if (host.strayed)
                 MapSign(Signs.home, radarRecenterLabel(place), frame.home, Modifier.testTag("map_home"), middle = MapFrame.LOW, onClick = host::home)
             Credit(frame, whole = !credited) { open = true }
+            if (credited && notice == null && frame.width >= 340f && host.scaleMetersPerDp > 0.0) {
+                ScaleBar(host.scaleMetersPerDp, units, frame, hand)
+            }
             if (notice != null)
                 Box(Modifier.at(frame.notice), Alignment.CenterStart) {
                     val said = notice.spoken
@@ -282,7 +312,7 @@ internal fun PaintedMapScreen(
             if (locating != null) Locating(locating, frame, if (host.strayed) frame.home.top else frame.here.top)
         }
     }
-    if (open)
+    if (active && open)
         MapSheet(
             place,
             doors,
@@ -421,6 +451,71 @@ private fun BoxWithConstraintsScope.Locating(state: MapSearchState, frame: MapFr
                 for ((word, act) in state.actions)
                     MapWord(word, Modifier.heightIn(min = 48.dp).wrapContentHeight(), size = frame.noticeSize, onClick = act)
             }
+    }
+}
+
+/** Whisper-quiet 1-dp paper-etched cartographic distance scale bar tucked cleanly beside the lower controls. */
+@Composable
+private fun ScaleBar(metersPerDp: Double, units: DisplayUnits, frame: MapFrame, hand: Survey) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val style = remember(density, frame.type) { with(density) { mapType(11f * frame.type.coerceAtMost(1.2f), 520) } }
+    val availDp = (frame.credit.left - frame.here.right - 24f).coerceAtMost(84f)
+    if (availDp < 36f) return
+    val (barDp, label) = remember(metersPerDp, units.metric, availDp) { scaleStep(metersPerDp, units.metric, availDp) } ?: return
+    val leftDp = frame.here.right + 12f
+    val baselineDp = frame.here.top + MapFrame.LOW + 4f
+    Canvas(Modifier.fillMaxSize()) {
+        val d = 1.dp.toPx()
+        val x0 = leftDp * d
+        val x1 = x0 + barDp * d
+        val y = baselineDp * d
+        val tick = 3.5f * d
+        if (hand.night) {
+            val dye = Color(Halo.DYE)
+            drawLine(dye, Offset(x0, y), Offset(x1, y), 3.6f * d, StrokeCap.Round, alpha = .55f)
+            drawLine(dye, Offset(x0, y - tick), Offset(x0, y), 3.6f * d, StrokeCap.Round, alpha = .55f)
+            drawLine(dye, Offset(x1, y - tick), Offset(x1, y), 3.6f * d, StrokeCap.Round, alpha = .55f)
+        } else for ((wide, thick) in Halo.rims) {
+            drawLine(hand.paper, Offset(x0, y), Offset(x1, y), (wide + 0.8f) * d, StrokeCap.Round, alpha = thick)
+            drawLine(hand.paper, Offset(x0, y - tick), Offset(x0, y), (wide + 0.8f) * d, StrokeCap.Round, alpha = thick)
+            drawLine(hand.paper, Offset(x1, y - tick), Offset(x1, y), (wide + 0.8f) * d, StrokeCap.Round, alpha = thick)
+        }
+        val ink = hand.ink.copy(alpha = .78f)
+        drawLine(ink, Offset(x0, y), Offset(x1, y), 1.15f * d, StrokeCap.Butt)
+        drawLine(ink, Offset(x0, y - tick), Offset(x0, y), 1.15f * d, StrokeCap.Butt)
+        drawLine(ink, Offset(x1, y - tick), Offset(x1, y), 1.15f * d, StrokeCap.Butt)
+        val laid = measurer.measure(label, style, softWrap = false, maxLines = 1)
+        val tx = x0 + (x1 - x0 - laid.size.width) / 2f
+        val ty = y - tick - laid.size.height - 1.5f * d
+        haloed(laid, hand, Offset(tx, ty))
+    }
+}
+
+private val SCALE_STEPS = doubleArrayOf(
+    1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
+    1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0,
+    100_000.0, 200_000.0, 500_000.0, 1_000_000.0, 2_000_000.0,
+)
+
+private fun scaleStep(metersPerDp: Double, metric: Boolean, maxDp: Float): Pair<Float, String>? {
+    val maxMeters = metersPerDp * maxDp
+    if (metric) {
+        val m = SCALE_STEPS.lastOrNull { it <= maxMeters } ?: return null
+        val dp = (m / metersPerDp).toFloat()
+        val text = if (m >= 1000.0) "${(m / 1000.0).toInt()} km" else "${m.toInt()} m"
+        return dp to text
+    }
+    val maxFeet = maxMeters * 3.28084
+    return if (maxFeet < 2640.0) {
+        val ft = SCALE_STEPS.lastOrNull { it <= maxFeet } ?: return null
+        val dp = ((ft / 3.28084) / metersPerDp).toFloat()
+        dp to "${ft.toInt()} ft"
+    } else {
+        val maxMiles = maxMeters / 1609.344
+        val mi = SCALE_STEPS.lastOrNull { it <= maxMiles } ?: return null
+        val dp = ((mi * 1609.344) / metersPerDp).toFloat()
+        dp to "${mi.toInt()} mi"
     }
 }
 

@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.city.press.Pixels
+import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.sheet.SheetFraming
 import zone.disinfo.wx.sheet.SheetFront
@@ -288,7 +289,9 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
 
     fun still(hour: SheetHour, place: SheetPlace, width: Int, height: Int): Pixels = SheetStill(this, mix(hour, place)).print(width, height)
 
-    override fun press(mind: SheetMind, worker: Executor, wake: () -> Unit): ScenePress = SheetPress(this, { SheetHour.of(mind.state(it)) }, mind::place, worker, wake)
+    override fun press(mind: SheetMind, worker: Executor, wake: () -> Unit): ScenePress = press(mind, worker, null, wake)
+
+    override fun press(mind: SheetMind, worker: Executor, programs: ProgramShelf?, wake: () -> Unit): ScenePress = SheetPress(this, { SheetHour.of(mind.state(it)) }, mind::place, worker, wake, programs)
 
     private companion object {
         /** Pale and dark. */

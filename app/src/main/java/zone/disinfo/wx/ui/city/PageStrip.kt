@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -46,6 +47,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.city.press.PictureCase
@@ -122,10 +125,21 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
         val pieces = arrayOfNulls<ImageBitmap>((painter.wide + PIECE - 1) / PIECE)
         val isFirst = printed.isEmpty()
         val seen = StripAxis.x(turn.hour) + lie.room / 2
-        for (i in pieces.indices.sortedBy { abs((it + .5f) * PIECE - seen) }) {
-            val left = i * PIECE
-            pieces[i] = withContext(Dispatchers.Default) { painter.paint(left, min(PIECE, painter.wide - left), density.density).let(PictureCase.System::bitmap)?.asImageBitmap() } ?: return@LaunchedEffect
-            // The first strip comes piece by piece, what is seen before the rest; a new one at once.
+        val order = pieces.indices.sortedBy { abs((it + .5f) * PIECE - seen) }
+        // Paint visible chunks first in parallel (4 workers) so the hour strip appears almost instantly.
+        for (batch in order.chunked(4)) {
+            val done = coroutineScope {
+                batch.map { i ->
+                    async(Dispatchers.Default) {
+                        val left = i * PIECE
+                        i to painter.paint(left, min(PIECE, painter.wide - left), density.density).let(PictureCase.System::bitmap)?.asImageBitmap()
+                    }
+                }.map { it.await() }
+            }
+            for ((i, bmp) in done) {
+                if (bmp == null) return@LaunchedEffect
+                pieces[i] = bmp
+            }
             if (isFirst) printed = pieces.toList()
         }
         printed = pieces.toList()
@@ -151,18 +165,27 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
             },
     ) {
         val soft = if (lie.beside) 10f else 8f
-        Canvas(Modifier.width(lie.room.dp).height(lie.strip.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            val dp = this.density
-            val left = from() * dp
-            // On an upright page four dp of its sky are over the edge.
-            val up = if (lie.beside) 0 else (-4 * dp).roundToInt()
-            drawRect(BARE)
-            printed.forEachIndexed { i, p ->
-                val x = left + i * PIECE * dp
-                if (p != null && x < size.width && x + p.width > 0) drawImage(p, Offset(x.roundToInt().toFloat(), up.toFloat()))
-            }
-            if (lie.rows != FootRows.Fold) drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - soft * dp, size.height), blendMode = BlendMode.DstIn)
+        val pinPath = remember(density.density) {
+            val dp = density.density
+            val x = StripAxis.PIN * dp
+            Path().apply { moveTo(x - 4.5f * dp, 0f); lineTo(x + 4.5f * dp, 0f); lineTo(x, 6 * dp); close() }
         }
+        Box(
+            Modifier.width(lie.room.dp).height(lie.strip.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+                val dp = this.density
+                val fadeBrush = if (lie.rows != FootRows.Fold) Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - soft * dp, size.height) else null
+                val up = if (lie.beside) 0f else (-4 * dp).roundToInt().toFloat()
+                onDrawBehind {
+                    val left = from() * dp
+                    drawRect(BARE)
+                    printed.forEachIndexed { i, p ->
+                        val x = left + i * PIECE * dp
+                        if (p != null && x < size.width && x + p.width > 0) drawImage(p, Offset(x.roundToInt().toFloat(), up))
+                    }
+                    if (fadeBrush != null) drawRect(fadeBrush, blendMode = BlendMode.DstIn)
+                }
+            }
+        )
         Canvas(Modifier.fillMaxSize()) {
             val dp = this.density
             val left = from()
@@ -198,7 +221,7 @@ internal fun HourStrip(lie: PageLie, story: PageStory, turn: PageTurn, painter: 
             val x = StripAxis.PIN * dp
             if (lie.rows != FootRows.Fold) drawRect(RIM, Offset(x - 1.75f * dp, .25f * dp), Size(3.5f * dp, foot + .5f * dp))
             drawRect(PIN, Offset(x - dp, dp), Size(2 * dp, foot - dp))
-            drawPath(Path().apply { moveTo(x - 4.5f * dp, 0f); lineTo(x + 4.5f * dp, 0f); lineTo(x, 6 * dp); close() }, PIN)
+            drawPath(pinPath, PIN)
         }
     }
 }

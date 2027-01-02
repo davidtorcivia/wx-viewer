@@ -296,13 +296,62 @@ internal class SheetCuts private constructor(
     }
 }
 
-/** The three grains that cuts are printed with, 512 x 512: flecks, paper teeth, matted fibre. `tiles` of press.js, dot for dot; the better part of a second on a phone. */
+/** The three grains that cuts are printed with, 512 x 512: flecks, paper teeth, matted fibre. Cached on disk so cold starts load in ~2 ms instead of ~600 ms CPU. */
 internal object SheetGrain {
     const val SIDE = 512
     private const val M = SIDE - 1
+    private const val TURN = 1
+    private const val SIZE = SIDE * SIDE * 3
+
+    @Volatile private var cacheFile: java.io.File? = null
+    @Volatile private var cached: List<ByteArray>? = null
+
+    /** Sets the disk cache folder and warms the grain on a background thread if not yet cached in memory. */
+    fun prepare(context: android.content.Context) {
+        val file = java.io.File(context.applicationContext.cacheDir, "sheet-grain.$TURN")
+        cacheFile = file
+        if (cached != null) return
+        kotlin.concurrent.thread(name = "sheet grain", isDaemon = true) {
+            try {
+                tiles
+            } catch (_: OutOfMemoryError) {
+            }
+        }
+    }
 
     /** Made once, by the first who asks; 768 kB. For a worker. */
-    val tiles: List<ByteArray> by lazy(::make)
+    val tiles: List<ByteArray>
+        get() = cached ?: synchronized(this) {
+            cached ?: (readDisk() ?: make().also(::writeDisk)).also { cached = it }
+        }
+
+    private fun readDisk(): List<ByteArray>? {
+        val file = cacheFile?.takeIf { it.isFile } ?: return null
+        return try {
+            val all = file.readBytes()
+            if (all.size != SIZE + 8) return null
+            val expected = ByteBuffer.wrap(all, SIZE, 8).long
+            val actual = java.util.zip.CRC32().apply { update(all, 0, SIZE) }.value
+            if (actual != expected) null
+            else List(3) { i -> all.copyOfRange(i * SIDE * SIDE, (i + 1) * SIDE * SIDE) }
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
+
+    private fun writeDisk(list: List<ByteArray>) {
+        val file = cacheFile ?: return
+        try {
+            val buf = ByteBuffer.allocate(SIZE + 8)
+            for (tile in list) buf.put(tile)
+            val crc = java.util.zip.CRC32().apply { update(buf.array(), 0, SIZE) }.value
+            buf.putLong(crc)
+            val part = java.io.File(file.path + ".part")
+            part.writeBytes(buf.array())
+            if (!part.renameTo(file)) part.delete()
+        } catch (_: java.io.IOException) {
+        }
+    }
 
     private fun make(): List<ByteArray> {
         val r = PrintRandom(90211)

@@ -1,10 +1,21 @@
 # App size
 
-All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The state in this first part, up to "What weighs what", is read from files built on 28 December 2026, but for the first pictures and the packs, which were weighed as files a little later the same day (version
-0.2.7-preview, `preview` build), with the painted map, the city's weather page, all seven cities, the pictures of all other places and the pages for plumes, alerts, places and settings in it. Nothing on this page was measured on a phone.
+All numbers are decimal megabytes (1 MB = 1,000,000 bytes). The default build since 30 December 2026 hosts all city packs, `.quick` caches, `.looks` first pictures, and regional land sheets on Cloudflare R2 + Worker (`https://packs.disinfo.zone`) instead of bundling them in the APK (`wx.bundlePlaces=false`, default; pass `-Pwx.bundlePlaces=true` to produce a fully offline bundled build). Nothing on this page was measured on a phone.
 
-**The app, its cities and its settings are counted apart.** Eight scene packs are built in for now, 6.06 MB, until it is decided where they are hosted ([scene packs](scene-packs.md)), the same cities laid open, 10.12 MB, with their first pictures, 10.67 MB, and eleven settings
-for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the app: the arm64 file was 22.94 MB before them and is 64.88 with them, and 75.54 with the first pictures.**
+**Default hosted preview build (31 December 2026, `preview`, painted pages only, `wx.bundlePlaces=false`):**
+
+| | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| the app (with catalogues, baseline profile, live wallpaper, offline pack shelf, no bundled packs) | **7.51** | **18.12** | **7.11** | **15.02** | 8 / 20 |
+| bundled cities / open cities / first pictures / settings | 0.00 | 0.00 | 0.00 | 0.00 | hosted on `https://packs.disinfo.zone` |
+| **together** | **7.51** | **18.12** | **7.11** | **15.02** | |
+
+On Android 8 (which writes `classes.dex` out): 23.24 MB arm64, 20.14 MB armv7 (`check-app-size.py` warns only).
+
+**Previous bundled state (28 December 2026, `-Pwx.bundlePlaces=true`, version 0.2.7-preview):**
+
+**The app, its cities and its settings are counted apart.** Eight scene packs are built in when bundled, 6.06 MB ([scene packs](scene-packs.md)), the same cities laid open, 10.12 MB, with their first pictures, 10.67 MB, and eleven settings
+for all places without a city, 30.73 MB ([land sheets](land-sheets.md)). **The settings more than double the bundled app: the arm64 file was 22.94 MB before them, 64.88 with them, and 75.54 with the first pictures — reduced to 18.36 MB installed (7.66 MB packed) once hosted on Cloudflare.**
 
 | | arm64, packed as sent | arm64, on the phone | armv7, packed as sent | armv7, on the phone | limit, sent / on the phone |
 | --- | ---: | ---: | ---: | ---: | ---: |

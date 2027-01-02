@@ -295,9 +295,18 @@ internal class CitySource(
             }
             if (first) wake()
             if (first) aside {
-                // For a quicker next time, when nobody waits any more.
+                // For a quicker next time, after first-interaction animations settle and at low CPU priority.
                 sharp?.rest()
-                shelf.fill { !closed }
+                val prevPriority = Thread.currentThread().priority
+                try {
+                    Thread.currentThread().priority = Thread.MIN_PRIORITY
+                    Thread.sleep(150)
+                    shelf.fill { !closed }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } finally {
+                    Thread.currentThread().priority = prevPriority
+                }
                 mayKeep = true
                 isFilled = true
                 wake()

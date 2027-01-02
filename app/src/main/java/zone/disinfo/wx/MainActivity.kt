@@ -1,7 +1,6 @@
 package zone.disinfo.wx
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -16,9 +15,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.location.LocationAccess
+import zone.disinfo.wx.ui.DAY_SKY_ALTITUDE
 import zone.disinfo.wx.ui.WxApp
+import zone.disinfo.wx.ui.WxTheme
+import zone.disinfo.wx.ui.webSunAltitude
 import zone.disinfo.wx.widget.WxWidget
 
 /** Android's own last fix is good enough within this age, so an older saved one is worth renewing. */
@@ -29,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private var activeListener: LocationListener? = null
     private var pendingBackgroundRequest = false
     private var hadLocationPermission = false
+    private var firstResume = true
+    private var showBackgroundDisclosure by mutableStateOf(false)
+    private var backgroundSettingsOption by mutableStateOf<String?>(null)
     private val handler = Handler(Looper.getMainLooper())
     private val locationPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -76,16 +88,89 @@ class MainActivity : ComponentActivity() {
                 onEnableNotifications = ::enableNotifications,
                 onEnableBackgroundLocation = ::enableBackgroundLocation,
             )
+            if (showBackgroundDisclosure || backgroundSettingsOption != null) {
+                val state = model.state
+                val place = state.place
+                val sunUp =
+                    place == null ||
+                        webSunAltitude(System.currentTimeMillis(), place.lat, place.lon) > DAY_SKY_ALTITUDE
+                WxTheme(state.settings.themeMode, sunUp) {
+                    if (showBackgroundDisclosure) {
+                        val server = state.settings.serverUrl
+                        AlertDialog(
+                            onDismissRequest = { showBackgroundDisclosure = false },
+                            title = { Text("Update your location in the background?") },
+                            text = {
+                                Text(
+                                    "WX Viewer can get your current position during scheduled alert checks, even when the app is closed. Coordinates are sent to $server for weather and alerts. Approximate location is supported. Checks run every 15 minutes or later when Android allows, and may reuse a device fix up to 30 minutes old. There is no continuous tracking service. Saved-place alerts work without this permission."
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        showBackgroundDisclosure = false
+                                        confirmBackgroundLocation()
+                                    }
+                                ) {
+                                    Text("Continue")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showBackgroundDisclosure = false }) {
+                                    Text("Not now")
+                                }
+                            },
+                        )
+                    }
+                    backgroundSettingsOption?.let { option ->
+                        AlertDialog(
+                            onDismissRequest = { backgroundSettingsOption = null },
+                            title = { Text("Allow location when the app is closed") },
+                            text = {
+                                Text(
+                                    "In Android settings, open Permissions → Location and choose “$option”. You may keep approximate location. Moving-location alerts stay paused until this is allowed. You can decline and keep using saved places or foreground-only location."
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        backgroundSettingsOption = null
+                                        LocationAccess.openAppSettings(this@MainActivity)
+                                    }
+                                ) {
+                                    Text("Open Android settings")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { backgroundSettingsOption = null }) {
+                                    Text("Not now")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
         if (savedInstanceState == null)
             intent.getStringExtra("place_id")?.let(model::openNotification)
     }
 
+    override fun onStart() {
+        super.onStart()
+        WxDiag.setForeground(true, "onStart")
+    }
+
     override fun onResume() {
         super.onResume()
-        // Reconcile permissions and a background worker’s persisted current fix on return.
-        model.reloadSettings()
-        zone.disinfo.wx.alerts.AlertScheduler.sync(this)
+        WxDiag.setForeground(true, "onResume")
+        // WxApplication.onCreate and WxViewModel.init already loaded settings and synced alerts
+        // milliseconds before the very first onResume; only reconcile on subsequent returns.
+        if (firstResume) {
+            firstResume = false
+        } else {
+            model.reloadSettings()
+            zone.disinfo.wx.alerts.AlertScheduler.sync(this)
+        }
         val allowed = LocationAccess.foregroundGranted(this)
         val newlyAllowed = allowed && !hadLocationPermission
         hadLocationPermission = allowed
@@ -119,33 +204,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableBackgroundLocation() {
-        val server = model.state.settings.serverUrl
-        AlertDialog.Builder(this)
-            .setTitle("Update your location in the background?")
-            .setMessage(
-                "WX Viewer can get your current position during scheduled alert checks, even when the app is closed. Coordinates are sent to $server for weather and alerts. Approximate location is supported. Checks run every 15 minutes or later when Android allows, and may reuse a device fix up to 30 minutes old. There is no continuous tracking service. Saved-place alerts work without this permission."
+        showBackgroundDisclosure = true
+    }
+
+    private fun confirmBackgroundLocation() {
+        model.reloadSettings()
+        model.updateSettings(
+            model.state.settings.copy(
+                backgroundLocationEnabled = true,
+                locationEnabled = true,
             )
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Continue") { _, _ ->
-                model.reloadSettings()
-                model.updateSettings(
-                    model.state.settings.copy(
-                        backgroundLocationEnabled = true,
-                        locationEnabled = true,
-                    )
+        )
+        pendingBackgroundRequest = true
+        if (!LocationAccess.foregroundGranted(this)) {
+            // Foreground and background access must never be requested together.
+            locationPermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
                 )
-                pendingBackgroundRequest = true
-                if (!LocationAccess.foregroundGranted(this)) {
-                    // Foreground and background access must never be requested together.
-                    locationPermission.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                        )
-                    )
-                } else continueBackgroundPermission()
-            }
-            .show()
+            )
+        } else continueBackgroundPermission()
     }
 
     private fun continueBackgroundPermission() {
@@ -165,17 +244,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT == 29) {
             backgroundPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         } else if (Build.VERSION.SDK_INT >= 30) {
-            val option = packageManager.backgroundPermissionOptionLabel.toString()
-            AlertDialog.Builder(this)
-                .setTitle("Allow location when the app is closed")
-                .setMessage(
-                    "In Android settings, open Permissions → Location and choose “$option”. You may keep approximate location. Moving-location alerts stay paused until this is allowed. You can decline and keep using saved places or foreground-only location."
-                )
-                .setNegativeButton("Not now", null)
-                .setPositiveButton("Open Android settings") { _, _ ->
-                    LocationAccess.openAppSettings(this)
-                }
-                .show()
+            backgroundSettingsOption = packageManager.backgroundPermissionOptionLabel.toString()
         }
     }
 
@@ -283,7 +352,13 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
     }
 
+    override fun onPause() {
+        WxDiag.log("activity", "onPause")
+        super.onPause()
+    }
+
     override fun onStop() {
+        WxDiag.setForeground(false, "onStop")
         // A foreground request must not become an unbounded background subscription.
         if (activeListener != null) {
             cancelLocation()

@@ -29,6 +29,7 @@ import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.diag.WxDiag
 
 /**
  * One scene takes the place of another, with never more than one of them on the chip: the finished picture of the next one
@@ -58,6 +59,9 @@ internal class SceneChange(private val river: SceneSource, waits: Boolean = fals
     /** Null: back to the river. One at a time; a new one may begin wherever a cancelled one ended. */
     suspend fun to(scene: SceneSource?, moving: Boolean) {
         val next = scene ?: river
+        val same = next === shown
+        val t0 = android.os.SystemClock.uptimeMillis()
+        WxDiag.log("scene_chg", "to_start same=$same waiting=$waiting moving=$moving next=${next.javaClass.simpleName}")
         if (next !== shown) try {
             picture(next)?.let {
                 if (cover == null) strength.snapTo(0f)
@@ -75,11 +79,15 @@ internal class SceneChange(private val river: SceneSource, waits: Boolean = fals
             if (next !== shown && next !== river) next.close()
         }
         waiting = false
-        if (cover == null) return
+        if (cover == null) {
+            WxDiag.log("scene_chg", "to_done no_cover ms=${android.os.SystemClock.uptimeMillis() - t0}")
+            return
+        }
         // A city's own finished picture lies where the cover lies, and rain falls over it: then the cover may go at once.
         snapshotFlow { state !is LiveLoop.State.Blank || standing }.first { it }
         turn(0f, moving && state !is LiveLoop.State.Blank)
         cover = null
+        WxDiag.log("scene_chg", "to_done uncovered ms=${android.os.SystemClock.uptimeMillis() - t0} state=$state standing=$standing")
     }
 
     private suspend fun turn(to: Float, moving: Boolean) {
@@ -91,7 +99,7 @@ internal class SceneChange(private val river: SceneSource, waits: Boolean = fals
     }
 
     private companion object {
-        const val FADE = 600
+        const val FADE = 220
     }
 }
 
@@ -113,6 +121,8 @@ internal fun LivingPlace(
     /** What was seen here the last time. It lies over everything until something of now is there. */
     seen: ImageBitmap? = null,
     glass: LivingGlass? = null,
+    visible: Boolean = true,
+    surfaceVisible: Boolean = visible,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val now by rememberUpdatedState(hour)
@@ -128,15 +138,17 @@ internal fun LivingPlace(
     Box(modifier) {
         if (!change.waiting) key(change.shown) {
             val mine = change.shown
-            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter, onStill = { if (mine === change.shown) change.standing = true }, glass = glass) {
+            LivingScene(mine, hour, Modifier.fillMaxSize(), moving, meter, onStill = { if (mine === change.shown) change.standing = true }, glass = glass, visible = visible, surfaceVisible = surfaceVisible) {
                 // The window that goes may still say something after the change.
                 if (mine === change.shown) change.state = it
                 report(it)
             }
         }
-        // It lies where the scene under it lies, or the city would shrink while it comes in.
-        change.cover?.let { SceneBox(change.covering, Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
-        seen?.let { Remembered(it, change, hour, moving) }
+        if (visible) {
+            // It lies where the scene under it lies, or the city would shrink while it comes in.
+            change.cover?.let { SceneBox(change.covering, Modifier.fillMaxSize()) { SheetPicture(it, Modifier.alpha(change.strength.value)) } }
+            seen?.let { Remembered(it, change, hour, moving) }
+        }
     }
 }
 
@@ -162,7 +174,7 @@ private fun Remembered(picture: ImageBitmap, change: SceneChange, hour: () -> Fl
 }
 
 /** Milliseconds in which the remembered picture goes. */
-private const val GONE = 450
+private const val GONE = 180
 
 @Composable
 private fun City(change: SceneChange, place: Place, engine: SceneEngine, moving: Boolean) {
@@ -183,6 +195,7 @@ internal class CityScene(private val change: SceneChange, private val cities: Ci
 
     private suspend fun show(place: Place, moving: Boolean) {
         val pack = cities.open(place)
+        if (pack == null && cities.isPending(place)) return
         if (pack != null && pack.sha256 == last && scene === change.shown) {
             pack.close()
             // It may have been stopped half way while it came in.

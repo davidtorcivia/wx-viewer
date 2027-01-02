@@ -1,5 +1,7 @@
 package zone.disinfo.wx.ui.city
 
+import kotlin.math.ceil
+import kotlin.math.ln
 import kotlin.math.pow
 import zone.disinfo.wx.data.PrecipKind
 import zone.disinfo.wx.data.RainMinute
@@ -28,8 +30,11 @@ internal class RadarHours(
     val turns: Map<Int, Long> = emptyMap(),
     /** A shower in what is left of the present hour, and which has not begun. */
     val shower: Shower? = null,
+    /** Minute-by-minute 60-min intensity ribbon and arrival/clearing line when precipitation is active or imminent. */
+    val ribbon: NowcastRibbon? = null,
 ) {
     internal class Shower(val from: Long, val snow: Boolean)
+    internal class NowcastRibbon(val line: String, val minutes: FloatArray, val snow: Boolean)
 
     companion object {
         /** [hours] begin at [origin], one an hour. */
@@ -53,9 +58,59 @@ internal class RadarHours(
             }
             val strike = nowcast.lightning?.takeIf { it.recent && (it.km ?: 99.0) <= 16 && now - it.timeMillis < 15 * MINUTE } != null
             val all = if (strike && seen > 0 && (out[0]?.precipIn ?: 0.0) > 0) listOf(out[0]?.copy(thunder = 100.0)) + out.drop(1) else out
+            val ribbon = ribbon(nowcast, minutes, ::rate, now)
             return RadarHours(all, seen, turns(all, spells, seen, origin, now, nowcast.coverageEndsAt), spells.firstOrNull { it.first > now }?.takeIf { it.first < origin + HOUR }?.let { s ->
                 Shower(round(s.first).coerceAtMost(origin + HOUR - 300_000), minutes.first { it.timeMillis >= s.first }.run { kind?.isSnow ?: (snow == true) })
-            })
+            }, ribbon)
+        }
+
+        private fun ribbon(nowcast: RainNowcast, minutes: List<RainMinute>, rate: (RainMinute) -> Double?, now: Long): NowcastRibbon? {
+            val hour = minutes.filter { it.timeMillis < now + HOUR }
+            if (hour.isEmpty()) return null
+            val bars = FloatArray(60)
+            var peakRate = 0.0
+            var snowCount = 0
+            var wetCount = 0
+            for (m in hour) {
+                val idx = ((m.timeMillis - now) / MINUTE).toInt()
+                if (idx !in 0 until 60) continue
+                val r = rate(m) ?: 0.0
+                if (r >= WET_RATE_MMH) {
+                    wetCount++
+                    if (m.kind?.isSnow == true || (m.kind == null && m.snow == true)) snowCount++
+                    if (r > peakRate) peakRate = r
+                    // Log-perceptual intensity: 0.45 mm/h -> ~0.22, 2.5 -> ~0.58, 10+ -> 1.0.
+                    bars[idx] = (ln(1.0 + r * 2.2) / ln(1.0 + 14.0 * 2.2)).toFloat().coerceIn(0.18f, 1f)
+                }
+            }
+            val event = nowcast.activeRain(now)
+            if (event == null && wetCount < 3) return null
+            val snow = event?.kind?.isSnow ?: (snowCount * 2 > wetCount)
+            val label = when {
+                event?.kind != null && event.kind != PrecipKind.UNKNOWN -> event.kind.label
+                snow -> "snow"
+                else -> "rain"
+            }
+            val what = when (event?.peak) {
+                "heavy" -> "Heavy $label"
+                "light" -> "Light $label"
+                else -> label.replaceFirstChar { it.uppercase() }
+            }
+            fun mins(until: Long) = ceil((until - now).coerceAtLeast(0L) / 60_000.0).toInt().coerceAtLeast(1)
+            val start = event?.startMillis
+            val end = event?.endMillis
+            val line = when {
+                start != null && start > now + MINUTE -> {
+                    val eta = mins(start)
+                    if (eta > 90) return null
+                    val clear = end?.let { " · clears in ${mins(it)} min" }.orEmpty()
+                    "$what in $eta min$clear"
+                }
+                end != null && end > now -> "$what · clears in ${mins(end)} min"
+                event != null -> "$what for the next hour"
+                else -> "$what nearby in the next hour"
+            }
+            return NowcastRibbon(line, bars, snow)
         }
 
         /** Rain of less than five minutes is none, and a pause of less than ten is none. */

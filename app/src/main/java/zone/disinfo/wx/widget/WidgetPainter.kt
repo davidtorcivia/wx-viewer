@@ -16,10 +16,12 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.*
 import zone.disinfo.wx.ui.*
+import zone.disinfo.wx.ui.city.Numeral
 
 private const val SIDE = 14f
 private const val DIGIT_WEIGHT = 600
@@ -41,8 +43,10 @@ private val unbroken = Regex("(?<=\\baround) | (?=[AP]M\\b)")
 
 /** RemoteViews text cannot use the app's variable font, so the whole widget is one picture. */
 internal class WidgetPainter(context: Context) {
+    private val app = context.applicationContext
     private val metrics = context.resources.displayMetrics
     private val face = baseTypeface(context)
+    private val numeral by lazy { runCatching { Numeral.of(app) }.getOrNull() }
 
     /** Sizes are in dp. A widget larger than [maxPixels] is drawn coarser, never cropped. */
     fun paint(
@@ -51,6 +55,7 @@ internal class WidgetPainter(context: Context) {
         height: Float,
         dark: Boolean,
         maxPixels: Int,
+        backdrop: Bitmap? = null,
     ): Bitmap {
         val scale = min(metrics.density, sqrt(maxPixels / (width * height)))
         val bitmap =
@@ -61,13 +66,19 @@ internal class WidgetPainter(context: Context) {
             )
         val canvas = Canvas(bitmap)
         canvas.scale(scale, scale)
-        draw(canvas, content, width, height, dark)
+        draw(canvas, content, width, height, dark, backdrop)
         return bitmap
     }
 
     /** One unit of [canvas] is one dp. */
-    fun draw(canvas: Canvas, content: WidgetContent, width: Float, height: Float, dark: Boolean) =
-        Scene(content, width, height, dark).draw(canvas)
+    fun draw(
+        canvas: Canvas,
+        content: WidgetContent,
+        width: Float,
+        height: Float,
+        dark: Boolean,
+        backdrop: Bitmap? = null,
+    ) = Scene(content, width, height, dark, backdrop).draw(canvas)
 
     private fun sp(size: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics) / metrics.density
@@ -148,30 +159,92 @@ internal class WidgetPainter(context: Context) {
         return lines
     }
 
-    private inner class Digits(val text: String, room: Float, tallest: Float, color: Color) {
+    private inner class Digits(
+        val text: String,
+        room: Float,
+        tallest: Float,
+        color: Color,
+        private val carved: Boolean = false,
+        private val haloColor: Color = Color.Transparent,
+    ) {
         val width: Float
         val height: Float
         private val left: Float
         private val bottom: Float
         private val paint: TextPaint
+        private val carvedPath: Path?
+        private val fillPaint: Paint?
+        private val haloPaint: Paint?
 
         init {
-            val ink = Rect()
-            // Measured large because text bounds are whole numbers.
-            val probe = textPaint(1000f, DIGIT_WEIGHT, color)
-            probe.letterSpacing = DIGIT_TRACKING
-            probe.getTextBounds(text, 0, text.length, ink)
-            val factor = min(room / ink.width(), tallest / ink.height())
-            paint = textPaint(1000f * factor, DIGIT_WEIGHT, color)
-            paint.letterSpacing = DIGIT_TRACKING
-            width = ink.width() * factor
-            height = ink.height() * factor
-            left = ink.left * factor
-            bottom = ink.bottom * factor
+            val clean = text.trimEnd('°')
+            val hasDeg = text.endsWith('°')
+            val cut = if (carved && clean.isNotEmpty() && clean.all { it in '0'..'9' || it == '-' }) numeral else null
+            if (cut != null) {
+                val aspect = cut.width(clean, hasDeg).coerceAtLeast(.1f)
+                val h = min(tallest, room / aspect)
+                width = aspect * h
+                height = h
+                left = 0f
+                bottom = 0f
+                paint = textPaint(12f, DIGIT_WEIGHT, color)
+                carvedPath = cut.path(clean, hasDeg, h).asAndroidPath()
+                fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    this.color = color.toArgb()
+                }
+                haloPaint = if (haloColor.alpha > 0f) Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.4f
+                    strokeJoin = Paint.Join.ROUND
+                    this.color = haloColor.toArgb()
+                } else null
+            } else {
+                val ink = Rect()
+                // Measured large because text bounds are whole numbers.
+                val probe = textPaint(1000f, DIGIT_WEIGHT, color)
+                probe.letterSpacing = DIGIT_TRACKING
+                probe.getTextBounds(text, 0, text.length, ink)
+                val factor = min(room / ink.width(), tallest / ink.height())
+                paint = textPaint(1000f * factor, DIGIT_WEIGHT, color)
+                paint.letterSpacing = DIGIT_TRACKING
+                width = ink.width() * factor
+                height = ink.height() * factor
+                left = ink.left * factor
+                bottom = ink.bottom * factor
+                carvedPath = null
+                fillPaint = null
+                haloPaint = null
+            }
         }
 
-        fun draw(canvas: Canvas, x: Float, inkBottom: Float) =
-            canvas.drawText(text, x - left, inkBottom - bottom, paint)
+        fun draw(canvas: Canvas, x: Float, inkBottom: Float) {
+            val path = carvedPath
+            if (path != null && fillPaint != null) {
+                canvas.save()
+                canvas.translate(x, inkBottom - height)
+                haloPaint?.let { canvas.drawPath(path, it) }
+                canvas.drawPath(path, fillPaint)
+                canvas.restore()
+            } else {
+                canvas.drawText(text, x - left, inkBottom - bottom, paint)
+            }
+        }
+    }
+
+    private fun isDarkPrint(bmp: Bitmap): Boolean {
+        var sum = 0L
+        var n = 0
+        for (y in 0 until 6) {
+            val py = ((y + .5f) / 6f * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+            for (x in 0 until 8) {
+                val px = ((x + .5f) / 8f * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+                val c = bmp.getPixel(px, py)
+                sum += ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+                n++
+            }
+        }
+        return n > 0 && sum / n < 132
     }
 
     private inner class Scene(
@@ -179,11 +252,23 @@ internal class WidgetPainter(context: Context) {
         val w: Float,
         val h: Float,
         val dark: Boolean,
+        val backdrop: Bitmap? = null,
     ) {
         val theme = wxColors(dark)
         val palette = content.sky?.let { skyPalette(it, dark) }
-        val ink = palette?.ink ?: theme.ink
-        val inkSoft = palette?.inkSoft ?: theme.inkSoft
+        val hasPrint = backdrop != null && content.sky != null && !backdrop.isRecycled && backdrop.width > 0 && backdrop.height > 0
+        val printDark = hasPrint && (dark || isDarkPrint(backdrop!!))
+        val ink = when {
+            hasPrint && printDark -> Color(0xfff5efe0)
+            hasPrint -> Color(0xff071426)
+            else -> palette?.ink ?: theme.ink
+        }
+        val inkSoft = when {
+            hasPrint && printDark -> Color(0xffe0d8c6)
+            hasPrint -> Color(0xff1e2c3d)
+            else -> palette?.inkSoft ?: theme.inkSoft
+        }
+        val groundInk = palette?.ink ?: theme.ink
         val pad = if (h < 72) 7f else 12f
 
         val nameStyle = Style(if (h < 110) 13f else 15f, 620, ink)
@@ -191,8 +276,14 @@ internal class WidgetPainter(context: Context) {
         val headlineStyle = Style(if (h < 110 || w < 200) 13.5f else 16f, 520, ink)
         val rangeStyle = Style(12.5f, 460, ink)
         val messageStyle = Style(if (h < 72) 14.5f else 18f, 620, ink)
-        val hourStyle = Style(12f, 460, ink)
-        val hourTempStyle = Style(16f, 620, ink)
+        val hourStyle = Style(12f, 460, groundInk)
+        val hourTempStyle = Style(16f, 620, groundInk)
+
+        private fun makeDigits(temperature: String, room: Float, tallest: Float) = Digits(
+            temperature, room, tallest, ink,
+            carved = hasPrint,
+            haloColor = if (hasPrint) (if (printDark) Color(0x66071426) else Color(0x55f0e8d0)) else Color.Transparent,
+        )
 
         val bandHeight = hourStyle.lineHeight + hourTempStyle.lineHeight + 13
         val smallestSky = 2 * pad + nameStyle.lineHeight + statusStyle.lineHeight + 46
@@ -286,7 +377,7 @@ internal class WidgetPainter(context: Context) {
 
         fun layRow(temperature: String) {
             val room = sky - 2 * pad + 4
-            val digits = Digits(temperature, (w - 2 * SIDE - 12) * .42f, min(room - 4, 62f), ink)
+            val digits = makeDigits(temperature, (w - 2 * SIDE - 12) * .42f, min(room - 4, 62f))
             val x = SIDE + max(digits.width, min(48f, w * .3f)) + 12
             val width = w - x - SIDE + 4
             val status =
@@ -309,7 +400,7 @@ internal class WidgetPainter(context: Context) {
             stack(title, SIDE, pad - 2)
             if (sideBySide)
                 place(status, SIDE + width - status.width, pad - 2 + (name.height - status.height) / 2)
-            val digits = Digits(temperature, width * if (w < 300) .52f else .46f, min(room, 104f), ink)
+            val digits = makeDigits(temperature, width * if (w < 300) .52f else .46f, min(room, 104f))
             val x = SIDE + digits.width + 14
             val column = outlook(w - SIDE - x, room, 3)
             place(digits, SIDE, sky - pad)
@@ -328,13 +419,13 @@ internal class WidgetPainter(context: Context) {
             val room = sky - 2 * pad - title.height() - 6
             stack(title, SIDE, pad - 2)
             // With no room under them, slightly smaller digits can leave some at their side.
-            val besideDigits = listOf(1f, .56f).map { Digits(temperature, width * it, min(room, 104f), ink) }
+            val besideDigits = listOf(1f, .56f).map { makeDigits(temperature, width * it, min(room, 104f)) }
             for (wordings in tellings) {
                 val below = outlook(wordings, width, room - 42 - 7, 3)
                 if (below.isNotEmpty()) {
                     val top = sky - pad - below.height()
                     val tallest = min(room - below.height() - 7, 104f)
-                    place(Digits(temperature, width, tallest, ink), SIDE, top - 7)
+                    place(makeDigits(temperature, width, tallest), SIDE, top - 7)
                     return stack(below, SIDE, top)
                 }
                 for (digits in besideDigits) {
@@ -395,6 +486,37 @@ internal class WidgetPainter(context: Context) {
 
         fun drawSky(canvas: Canvas, palette: SkyPalette) {
             val conditions = content.sky ?: return
+            if (hasPrint && backdrop != null) {
+                val bw = backdrop.width.toFloat()
+                val bh = backdrop.height.toFloat()
+                val targetRatio = w / sky.coerceAtLeast(1f)
+                val srcRatio = bw / bh
+                val src = if (srcRatio > targetRatio) {
+                    val cw = bh * targetRatio
+                    val left = ((bw - cw) / 2f).toInt()
+                    Rect(left, 0, (left + cw).toInt().coerceAtMost(backdrop.width), backdrop.height)
+                } else {
+                    val ch = bw / targetRatio
+                    val top = ((bh - ch) * .35f).toInt().coerceIn(0, (backdrop.height - ch.toInt()).coerceAtLeast(0))
+                    Rect(0, top, backdrop.width, (top + ch).toInt().coerceAtMost(backdrop.height))
+                }
+                canvas.drawBitmap(backdrop, src, RectF(0f, 0f, w, sky), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                val scrim = Paint(Paint.DITHER_FLAG)
+                val stops = if (printDark) {
+                    intArrayOf(Color(0x660b1626).toArgb(), Color(0x1f0b1626).toArgb(), Color(0x7a0b1626).toArgb())
+                } else {
+                    intArrayOf(Color(0x5cf4eedc).toArgb(), Color(0x14f4eedc).toArgb(), Color(0x6ef4eedc).toArgb())
+                }
+                scrim.shader = LinearGradient(0f, 0f, 0f, sky, stops, floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, w, sky, scrim)
+                if (conditions.precipitation != null) {
+                    canvas.save()
+                    canvas.clipRect(0f, 0f, w, sky)
+                    drawPrecipitation(canvas, conditions, palette)
+                    canvas.restore()
+                }
+                return
+            }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
             paint.shader =
                 LinearGradient(

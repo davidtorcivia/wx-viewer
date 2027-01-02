@@ -1,31 +1,31 @@
 package zone.disinfo.wx.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import zone.disinfo.wx.WxState
 import zone.disinfo.wx.WxViewModel
+import zone.disinfo.wx.city.Cities
+import zone.disinfo.wx.city.Fetched
+import zone.disinfo.wx.city.PackItem
+import zone.disinfo.wx.city.PackStatus
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.sheet.Sheets
 
 /** [after] is the settings right after removal, so any later change retires the offer to undo. */
 internal data class RemovedPlace(
@@ -34,210 +34,6 @@ internal data class RemovedPlace(
     val alertsEnabled: Boolean,
     val after: AppSettings,
 )
-
-@Composable
-fun SettingsScreen(
-    state: WxState,
-    model: WxViewModel,
-    onClose: () -> Unit,
-    onLocate: () -> Unit,
-    /** The painted map was tried since the app started and this phone could not draw it. */
-    cannotPaint: Boolean = false,
-    /** The switch was used: try it again. */
-    onPaint: () -> Unit = {},
-) {
-    val settings = state.settings
-    val units = settings.displayUnits.asPreferences()
-    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var info by rememberSaveable { mutableStateOf(false) }
-    var removed by remember { mutableStateOf<RemovedPlace?>(null) }
-    fun saveUnits(value: UnitPreferences) =
-        model.updateSettings(
-            model.state.settings.copy(
-                unitPreferences = value,
-                units =
-                    if (value.temperatureUnit == TemperatureUnit.C) Units.METRIC
-                    else Units.IMPERIAL,
-            )
-        )
-    fun removePlace(place: Place, index: Int) {
-        val alertsEnabled = place.id in settings.alerts.enabledPlaceIds
-        model.removePlace(place.id)
-        removed = RemovedPlace(place, index, alertsEnabled, model.state.settings)
-    }
-    Box(
-        Modifier.fillMaxSize().testTag("settings_screen"),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            Modifier.widthIn(max = 720.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-            Column {
-                PageTitle(
-                    "Settings",
-                    "Done",
-                    Modifier.semantics { contentDescription = "Back" },
-                    onClose,
-                )
-                Spacer(Modifier.height(16.dp))
-                SectionHeading("Places", rule = true)
-                SwitchRow(
-                    "My location",
-                    when {
-                        state.locating -> "Finding your position…"
-                        !settings.locationEnabled -> "Adds the weather where you are."
-                        settings.currentPlace == null -> "No position yet."
-                        else ->
-                            "${settings.currentPlace.name}, at ${units.timeOf(settings.currentPlace.updatedAt)}"
-                    },
-                    settings.locationEnabled,
-                    { if (it) onLocate() else model.disableLocation() },
-                    tag = "my_location",
-                )
-                if (state.locationError != null) LocationProblem(state, onLocate)
-                else if (settings.locationEnabled)
-                    PillAction(LocationFix.REFRESH.label, enabled = !state.locating, onClick = onLocate)
-                val undo = removed?.takeIf { it.after == settings }
-                settings.places.forEachIndexed { index, place ->
-                    if (undo?.index == index) RemovedRow(undo, model)
-                    key(place.id) {
-                        PlaceRow(
-                            place,
-                            onMoveUp = { model.movePlace(place.id, -1) }.takeIf { index > 0 },
-                            onMoveDown =
-                                { model.movePlace(place.id, 1) }
-                                    .takeIf { index < settings.places.lastIndex },
-                            onRename = {
-                                renamingId = place.id
-                            },
-                            onRemove = { removePlace(place, index) },
-                        )
-                    }
-                }
-                if (undo != null && undo.index >= settings.places.size) RemovedRow(undo, model)
-                if (settings.places.isEmpty())
-                    Note(
-                        "No saved places. Use search at the top to add one.",
-                        Modifier.padding(vertical = 8.dp),
-                    )
-            }
-            Column {
-                SectionHeading("Units", rule = true)
-                Spacer(Modifier.height(4.dp))
-                SettingsChoiceRow(
-                    "Temperature",
-                    listOf("F" to "°F", "C" to "°C"),
-                    units.temperatureUnit.code,
-                    tag = { if (it == "C") "units_metric" else "units_imperial" },
-                    detail = "Shown as ${degrees(68.0, units)}",
-                ) {
-                    saveUnits(
-                        units.copy(
-                            temperatureUnit =
-                                if (it == "C") TemperatureUnit.C else TemperatureUnit.F
-                        )
-                    )
-                }
-                SettingsChoiceRow(
-                    "Wind",
-                    listOf("mph" to "mph", "kmh" to "km/h", "kts" to "knots"),
-                    units.windUnit.code,
-                    tag = { "units_wind_$it" },
-                    detail = "Shown as ${wind(12.0, units)}",
-                ) { value ->
-                    saveUnits(units.copy(windUnit = WindUnit.entries.first { it.code == value }))
-                }
-                SettingsChoiceRow(
-                    "Rain and snow",
-                    listOf("in" to "inches", "mm" to "mm"),
-                    units.precipitationUnit.code,
-                    tag = { "units_precip_$it" },
-                    detail =
-                        "Shown as ${rain(0.25, units)} rain, ${rain(3.0, units, snow = true)} snow",
-                ) {
-                    saveUnits(
-                        units.copy(
-                            precipitationUnit =
-                                if (it == "mm") PrecipitationUnit.MM else PrecipitationUnit.IN
-                        )
-                    )
-                }
-                SettingsChoiceRow(
-                    "Time",
-                    listOf("12" to "12-hour", "24" to "24-hour"),
-                    units.clockFormat.code,
-                    tag = { "units_clock_$it" },
-                    detail = "Shown as ${units.timeOf(System.currentTimeMillis())}",
-                ) {
-                    saveUnits(
-                        units.copy(
-                            clockFormat = if (it == "24") ClockFormat.H24 else ClockFormat.H12
-                        )
-                    )
-                }
-            }
-            Column {
-                SectionHeading("Theme", rule = true)
-                Spacer(Modifier.height(6.dp))
-                SettingsChoiceRow(
-                    "",
-                    listOf(
-                        "SYSTEM" to "System",
-                        "LIGHT" to "Light",
-                        "DARK" to "Dark",
-                        "SKY" to "Sky",
-                    ),
-                    settings.themeMode.name,
-                    tag = { "theme_${it.lowercase()}" },
-                ) {
-                    model.updateSettings(
-                        model.state.settings.copy(themeMode = ThemeMode.valueOf(it))
-                    )
-                }
-                Note("Sky: light while the sun is up at your place, dark after it sets.")
-            }
-            Column {
-                SectionHeading("Pages", rule = true)
-                SwitchRow(
-                    "Painted pages",
-                    "Radar as one map, with the rain in wet paint; its other maps are behind the © sign. Weather as a living picture, for places that have one.",
-                    paintedMapWanted(settings),
-                    {
-                        onPaint()
-                        model.updateSettings(model.state.settings.copy(paintedMap = it))
-                    },
-                    tag = "painted_map_switch",
-                )
-                if (cannotPaint && paintedMapWanted(settings))
-                    Note("This phone could not draw it, so the Radar page shows the plain radar. Switch it off and on to try again.")
-            }
-            Column {
-                SectionHeading("Advanced", rule = true)
-                ServerChoice(state, model)
-                Spacer(Modifier.height(20.dp))
-                WebText("Downloaded data", 16f, weight = 600)
-                DownloadedData(state, model)
-                Spacer(Modifier.height(12.dp))
-                TextButton(
-                    onClick = { info = !info },
-                    modifier = Modifier.offset(x = (-12).dp).testTag("settings_info"),
-                ) {
-                    WebText(if (info) "Hide privacy and credits" else "Privacy and credits", weight = 600)
-                }
-                if (info)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Credits()
-                    }
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-    renamingId?.let { id -> RenamePlace(model, id, settings.places.find { it.id == id }?.name.orEmpty()) { renamingId = null } }
-}
 
 @Composable
 internal fun RemovedRow(removed: RemovedPlace, model: WxViewModel) {
@@ -255,61 +51,6 @@ internal fun RemovedRow(removed: RemovedPlace, model: WxViewModel) {
         PillAction("Undo", Modifier.testTag("undo_remove_place")) {
             model.restorePlace(removed.place, removed.index, removed.alertsEnabled)
         }
-    }
-}
-
-/** A null move means the place is already at that end. */
-@Composable
-private fun PlaceRow(
-    place: Place,
-    onMoveUp: (() -> Unit)?,
-    onMoveDown: (() -> Unit)?,
-    onRename: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val name: @Composable (Modifier) -> Unit = {
-        WebText(
-            place.name,
-            16f,
-            weight = 600,
-            modifier = it.testTag("place_name_${place.id}"),
-        )
-    }
-    val actions: @Composable () -> Unit = {
-        PlaceAction(Icons.Outlined.ArrowUpward, "Move up ${place.name}", "move_up_${place.id}", onMoveUp)
-        PlaceAction(Icons.Outlined.ArrowDownward, "Move down ${place.name}", "move_down_${place.id}", onMoveDown)
-        PlaceAction(Icons.Outlined.Edit, "Rename ${place.name}", "rename_${place.id}", onRename)
-        PlaceAction(Icons.Outlined.DeleteOutline, "Remove ${place.name}", "remove_${place.id}", onRemove)
-    }
-    // Four 48dp buttons leave too little width for a name in very large text.
-    if (LocalDensity.current.fontScale > 1.3f)
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            name(Modifier)
-            Row(Modifier.offset(x = (-13).dp)) { actions() }
-        }
-    else
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            name(Modifier.weight(1f).padding(end = 8.dp))
-            Row(Modifier.offset(x = 13.dp)) { actions() }
-        }
-}
-
-@Composable
-private fun PlaceAction(icon: ImageVector, label: String, tag: String, onClick: (() -> Unit)?) {
-    IconButton(
-        onClick = onClick ?: {},
-        enabled = onClick != null,
-        modifier = Modifier.size(48.dp).testTag(tag),
-        colors =
-            IconButtonDefaults.iconButtonColors(
-                contentColor = Wx.colors.ink,
-                disabledContentColor = Wx.colors.rule,
-            ),
-    ) {
-        Icon(icon, label, Modifier.size(22.dp))
     }
 }
 
@@ -387,12 +128,39 @@ internal fun ServerChoice(state: WxState, model: WxViewModel) {
     }
 }
 
-/** What is saved for later on this phone, and the way to be rid of it. */
+/** Offline trip pack shelf + cache clearance: pre-download or remove cities & regions before travel. */
 @Composable
 internal fun DownloadedData(state: WxState, model: WxViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cities = remember { Cities.of(context) }
+    val sheets = remember { Sheets.of(context) }
+    val citiesRev by cities.arrived.collectAsState()
+    val sheetsRev by sheets.arrived.collectAsState()
+    val cityLoading by cities.downloading.collectAsState()
+    val sheetLoading by sheets.downloading.collectAsState()
     var confirmClearCache by remember { mutableStateOf(false) }
+    var packMessage by remember { mutableStateOf<String?>(null) }
+    var cityItems by remember { mutableStateOf<List<PackItem>>(emptyList()) }
+    var sheetItems by remember { mutableStateOf<List<PackItem>>(emptyList()) }
+    var diskBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        launch { cities.refreshCatalogue() }
+        launch { sheets.refreshCatalogue() }
+    }
+    LaunchedEffect(citiesRev, sheetsRev, cityLoading, sheetLoading, state.clearingCache) {
+        val loaded = withContext(Dispatchers.IO) {
+            Triple(cities.shelf(), sheets.shelf(), cities.diskBytes() + sheets.diskBytes())
+        }
+        cityItems = loaded.first
+        sheetItems = loaded.second
+        diskBytes = loaded.third
+    }
+
+    val usedLabel = if (diskBytes > 0L) "${formatMb(diskBytes)} in offline packs · up to 96 MB cached" else "Up to 96 MB on this phone"
     Note(
-        state.cacheClearStatus ?: "Up to 96 MB on this phone",
+        state.cacheClearStatus ?: packMessage ?: usedLabel,
         Modifier.testTag("downloaded_data_status"),
     )
     PillAction(
@@ -403,15 +171,63 @@ internal fun DownloadedData(state: WxState, model: WxViewModel) {
     ) {
         confirmClearCache = true
     }
+
+    if (cityItems.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        WebText("City scenes", 16f, weight = 600)
+        Note("Download before a trip so painted cities open offline.")
+        Spacer(Modifier.height(4.dp))
+        for (item in cityItems) {
+            PackShelfRow(
+                item = item,
+                onDownload = {
+                    packMessage = null
+                    scope.launch {
+                        val res = cities.download(item.id)
+                        if (res != Fetched.Here) packMessage = packFailure(item.name, res)
+                    }
+                },
+                onRemove = {
+                    packMessage = null
+                    scope.launch { cities.remove(item.id) }
+                },
+            )
+        }
+    }
+
+    if (sheetItems.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        WebText("Regional landscapes", 16f, weight = 600)
+        Note("Painted woodblock regions outside city skylines.")
+        Spacer(Modifier.height(4.dp))
+        for (item in sheetItems) {
+            PackShelfRow(
+                item = item,
+                onDownload = {
+                    packMessage = null
+                    scope.launch {
+                        val res = sheets.download(item.id)
+                        if (res != Fetched.Here) packMessage = packFailure(item.name, res)
+                    }
+                },
+                onRemove = {
+                    packMessage = null
+                    scope.launch { sheets.remove(item.id) }
+                },
+            )
+        }
+    }
+
     if (confirmClearCache)
         AlertDialog(
             onDismissRequest = { confirmClearCache = false },
             title = { Text("Clear downloaded data?") },
-            text = { Text("Saved weather and map images will need to download again.") },
+            text = { Text("Saved weather, offline scenes, and map images will need to download again.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmClearCache = false
+                        packMessage = null
                         model.clearDownloadedData()
                     },
                     modifier = Modifier.testTag("confirm_clear_downloaded_data"),
@@ -426,6 +242,42 @@ internal fun DownloadedData(state: WxState, model: WxViewModel) {
 }
 
 @Composable
+private fun PackShelfRow(item: PackItem, onDownload: () -> Unit, onRemove: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            WebText(item.name, 15.5f, weight = 540)
+            val detail = when (item.status) {
+                PackStatus.BuiltIn -> "${formatMb(item.bytes)} · built in"
+                PackStatus.Kept -> "${formatMb(item.bytes)} · on this phone"
+                PackStatus.Downloading -> "Downloading ${formatMb(item.bytes)}…"
+                PackStatus.Available -> formatMb(item.bytes)
+            }
+            WebText(detail, 13.5f, color = Wx.colors.inkSoft)
+        }
+        when (item.status) {
+            PackStatus.BuiltIn -> Unit
+            PackStatus.Downloading -> PillAction("Saving…", enabled = false) {}
+            PackStatus.Kept -> PillAction("Remove", Modifier.testTag("remove_pack_${item.id}"), onClick = onRemove)
+            PackStatus.Available -> PillAction("Download", Modifier.testTag("download_pack_${item.id}"), onClick = onDownload)
+        }
+    }
+}
+
+private fun formatMb(bytes: Long): String =
+    if (bytes >= 1_000_000L) String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+    else "${(bytes / 1_000L).coerceAtLeast(1)} KB"
+
+private fun packFailure(name: String, result: Fetched): String = when (result) {
+    Fetched.Offline -> "Offline — couldn't download $name"
+    Fetched.NoRoom -> "Not enough free storage for $name"
+    Fetched.Metered -> "Metered data limit reached for $name"
+    else -> "Couldn't download $name right now"
+}
+
+@Composable
 internal fun Credits() {
     Note(
         "No account and no analytics. Your places and settings stay on this phone and are left out of Android backup."
@@ -434,7 +286,7 @@ internal fun Credits() {
         "Forecasts send coordinates to your weather server. Maps load from their own providers. Background location and notifications stay off until you turn them on in Alerts."
     )
     Note(
-        "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes; Old Standard by Alexey Kryukov, SIL OFL. MapLibre: BSD."
+        "Weather: NOAA. Radar: NOAA and LibreWXR. Map: OpenFreeMap and OpenStreetMap. City scenes: OpenStreetMap contributors, ODbL 1.0. Adapted from SREF Viewer. App: MIT. Typeface: Texturina by Omnibus-Type, SIL OFL, with changes; Old Standard by Alexey Kryukov, SIL OFL. MapLibre: BSD."
     )
 }
 

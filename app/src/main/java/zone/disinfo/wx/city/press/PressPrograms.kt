@@ -401,23 +401,35 @@ void lay(int i, vec2 p, float g, float am, inout vec3 D, inout float un) {
 // the sky and everything that hangs in it ; g its grain
 vec3 sky(vec2 p, float g) {
   float y = p.y, G = .0; vec3 a = skyrow(y-5.), b = skyrow(y+5.); vec3 D = skyrow(y+(g-1.)*22.*step(.0004, abs(a.r-b.r)))*g;
+  // Subtle civil/nautical twilight Belt-of-Venus horizon rose and zenith deepening on clear twilight skies
+  float twi = ss(.02, .22, wx3.w) * (1. - ss(.45, .82, wx3.w)) * (1. - max(wx1.x, wx1.y) * .85);
+  if (twi > .01) {
+    float hy = clamp((y - sky_.x) / max(1., sky_.z - sky_.x), 0., 1.);
+    vec3 belt = mix(vec3(.24, .18, .08), vec3(.06, .16, .14), ss(.55, 1., hy));
+    D = mix(D, D + belt * (.14 * g), twi * ss(.35, .95, hy));
+  }
   float veil = max(wx1.x, wx1.y); float hid = 0.; vec2 lq_ = vec2(p.x*.9+560.+wx3.x*.02*wx2.z, (p.y+(1.-LIDK)*330.+36.)*.72);
+  float mlit = .5 - .5 * cos(6.2831853 * moonp.w);
+  float starK = min(1., wx3.y * (1. + .35 * moonk * (1. - mlit)));
   // 170 to 181: stars the city has cut itself (story.js stars), uneven, three-lobed ; else they are strewn by the grain
-  if (wx3.y > 0. && T(170, 4).z > 0.) {
+  if (starK > 0. && T(170, 4).z > 0.) {
     for (int i = 170; i < 182; i++) {
       vec4 z = T(i, 4);
       if (z.z <= 0.) break;
       vec2 d = p-z.xy; float r = length(d);
       if (r < z.z*1.6) {
         float a = atan(d.y, d.x)+z.x, q = z.z*(.80+.26*cos(3.*a)+.12*cos(5.*a+z.y));
-        D = mix(D, Kmoon, cut(q-r)*wx3.y*(1.-step(length(p-moonp.xy), moonp.z*2.))*z.w);
+        float tw = .88 + .12 * sin(wx3.x * .35 + z.x * 1.7 + float(i) * 2.3);
+        D = mix(D, Kmoon, cut(q-r)*starK*tw*(1.-step(length(p-moonp.xy), moonp.z*2.))*z.w);
       }
     }
-  } else if (wx3.y > 0.) {
+  } else if (starK > 0.) {
     vec2 c = p/vec2(27., 24.), i = floor(c); ivec2 I = ivec2(i); float A = hc(I, 1), B = hc(I, 2), e = hc(I, 3), z = hc(I, 4);
-    if (z < .60*wx3.y*ss(.30, .70, vn(i.x*.33+i.y*.57+2.7)*.6+vn(i.x*.21-i.y*.44+31.)*.4)*ss(sky_.z-40., sky_.z-200., y)) {
+    if (z < .64*starK*ss(.30, .70, vn(i.x*.33+i.y*.57+2.7)*.6+vn(i.x*.21-i.y*.44+31.)*.4)*ss(sky_.z-40., sky_.z-200., y)) {
       vec2 d = (fract(c)-.12-vec2(A, B)*.76)*vec2(27., 24.); float r = .46+.8*e*e*e;
-      float s = cut(r-max(abs(d.x)*.86+abs(d.y)*.5, abs(d.y)*.9))*wx3.y*(1.-step(length(p-moonp.xy), moonp.z*2.)); D = mix(D, Kmoon, s*(.55+.45*e));
+      float tw = .84 + .16 * sin(wx3.x * (.22 + .35 * e) + A * 41. + B * 23.);
+      vec3 skCol = e > .68 ? mix(Kmoon, Kmoon * (A > .5 ? vec3(.94, .98, 1.08) : vec3(1.06, .99, .90)), .45) : Kmoon;
+      float s = cut(r-max(abs(d.x)*.86+abs(d.y)*.5, abs(d.y)*.9))*starK*tw*(1.-step(length(p-moonp.xy), moonp.z*2.)); D = mix(D, skCol, s*(.55+.45*e));
     }
   }
   if (sunk > 0.) {
@@ -425,10 +437,16 @@ vec3 sky(vec2 p, float g) {
     D *= 1.-sunk*(.62*exp(-q*.075)+.16*exp(-q*.016))*(.86+.14*g); D = mix(D, Ksun*min(1., .6+.4*g), s*sunk);
   }
   if (moonp.z > 0.) {
+    float mq = max(0., length(p-moonp.xy)-moonp.z*.85);
+    // Soft phase-weighted lunar atmospheric halo in clear night air
+    D *= 1.-moonk*mlit*(.28*exp(-mq*.085)+.09*exp(-mq*.022))*(.88+.12*g);
     float d = disc(p, moonp.xyz);
     if (d > 0.) {
       vec2 e = (p-moonp.xy)/moonp.z; float ph = moonp.w, x = sqrt(max(0., 1.-e.y*e.y)), lit = ph < .5 ? e.x-x*(1.-4.*ph) : -(e.x-x*(4.*ph-3.));
-      d *= moonk*(ph > .47 && ph < .53 ? 1. : cut(lit*moonp.z)); D = mix(D, Kmoon*g, d);
+      float limb = ph > .47 && ph < .53 ? 1. : cut(lit*moonp.z);
+      // Faint dark-limb earthshine on crescents
+      float shine = max(limb, .065 * (1. - mlit));
+      D = mix(D, Kmoon*g, d*moonk*shine);
     }
   }
   for (int i = 0; i < nc; i++) {

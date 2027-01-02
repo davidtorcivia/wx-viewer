@@ -187,6 +187,12 @@ internal class PaintHatch(val ground: Ground, val far: FloatArray, val areas: Li
         private val whose = IntArray(long)
         /** For each cell after [spread], the one that gave it its distance. */
         private val near = IntArray(size)
+        /** Reusable scratch buffers for [depth], avoiding 9 large array allocations per [PaintHatch.of]. */
+        private val depthD = FloatArray(size)
+        private val depthX = FloatArray(size)
+        private val depthY = FloatArray(size)
+        private var touchMinRow = height
+        private var touchMaxRow = -1
 
         /** [IN] for the cells whose middle lies in one of [areas], [TOUCHED] for those that only an outline runs through; null when there is none. */
         fun lay(areas: List<PaintArea>): ByteArray? {
@@ -194,16 +200,20 @@ internal class PaintHatch(val ground: Ground, val far: FloatArray, val areas: Li
             val turns = BooleanArray(size)
             var some = false
             for (area in areas) {
+                touchMinRow = height
+                touchMaxRow = -1
                 var here = false
                 for (o in area.outlines) if (cross(o, turns, all)) here = true
                 if (!here) continue
                 some = true
-                for (j in 0 until height) {
-                    var odd = false
-                    for (o in j * width until (j + 1) * width) {
-                        if (turns[o]) odd = !odd
-                        turns[o] = false
-                        if (odd) all[o] = IN
+                if (touchMinRow <= touchMaxRow) {
+                    for (j in touchMinRow..touchMaxRow) {
+                        var odd = false
+                        for (o in j * width until (j + 1) * width) {
+                            if (turns[o]) odd = !odd
+                            turns[o] = false
+                            if (odd) all[o] = IN
+                        }
                     }
                 }
             }
@@ -229,6 +239,8 @@ internal class PaintHatch(val ground: Ground, val far: FloatArray, val areas: Li
                     val first = max(0, ceil(min(ay, by)).toInt())
                     val last = min(height - 1, ceil(max(ay, by)).toInt() - 1)
                     if (first <= last) {
+                        if (first < touchMinRow) touchMinRow = first
+                        if (last > touchMaxRow) touchMaxRow = last
                         val slope = (bx - ax) / (by - ay)
                         for (j in first..last) {
                             val at = max(0, ceil((ax + (j - ay) * slope).coerceIn(-1.0, width.toDouble())).toInt())
@@ -308,9 +320,12 @@ internal class PaintHatch(val ground: Ground, val far: FloatArray, val areas: Li
          * between the cells, and the others measure to that very spot; else every pass would lose up to half a cell.
          */
         private fun depth(f: FloatArray) {
-            val d = FloatArray(size) { NEVER }
-            val x = FloatArray(size)
-            val y = FloatArray(size)
+            val d = depthD
+            val x = depthX
+            val y = depthY
+            d.fill(NEVER)
+            x.fill(0f)
+            y.fill(0f)
             for (j in 0 until height) for (i in 0 until width) {
                 val o = j * width + i
                 val w = f[if (i > 0) o - 1 else o]
