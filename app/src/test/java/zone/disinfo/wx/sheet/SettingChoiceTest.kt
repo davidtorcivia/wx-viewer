@@ -123,6 +123,7 @@ class SettingChoiceTest {
         assertEquals("Thibodaux", listOf(1, 2, 12), months(29.80, -90.82))
         assertEquals("Okeechobee", emptyList<Int>(), months(27.24, -80.83))
         assertEquals("Honolulu", emptyList<Int>(), months(21.31, -157.86))
+        assertEquals("Anchorage", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(61.22, -149.90))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -144,6 +145,7 @@ class SettingChoiceTest {
 
     private companion object {
         const val SURE = """
+Anchorage | 61.22 | -149.90 | 30 | alaska
 Red Cloud NE | 40.09 | -98.52 | 520 | plains
 Lincoln NE | 40.81 | -96.70 | 360 | plains
 Omaha NE | 41.26 | -95.94 | 330 | plains
@@ -381,13 +383,34 @@ Bemidji MN | 47.47 | -94.88 | 410 | lakes
 """
 
         const val FAR = """
-Anchorage | 61.22 | -149.90 | 30 | rockies
-Fairbanks | 64.84 | -147.72 | 136 | rockies
+Willow | 61.75 | -150.05 | 67 | alaska
+Homer | 59.64 | -151.55 | 29 | alaska
+Seward | 60.10 | -149.44 | 5 | alaska
+Valdez | 61.13 | -146.35 | 10 | alaska
+Cordova | 60.54 | -145.76 | 10 | alaska
+Tok | 63.34 | -142.99 | 500 | alaska
+Eagle | 64.79 | -141.20 | 270 | alaska
+Bethel | 60.79 | -161.76 | 10 | alaska
+Gambell | 63.78 | -171.74 | 5 | alaska
+Utqiagvik | 71.29 | -156.79 | 3 | alaska
+Adak | 51.88 | -176.65 | 5 | alaska
+Shemya | 52.72 | 174.11 | 30 | alaska
+Yakutat | 59.55 | -139.73 | 10 | northwest
+Skagway | 59.46 | -135.31 | 10 | northwest
+Sitka | 57.05 | -135.33 | 8 | northwest
+Hyder | 55.92 | -130.02 | 10 | northwest
+Prince Rupert | 54.32 | -130.32 | 40 | northwest
+Whitehorse | 60.72 | -135.06 | 640 | rockies
+Dawson | 64.06 | -139.43 | 320 | rockies
+Beaver Creek | 62.38 | -140.87 | 650 | rockies
+Old Crow | 67.57 | -139.83 | 250 | rockies
+Provideniya | 64.42 | -173.23 | 10 | plains
+Fairbanks | 64.84 | -147.72 | 136 | alaska
 Juneau | 58.30 | -134.42 | 17 | northwest
 Ketchikan | 55.34 | -131.65 | 5 | northwest
-Kodiak | 57.79 | -152.41 | 10 | northwest
-Dutch Harbor | 53.89 | -166.54 | 5 | maine
-Nome | 64.50 | -165.41 | 6 | plains
+Kodiak | 57.79 | -152.41 | 10 | alaska
+Dutch Harbor | 53.89 | -166.54 | 5 | alaska
+Nome | 64.50 | -165.41 | 6 | alaska
 Honolulu | 21.31 | -157.86 | 5 | florida
 Hilo | 19.71 | -155.08 | 18 | florida
 San Juan | 18.47 | -66.11 | 8 | florida

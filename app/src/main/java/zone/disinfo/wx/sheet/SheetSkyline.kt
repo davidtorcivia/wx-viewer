@@ -29,6 +29,7 @@ internal object SheetSkyline {
 
     /** x and height of the ridge in dp, as `ridge.line` of lands/gallery/sheet/lands/<land>.json has them. */
     private val LINES = mapOf(
+        "alaska" to intArrayOf(0, 419, 60, 416, 130, 420, 200, 415, 270, 420, 330, 410, 380, 402, 400, 404),
         "appalachia" to intArrayOf(0, 397, 24, 380, 60, 310, 96, 260, 128, 270, 164, 340, 206, 390, 250, 350, 296, 310, 330, 330, 372, 390, 400, 400),
         "california" to intArrayOf(0, 449, 60, 446, 150, 450, 230, 444, 280, 410, 330, 370, 380, 330, 400, 314),
         "florida" to intArrayOf(0, 419, 40, 416, 96, 422, 150, 416, 196, 420, 250, 415, 306, 420, 352, 414, 400, 418),

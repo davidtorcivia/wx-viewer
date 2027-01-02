@@ -1,4 +1,5 @@
 {"format": 2, "sheets": [
+  {"land": "alaska", "bytes": 1866552, "sha256": "fd0ec8a4da3c0489c19b3172a6d6d6ed599673f9ac7d5329e8a888497c8c25ed"},
   {"land": "appalachia", "bytes": 2489752, "sha256": "dfe3ccd5a1806a1b2a1e506da7cd7c21a2e07323ed9364a5993360aaffa34abf"},
   {"land": "california", "bytes": 1519736, "sha256": "d5aa092e9779b5c59adc40bea8080a3e95171187a6edc62d6cb4122fabb196d6"},
   {"land": "florida", "bytes": 2021072, "sha256": "54d1908942ac70ab433e2bdfcc20586dca04523965fe9ac0936044c00b20cb29"},
