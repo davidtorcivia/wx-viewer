@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -749,6 +750,8 @@ class RadarRasterContinuityTest {
             seek(2)
             retain("failed-replacement", Marker.GREEN, green, 2_250, Marker.MAGENTA, greenStamp)
             assertTrue("Failure case must reach the actual HTTP transport", gates[2].requests.get() > 0)
+            // The older weather stays, and the person is told that the newer does not come.
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("radar_error_message").fetchSemanticsNodes().isNotEmpty() }
 
             seek(3)
             retain("stale-request-pending", Marker.GREEN, green, 650, Marker.YELLOW, greenStamp)
@@ -757,6 +760,7 @@ class RadarRasterContinuityTest {
             val cyan = awaitColor("newest-seek", Marker.CYAN, Marker.GREEN)
             val cyanStamp = stamp()
             assertTrue("Newest painted seek must update displayed time", cyanStamp != greenStamp)
+            compose.onNodeWithTag("radar_error_message").assertDoesNotExist()
             assertTrue("Newest seek must remove previous weather", cyan.fraction(Marker.GREEN) < .01)
             gates[3].release.countDown()
             retain("late-stale-response", Marker.CYAN, cyan, 1_250, Marker.YELLOW, cyanStamp)
