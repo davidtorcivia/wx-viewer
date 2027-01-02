@@ -18,7 +18,7 @@ class AppSizeTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), quicks=(), looks=(), settings=(), code=300):
+    def app(self, library, packed=False, types=("arm64-v8a",), cities=(), quicks=(), looks=(), settings=(), dresses=(), code=300):
         path = self.folder / "app.apk"
         with zipfile.ZipFile(path, "w") as out:
             for kind in types:
@@ -34,6 +34,8 @@ class AppSizeTest(unittest.TestCase):
                 out.writestr(f"assets/cities/{name}.quick", os.urandom(weight), zipfile.ZIP_STORED)
             for name, weight in settings:
                 out.writestr(f"assets/sheets/{name}.sheets", os.urandom(weight), zipfile.ZIP_STORED)
+            for name, weight in dresses:
+                out.writestr(f"assets/dresses/{name}.dress", os.urandom(weight), zipfile.ZIP_STORED)
         return path
 
     @staticmethod
@@ -134,6 +136,19 @@ class AppSizeTest(unittest.TestCase):
         path = self.app(b"so", settings=[(f"land{i}", 3_600_000) for i in range(self.too_many(3_600_000, size.SETTINGS_LIMIT) - 1)] + [("heavy", 3_900_000)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("heavy (3,900,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
+
+    def test_dresses_have_limits_of_their_own_and_do_not_count_as_app(self):
+        full = [(f"ny-day{i}", size.DRESS_LIMIT) for i in range(size.DRESSES_LIMIT // size.DRESS_LIMIT)]
+        path = self.app(os.urandom(7_900_000), dresses=full)
+        app = size.measure(path)
+        weight = len(full) * size.DRESS_LIMIT
+        self.assertEqual((weight, path.stat().st_size - weight), (app["parts"]["dresses"], app["installed"]))
+        self.assertAlmostEqual(app["download"], 7_900_000, delta=40_000)
+        self.assertEqual(self.gate(path), 0)
+        self.assertEqual(self.gate(self.app(b"so", dresses=full + [("ny-last", 60_000)])), 1)
+        path = self.app(b"so", dresses=[("ny-halloween", 30_000), ("plains-fourth", 120_001)])
+        self.assertEqual(self.gate(path), 1)
+        self.assertIn("the dress plains-fourth", " ".join(size.faults(size.measure(path))))
 
 
 if __name__ == "__main__":
