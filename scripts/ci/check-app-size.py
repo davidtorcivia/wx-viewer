@@ -29,16 +29,18 @@ from pathlib import Path
 DOWNLOAD_LIMIT = 8_000_000
 INSTALLED_LIMIT = 20_000_000  # It was 16, then 17.5. The owner on 25 December 2026: raise it as needed, the point is to keep things small.
 CITY_LIMIT = 1_000_000
-CITIES_LIMIT = 8_000_000  # It was 5, for five cities. Whose decision this is: docs/app-size.md.
+# The sums of cities, open cities, first pictures and settings hold only the app that has them built in (-Pwx.bundlePlaces=true); every other app has none.
+# The owner on 2 January 2027, for more cities and regions: lift the app limit as needed. The limits of a single file stayed.
+CITIES_LIMIT = 16_000_000  # It was 5, for five cities, then 8. Whose decision this is: docs/app-size.md.
 # The cities laid open, for a quick first picture. The owner on 25 December 2026: lift the limit as needed, the point is to keep things small; on 28 December: dramatically quicker.
 QUICK_LIMIT = 2_500_000
-QUICKS_LIMIT = 16_000_000
+QUICKS_LIMIT = 28_000_000
 # The sharp first pictures of the cities. The owner on 28 December 2026: still too slow to the first picture.
 LOOK_LIMIT = 3_000_000
-LOOKS_LIMIT = 16_000_000
+LOOKS_LIMIT = 32_000_000
 # One setting, and all of them. The director of the pictures has set these; the owner has not said yet whether they hold: docs/app-size.md.
 SETTING_LIMIT = 4_000_000
-SETTINGS_LIMIT = 32_000_000
+SETTINGS_LIMIT = 48_000_000
 
 LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")

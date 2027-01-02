@@ -85,16 +85,16 @@ Written and tested against a server on the test machine, and **switched off** as
 - **Resuming:** what came stays in a `.part` file, and the next request asks for the rest with `Range`. Three tries, then a minute of rest. A host
   without `Range` sends the file anew.
 - **Finishing:** size and SHA-256, then `fsync`, then the new name. A half file never has the name of a pack.
-- **Networks that cost money:** at most 5 MB in 30 days, about five cities, counted by what really came. Clearing data does not give it back.
+- **Networks that cost money:** at most 5 MB in 30 days, counted by what really came. That is five packs, or one or two cities with their `.quick` and `.looks`. These never take what the pack beside them still needs. Clearing data does not give it back.
 - **A file that is gone or too short at the end** is `Interrupted`, not `Damaged`: only all of a pack with another checksum counts against it.
-- **A full phone:** nothing is fetched unless 50 MB stay free. If the disk fills up meanwhile, the beginning is deleted.
+- **A full phone:** nothing is fetched unless 50 MB stay free, neither a pack nor what lies beside it. If the disk fills up meanwhile, the beginning is deleted.
 - **The catalogue:** asked for at most every 6 hours, with its `ETag`. If the answer is not a whole, sound catalogue, the one before stays.
   Nothing signs it: the app trusts whoever holds the address, and still measures every pack.
 
 ## Keeping
 
-At most 12 MB in the app's own files, `files/cities`. If room is needed, the longest unused goes first: replaced versions, then cities of
-no saved place, then those of saved places. The last ones go only for the city on the screen, not for one that was merely added. The city on
+At most 80 MB in the app's own files, `files/cities`: twenty cities of today's weight with their `.quick` and `.looks`, which count and go with their pack. If room is needed, beginnings and what has lost its pack go first, then the longest unused: replaced
+versions, then cities of no saved place, then those of saved places. The last ones go only for the city on the screen and for one that somebody takes from the shelf for a journey, not for one that was merely added. The city on
 the screen never goes. "Clear downloaded data" first breaks off what is being fetched, then empties the store; built-in packs
 stay. Fetching begins again when a place is next shown, refreshed or added.
 
@@ -249,7 +249,7 @@ Chicago likewise on 26 December 2026, thirteen moments at 412 x 892 dp: mean at 
 
 `KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.
-Limits: 1.0 MB a city, 8 MB together. The [size gate](app-size.md) holds them.
+Limits: 1.0 MB a city, 16 MB together. The [size gate](app-size.md) holds them.
 
 ## Hosting on Cloudflare R2 + Worker (`places-host/`)
 
@@ -258,10 +258,13 @@ City packs, `.quick` caches, `.looks` first pictures, and regional `.sheets` fil
 1. **Publish new or updated packs/sheets** with one command (uses Wrangler CLI; never commits secrets or account IDs):
    ```sh
    scripts/places/publish                    # sync changed cities + regions + catalogues to R2
-   scripts/places/publish --city boston      # publish one city (pack + quick + looks + catalogue)
+   scripts/places/publish --city door        # publish one city (pack + quick + looks + catalogue), here Boston
    scripts/places/publish --region plains    # publish one regional sheet + catalogue
+   scripts/places/publish --dry-run          # say what would be done; writes nothing
+   scripts/places/publish --verify           # only read: does the host have all that its lists and the repository name?
    scripts/places/publish --deploy           # also redeploy the Cloudflare Worker
    ```
+   No list goes up that names a file which is neither on the host nor uploaded in the same run ([add a place](ADD_A_PLACE.md)).
 2. **Headers:** immutable binary blobs are served with `Cache-Control: public, max-age=31536000, immutable`, `Accept-Ranges: bytes`, and HTTP `206` Range support; `cities/catalogue.json` and `sheets/catalogue.json` are served with `Cache-Control: public, max-age=300, stale-while-revalidate=3600` and strong `ETag` (`304 Not Modified`).
 3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
 

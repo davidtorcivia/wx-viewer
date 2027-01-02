@@ -65,9 +65,14 @@ class SheetsTest {
         assertEquals("plains", Sheets(::asset).land(39.0, -98.0))
         val good = list("plains", 100)
         assertNotNull(SheetCatalogue.read(good))
+        // As many of the heaviest as there may be in one app, and one more.
+        fun heavy(many: Int) = """{"format": 2, "sheets": [${('a'..'z').take(many).joinToString { entry("$it", SheetCatalogue.MOST) }}]}"""
+        val most = SheetCatalogue.MOST_OF_ALL / SheetCatalogue.MOST
+        assertEquals(most, SheetCatalogue.read(heavy(most))?.entries?.size)
+        assertEquals("a host may have more", most + 1, SheetCatalogue.read(heavy(most + 1), hosted = true)?.entries?.size)
         for (bad in listOf(
             good.replace("\"format\": 2", "\"format\": 3"), good.replace("plains", "../plains"), good.replace("100", "0"), good.replace("100", "4000001"), good.replace("aa", "a"), good.replace("aa", "AA"), good.dropLast(1),
-            """{"format": 2}""", """{"format": 2, "sheets": [${entry("plains", 1)}, ${entry("plains", 1)}]}""", """{"format": 2, "sheets": [${('a'..'i').joinToString { entry("$it", 4_000_000) }}]}""",
+            """{"format": 2}""", """{"format": 2, "sheets": [${entry("plains", 1)}, ${entry("plains", 1)}]}""", heavy(most + 1),
         )) assertNull(bad, SheetCatalogue.read(bad))
     }
 

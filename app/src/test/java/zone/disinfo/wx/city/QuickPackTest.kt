@@ -49,6 +49,8 @@ class QuickPackTest {
             val sha = PackKit.sha(bytes)
             val quick = checkNotNull(QuickPack.of(sha) { file(city).inputStream() }) { "$city.quick is not of this pack: run scripts/places/add" }
             assertEquals(city, CityPack.tableOf(bytes), quick.table())
+            // docs/app-size.md. The gate sees these files only in an app that has them built in; every phone fetches them.
+            assertTrue("$city: ${file(city).length()} bytes", file(city).length() <= 2_500_000)
             CityPack.open(bytes, sha).use { pack ->
                 for ((id, text) in pack.texts()) assertEquals("$city $id", text, quick.text(id))
                 pack.blocks { told ->

@@ -211,6 +211,36 @@ class CityFetcherTest {
         assertEquals("and the next month", Fetched.Here, fetch(packs[0]))
     }
 
+    private fun sidecar(e: CityEntry, size: Int): ByteArray =
+        QuickPack.write(e.sha256, "table", emptyMap(), listOf("a" to bytes(size))).also { server.files["/v/${e.hosted.removeSuffix(".pack")}.quick"] = it }
+
+    private fun fetchBeside(e: CityEntry, by: CityFetcher = fetcher) = runBlocking { by.fetchSidecar(e, QuickPack.ENDING, CityUse(e.city, setOf(e.city)), forShown = true) }
+
+    @Test
+    fun whatMakesAPackQuickLeavesItTheAllowanceItNeeds() {
+        metered = true
+        val e = host(bytes(2_000_000))
+        sidecar(e, 3_100_000)
+        assertFalse("3.1 of 5 MB, and 2 are still to come for the pack", fetchBeside(e))
+        assertEquals(Fetched.Here, fetch(e))
+        val light = host(bytes(1_000_000, 2), "ny")
+        sidecar(light, 1_000_000)
+        assertTrue(fetchBeside(light))
+        assertEquals(Fetched.Here, fetch(light))
+    }
+
+    @Test
+    fun whatMakesAPackQuickComesOnlyIfThereIsRoomForBoth() {
+        val e = host(bytes(300_000))
+        val size = sidecar(e, 200_000).size
+        val tight = store(limit = 300_000L + size - 1)
+        assertFalse(fetchBeside(e, fetcher(tight)))
+        assertEquals(Fetched.Here, fetch(e, by = fetcher(tight)))
+        assertEquals(setOf("la.1.${e.sha256}.pack"), names())
+        assertTrue(fetchBeside(e, fetcher(store(limit = 300_000L + size))))
+        assertEquals(300_000L + size, store.size())
+    }
+
     @Test
     fun whatBrokeOffIsCountedToo() {
         metered = true

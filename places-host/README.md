@@ -14,15 +14,22 @@ python scripts/places/publish.py
 python scripts/places/publish.py --city ny
 python scripts/places/publish.py --region rockies
 
-# Add a brand-new regional sheet directly and publish it in one step
-python scripts/places/publish.py --add-region path/to/alaska.sheets
+# Put a newer sheet of a region into the repository and publish it in one step
+python scripts/places/publish.py --add-region path/to/plains.sheets
 
-# Preview what would be uploaded without modifying R2
+# Preview what would be uploaded; writes nothing, neither to R2 nor to the repository
 python scripts/places/publish.py --dry-run
+
+# Only read: does the host have every file that its lists and the repository name?
+python scripts/places/publish.py --verify
 
 # Also deploy Worker code changes
 python scripts/places/publish.py --deploy
 ```
+
+The catalogues and the manifest always name every city and region of the repository. If one of their files is neither on the host nor part of the run, `publish.py` uploads nothing and prints the command that takes it along.
+
+A brand-new region needs its place in the app first (`SettingChoice.kt`), and no `--bounds`: [docs/ADD_A_PLACE.md](../docs/ADD_A_PLACE.md#a-region).
 
 ## Endpoints
 
@@ -32,5 +39,5 @@ python scripts/places/publish.py --deploy
 | `/cities/catalogue.json` (and `/catalogue.json`) | `max-age=300, stale-while-revalidate=3600` + `ETag` | City catalogue (`format: 1`) |
 | `/cities/<city>.<version>.<sha12>.(pack\|quick\|looks)` | `max-age=31536000, immutable` + `Range` | City pack & companions |
 | `/sheets/catalogue.json` | `max-age=300, stale-while-revalidate=3600` + `ETag` | Region sheets catalogue (`format: 2`) |
-| `/sheets/<land>.<sha12>.sheets` | `max-age=31536000, immutable` + `Range` | Regional land sheet |
+| `/sheets/<land>.<sha12>.sheets`, from the second version on `/sheets/<land>.<version>.<sha12>.sheets` | `max-age=31536000, immutable` + `Range` | Regional land sheet |
 | `/manifest.json` | `max-age=300, stale-while-revalidate=3600` + `ETag` | Combined cities + regions overview |

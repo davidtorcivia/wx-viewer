@@ -36,6 +36,11 @@ class AppSizeTest(unittest.TestCase):
                 out.writestr(f"assets/sheets/{name}.sheets", os.urandom(weight), zipfile.ZIP_STORED)
         return path
 
+    @staticmethod
+    def too_many(weight, limit):
+        """So many of this weight go just over the limit, whatever it is."""
+        return limit // weight + 1
+
     def gate(self, path):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return size.main([str(path)])
@@ -74,7 +79,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertIn("cities laid open", size.table([app]))
         self.assertEqual([], size.faults(app))
         self.assertIn("the open city a", " ".join(size.faults({**app, "quicks": {"a": 2_500_001}})))
-        self.assertIn("all open cities", " ".join(size.faults({**app, "quicks": {str(i): 2_400_000 for i in range(7)}})))
+        self.assertIn("all open cities", " ".join(size.faults({**app, "quicks": {str(i): 2_400_000 for i in range(self.too_many(2_400_000, size.QUICKS_LIMIT))}})))
 
     def test_first_pictures_are_counted_for_themselves_and_have_their_limits(self):
         app = size.measure(self.app(bytes(1000), looks=[("a", 2_900_000)]))
@@ -83,7 +88,7 @@ class AppSizeTest(unittest.TestCase):
         self.assertIn("first pictures of the cities", size.table([app]))
         self.assertEqual([], size.faults(app))
         self.assertIn("the first pictures of a", " ".join(size.faults({**app, "looks": {"a": 3_000_001}})))
-        self.assertIn("all first pictures", " ".join(size.faults({**app, "looks": {str(i): 2_900_000 for i in range(6)}})))
+        self.assertIn("all first pictures", " ".join(size.faults({**app, "looks": {str(i): 2_900_000 for i in range(self.too_many(2_900_000, size.LOOKS_LIMIT))}})))
 
     def test_download_over_the_limit_fails(self):
         self.assertEqual(self.gate(self.app(os.urandom(7_900_000))), 0)
@@ -97,12 +102,13 @@ class AppSizeTest(unittest.TestCase):
         self.assertEqual(self.gate(self.app(b"so", types=())), 1)
 
     def test_cities_have_limits_of_their_own_and_do_not_count_as_app(self):
-        eight = [(name, 1_000_000) for name in "abcdefgh"]
-        path = self.app(os.urandom(7_900_000), cities=eight)
+        # As many as there may be.
+        full = [(f"city{i}", size.CITY_LIMIT) for i in range(size.CITIES_LIMIT // size.CITY_LIMIT)]
+        path = self.app(os.urandom(7_900_000), cities=full)
         app = size.measure(path)
-        self.assertEqual(app["installed"], path.stat().st_size - 8_000_000)
+        self.assertEqual(app["installed"], path.stat().st_size - size.CITIES_LIMIT)
         self.assertAlmostEqual(app["download"], 7_900_000, delta=20_000)
-        self.assertEqual(app["parts"]["cities"], 8_000_000)
+        self.assertEqual(app["parts"]["cities"], size.CITIES_LIMIT)
         self.assertEqual(self.gate(path), 0)
 
     def test_one_city_over_its_limit_fails(self):
@@ -111,21 +117,21 @@ class AppSizeTest(unittest.TestCase):
         self.assertIn("great", " ".join(size.faults(size.measure(path))))
 
     def test_all_cities_over_their_limit_fail_and_the_heaviest_is_named(self):
-        path = self.app(b"so", cities=[(name, 900_000) for name in "abcdefgh"] + [("heavy", 950_000)])
+        path = self.app(b"so", cities=[(f"city{i}", 900_000) for i in range(self.too_many(900_000, size.CITIES_LIMIT) - 1)] + [("heavy", 950_000)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("heavy (950,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
 
     def test_settings_have_limits_of_their_own_and_do_not_count_as_app_or_cities(self):
-        path = self.app(os.urandom(7_900_000), cities=[("one", 1_000_000)], settings=[(name, 4_000_000) for name in "abcdefgh"])
+        path = self.app(os.urandom(7_900_000), cities=[("one", 1_000_000)], settings=[(f"land{i}", size.SETTING_LIMIT) for i in range(size.SETTINGS_LIMIT // size.SETTING_LIMIT)])
         app = size.measure(path)
-        self.assertEqual(app["installed"], path.stat().st_size - 33_000_000)
+        self.assertEqual(app["installed"], path.stat().st_size - 1_000_000 - size.SETTINGS_LIMIT)
         self.assertAlmostEqual(app["download"], 7_900_000, delta=30_000)
-        self.assertEqual(app["parts"]["settings"], 32_000_000)
+        self.assertEqual(app["parts"]["settings"], size.SETTINGS_LIMIT)
         self.assertEqual(self.gate(path), 0)
         path = self.app(b"so", settings=[("small", 10), ("great", 4_000_001)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("the setting great", " ".join(size.faults(size.measure(path))))
-        path = self.app(b"so", settings=[(name, 3_600_000) for name in "abcdefgh"] + [("heavy", 3_900_000)])
+        path = self.app(b"so", settings=[(f"land{i}", 3_600_000) for i in range(self.too_many(3_600_000, size.SETTINGS_LIMIT) - 1)] + [("heavy", 3_900_000)])
         self.assertEqual(self.gate(path), 1)
         self.assertIn("heavy (3,900,000 bytes) is the heaviest", " ".join(size.faults(size.measure(path))))
 

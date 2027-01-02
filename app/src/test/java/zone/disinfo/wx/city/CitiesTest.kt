@@ -108,7 +108,7 @@ class CitiesTest {
                 for (l in p.licences) assertTrue("$l", l.what in licences && l.licence in licences)
             }
         }
-        assertTrue(catalogue.entries.sumOf { it.bytes } <= 8_000_000)
+        assertTrue(catalogue.entries.sumOf { it.bytes } <= 16_000_000)
     }
 
     @Test
@@ -311,6 +311,24 @@ class CitiesTest {
         cities(hosted = true).look(inTheEast, listOf(inTheWest, inTheEast, place("nowhere", 0.0, 0.0)))
         settle()
         assertEquals(listOf("catalogue", "east", "west"), server.asked.map { it.path.substringAfter('/').substringBefore('.') })
+    }
+
+    /** He is at home and takes a city for a journey, and there is not room for everything. */
+    @Test
+    fun whatIsTakenFromTheShelfDoesNotPushOutWhatIsShown() = runBlocking {
+        val packs = listOf("west" to west, "east" to east, "far" to ""","lat":-40,"lon":100,"km":50""")
+        val list = catalogue(*packs.map { (c, at) -> line(toy(c), c, 1, at) }.toTypedArray())
+        hosts("catalogue.json" to list, *packs.map { (c, _) -> "$c.1.#.pack" to toy(c) }.toTypedArray())
+        val small = CityStore(folder, limit = packs.sumOf { toy(it.first).size } + list.size + 50L - toy("east").size, free = { 1_000_000_000L })
+        val cities = Cities(::open, small, CityFetcher("https://packs.test", small, object : CityNetwork {
+            override fun isOnline() = true
+            override fun isMetered() = false
+        }, server.client(), pause = {}), scope)
+        cities.look(inTheWest, listOf(inTheEast))
+        settle()
+        assertEquals(listOf(1, 1, 0), packs.map { small.of(it.first).size })
+        assertEquals(Fetched.Here, cities.download("far"))
+        assertEquals("the one on the screen has been here longest, and stays", listOf(1, 0, 1), packs.map { small.of(it.first).size })
     }
 
     @Test

@@ -78,12 +78,13 @@ internal class CityFetcher(
 
     /**
      * Best-effort fetch of an optional `.quick` or `.looks` sidecar for a hosted `kit` city pack.
-     * Validated by parent pack SHA-256 + CRC32 in [QuickPack.of]; failure never blocks the pack itself.
+     * Validated by parent pack SHA-256 + CRC32 in [QuickPack.of]; failure never blocks the pack itself, and it takes neither the
+     * room nor the allowance that the pack still needs.
      */
-    suspend fun fetchSidecar(entry: CityEntry, suffix: String, allowMetered: Boolean = false): Boolean {
+    suspend fun fetchSidecar(entry: CityEntry, suffix: String, use: CityUse, forShown: Boolean, allowMetered: Boolean = false): Boolean {
         if (store.hasSidecar(entry, suffix)) return true
         val remote = "${entry.city}.${entry.version}.${entry.sha256.take(12)}$suffix"
-        if ((!allowMetered && resting(remote)) || !network.isOnline() || (!allowMetered && !mayTake(1))) return false
+        if ((!allowMetered && resting(remote)) || !network.isOnline() || (!allowMetered && !mayTakeBeside(entry, 1))) return false
         return try {
             val bytes = http.load("$address/$remote", totalTimeoutMs = 45_000) { reply ->
                 if (reply.code != 200) {
@@ -91,7 +92,7 @@ internal class CityFetcher(
                     return@load ByteArray(0)
                 }
                 val told = reply.header("Content-Length")?.trim()?.toLongOrNull()
-                if (told != null && (told !in 1..MAX_SIDECAR_BYTES || (!allowMetered && !mayTake(told.toInt())))) {
+                if (told != null && (told !in 1..MAX_SIDECAR_BYTES || (!allowMetered && !mayTakeBeside(entry, told.toInt())) || !store.makeRoomBeside(entry, told, use, forShown))) {
                     reply.body.close()
                     return@load ByteArray(0)
                 }
@@ -108,7 +109,7 @@ internal class CityFetcher(
                 out.toByteArray()
             }
             if (bytes.isNotEmpty()) spend(bytes.size)
-            if (bytes.isNotEmpty() && store.keepSidecar(entry, suffix, bytes)) true
+            if (bytes.isNotEmpty() && store.keepSidecar(entry, suffix, bytes, use, forShown)) true
             else {
                 rest(remote)
                 false
@@ -143,7 +144,7 @@ internal class CityFetcher(
                 Finished.Right -> return Fetched.Here
                 // All of it came, and then it was not there: somebody took the file away. The pack is not to blame.
                 Finished.Short -> return Fetched.Interrupted
-                Finished.Wrong -> Unit
+                Finished.Wrong, Finished.Foreign -> Unit
             }
             // Perhaps only the beginning from an earlier time was spoilt. A pack that came in one piece was not.
             if (begun == 0 || ++tries >= TRIES) {
@@ -288,6 +289,9 @@ internal class CityFetcher(
 
     private fun mayTake(bytes: Int): Boolean = !network.isMetered() || spent().second + bytes <= METERED
 
+    /** For what lies beside a pack. The pack comes at the same time and is counted only when it is here. */
+    private fun mayTakeBeside(entry: CityEntry, bytes: Int): Boolean = mayTake(bytes + if (store.has(entry)) 0 else entry.bytes)
+
     private fun spend(bytes: Int) {
         if (bytes <= 0 || !network.isMetered()) return
         val (since, before) = spent()
@@ -295,7 +299,7 @@ internal class CityFetcher(
     }
 
     companion object {
-        /** In 30 days, over networks that may cost money: about five cities. */
+        /** In 30 days, over networks that may cost money: the packs of five cities or more, or one or two with all that lies beside them. */
         const val METERED = 5_000_000L
         const val MONTH = 30 * 24 * 3_600_000L
         const val CATALOGUE_AGE = 6 * 3_600_000L

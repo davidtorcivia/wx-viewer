@@ -19,11 +19,14 @@ internal enum class Finished {
     Wrong,
     /** It is not all there, or gone: that says nothing about the pack. */
     Short,
+    /** It is the right one, and this app cannot read it. */
+    Foreign,
 }
 
 /**
- * The fetched packs in [folder], at most [limit] bytes together. A pack lies here under the name of its whole checksum, and
- * only after that has been found right, so a file that is half there is never taken for a pack. Not for the main thread.
+ * The fetched packs in [folder], at most [limit] bytes together with what lies beside them. A pack lies here under the name of its
+ * whole checksum, and only after that has been found right, so a file that is half there is never taken for a pack. Its `.quick` and
+ * `.looks` have the same name with another ending, and go when it goes. Not for the main thread.
  */
 internal class CityStore(
     private val folder: File,
@@ -32,7 +35,10 @@ internal class CityStore(
     private val free: () -> Long = { roomAt(folder) },
     private val write: (File, Boolean) -> OutputStream = ::FileOutputStream,
 ) {
-    class Stored(val file: File, val city: String, val version: Int, val sha256: String)
+    class Stored(val file: File, val city: String, val version: Int, val sha256: String) {
+        /** What the pack and the files beside it are called, without the ending. */
+        val stem: String get() = "$city.$version.$sha256"
+    }
 
     @Volatile private var knownLengths: Map<String, Long>? = null
 
@@ -51,6 +57,8 @@ internal class CityStore(
     private fun file(entry: CityEntry) = File(folder, name(entry) + PACK)
     private fun part(entry: CityEntry) = File(folder, name(entry) + PART)
     private fun bad(entry: CityEntry) = File(folder, name(entry) + BAD)
+    /** The pack and what lies beside it. */
+    private fun together(pack: Stored): List<File> = listOf(pack.file) + BESIDE.map { File(folder, pack.stem + it) }.filter { it.exists() }
     private fun sidecarFile(city: String, version: Int, sha256: String, suffix: String) = File(folder, "$city.$version.$sha256$suffix")
 
     @Synchronized
@@ -65,19 +73,27 @@ internal class CityStore(
         return opened
     }
 
-    /** Atomically stores a validated sidecar (`.quick` or `.looks`) for [entry]; returns true if kept. */
+    /**
+     * Room for a sidecar of [entry] of so many [bytes], as [makeRoom] makes it. What is still to come of the pack itself is counted
+     * too: what only makes it quicker must not take its place.
+     */
     @Synchronized
-    fun keepSidecar(entry: CityEntry, suffix: String, bytes: ByteArray): Boolean {
-        if (bytes.isEmpty()) return false
+    fun makeRoomBeside(entry: CityEntry, bytes: Long, use: CityUse, evenSaved: Boolean): Boolean {
+        val rest = if (has(entry)) 0 else (entry.bytes - part(entry).length()).coerceAtLeast(0)
+        return makeRoom(bytes + rest, use.shown, use.saved, evenSaved, keep = entry)
+    }
+
+    /** Atomically stores a validated sidecar (`.quick` or `.looks`) for [entry] if there is room for it; returns true if kept. */
+    @Synchronized
+    fun keepSidecar(entry: CityEntry, suffix: String, bytes: ByteArray, use: CityUse, evenSaved: Boolean): Boolean {
+        // Looked at before anything is thrown out for it.
+        if (bytes.isEmpty() || QuickPack.of(entry.sha256) { bytes.inputStream() } == null) return false
+        if (!makeRoomBeside(entry, bytes.size.toLong(), use, evenSaved)) return false
         val target = sidecarFile(entry.city, entry.version, entry.sha256, suffix)
         val tmp = File(folder, "${name(entry)}$suffix$TEMPORARY")
         return try {
             folder.mkdirs()
             write(tmp, false).use { it.write(bytes) }
-            if (QuickPack.of(entry.sha256) { tmp.inputStream().buffered() } == null) {
-                tmp.delete()
-                return false
-            }
             tmp.setLastModified(now())
             if (!replaceFile(tmp, target)) {
                 tmp.delete()
@@ -109,8 +125,7 @@ internal class CityStore(
     /** Removes all fetched packs and sidecars for [city] from disk. */
     @Synchronized
     fun dropCity(city: String) {
-        for (p in of(city)) drop(p)
-        files().filter { it.name.startsWith("$city.") && (it.name.endsWith(PART) || it.name.endsWith(BAD)) }.forEach { it.delete() }
+        files().filter { OURS.matchEntire(it.name)?.groupValues?.get(1) == city }.forEach { it.delete() }
         invalidateIndex()
     }
 
@@ -130,8 +145,7 @@ internal class CityStore(
             null
         }
         if (bytes == null || sha256(bytes) != pack.sha256) {
-            pack.file.delete()
-            invalidateIndex()
+            drop(pack)
             return null
         }
         pack.file.setLastModified(now())
@@ -140,9 +154,7 @@ internal class CityStore(
 
     @Synchronized
     fun drop(pack: Stored) {
-        pack.file.delete()
-        sidecarFile(pack.city, pack.version, pack.sha256, QuickPack.ENDING).delete()
-        sidecarFile(pack.city, pack.version, pack.sha256, QuickPack.LOOKS).delete()
+        together(pack).forEach { it.delete() }
         invalidateIndex()
     }
 
@@ -162,27 +174,35 @@ internal class CityStore(
 
     /**
      * Makes room for [bytes] more by throwing out the longest unused: first what a newer version has replaced, then cities of
-     * no saved place, then those of [saved] ones, but these only if [evenSaved]. The city [shown] always stays. False if that
-     * is not enough, or if the phone itself is too full; then nothing has been thrown out.
+     * no saved place, then those of [saved] ones, but these only if [evenSaved]. A city goes with all that lies beside it. The city
+     * [shown] always stays, and so does what is here of [keep], for which the room is. False if that is not enough, or if the phone
+     * itself is too full; then nothing has been thrown out.
      */
     @Synchronized
     fun makeRoom(bytes: Long, shown: String?, saved: Set<String>, evenSaved: Boolean, keep: CityEntry? = null): Boolean {
         val packs = stored()
         val newest = packs.groupBy { it.city }.mapValues { (_, all) -> all.maxOf { it.version } }
-        val kept = keep?.let(::part)
-        // Beginnings of other packs are worth less than any whole one.
-        val rest = files().filter { it.name.endsWith(PART) && it != kept }
-        val order = rest + packs.filter { it.city != shown }
+        val coming = writing.filter { it != keep }
+        val busy = (coming + listOfNotNull(keep)).mapTo(HashSet(), ::name)
+        val whole = packs.mapTo(HashSet()) { it.stem }
+        // Beginnings of other packs, and what lay beside a pack that is not here, are worth less than any whole one.
+        val rest = files().filter { f ->
+            val stem = f.name.substringBeforeLast('.')
+            f.name.endsWith(TEMPORARY) || stem !in busy && (f.name.endsWith(PART) || stem !in whole && BESIDE.any(f.name::endsWith))
+        }
+        val order = rest.map(::listOf) + packs.filter { it.city != shown && it.stem !in busy }
             .map { it to if (it.version < newest.getValue(it.city)) 0 else if (it.city in saved) 2 else 1 }
             .filter { it.second < 2 || evenSaved }
             .sortedWith(compareBy({ it.second }, { it.first.file.lastModified() }))
-            .map { it.first.file }
-        var over = maxOf(size() + bytes - limit, bytes + RESERVE - free())
+            .map { together(it.first) }
+        // What is just being written beside this will be as large as it was told to be.
+        val more = bytes + coming.sumOf { (it.bytes - part(it).length()).coerceAtLeast(0) }
+        var over = maxOf(size() + more - limit, more + RESERVE - free())
         val out = ArrayList<File>()
-        for (f in order) {
+        for (files in order) {
             if (over <= 0) break
-            out += f
-            over -= f.length()
+            out += files
+            over -= files.sumOf { it.length() }
         }
         if (over > 0) return false
         out.forEach { it.delete() }
@@ -190,15 +210,23 @@ internal class CityStore(
         return true
     }
 
-    /** Throws out what nobody can use any more: replaced packs, and beginnings and marks of packs that [catalogue] does not name. */
+    /** The packs that somebody has open to write. */
+    private val writing = HashSet<CityEntry>()
+
+    /**
+     * Throws out what nobody can use any more: replaced packs, beginnings and marks of packs that [catalogue] does not name, and what
+     * lies beside a pack that is neither named nor here.
+     */
     @Synchronized
     fun tidy(catalogue: CityCatalogue, shown: String?) {
         val names = catalogue.entries.mapTo(HashSet()) { name(it) }
         val packs = stored()
         for (p in packs) if (p.city != shown && packs.any { it.city == p.city && it.version > p.version }) drop(p)
+        val here = stored().mapTo(HashSet()) { it.stem }
         for (f in files()) {
             val stem = f.name.removeSuffix(PART).removeSuffix(BAD).removeSuffix(TEMPORARY).removeSuffix(QuickPack.ENDING).removeSuffix(QuickPack.LOOKS)
-            if (stem != f.name && stem !in names) f.delete()
+            // An older pack that is still shown until the new one has come keeps what makes it quick.
+            if (stem != f.name && stem !in names && !(stem in here && BESIDE.any(f.name::endsWith))) f.delete()
         }
         invalidateIndex()
     }
@@ -242,6 +270,7 @@ internal class CityStore(
                 out?.close()
                 out = write(part(entry), from > 0)
                 opened = true
+                writing += entry
                 openedAt = clearEpoch
                 size = from.toLong()
             }
@@ -263,6 +292,7 @@ internal class CityStore(
                 // What is missing is found when the pack is checked.
             }
             out = null
+            if (opened) writing -= entry
             if (opened && openedAt != clearEpoch) part(entry).delete()
         }
 
@@ -317,8 +347,11 @@ internal class CityStore(
     }
 
     companion object {
-        /** Fits all hosted cities plus their .quick and .looks sidecars comfortably on device once fetched. */
-        const val MAX_BYTES = 64_000_000L
+        /**
+         * Twenty cities of today's weight with all that lies beside them, 3.7 MB each; and as many as the repository may hold at all
+         * (16 MB of packs, 28 of `.quick`, 32 of `.looks`: docs/app-size.md). Only somebody who keeps nearly all of them gets there.
+         */
+        const val MAX_BYTES = 80_000_000L
         /** This much of the phone's storage is left to others. */
         const val RESERVE = 50_000_000L
         const val CONDEMNED = 24 * 3_600_000L
@@ -327,7 +360,10 @@ internal class CityStore(
         private const val PART = ".part"
         private const val BAD = ".bad"
         private const val TEMPORARY = ".tmp"
+        private val BESIDE = listOf(QuickPack.ENDING, QuickPack.LOOKS)
         private val NAME = Regex("([a-z0-9_-]{1,32})\\.(\\d{1,9})\\.([0-9a-f]{64})\\.pack")
+        /** Anything that belongs to one city, whatever its ending. */
+        private val OURS = Regex("([a-z0-9_-]{1,32})\\.\\d{1,9}\\.[0-9a-f]{64}\\..+")
 
         /** The free bytes where [folder] is or will be: of a folder that is not there yet, the system says 0. */
         private fun roomAt(folder: File): Long = generateSequence(folder.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0

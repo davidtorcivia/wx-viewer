@@ -71,6 +71,8 @@ internal class Cities(
 
     private val wish = AtomicReference<Wish?>(null)
     private val turn = Mutex()
+    /** Who was in front of the screen last: what he looks at must not go for what he takes from the shelf. */
+    @Volatile private var lastUse = CityUse(null, emptySet())
     /** Held while the store is emptied; nobody begins to fetch meanwhile. */
     private val clearing = Mutex()
     /** The checksums of packs that broke while they were read. What is built in would come again and again otherwise. */
@@ -106,17 +108,19 @@ internal class Cities(
         val shown = wished.shown?.let(catalogue::near)
         val saved = wished.saved.mapNotNull(catalogue::near).distinct()
         val use = CityUse(shown?.city, saved.mapTo(HashSet()) { it.city })
+        lastUse = use
         store.tidy(catalogue, shown?.city)
         for (entry in (listOfNotNull(shown) + saved).distinct()) {
             if (changed()) return
+            val forShown = entry == shown
             if (!entry.readable || entry.version <= builtIn(entry.city) || entry.sha256 in broken) continue
             val isKit = entry.kind == zone.disinfo.wx.city.press.CityNumbers.KIND
             if (store.has(entry)) {
                 // Backfill missing .looks / .quick accelerators for already-cached kit cities.
                 if (isKit && (!store.hasSidecar(entry, QuickPack.LOOKS) || !store.hasSidecar(entry, QuickPack.ENDING))) {
                     coroutineScope {
-                        val looks = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS) }
-                        val quick = async { fetcher.fetchSidecar(entry, QuickPack.ENDING) }
+                        val looks = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS, use, forShown) }
+                        val quick = async { fetcher.fetchSidecar(entry, QuickPack.ENDING, use, forShown) }
                         if (looks.await() || quick.await()) news.update { it + 1 }
                     }
                 }
@@ -126,9 +130,9 @@ internal class Cities(
             // opens immediately with HD first pictures and 60x faster zlib plane decoding.
             val arrivedPack = if (isKit) {
                 coroutineScope {
-                    val packJob = async { fetcher.fetch(entry, use, forShown = entry == shown) }
-                    val looksJob = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS) }
-                    val quickJob = async { fetcher.fetchSidecar(entry, QuickPack.ENDING) }
+                    val packJob = async { fetcher.fetch(entry, use, forShown) }
+                    val looksJob = async { fetcher.fetchSidecar(entry, QuickPack.LOOKS, use, forShown) }
+                    val quickJob = async { fetcher.fetchSidecar(entry, QuickPack.ENDING, use, forShown) }
                     val res = packJob.await()
                     if (res == Fetched.Here) {
                         // Let .quick / .looks finish alongside .pack before signalling arrival so open() sees them on the first read.
@@ -142,7 +146,7 @@ internal class Cities(
                     }
                 }
             } else {
-                fetcher.fetch(entry, use, forShown = entry == shown) == Fetched.Here
+                fetcher.fetch(entry, use, forShown) == Fetched.Here
             }
             if (arrivedPack) news.update { it + 1 }
         }
@@ -198,13 +202,13 @@ internal class Cities(
         activeDownloads.update { it + city }
         try {
             clearing.withLock { }
-            val use = CityUse(city, setOf(city))
+            val use = lastUse.run { copy(saved = saved + city) }
             val isKit = entry.kind == zone.disinfo.wx.city.press.CityNumbers.KIND
             val res = if (isKit) {
                 coroutineScope {
                     val packJob = async { activeFetcher.fetch(entry, use, forShown = true, allowMetered = true) }
-                    val looksJob = async { activeFetcher.fetchSidecar(entry, QuickPack.LOOKS, allowMetered = true) }
-                    val quickJob = async { activeFetcher.fetchSidecar(entry, QuickPack.ENDING, allowMetered = true) }
+                    val looksJob = async { activeFetcher.fetchSidecar(entry, QuickPack.LOOKS, use, forShown = true, allowMetered = true) }
+                    val quickJob = async { activeFetcher.fetchSidecar(entry, QuickPack.ENDING, use, forShown = true, allowMetered = true) }
                     val r = packJob.await()
                     if (r == Fetched.Here) {
                         looksJob.await()

@@ -63,9 +63,13 @@ internal class SheetStore(
     @Synchronized
     fun has(entry: SheetEntry): Boolean = lengths()[stem(entry) + EXT] == entry.bytes.toLong()
 
+    /** Whether there is any sheet of [land] here, the one that the catalogue names or the one before it. */
+    @Synchronized
+    fun hasAny(land: String): Boolean = lengths().any { (name, length) -> length > 0 && NAME.matchEntire(name)?.groupValues?.get(1) == land }
+
     /** Stored copies of [land], newest version first. */
     @Synchronized
-    fun of(land: String): List<Stored> = stored().filter { it.land == land }.sortedByDescending { it.version }
+    fun of(land: String): List<Stored> = stored().filter { it.land == land }.sortedWith(compareBy({ -it.version }, { -it.file.lastModified() }))
 
     /** Reads and checksum-verifies [sheet]; corrupt files are deleted immediately. */
     @Synchronized
@@ -108,7 +112,7 @@ internal class SheetStore(
         val sheets = stored()
         val newest = sheets.groupBy { it.land }.mapValues { (_, all) -> all.maxOf { it.version } }
         val kept = keep?.let(::part)
-        val partials = files().filter { it.name.endsWith(PART) && it != kept }
+        val partials = files().filter { it.name.endsWith(PART) && it != kept || it.name.endsWith(TMP) }
         val order = partials + sheets.filter { it.land != shown }
             .map { it to if (it.version < newest.getValue(it.land)) 0 else if (it.land in saved) 2 else 1 }
             .filter { it.second < 2 || evenSaved }
@@ -127,11 +131,18 @@ internal class SheetStore(
         return true
     }
 
+    /**
+     * Leaves one sheet of each land: the one that [catalogue] names, or, until that has come, the newest of those before it. A new sheet
+     * may have the same version as the old one, so the checksum says which it is. Beginnings and marks of others go too.
+     */
     @Synchronized
-    fun tidy(catalogue: SheetCatalogue, shown: String?) {
+    fun tidy(catalogue: SheetCatalogue) {
         val stems = catalogue.entries.mapTo(HashSet()) { stem(it) }
-        val sheets = stored()
-        for (s in sheets) if (s.land != shown && sheets.any { it.land == s.land && it.version > s.version }) s.file.delete()
+        for (land in stored().map { it.land }.distinct()) {
+            val all = of(land)
+            val best = all.find { it.file.name.removeSuffix(EXT) in stems } ?: all.first()
+            for (s in all) if (s !== best) s.file.delete()
+        }
         for (f in files()) {
             val s = f.name.removeSuffix(PART).removeSuffix(BAD).removeSuffix(TMP)
             if (s != f.name && s !in stems) f.delete()
@@ -204,19 +215,24 @@ internal class SheetStore(
         }
     }
 
+    /** Puts a fetched sheet in the place of the one before it, but only if [reads] can read it: one from a later time must not cost the phone the picture that it has. */
     @Synchronized
-    fun finish(entry: SheetEntry): Finished {
+    fun finish(entry: SheetEntry, reads: (ByteArray) -> Boolean = { true }): Finished {
         val p = part(entry)
         try {
+            val bytes = if (p.length() == entry.bytes.toLong()) p.readBytes() else null
             val status = when {
-                p.length() != entry.bytes.toLong() -> Finished.Short
-                CityStore.sha256(p.readBytes()) != entry.sha256 -> Finished.Wrong
+                bytes == null -> Finished.Short
+                CityStore.sha256(bytes) != entry.sha256 -> Finished.Wrong
+                !reads(bytes) -> Finished.Foreign
                 else -> Finished.Right
             }
             if (status != Finished.Right) return status.also { p.delete() }
             FileOutputStream(p, true).use { it.fd.sync() }
             p.setLastModified(now())
             if (!CityStore.replaceFile(p, file(entry))) throw StorageRefused()
+            // The one before it has served until now. Whoever shows it has read all of it long ago.
+            for (s in of(entry.land)) if (s.file != file(entry)) s.file.delete()
             invalidateIndex()
             return Finished.Right
         } catch (e: IOException) {
@@ -245,8 +261,8 @@ internal class SheetStore(
     }
 
     companion object {
-        /** Fits all eleven regional land sheets plus room for newly added regions. */
-        const val MAX_BYTES = 48_000_000L
+        /** Fifteen lands of the most that one may weigh, and one more that is just coming in the place of an older one. */
+        const val MAX_BYTES = 64_000_000L
         const val RESERVE = 50_000_000L
         const val CONDEMNED = 24 * 3_600_000L
         const val ALLOWANCE = "allowance"

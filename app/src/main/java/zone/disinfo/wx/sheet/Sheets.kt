@@ -49,7 +49,7 @@ internal object SheetHost {
 /**
  * The door to regional land sheets — seamlessly reads built-in assets when bundled, or fetches
  * and caches content-addressed `.sheets` on demand from Cloudflare R2 ([SheetHost.ADDRESS]).
- * Supports both static US regions ([SettingChoice]) and dynamically hosted bounding-box regions.
+ * Which land a place has, [SettingChoice] says; a bounding box from the host counts only for a land that it does not know.
  */
 internal class Sheets(
     private val built: (String) -> InputStream,
@@ -71,8 +71,15 @@ internal class Sheets(
 
     private val wish = AtomicReference<Wish?>(null)
     private val turn = Mutex()
+    /** Who was in front of the screen last: what he looks at must not go for what he takes from the shelf. */
+    @Volatile private var lastUse = CityUse(null, emptySet())
     private val clearing = Mutex()
+
+    /** The checksums of sheets that could not be shown since the app started. Not the lands: another sheet of the same land may be good. */
     private val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** The checksum of the sheet that was opened last for a land. */
+    private val openedLast = ConcurrentHashMap<String, String>()
     private val fetching: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val builtInKnown = ConcurrentHashMap<String, Boolean>()
 
@@ -86,19 +93,38 @@ internal class Sheets(
 
     val catalogue: SheetCatalogue get() = fetcher?.catalogue()?.let(own::with) ?: own
 
-    /** The region for ([lat], [lon]), checking dynamic hosted bounds first and then [SettingChoice]. */
+    /** The region for ([lat], [lon]): one that only the host knows, if its box holds the place, and otherwise what [SettingChoice] says. */
     fun land(lat: Double, lon: Double): String? {
         val cat = catalogue
-        val dynamic = cat.matching(lat, lon)?.land?.takeIf { it !in broken }
+        val dynamic = cat.matching(lat, lon, except = KNOWN)?.takeIf { !isLost(it) }?.land
         if (dynamic != null) return dynamic
         val chosen = SettingChoice.of(lat, lon).land
-        return chosen.takeIf { cat[it] != null && it !in broken }
+        return chosen.takeIf { cat[it]?.let { entry -> !isLost(entry) } == true }
     }
 
-    /** True if [land] is currently being fetched from Cloudflare (or queued for fetch) rather than absent. */
-    fun isPending(land: String): Boolean = fetcher != null && land !in broken && catalogue[land]?.let { entry ->
-        !isBuiltIn(entry) && store?.has(entry) != true
-    } == true
+    /** Whether there is anything of the land of [entry] to show, be it a sheet from before the one that the list names. */
+    private fun hasSomething(entry: SheetEntry): Boolean =
+        store?.hasAny(entry.land) == true || isBuiltInGood(entry)
+
+    private fun isBuiltInGood(entry: SheetEntry): Boolean = isBuiltIn(entry) && (own[entry.land] ?: entry).sha256 !in broken
+
+    /** Nothing to show, and the sheet that the list names is no good: the place has the plain page until the list names another. */
+    private fun isLost(entry: SheetEntry): Boolean =
+        (entry.sha256 in broken || store != null && !store.hasAny(entry.land) && store.isCondemned(entry)) && !hasSomething(entry)
+
+    /**
+     * True if nothing of [land] can be shown yet, because it is being fetched from Cloudflare (or queued for fetch). While only a newer
+     * sheet is on its way, the one before it is shown.
+     */
+    fun isPending(land: String): Boolean = fetcher != null && catalogue[land]?.let { !hasSomething(it) && !isLost(it) } == true
+
+    /** The checksum of the sheet that a picture of [land] opened now would show; null if there is none. */
+    fun standing(land: String): String? {
+        val entry = catalogue[land] ?: return null
+        val kept = store?.of(land).orEmpty()
+        return (kept.find { it.sha256 == entry.sha256 } ?: kept.firstOrNull()?.takeIf { !isBuiltInGood(entry) })?.sha256
+            ?: (own[land] ?: entry).sha256.takeIf { isBuiltInGood(entry) }
+    }
 
     /** Prefetches the regional sheet for [shown] first, then [saved] places, in the background. */
     fun look(shown: Place?, saved: List<Place>) {
@@ -123,15 +149,16 @@ internal class Sheets(
         val shown = wished.shown?.let(::entryFor)
         val saved = wished.saved.mapNotNull(::entryFor).distinct()
         val use = CityUse(shown?.land, saved.mapTo(HashSet()) { it.land })
-        store.tidy(cat, shown?.land)
+        lastUse = use
+        store.tidy(cat)
         for (entry in (listOfNotNull(shown) + saved).distinct()) {
             if (changed()) return
-            if (entry.land in broken || store.has(entry) || isBuiltInMatching(entry)) continue
+            if (entry.sha256 in broken || store.isCondemned(entry) || store.has(entry) || isBuiltInMatching(entry)) continue
             fetching += entry.land
             try {
-                if (fetcher.fetch(entry, use, forShown = entry == shown) == Fetched.Here) {
-                    news.update { it + 1 }
-                }
+                // One that is no good is news too: whoever waits for it waits in vain.
+                val result = fetcher.fetch(entry, use, forShown = entry == shown)
+                if (result == Fetched.Here || result == Fetched.Damaged) news.update { it + 1 }
             } finally {
                 fetching -= entry.land
             }
@@ -186,7 +213,7 @@ internal class Sheets(
         activeDownloads.update { it + land }
         try {
             clearing.withLock { }
-            val res = activeFetcher.fetch(entry, CityUse(land, setOf(land)), forShown = true, allowMetered = true)
+            val res = activeFetcher.fetch(entry, lastUse.run { copy(saved = saved + land) }, forShown = true, allowMetered = true)
             if (res == Fetched.Here) news.update { it + 1 }
             res
         } finally {
@@ -212,32 +239,40 @@ internal class Sheets(
         PackScene(SheetSource(land, lat, { open(land) }, page, forecast, programs = programs)) { refuse(land, it) }
 
     private fun open(land: String): SheetPack {
-        val entry = catalogue[land]?.takeIf { land !in broken } ?: throw PackRefused(Refusal.Missing, "no sheets of $land")
-        // 1. Prefer a fetched copy from Cloudflare R2 when present and matching/newer
+        val entry = catalogue[land]?.takeIf { !isLost(it) } ?: throw PackRefused(Refusal.Missing, "no sheets of $land")
+        // 1. Prefer the fetched copy that the catalogue names; until it has come, the one before it
         val activeStore = store
         if (activeStore != null) {
-            for (stored in activeStore.of(land)) {
+            for (stored in activeStore.of(land).sortedByDescending { it.sha256 == entry.sha256 }) {
                 val bytes = activeStore.read(stored) ?: continue
-                if (stored.sha256 == entry.sha256 || !isBuiltIn(entry)) {
-                    val pack = read(bytes, stored.sha256)
-                    if (pack.land == land) return pack
-                    pack.close()
-                    activeStore.condemn(land, stored.version, stored.sha256)
-                    activeStore.drop(stored)
+                if (stored.sha256 == entry.sha256 || !isBuiltInGood(entry)) {
+                    openedLast[land] = stored.sha256
+                    try {
+                        val pack = read(bytes, stored.sha256)
+                        if (pack.land == land) return pack
+                        pack.close()
+                    } catch (e: PackRefused) {
+                        if (e.why == Refusal.Closed) throw e
+                        Log.w(TAG, "A kept sheet of $land cannot be shown", e)
+                    }
+                    // One of them being no good says nothing of the others, nor of the one that is still to come.
+                    spoil(activeStore, stored)
                 }
             }
         }
-        // 2. Built-in asset fallback
+        // 2. Built-in asset fallback, held against the app's own list: the host may name a newer one that has not come yet
+        val ours = own[land] ?: entry
+        openedLast[land] = ours.sha256
         val bytes = try {
-            built(entry.file).use { it.upTo(entry.bytes + 1) }
+            built(ours.file).use { it.upTo(ours.bytes + 1) }
         } catch (e: IOException) {
             // If hosted and not yet downloaded, treat as transient Closed/Missing without permanently breaking the land!
-            if (fetcher != null) throw PackRefused(Refusal.Closed, "$land is downloading from host")
+            if (isPending(land)) throw PackRefused(Refusal.Closed, "$land is downloading from host")
             throw PackRefused(Refusal.Missing, "$land cannot be read: ${e.message}")
         }
-        if (bytes.size != entry.bytes) throw PackRefused(Refusal.Length, "$land has ${bytes.size} bytes, not ${entry.bytes}")
-        if (CityStore.sha256(bytes) != entry.sha256) throw PackRefused(Refusal.Checksum, "$land is another one than the catalogue tells")
-        val pack = read(bytes, entry.sha256)
+        if (bytes.size != ours.bytes) throw PackRefused(Refusal.Length, "$land has ${bytes.size} bytes, not ${ours.bytes}")
+        if (CityStore.sha256(bytes) != ours.sha256) throw PackRefused(Refusal.Checksum, "$land is another one than the catalogue tells")
+        val pack = read(bytes, ours.sha256)
         if (pack.land != land) {
             pack.close()
             throw PackRefused(Refusal.Damaged, "$land says it is ${pack.land}")
@@ -246,8 +281,19 @@ internal class Sheets(
     }
 
     private fun refuse(land: String, why: PackRefused) {
-        if (why.why == Refusal.Closed || why.why == Refusal.Big || !broken.add(land)) return
+        if (why.why == Refusal.Closed || why.why == Refusal.Big) return
+        val sha256 = openedLast[land] ?: catalogue[land]?.sha256 ?: return
+        if (!broken.add(sha256)) return
         Log.w(TAG, "The sheets of $land cannot be shown", why)
+        store?.let { kept -> kept.of(land).find { it.sha256 == sha256 }?.let { spoil(kept, it) } }
+        news.update { it + 1 }
+    }
+
+    /** Takes a sheet that is no good from the phone, and remembers for a day not to fetch it again. */
+    private fun spoil(store: SheetStore, sheet: SheetStore.Stored) {
+        broken += sheet.sha256
+        store.condemn(sheet.land, sheet.version, sheet.sha256)
+        store.drop(sheet)
         news.update { it + 1 }
     }
 
@@ -266,6 +312,9 @@ internal class Sheets(
 
     companion object {
         private const val TAG = "Sheets"
+
+        /** The lands whose places [SettingChoice] knows. */
+        private val KNOWN = Setting.entries.mapTo(HashSet()) { it.land }
 
         private val LAND_TITLES = mapOf(
             "alaska" to "Alaska",

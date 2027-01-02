@@ -5,9 +5,13 @@ Designed so adding or updating a city or region is one command:
   python scripts/places/publish.py                        # sync all cities + regions to R2
   python scripts/places/publish.py --city ny              # sync one city + update cities/catalogue.json
   python scripts/places/publish.py --region rockies       # sync one region + update sheets/catalogue.json
-  python scripts/places/publish.py --add-region foo.sheets --bounds ...  # register & publish a region
+  python scripts/places/publish.py --add-region foo.sheets   # register & publish a region
   python scripts/places/publish.py --deploy               # also run `wrangler deploy` in places-host/
-  python scripts/places/publish.py --dry-run              # print plan without touching R2
+  python scripts/places/publish.py --dry-run              # print the plan; writes nothing, neither on the host nor here
+  python scripts/places/publish.py --verify               # only read: is everything there that the lists name?
+
+The lists always name every city and region of the repository. So before one goes up, every file in it is either uploaded in the same
+run or asked for at the host; if one is missing, nothing is uploaded and the command that helps is printed.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,15 +31,28 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import LAND_LIMIT, LANDS_LIMIT, Stop  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 HOST_DIR = ROOT / "places-host"
 CITIES_DIR = ROOT / "app/src/main/assets/cities"
 SHEETS_DIR = ROOT / "app/src/main/assets/sheets"
+SETTING_CHOICE = ROOT / "app/src/main/java/zone/disinfo/wx/sheet/SettingChoice.kt"
 DEFAULT_BUCKET = "wx-places"
 DEFAULT_ORIGIN = "https://packs.disinfo.zone"
 
+JSON_TYPE = "application/json; charset=utf-8"
+SHORT_CACHE = "public, max-age=300, stale-while-revalidate=3600"
+# The first apps that fetched regions held the host's list to what one app may have built in.
+FIRST_APPS_LIMIT = 32_000_000
+
 CITY_KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km", "quickBytes", "quickSha256", "looksBytes", "looksSha256")
 SHEET_KEYS = ("land", "bytes", "sha256", "version", "bounds")
+
+
+class Silent(Exception):
+    """The host did not say whether it has a file."""
 
 
 def sha256_file(path: Path) -> tuple[int, str]:
@@ -52,8 +70,9 @@ def hosted_city_key(entry: dict[str, Any], ext: str) -> str:
 
 
 def hosted_sheet_key(entry: dict[str, Any]) -> str:
-    ver = entry.get("version")
-    if ver:
+    # As SheetEntry.hosted in the app: the first version has no number in its name.
+    ver = entry.get("version", 1)
+    if ver > 1:
         return f"sheets/{entry['land']}.{ver}.{entry['sha256'][:12]}.sheets"
     return f"sheets/{entry['land']}.{entry['sha256'][:12]}.sheets"
 
@@ -72,15 +91,35 @@ def run_wrangler(args: list[str], cwd: Path = HOST_DIR) -> subprocess.CompletedP
 
 
 def remote_exists(origin: str, key: str, expected_size: int) -> bool:
-    """Fast HEAD check against the deployed Worker to skip unchanged content-addressed binaries."""
-    url = f"{origin.rstrip('/')}/{key}"
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "wx-places-publish/1.0"})
+    """Fast HEAD check against the deployed Worker, whether it has this file in this size. Raises Silent if it does not say."""
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with ask(origin, key, "HEAD") as resp:
             length = resp.headers.get("Content-Length")
             return resp.status == 200 and length is not None and int(length) == expected_size
-    except Exception:
-        return False
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise Silent(f"{key}: {e}") from e
+    except (OSError, ValueError) as e:
+        raise Silent(f"{key}: {e}") from e
+
+
+def remote_text(origin: str, key: str) -> str | None:
+    """A list as the host gives it to phones; None if it has none."""
+    try:
+        with ask(origin, key, "GET") as resp:
+            return resp.read(1 << 20).decode("utf-8")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise Stop(f"The host does not answer. {key}: {e}") from e
+    except (OSError, ValueError) as e:
+        raise Stop(f"The host does not answer. {key}: {e}") from e
+
+
+def ask(origin: str, key: str, method: str) -> Any:
+    request = urllib.request.Request(f"{origin.rstrip('/')}/{key}", method=method, headers={"User-Agent": "wx-places-publish/1.0"})
+    return urllib.request.urlopen(request, timeout=8)
 
 
 def r2_put(bucket: str, key: str, local_file: Path, content_type: str, cache_control: str, dry_run: bool) -> str:
@@ -125,23 +164,25 @@ def build_city_entries(cities_dir: Path = CITIES_DIR, include_companions: bool =
         if include_companions and entry.get("kind") == "kit":
             for ext, size_key, sha_key in (("quick", "quickBytes", "quickSha256"), ("looks", "looksBytes", "looksSha256")):
                 companion = cities_dir / f"{city}.{ext}"
-                if companion.is_file():
-                    c_size, c_sha = sha256_file(companion)
-                    entry[size_key] = c_size
-                    entry[sha_key] = c_sha
-                    uploads.append((hosted_city_key(entry, ext), companion))
+                if not companion.is_file():
+                    raise Stop(f"{city}.{ext} is missing: every phone would wait for its first picture, and nobody would hear of it. scripts/places/add makes it; --skip-companions goes without")
+                c_size, c_sha = sha256_file(companion)
+                entry[size_key] = c_size
+                entry[sha_key] = c_sha
+                uploads.append((hosted_city_key(entry, ext), companion))
         hosted_entries.append({k: entry[k] for k in CITY_KEYS if k in entry})
     return hosted_entries, uploads
 
 
-def build_sheet_entries(sheets_dir: Path = SHEETS_DIR) -> tuple[list[dict[str, Any]], list[tuple[str, Path]]]:
-    """Validate regional land sheets against catalogue.json and return (hosted_entries, uploads)."""
-    cat = load_sheet_catalogue(sheets_dir)
+def build_sheet_entries(sheets_dir: Path = SHEETS_DIR, added: dict[str, Any] | None = None, added_path: Path | None = None) -> tuple[list[dict[str, Any]], list[tuple[str, Path]]]:
+    """Validate regional land sheets against catalogue.json and return (hosted_entries, uploads). [added] is counted as if it stood in the list already."""
+    lines = {e["land"]: e for e in load_sheet_catalogue(sheets_dir)["sheets"]}
+    if added:
+        lines[added["land"]] = added
     hosted_entries: list[dict[str, Any]] = []
     uploads: list[tuple[str, Path]] = []
-    for raw in cat["sheets"]:
-        land = raw["land"]
-        sheet = sheets_dir / f"{land}.sheets"
+    for land, raw in lines.items():
+        sheet = added_path if added and added_path and land == added["land"] else sheets_dir / f"{land}.sheets"
         if not sheet.is_file():
             raise FileNotFoundError(f"Missing regional sheet: {sheet}")
         size, digest = sha256_file(sheet)
@@ -189,114 +230,227 @@ def format_manifest(origin: str, cities: list[dict[str, Any]], sheets: list[dict
     return json.dumps(manifest, indent=2) + "\n"
 
 
-def register_region(sheet_path: Path, bounds: list[float] | None, sheets_dir: Path = SHEETS_DIR) -> str:
-    """Copy a new/updated .sheets file into assets/sheets/ and update its catalogue.json."""
+def known_lands(setting_choice: Path = SETTING_CHOICE) -> set[str]:
+    """The regions whose places the app knows by its own table. A box from the host has no say about them."""
+    names = setting_choice.read_text(encoding="utf-8").split("enum class Setting", 1)[1].split("}", 1)[0]
+    return set(re.findall(r'\w+\("([a-z]{1,24})"\)', names))
+
+
+def region_line(sheet_path: Path, bounds: list[float] | None, sheets_dir: Path = SHEETS_DIR) -> dict[str, Any]:
+    """The line of the list for a new or updated .sheets file. Writes nothing."""
     if not sheet_path.is_file() or sheet_path.suffix != ".sheets":
-        raise ValueError(f"Expected an existing .sheets file, got: {sheet_path}")
+        raise Stop(f"Expected an existing .sheets file, got: {sheet_path}")
     land = sheet_path.stem
     if not re.fullmatch(r"[a-z]{1,24}", land):
-        raise ValueError(f"Region name must be 1-24 lowercase letters: {land}")
+        raise Stop(f"Region name must be 1-24 lowercase letters: {land}")
     size, digest = sha256_file(sheet_path)
+    lands = {e["land"]: e for e in load_sheet_catalogue(sheets_dir)["sheets"]}
+    if size > LAND_LIMIT:
+        raise Stop(f"{land} is {size:,} bytes, over the limit of {LAND_LIMIT:,}: every phone would refuse the whole list for it")
+    total = size + sum(e["bytes"] for name, e in lands.items() if name != land)
+    if total > LANDS_LIMIT:
+        raise Stop(f"all regions together would be {total:,} bytes, over the limit of {LANDS_LIMIT:,}")
+    entry = {k: v for k, v in lands.get(land, {}).items() if k in SHEET_KEYS} | {"land": land, "bytes": size, "sha256": digest}
+    if bounds is not None:
+        if len(bounds) != 4 or not (-90 <= bounds[0] < bounds[2] <= 90 and -180 <= bounds[1] < bounds[3] <= 180):
+            raise Stop("--bounds expects S W N E (degrees, e.g. 54 -170 72 -130)")
+        if land in known_lands():
+            raise Stop(f"SettingChoice.kt says which places {land} has, and a box is too coarse for it: leave --bounds out")
+        entry["bounds"] = bounds
+    return {k: entry[k] for k in SHEET_KEYS if k in entry}
+
+
+def register_region(sheet_path: Path, bounds: list[float] | None, sheets_dir: Path = SHEETS_DIR) -> str:
+    """Copy a new/updated .sheets file into assets/sheets/ and update its catalogue.json."""
+    entry = region_line(sheet_path, bounds, sheets_dir)
+    land = entry["land"]
     dest = sheets_dir / f"{land}.sheets"
     if sheet_path.resolve() != dest.resolve():
         shutil.copy2(sheet_path, dest)
-    cat = load_sheet_catalogue(sheets_dir)
-    by_land = {e["land"]: dict(e) for e in cat["sheets"]}
-    entry: dict[str, Any] = {"land": land, "bytes": size, "sha256": digest}
-    if bounds is not None:
-        if len(bounds) != 4 or not (-90 <= bounds[0] < bounds[2] <= 90 and -180 <= bounds[1] < bounds[3] <= 180):
-            raise ValueError("--bounds expects S W N E (degrees, e.g. 54 -170 72 -130)")
-        entry["bounds"] = bounds
-    elif land in by_land and "bounds" in by_land[land]:
-        entry["bounds"] = by_land[land]["bounds"]
-    by_land[land] = entry
+    by_land = {e["land"]: dict(e) for e in load_sheet_catalogue(sheets_dir)["sheets"]} | {land: entry}
     (sheets_dir / "catalogue.json").write_text(format_sheet_catalogue(list(by_land.values())), encoding="utf-8")
-    print(f"Registered region '{land}' ({size:,} B, sha256={digest[:12]}) in {sheets_dir / 'catalogue.json'}")
+    print(f"Registered region '{land}' ({entry['bytes']:,} B, sha256={entry['sha256'][:12]}) in {sheets_dir / 'catalogue.json'}")
     return land
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Publish WX Viewer city packs and region sheets to Cloudflare R2.")
+def name_of(key: str) -> str:
+    """The city or region that a file on the host belongs to."""
+    return key.split("/", 1)[1].split(".", 1)[0]
+
+
+def hosted(origin: str, sizes: dict[str, int], concurrency: int) -> tuple[set[str], str | None]:
+    """Which of these files lie on the host in their right size; and what went wrong if it did not answer for all of them."""
+    there: set[str] = set()
+    silent = None
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+        checks = {pool.submit(remote_exists, origin, key, size): key for key, size in sizes.items()}
+        for fut in as_completed(checks):
+            try:
+                if fut.result():
+                    there.add(checks[fut])
+            except Silent as e:
+                silent = str(e)
+    return there, silent
+
+
+def helping_command(args: argparse.Namespace, missing: list[str]) -> str:
+    """The same call once more, with what it lacked."""
+    words = ["scripts/places/publish"]
+    for flag, value, usual in (("--bucket", args.bucket, DEFAULT_BUCKET), ("--origin", args.origin, DEFAULT_ORIGIN)):
+        if value != usual:
+            words += [flag, value]
+    regions = list(args.region)
+    if args.add_region:
+        words += ["--add-region", str(args.add_region)]
+        words += ["--bounds", *(repr(v).removesuffix(".0") for v in args.bounds)] if args.bounds else []
+        regions = [land for land in regions if land != args.add_region.stem]
+    for flag, folder, asked in (("--city", "cities/", args.city), ("--region", "sheets/", regions)):
+        for name in dict.fromkeys(asked + sorted(name_of(key) for key in missing if key.startswith(folder))):
+            words += [flag, name]
+    words += [flag for flag, on in (("--skip-companions", args.skip_companions), ("--force", args.force), ("--deploy", args.deploy)) if on]
+    return shlex.join(words)
+
+
+def put_text(bucket: str, key: str, text: str, dry_run: bool) -> str:
+    """A list, which is not a file here. A dry run does not make one either."""
+    if dry_run:
+        return f"  [dry-run] PUT r2://{bucket}/{key} ({len(text.encode()):,} B, {JSON_TYPE})"
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / key.replace("/", "-")
+        file.write_text(text, encoding="utf-8")
+        return r2_put(bucket, key, file, JSON_TYPE, SHORT_CACHE, dry_run)
+
+
+def named_files(what: str, entries: list[dict[str, Any]]) -> dict[str, int]:
+    """Every file that a list of cities or sheets names, with its size."""
+    if what == "sheets":
+        return {hosted_sheet_key(e): e["bytes"] for e in entries}
+    return {hosted_city_key(e, ext): e[size] for e in entries for ext, size in (("pack", "bytes"), ("quick", "quickBytes"), ("looks", "looksBytes")) if size in e}
+
+
+def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], concurrency: int) -> int:
+    """Holds the host against its own lists and against the repository. Only reads."""
+    wrong: list[str] = []
+    wanted: dict[str, tuple[int, str]] = {}
+    for what, name, ours in (("cities", "city", cities), ("sheets", "land", sheets)):
+        for key, size in named_files(what, ours).items():
+            wanted[key] = size, "not published yet"
+        key = f"{what}/catalogue.json"
+        text = remote_text(origin, key)
+        if text is None:
+            wrong.append(f"{key} is not on the host")
+            continue
+        try:
+            told = {e[name]: e for e in json.loads(text)[what]}
+            files = named_files(what, list(told.values()))
+        except (ValueError, KeyError, TypeError):
+            wrong.append(f"{key} on the host is no list")
+            continue
+        for file, size in files.items():
+            wanted[file] = size, "the host's own list names it, so phones ask for it in vain"
+        here = {e[name]: e for e in ours}
+        for one in sorted(here.keys() | told.keys()):
+            if one not in told:
+                wrong.append(f"{key} on the host does not name {one}")
+            elif one not in here:
+                wrong.append(f"{key} on the host names {one}, which is not in the repository")
+            elif here[one] != told[one]:
+                wrong.append(f"{key} on the host has another {one} than the repository")
+    if remote_text(origin, "manifest.json") != format_manifest(origin, cities, sheets):
+        wrong.append("manifest.json on the host is another than the repository's")
+    there, silent = hosted(origin, {key: size for key, (size, _) in wanted.items()}, concurrency)
+    if silent:
+        raise Stop(f"The host does not answer for every file, so nothing can be said: {silent}")
+    wrong += [f"{key} is missing or of another size: {why}" for key, (_, why) in sorted(wanted.items()) if key not in there]
+    for line in wrong:
+        print(f"  - {line}")
+    if wrong:
+        print("Lists may be five minutes old on their way: if something was published just now, ask again. Otherwise: scripts/places/publish")
+        return 1
+    print(f"{len(wanted)} files and three lists at {origin} are those of the repository.")
+    return 0
+
+
+def main(argv: list[str] | None = None, cities_dir: Path = CITIES_DIR, sheets_dir: Path = SHEETS_DIR) -> int:
+    try:
+        return publish(argv, cities_dir, sheets_dir)
+    except Stop as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path) -> int:
+    parser = argparse.ArgumentParser(prog="scripts/places/publish", description="Publish WX Viewer city packs and region sheets to Cloudflare R2.")
     parser.add_argument("--bucket", default=DEFAULT_BUCKET, help=f"R2 bucket name (default: {DEFAULT_BUCKET})")
     parser.add_argument("--origin", default=DEFAULT_ORIGIN, help=f"Public HTTPS origin (default: {DEFAULT_ORIGIN})")
     parser.add_argument("--city", action="append", default=[], help="Publish only these city ID(s) (repeatable)")
     parser.add_argument("--region", action="append", default=[], help="Publish only these region name(s) (repeatable)")
     parser.add_argument("--add-region", type=Path, help="Register a new/updated <region>.sheets file locally before publishing")
-    parser.add_argument("--bounds", type=float, nargs=4, metavar=("SOUTH", "WEST", "NORTH", "EAST"), help="Optional dynamic geographic bbox for --add-region")
+    parser.add_argument("--bounds", type=float, nargs=4, metavar=("SOUTH", "WEST", "NORTH", "EAST"), help="Geographic bbox for --add-region, only for a region that SettingChoice.kt does not know")
     parser.add_argument("--skip-companions", action="store_true", help="Upload only .pack files (omit .quick and .looks companions)")
     parser.add_argument("--force", action="store_true", help="Re-upload immutable binaries even if already present at --origin")
     parser.add_argument("--concurrency", type=int, default=6, help="Parallel R2 uploads (default: 6)")
     parser.add_argument("--deploy", action="store_true", help="Also deploy the Cloudflare Worker (places-host/)")
-    parser.add_argument("--dry-run", action="store_true", help="Show planned uploads without modifying Cloudflare")
+    parser.add_argument("--dry-run", action="store_true", help="Ask the host what it has and show what would be uploaded. Writes nothing, neither there nor here")
+    parser.add_argument("--verify", action="store_true", help="Only read: does the host have every file that its lists and the repository name?")
     args = parser.parse_args(argv)
+    if args.bounds and not args.add_region:
+        parser.error("--bounds belongs to --add-region")
+    if args.verify:
+        if args.city or args.region or args.add_region or args.skip_companions or args.force or args.deploy or args.dry_run:
+            parser.error("--verify looks at everything and changes nothing: it goes with --origin and --concurrency only")
+        return verify(args.origin, build_city_entries(cities_dir)[0], build_sheet_entries(sheets_dir)[0], args.concurrency)
 
+    added = None
     if args.add_region:
-        land = register_region(args.add_region, args.bounds)
-        if not args.region:
-            args.region.append(land)
+        added = region_line(args.add_region, args.bounds, sheets_dir)
+        if added["land"] not in args.region:
+            args.region.append(added["land"])
+    city_entries, city_uploads = build_city_entries(cities_dir, include_companions=not args.skip_companions)
+    sheet_entries, sheet_uploads = build_sheet_entries(sheets_dir, added, args.add_region)
+    for what, asked, there in (("city", args.city, {e["city"] for e in city_entries}), ("region", args.region, {e["land"] for e in sheet_entries})):
+        if unknown := [name for name in asked if name not in there]:
+            raise Stop(f"There is no {what} {', '.join(unknown)}. There are: {', '.join(sorted(there))}")
 
-    city_entries, city_uploads = build_city_entries(include_companions=not args.skip_companions)
-    sheet_entries, sheet_uploads = build_sheet_entries()
-
-    # Filter binary uploads if targeted, while always publishing complete consistent catalogues
-    filter_cities = set(args.city)
-    filter_regions = set(args.region)
-    only_some = bool(filter_cities or filter_regions)
-
-    selected_uploads: list[tuple[str, Path]] = []
-    if not only_some or filter_cities:
-        for key, path in city_uploads:
-            city_id = key.split("/", 1)[1].split(".", 1)[0]
-            if not filter_cities or city_id in filter_cities:
-                selected_uploads.append((key, path))
-    if not only_some or filter_regions:
-        for key, path in sheet_uploads:
-            land_id = key.split("/", 1)[1].split(".", 1)[0]
-            if not filter_regions or land_id in filter_regions:
-                selected_uploads.append((key, path))
+    # Without a name everything goes up. With one, the lists still name everything, so the rest must be on the host already.
+    only_some = bool(args.city or args.region)
+    files = dict(city_uploads + sheet_uploads)
+    selected = {key: path for key, path in files.items() if not only_some or name_of(key) in (args.city if key.startswith("cities/") else args.region)}
+    there, silent = hosted(args.origin, {key: path.stat().st_size for key, path in files.items() if key not in selected or not args.force}, args.concurrency)
+    missing = sorted(key for key in files if key not in selected and key not in there)
+    if missing:
+        lines = "\n".join(f"  - {key}" for key in missing)
+        why = f"\nThe host did not answer for all of them: {silent}" if silent else ""
+        raise Stop(f"Nothing was uploaded. The lists would name files that are not on {args.origin}, and phones would ask for them in vain:\n{lines}{why}\n"
+                   f"This uploads them too:\n  {helping_command(args, missing)}")
+    if args.add_region and not args.dry_run:
+        register_region(args.add_region, args.bounds, sheets_dir)
 
     immutable = "public, max-age=31536000, immutable"
-    short_cache = "public, max-age=300, stale-while-revalidate=3600"
-
-    to_upload = selected_uploads
-    if not args.force and not args.dry_run and selected_uploads:
-        with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
-            checks = {pool.submit(remote_exists, args.origin, key, path.stat().st_size): (key, path) for key, path in selected_uploads}
-            pending = []
-            skipped = 0
-            for fut in as_completed(checks):
-                item = checks[fut]
-                if fut.result():
-                    skipped += 1
-                else:
-                    pending.append(item)
-            if skipped:
-                print(f"Skipped {skipped} already-hosted immutable object(s) (use --force to re-upload)")
-            to_upload = sorted(pending, key=lambda x: x[0])
+    to_upload = sorted((key, path) for key, path in selected.items() if key not in there)
+    if len(to_upload) < len(selected):
+        print(f"Skipped {len(selected) - len(to_upload)} already-hosted immutable object(s) (use --force to re-upload)")
+    if silent:
+        print(f"The host did not answer for every file, and what it did not speak of is uploaded: {silent}")
+    weight = sum(e["bytes"] for e in sheet_entries)
+    if (not only_some or args.region) and weight > FIRST_APPS_LIMIT:
+        print(f"Note: this list of regions names {weight:,} bytes. The first apps that fetched regions, until 2 January 2027, refuse a list over {FIRST_APPS_LIMIT:,} and go on with the one they have.")
 
     total_bytes = sum(p.stat().st_size for _, p in to_upload)
     print(f"Uploading {len(to_upload)} binary object(s) ({total_bytes / 1e6:.2f} MB) + catalogues to r2://{args.bucket}", flush=True)
 
+    # If one of them fails, this ends here, and no list names it.
     if to_upload:
         with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
             futs = [pool.submit(r2_put, args.bucket, key, path, "application/octet-stream", immutable, args.dry_run) for key, path in to_upload]
             for fut in as_completed(futs):
                 print(fut.result(), flush=True)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        cities_cat = tmp_dir / "cities-catalogue.json"
-        sheets_cat = tmp_dir / "sheets-catalogue.json"
-        manifest = tmp_dir / "manifest.json"
-        cities_cat.write_text(format_city_catalogue(city_entries), encoding="utf-8")
-        sheets_cat.write_text(format_sheet_catalogue(sheet_entries), encoding="utf-8")
-        manifest.write_text(format_manifest(args.origin, city_entries, sheet_entries), encoding="utf-8")
-
-        if not only_some or filter_cities:
-            print(r2_put(args.bucket, "cities/catalogue.json", cities_cat, "application/json; charset=utf-8", short_cache, args.dry_run), flush=True)
-        if not only_some or filter_regions:
-            print(r2_put(args.bucket, "sheets/catalogue.json", sheets_cat, "application/json; charset=utf-8", short_cache, args.dry_run), flush=True)
-        print(r2_put(args.bucket, "manifest.json", manifest, "application/json; charset=utf-8", short_cache, args.dry_run), flush=True)
+    if not only_some or args.city:
+        print(put_text(args.bucket, "cities/catalogue.json", format_city_catalogue(city_entries), args.dry_run), flush=True)
+    if not only_some or args.region:
+        print(put_text(args.bucket, "sheets/catalogue.json", format_sheet_catalogue(sheet_entries), args.dry_run), flush=True)
+    print(put_text(args.bucket, "manifest.json", format_manifest(args.origin, city_entries, sheet_entries), args.dry_run), flush=True)
 
     if args.deploy:
         if args.dry_run:
@@ -308,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(f"wrangler deploy failed:\n{res.stderr or res.stdout}")
             print(res.stdout.strip())
 
-    print("Done.")
+    print("Done. Nothing was written." if args.dry_run else "Done. In five minutes: scripts/places/publish --verify")
     return 0
 
 

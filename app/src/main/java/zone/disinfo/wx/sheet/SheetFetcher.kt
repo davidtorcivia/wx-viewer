@@ -1,5 +1,6 @@
 package zone.disinfo.wx.sheet
 
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -11,9 +12,11 @@ import zone.disinfo.wx.city.CityNetwork
 import zone.disinfo.wx.city.CityUse
 import zone.disinfo.wx.city.Fetched
 import zone.disinfo.wx.city.Finished
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.StorageRefused
 import zone.disinfo.wx.data.HttpReply
 import zone.disinfo.wx.data.WeatherHttpClient
+import zone.disinfo.wx.sheet.press.SheetReader
 
 /**
  * Fetches regional land sheets and their catalogue from the Cloudflare R2 host ([address]) into
@@ -27,6 +30,8 @@ internal class SheetFetcher(
     private val http: WeatherHttpClient = WeatherHttpClient(Semaphore(1)),
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    /** Whether it is a sheet of that land; throws [PackRefused] for one that this app cannot show. */
+    private val isOf: (ByteArray, SheetEntry) -> Boolean = { bytes, entry -> SheetReader.open(bytes, entry.sha256).run { close(); land == entry.land } },
 ) {
     private val turn = Mutex()
     private val restUntil = HashMap<String, Long>()
@@ -71,16 +76,28 @@ internal class SheetFetcher(
                 }
                 begun = if (resumed) begun else 0
             }
-            when (store.finish(entry)) {
+            when (store.finish(entry) { readable(it, entry) }) {
                 Finished.Right -> return Fetched.Here
                 Finished.Short -> return Fetched.Interrupted
                 Finished.Wrong -> Unit
+                // Fetched as it is on the host: once more would bring the same.
+                Finished.Foreign -> {
+                    store.condemn(entry.land, entry.version, entry.sha256)
+                    return Fetched.Damaged
+                }
             }
             if (begun == 0 || ++tries >= TRIES) {
                 store.condemn(entry.land, entry.version, entry.sha256)
                 return Fetched.Damaged
             }
         }
+    }
+
+    private fun readable(bytes: ByteArray, entry: SheetEntry): Boolean = try {
+        isOf(bytes, entry)
+    } catch (e: PackRefused) {
+        Log.w("Sheets", "The fetched sheets of ${entry.land} cannot be shown", e)
+        false
     }
 
     private suspend fun request(entry: SheetEntry, begun: Int, allowMetered: Boolean): Fetched {
@@ -181,13 +198,15 @@ internal class SheetFetcher(
         } catch (_: Exception) {
             ""
         }
-        if (result.isEmpty() || SheetCatalogue.read(result.substringAfter('\n')) == null) {
+        // hosted = true: a host may have more lands than fit into one app, and no phone fetches them all.
+        val told = if (result.isEmpty()) null else SheetCatalogue.read(result.substringAfter('\n'), hosted = true)
+        if (told == null) {
             rest(SheetCatalogue.FILE)
             return
         }
         if (result != old) {
             store.keepText(SheetCatalogue.FILE, result)
-            cachedCatalogue = SheetCatalogue.read(result.substringAfter('\n'), hosted = true)
+            cachedCatalogue = told
             catalogueLoaded = true
         }
         store.keepText(SEEN, now().toString())

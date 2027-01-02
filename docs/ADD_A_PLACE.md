@@ -38,7 +38,7 @@ If one of them fails, all is taken out again and the test is named. `scripts/pla
 - `SettingChoiceTest.theCitiesKeepTheirCircles`: the city in both lists, and the land in which it lies.
 - `scripts/ci/test_places.py`: the two lists of all cities.
 - For a city of engine 2 or more, before step 3: `values-<city>.json.gz`, the numbers of the web press ([how](scene-packs.md#a-new-or-changed-city)).
-- [app-size.md](app-size.md): the rows of the cities and of the open cities, the sums, and what is left of 8 and 16 MB.
+- [app-size.md](app-size.md): the rows of the cities and of the open cities, the sums, and what is left of them.
 - [scene-packs.md](scene-packs.md): how many packs there are, and which the press prints.
 
 **5. Test and build** what CI will, as far as a machine without a phone can:
@@ -51,9 +51,14 @@ python3 scripts/ci/check-app-size.py app/build/outputs/apk/preview/wx-viewer-arm
 
 **6. Publish to Cloudflare R2** (so every installed app gets the new or updated city without waiting for an APK release):
 ```sh
-scripts/places/publish --city <city>      # dry-run first with --dry-run
+scripts/places/publish --city <city> --dry-run      # asks the host what it has, and writes nothing, neither there nor here
+scripts/places/publish --city <city>
+scripts/places/publish --verify                     # five minutes later; only reads
 ```
 This validates SHA-256/sizes, uploads the content-addressed `<city>.<version>.<sha12>.{pack,quick,looks}` blobs to R2 bucket `wx-places`, and updates `cities/catalogue.json` + `manifest.json` on `https://packs.disinfo.zone`.
+
+**The lists always name every city and region of the repository**, not only the one you ask for. So if another new place is committed and not published yet, nothing is uploaded, and the command that takes it along is printed: otherwise phones there would wait for a
+file that nobody has. It also stops at a name that does not exist, and at a city of the kit without its `.quick` or `.looks`. Publish only when you are asked to, and **before** an app that knows the new place goes out: that app looks for it at once.
 
 **7. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
 
@@ -69,7 +74,7 @@ The same command; without `--lat --lon --km` it keeps its circle. The version mu
 | `needs engine 5` | the city uses a word that the kit knows and the app does not. Two ways: draw it without that word, or teach the app's press first, with a test against the web press (`CityValuesTest`), and then raise `CityPack.ENGINE`. Never raise the number alone: the city would be printed wrong, and nobody would hear of it |
 | `Table: numbers.city.moon.path` | the moon's way has two points, or more of which each says when the moon is there: `[x, y, share of its time, 0 to 1]`. The web press takes others without a word and uses only two of them |
 | `Table: ..` | this number is not as `CityNumbers` needs it; the name says where in the city it stands |
-| `over the limit` | make the pack lighter. The limits are the owner's: 1.0 MB a city, 8 MB together |
+| `over the limit` | make the pack lighter. The limits are the owner's: 1.0 MB a city, 16 MB together; 4 MB a region, 48 MB together ([app size](app-size.md)) |
 | `lacks this line` | somebody else's work is in the pack. Make sure that the app may carry it, then add the line to `Cities.txt` |
 | `no room for the number`, `.. MB on the graphics chip` | mend the scene in the art library |
 | `The tests .. fail with it` | read the test. It is right until the owner says otherwise |
@@ -115,7 +120,7 @@ scripts/places/add <region>.sheets --check      # only look
 scripts/places/add <region>.sheets              # put in, or put a newer one in the place of the old
 ```
 It writes the file and its line in the list (`app/src/main/assets/sheets/`), lets the app's own reader open every table and cut and its own press print two days of July and two of January on a chip of paper (`SheetPacksTest`), and takes all out
-again if a test fails. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all eleven are there.
+again if a test fails. A newer file keeps the `version` and the `bounds` that its line has. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all eleven are there.
 
 **2. Look at it.** A chip of paper does not see colours:
 ```sh
@@ -124,8 +129,15 @@ SHEET_LOOK=<that folder> bash ./gradlew :app:testDebugUnitTest --tests '*SheetLo
 python3 -I scripts/sheets/look.py png <that folder>
 ```
 
-**A new region**, one that is none of the eleven, can be registered and published to Cloudflare R2 in one step:
-```sh
-scripts/places/publish --add-region <region>.sheets --bounds <south> <west> <north> <east>
-```
-And for the app's offline fallback table and ridge silhouette, add its name in `Setting` and its area in `SettingChoice` (with towns in `SettingChoiceTest`), its ridge for the strip in `SheetSkyline`, and its weight in [app-size.md](app-size.md). Existing regions are re-published with `scripts/places/publish --region <region>`.
+**A new region**, one that is none of the eleven: first the code, then the sheet, one region at a time.
+1. Its name in `Setting` and its area in `SettingChoice` (with towns in `SettingChoiceTest`), its ridge for the strip in `SheetSkyline`, its title in `Sheets.LAND_TITLES`, and in `SheetPacksTest.theWeatherThatIsToldIsPrintedInEveryMonth` the weathers for which
+   it has no light. `scripts/places/add` runs these tests, also with `--check`, and takes the sheet out again if the code does not know it.
+2. `scripts/places/add <region>.sheets` as above, and its weight in [app-size.md](app-size.md).
+3. When you are asked to publish: `scripts/places/publish --region <region>`, with `--dry-run` first and `--verify` after it. The same command publishes a newer sheet of an old region.
+
+**No `--bounds` for it.** Which places a land has that the app knows by name, `SettingChoice` alone says: the app ignores a box for it, and `publish` refuses one. A box is a rectangle, and one round the Midwest would take Milwaukee, Detroit and Cincinnati from their
+own lands. The first apps that fetched regions (until 2 January 2027) still obey a box. Only for a land that no app knows yet, and that no neighbour touches, `scripts/places/publish --add-region <region>.sheets --bounds <south> <west> <north> <east>`
+puts it into the repository and on the host in one step; then the towns in the box get it without a new app. `SheetPacksTest.everySettingIsOneThatPlacesHave` fails from then on until the code knows the land too, so that must follow.
+
+**The first apps with hosting refuse a list of regions over 32 MB** in sum, an old fault of `SheetFetcher`. They go on with the eleven they have and get no newer sheets of them either, until the app itself is updated. `publish` says so when the list is that long.
+Ship the app with the mended fetcher before the first new region.

@@ -6,7 +6,7 @@ import zone.disinfo.wx.city.all
 import zone.disinfo.wx.city.whole
 import zone.disinfo.wx.city.word
 
-/** Optional geographic bounding box [south, west, north, east] for dynamically hosted regions. */
+/** Optional geographic bounding box [south, west, north, east] of a hosted region that [SettingChoice] does not know yet. */
 internal data class SheetBounds(val south: Double, val west: Double, val north: Double, val east: Double) {
     fun contains(lat: Double, lon: Double): Boolean = lat in south..north && lon in west..east
     val area: Double get() = (north - south) * (east - west)
@@ -32,10 +32,11 @@ internal class SheetCatalogue(val entries: List<SheetEntry>) {
 
     /**
      * Dynamically declared region whose bounding box covers ([lat], [lon]); smallest box wins.
-     * Lets new regions be published on Cloudflare without an app release.
+     * Lets new regions be published on Cloudflare without an app release. Lands in [except] have no say: a box is far coarser
+     * than the lines by which the app knows them.
      */
-    fun matching(lat: Double, lon: Double): SheetEntry? = entries
-        .filter { it.bounds?.contains(lat, lon) == true }
+    fun matching(lat: Double, lon: Double, except: Set<String> = emptySet()): SheetEntry? = entries
+        .filter { it.land !in except && it.bounds?.contains(lat, lon) == true }
         .minByOrNull { it.bounds!!.area }
 
     /**
@@ -64,9 +65,12 @@ internal class SheetCatalogue(val entries: List<SheetEntry>) {
         const val MAX_BYTES = 64 shl 10
         /** The edition of the packs, FORMAT.md 1. */
         const val FORMAT = 2L
-        /** One land, and all of them together in a single built-in bundle. */
+        /**
+         * One land, and all of them together where they are built into one app (`-Pwx.bundlePlaces=true`) and in the repository. A list
+         * from the host is not held to the second: read it with `hosted`. docs/app-size.md says who set them.
+         */
         const val MOST = 4_000_000
-        const val MOST_OF_ALL = 32_000_000
+        const val MOST_OF_ALL = 48_000_000
         const val MAX_HOSTED_LANDS = 64
         private val LAND = Regex("[a-z]{1,24}")
         private val SHA = Regex("[0-9a-f]{64}")

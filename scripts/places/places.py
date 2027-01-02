@@ -15,8 +15,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CITY_LIMIT, ALL_LIMIT = 1_000_000, 8_000_000  # docs/app-size.md; raised only when the owner of the app says so
-LAND_LIMIT, LANDS_LIMIT = 4_000_000, 32_000_000
+# docs/app-size.md; raised only when the owner of the app says so. What one file may weigh is what a phone fetches. What all may weigh together holds
+# the repository and the app that has everything built in (-Pwx.bundlePlaces=true); no phone fetches all of them.
+CITY_LIMIT, ALL_LIMIT = 1_000_000, 16_000_000
+LAND_LIMIT, LANDS_LIMIT = 4_000_000, 48_000_000
+LAND_KEYS = ("land", "bytes", "sha256", "version", "bounds")
 KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km")
 # Every test that goes through the cities of the catalogue.
 TESTS = ("*.city.CitiesTest", "*.city.CityPackTest", "*.city.press.CityEngineTest", "*.city.press.KitCitiesTest")
@@ -60,7 +63,7 @@ class App:
 
     def write_regions(self, lands):
         # One a line, as for the cities.
-        lines = ["  " + json.dumps({k: lands[c][k] for k in ("land", "bytes", "sha256")}) for c in sorted(lands)]
+        lines = ["  " + json.dumps({k: lands[c][k] for k in LAND_KEYS if k in lands[c]}) for c in sorted(lands)]
         self.lands.write_text('{"format": 2, "sheets": [\n' + ",\n".join(lines) + "\n]}\n")
 
     def write_golden(self, city, lines):
@@ -230,7 +233,7 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=l
             return 0
         put(app, line, data, args, values, test, pictures, folder / "log.txt")
         print(f"\n{line['name']} is in the app, for {line['km']:g} km around {line['lat']}, {line['lon']}. The tests that go through the cities passed.")
-        print("Still to do by hand: docs/ADD_A_PLACE.md, from step 4.")
+        print("Still to do by hand: docs/ADD_A_PLACE.md, from step 4. Phones get it only when it is published, step 6.")
         return 0
     except Stop as e:
         print(e, file=sys.stderr)
@@ -257,7 +260,8 @@ def add_region(app, args, test):
     done = False
     try:
         file.write_bytes(data)
-        app.write_regions({**lands, land: {"land": land, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}})
+        # A newer file of a region keeps its version and its bounds: phones tell it from the old one by its checksum.
+        app.write_regions({**lands, land: {**lands.get(land, {}), "land": land, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}})
         if test(app.root, LAND_TESTS, log, args.gradle.split()):
             raise Stop(f"\nThe tests that go through the regions fail with it, so it was taken out again. More in {log}\n{failures(log)}")
         done = not args.check
@@ -266,7 +270,7 @@ def add_region(app, args, test):
             for f, old in before.items():
                 f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
     say("To know:", [f"{land} weighs {len(data):,} bytes, all regions {total:,} of {LANDS_LIMIT:,}"])
-    print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{land} is in the app. Look at it: docs/ADD_A_PLACE.md, \"A region\".")
+    print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{land} is in the app. Look at it: docs/ADD_A_PLACE.md, \"A region\". Phones get it only when it is published.")
     return 0
 
 

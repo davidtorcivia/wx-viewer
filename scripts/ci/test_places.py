@@ -116,10 +116,11 @@ class PlacesTest(unittest.TestCase):
         self.refused("over the limit of 1,000,000 for a city")
         self.pack.write_bytes(b"a pack")
         cities = self.app.cities()
-        cities["ny"]["bytes"] = 7_000_000
+        # New York so heavy that all of them are just within the limit, and the new one of six bytes goes over it.
+        cities["ny"]["bytes"] += places.ALL_LIMIT - sum(c["bytes"] for c in cities.values())
         self.app.write(cities)
         self.before = self.state()
-        self.refused("over the limit of 8,000,000")
+        self.refused(f"over the limit of {places.ALL_LIMIT:,}")
         self.app.write({**cities, "ny": {**cities["ny"], "bytes": 5}})
         self.before = self.state()
         self.refused("belongs to New York", said={**SOUND, "city": "ny"})
@@ -176,9 +177,25 @@ class PlacesTest(unittest.TestCase):
         self.pack.write_bytes(bytes(4_000_001))
         self.refused("over the limit of 4,000,000", circle=())
         self.pack.write_bytes(bytes(3_900_000))
-        self.app.write_regions({**self.app.regions(), "south": {"land": "south", "bytes": 28_000_000, "sha256": "0" * 64}})
+        # The South so heavy that all others with the new plains are one byte too much.
+        rest = sum(c["bytes"] for land, c in self.app.regions().items() if land not in ("plains", "south"))
+        self.app.write_regions({**self.app.regions(), "south": {"land": "south", "bytes": places.LANDS_LIMIT - rest - 3_900_000 + 1, "sha256": "0" * 64}})
         self.before = self.state()
-        self.refused("over the limit of 32,000,000", circle=())
+        self.refused(f"over the limit of {places.LANDS_LIMIT:,}", circle=())
+
+    def test_a_newer_region_keeps_its_version_and_its_bounds(self):
+        lands = self.app.regions()
+        lands["plains"].update(version=3, bounds=[37.0, -97.3, 46.1, -80.5])
+        lands["rockies"]["bounds"] = [1.0, 2.0, 3.0, 4.0]
+        self.app.write_regions(lands)
+        self.assertEqual(lands, self.app.regions())
+        self.pack = self.pack.with_name("plains.sheets")
+        self.pack.write_bytes(b"x")
+        code, said = self.add(circle=())
+        self.assertEqual(0, code, said)
+        now = self.app.regions()
+        self.assertEqual((1, 3, [37.0, -97.3, 46.1, -80.5]), tuple(now["plains"][k] for k in ("bytes", "version", "bounds")))
+        self.assertEqual(lands["rockies"], now["rockies"])
 
     def test_what_is_written_of_the_regions_is_what_lies_there(self):
         real = places.App()
@@ -191,6 +208,13 @@ class PlacesTest(unittest.TestCase):
         self.assertIn(f"\nCITIES_LIMIT = {places.ALL_LIMIT:_} ", gate)
         self.assertIn(f"\nSETTING_LIMIT = {places.LAND_LIMIT:_}\n", gate)
         self.assertIn(f"\nSETTINGS_LIMIT = {places.LANDS_LIMIT:_}\n", gate)
+        app = HERE.parents[2] / "app/src"
+        lands = (app / "main/java/zone/disinfo/wx/sheet/SheetCatalogue.kt").read_text()
+        self.assertIn(f" MOST = {places.LAND_LIMIT:_}\n", lands)
+        self.assertIn(f" MOST_OF_ALL = {places.LANDS_LIMIT:_}\n", lands)
+        cities = (app / "test/java/zone/disinfo/wx/city/CitiesTest.kt").read_text()
+        self.assertIn(f"b.size <= {places.CITY_LIMIT:_})", cities)
+        self.assertIn(f"sumOf {{ it.bytes }} <= {places.ALL_LIMIT:_})", cities)
 
     def test_what_is_written_is_what_lies_there(self):
         app = places.App()

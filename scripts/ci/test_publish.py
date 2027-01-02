@@ -1,9 +1,13 @@
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("publish", ROOT / "scripts/places/publish.py")
@@ -27,18 +31,25 @@ class PublishPlacesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d / "catalogue.json").write_text('{"format": 2, "sheets": []}\n', encoding="utf-8")
-            raw = b"test-alaska-sheet-bytes"
-            src = d / "alaska.sheets"
+            raw = b"test-faraway-sheet-bytes"
+            src = d / "faraway.sheets"
             src.write_bytes(raw)
             land = publish.register_region(src, [54.0, -170.0, 72.0, -130.0], sheets_dir=d)
-            self.assertEqual(land, "alaska")
+            self.assertEqual(land, "faraway")
             cat = json.loads((d / "catalogue.json").read_text(encoding="utf-8"))
             self.assertEqual(len(cat["sheets"]), 1)
             entry = cat["sheets"][0]
-            self.assertEqual(entry["land"], "alaska")
+            self.assertEqual(entry["land"], "faraway")
             self.assertEqual(entry["bytes"], len(raw))
             self.assertEqual(entry["sha256"], hashlib.sha256(raw).hexdigest())
             self.assertEqual(entry["bounds"], [54.0, -170.0, 72.0, -130.0])
+            # A newer file of it keeps its version and its bounds.
+            entry["version"] = 4
+            (d / "catalogue.json").write_text(publish.format_sheet_catalogue([entry]), encoding="utf-8")
+            src.write_bytes(raw + b"!")
+            publish.register_region(src, None, sheets_dir=d)
+            now = json.loads((d / "catalogue.json").read_text(encoding="utf-8"))["sheets"][0]
+            self.assertEqual({**entry, "bytes": len(raw) + 1, "sha256": hashlib.sha256(raw + b"!").hexdigest()}, now)
 
     def test_manifest_includes_urls_for_all_cities_and_sheets(self):
         cities, _ = publish.build_city_entries(ROOT / "app/src/main/assets/cities")
@@ -47,6 +58,253 @@ class PublishPlacesTest(unittest.TestCase):
         self.assertEqual(manifest["origin"], "https://packs.disinfo.zone")
         self.assertTrue(all(c["url"].startswith("https://packs.disinfo.zone/cities/") for c in manifest["cities"]))
         self.assertTrue(all(s["url"].startswith("https://packs.disinfo.zone/sheets/") for s in manifest["sheets"]))
+
+    def test_the_names_on_the_host_are_those_that_the_app_asks_for(self):
+        sha = "0123456789ab" + "0" * 52
+        self.assertEqual("sheets/plains.0123456789ab.sheets", publish.hosted_sheet_key({"land": "plains", "sha256": sha}))
+        self.assertEqual("sheets/plains.0123456789ab.sheets", publish.hosted_sheet_key({"land": "plains", "sha256": sha, "version": 1}))
+        self.assertEqual("sheets/plains.2.0123456789ab.sheets", publish.hosted_sheet_key({"land": "plains", "sha256": sha, "version": 2}))
+        kotlin = (ROOT / "app/src/main/java/zone/disinfo/wx/sheet/SheetCatalogue.kt").read_text()
+        self.assertIn('if (version > 1) "$land.$version.${sha256.take(12)}.sheets" else "$land.${sha256.take(12)}.sheets"', kotlin)
+
+
+class PublishRunTest(unittest.TestCase):
+    """Whole runs over a small repository: two cities of the kit, the river and two regions. Neither the network nor wrangler is asked."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.cities, self.sheets = self.root / "cities", self.root / "sheets"
+        self.cities.mkdir()
+        self.sheets.mkdir()
+        lines = []
+        for city, kind in (("aaa", "kit"), ("bbb", "kit"), ("river", None)):
+            data = f"pack of {city}".encode()
+            (self.cities / f"{city}.pack").write_bytes(data)
+            line = {"city": city, "name": city.upper(), "version": 1, "engine": 1, "format": 1, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            lines.append({**line, "kind": kind} if kind else line)
+            for ending in ("quick", "looks") if kind else ():
+                (self.cities / f"{city}.{ending}").write_bytes(f"{ending} of {city}".encode())
+        (self.cities / "catalogue.json").write_text(publish.format_city_catalogue(lines))
+        lands = []
+        for land in ("plains", "rockies"):
+            data = f"sheets of {land}".encode()
+            (self.sheets / f"{land}.sheets").write_bytes(data)
+            lands.append({"land": land, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        (self.sheets / "catalogue.json").write_text(publish.format_sheet_catalogue(lands))
+        # What lies on the host: name and bytes.
+        self.host = {}
+        self.silent = False
+        self.breaks = None
+        self.puts = []
+        for name, stand_in in (("r2_put", self.r2_put), ("remote_exists", self.remote_exists), ("remote_text", self.remote_text)):
+            patch = mock.patch.object(publish, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for module, name in ((publish.subprocess, "run"), (publish.urllib.request, "urlopen")):
+            patch = mock.patch.object(module, name, side_effect=AssertionError("nothing outside is asked"))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def r2_put(self, bucket, key, file, content_type, cache_control, dry_run):
+        if dry_run:
+            return f"would put {key}"
+        if key == self.breaks:
+            raise RuntimeError("the upload broke off")
+        self.puts.append(key)
+        self.host[key] = Path(file).read_bytes()
+        return key
+
+    def remote_exists(self, origin, key, size):
+        if self.silent:
+            raise publish.Silent(f"{key}: timed out")
+        return len(self.host.get(key, b"")) == size
+
+    def remote_text(self, origin, key):
+        return self.host[key].decode() if key in self.host else None
+
+    def publish(self, *words):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = publish.main(list(words), self.cities, self.sheets)
+        return code, out.getvalue()
+
+    def state(self):
+        return {str(f.relative_to(self.root)): f.read_bytes() for f in self.root.rglob("*") if f.is_file()}
+
+    def refused(self, why, *words):
+        before, host = self.state(), dict(self.host)
+        self.puts.clear()
+        code, said = self.publish(*words)
+        self.assertEqual(1, code, said)
+        self.assertIn(why, said)
+        self.assertEqual((before, host, []), (self.state(), self.host, self.puts), "nothing is written, here or there")
+        return said
+
+    def named(self):
+        """Every address that the host's overview tells."""
+        manifest = json.loads(self.host["manifest.json"])
+        urls = [v for one in manifest["cities"] + manifest["sheets"] for k, v in one.items() if k.lower().endswith("url")]
+        return {url.removeprefix(publish.DEFAULT_ORIGIN + "/") for url in urls}
+
+    def test_everything_goes_up_before_the_lists_that_name_it(self):
+        code, said = self.publish()
+        self.assertEqual(0, code, said)
+        self.assertEqual(["cities/catalogue.json", "sheets/catalogue.json", "manifest.json"], self.puts[-3:])
+        self.assertEqual(7 + 2 + 3, len(self.puts))
+        self.assertLessEqual(self.named(), self.host.keys())
+        self.puts.clear()
+        self.assertEqual(0, self.publish()[0])
+        self.assertEqual(3, len(self.puts), "what is there is not sent again")
+
+    def test_a_city_alone_goes_up_only_if_the_host_has_all_the_others(self):
+        said = self.refused("Nothing was uploaded", "--city", "aaa")
+        self.assertIn("cities/bbb.1.", said)
+        command = said.strip().splitlines()[-1].strip()
+        self.assertEqual("scripts/places/publish --city aaa --city bbb --city river --region plains --region rockies", command)
+        code, said = self.publish(*shlex.split(command)[1:])
+        self.assertEqual(0, code, said)
+        self.assertLessEqual(self.named(), self.host.keys())
+        # Now the others are there, and what is new of one city goes up alone.
+        (self.cities / "aaa.quick").write_bytes(b"another quick of aaa")
+        self.puts.clear()
+        code, said = self.publish("--city", "aaa")
+        self.assertEqual(0, code, said)
+        self.assertEqual([".quick", "s/catalogue.json", "manifest.json"], [self.puts[0][-6:], self.puts[1][-16:], self.puts[2]])
+        # One that has only half arrived is not there.
+        key = next(k for k in self.host if k.startswith("cities/bbb") and k.endswith(".looks"))
+        self.host[key] = self.host[key][:-1]
+        self.assertIn(f"  - {key}\n", self.refused("--city aaa --city bbb", "--city", "aaa"))
+
+    def test_a_region_alone_too(self):
+        self.publish()
+        self.host = {k: v for k, v in self.host.items() if not k.startswith("sheets/plains")}
+        self.refused("scripts/places/publish --region rockies --region plains", "--region", "rockies")
+        self.refused("scripts/places/publish --city aaa --region plains", "--city", "aaa")
+
+    def test_a_host_that_does_not_answer_is_not_taken_for_one_that_has_it(self):
+        self.publish()
+        self.silent = True
+        self.refused("timed out", "--city", "aaa")
+        code, said = self.publish()
+        self.assertEqual(0, code, said)
+        self.assertIn("did not answer", said)
+
+    def test_no_list_goes_up_after_a_file_that_did_not(self):
+        self.breaks = publish.hosted_sheet_key(publish.build_sheet_entries(self.sheets)[0][0])
+        with self.assertRaises(RuntimeError):
+            self.publish()
+        self.assertFalse([k for k in self.puts if k.endswith(".json")])
+
+    def test_unknown_names_stop(self):
+        self.publish()
+        self.assertIn("aaa, bbb, river", self.refused("There is no city typo", "--city", "aaa", "--city", "typo"))
+        self.assertIn("plains, rockies", self.refused("There is no region typo", "--region", "typo"))
+        self.refused("There is no region aaa", "--region", "aaa")
+
+    def test_a_city_of_the_kit_needs_what_makes_it_quick(self):
+        for ending in ("quick", "looks"):
+            file = self.cities / f"bbb.{ending}"
+            held = file.read_bytes()
+            file.unlink()
+            self.refused(f"bbb.{ending} is missing")
+            file.write_bytes(held)
+        (self.cities / "bbb.looks").unlink()
+        code, said = self.publish("--skip-companions")
+        self.assertEqual(0, code, said)
+        self.assertFalse([k for k in self.host if k.endswith((".quick", ".looks"))])
+
+    def test_a_dry_run_writes_nothing_at_all(self):
+        new = self.root / "faraway.sheets"
+        new.write_bytes(b"sheets of faraway")
+        before = self.state()
+        with mock.patch.object(publish.tempfile, "TemporaryDirectory", side_effect=AssertionError("not even for a moment")):
+            code, said = self.publish("--dry-run", "--add-region", str(new), "--bounds", "62", "-26", "68", "-12", "--city", "aaa", "--city", "bbb", "--city", "river", "--region", "plains", "--region", "rockies", "--deploy")
+        self.assertEqual(0, code, said)
+        self.assertIn("would put sheets/faraway.", said)
+        self.assertIn("PUT r2://wx-places/sheets/catalogue.json", said)
+        self.assertEqual((before, {}, []), (self.state(), self.host, self.puts))
+        self.assertIn(f"--add-region {new} --bounds 62 -26 68 -12 --city aaa", self.refused("Nothing was uploaded", "--dry-run", "--add-region", str(new), "--bounds", "62", "-26", "68", "-12"))
+        # Whoever runs the printed line gets the very box that he typed.
+        self.assertIn("--bounds 62.123456 -122.41942 68 -12 ", self.refused("Nothing was uploaded", "--dry-run", "--add-region", str(new), "--bounds", "62.123456", "-122.41942", "68", "-12"))
+
+    def test_a_new_region_is_uploaded_whatever_else_is_named(self):
+        self.publish()
+        new = self.root / "faraway.sheets"
+        new.write_bytes(b"sheets of faraway")
+        code, said = self.publish("--add-region", str(new), "--region", "plains")
+        self.assertEqual(0, code, said)
+        self.assertEqual(b"sheets of faraway", (self.sheets / "faraway.sheets").read_bytes())
+        self.assertTrue(any(k.startswith("sheets/faraway.") for k in self.named() & self.host.keys()))
+
+    def test_a_region_has_limits_and_a_box_only_if_the_app_does_not_know_it(self):
+        self.assertEqual({"plains", "rockies", "maine", "southwest", "south", "florida", "marsh", "lakes", "appalachia", "northwest", "california"}, publish.known_lands() & {
+            "plains", "rockies", "maine", "southwest", "south", "florida", "marsh", "lakes", "appalachia", "northwest", "california"})
+        new = self.root / "plains.sheets"
+        new.write_bytes(b"x")
+        self.refused("SettingChoice.kt says", "--add-region", str(new), "--bounds", "37", "-97", "46", "-80")
+        new = self.root / "faraway.sheets"
+        new.write_bytes(bytes(publish.LAND_LIMIT + 1))
+        self.refused(f"over the limit of {publish.LAND_LIMIT:,}", "--add-region", str(new))
+        new.write_bytes(bytes(publish.LAND_LIMIT))
+        with mock.patch.object(publish, "LANDS_LIMIT", publish.LAND_LIMIT + 1):
+            self.refused("all regions together", "--add-region", str(new))
+
+    def test_a_list_that_the_first_apps_refuse_is_told(self):
+        self.assertNotIn("Note:", self.publish()[1])
+        with mock.patch.object(publish, "FIRST_APPS_LIMIT", 5):
+            self.assertIn("Note: this list of regions", self.publish("--region", "plains")[1])
+            self.assertNotIn("Note:", self.publish("--city", "aaa")[1])
+
+    def test_looking_at_the_host_only_reads(self):
+        said = self.refused("cities/catalogue.json is not on the host", "--verify")
+        self.assertIn("not published yet", said)
+        self.publish()
+        self.puts.clear()
+        code, said = self.publish("--verify")
+        self.assertEqual((0, []), (code, self.puts), said)
+        self.assertIn("9 files and three lists", said)
+        # A file that the host's list names is gone; and here a region is newer than there.
+        key = next(k for k in self.host if k.endswith(".looks"))
+        gone = self.host.pop(key)
+        self.refused(f"{key} is missing or of another size: the host's own list names it", "--verify")
+        self.host[key] = gone
+        new = self.root / "plains.sheets"
+        new.write_bytes(b"new sheets of plains")
+        with contextlib.redirect_stdout(io.StringIO()):
+            publish.register_region(new, None, self.sheets)
+        said = self.refused("sheets/catalogue.json on the host has another plains than the repository", "--verify")
+        self.assertIn("not published yet", said)
+        self.silent = True
+        self.refused("nothing can be said", "--verify")
+        self.silent = False
+        self.host["cities/catalogue.json"] = b"<html>"
+        self.refused("is no list", "--verify")
+        for other in (["--city", "aaa"], ["--deploy"], ["--dry-run"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                publish.main(["--verify", *other], self.cities, self.sheets)
+
+
+class HostAnswersTest(unittest.TestCase):
+    """What an answer of the host means; the network is replaced."""
+
+    def test_404_is_a_no_and_anything_else_is_no_answer(self):
+        def says(error):
+            return mock.patch.object(publish.urllib.request, "urlopen", side_effect=error)
+
+        def code(number):
+            return publish.urllib.error.HTTPError("https://packs.test/a", number, "no", {}, None)
+
+        with says(code(404)):
+            self.assertFalse(publish.remote_exists("https://packs.test", "a", 1))
+            self.assertIsNone(publish.remote_text("https://packs.test", "a"))
+        for failing in (code(403), code(500), TimeoutError("slow")):
+            with self.subTest(failing=failing), says(failing):
+                with self.assertRaises(publish.Silent):
+                    publish.remote_exists("https://packs.test", "a", 1)
+                with self.assertRaises(publish.Stop):
+                    publish.remote_text("https://packs.test", "a")
 
 
 if __name__ == "__main__":

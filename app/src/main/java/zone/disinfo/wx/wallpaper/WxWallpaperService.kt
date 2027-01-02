@@ -74,6 +74,8 @@ class WxWallpaperService : WallpaperService() {
         private var tickerJob: Job? = null
         private var placeId: String? = null
         private var mountedKind: String? = null
+        private var mountedLand: String? = null
+        private var mountedSheet: String? = null
         private var surfaceWidth = 0
         private var surfaceHeight = 0
         private var visible = false
@@ -93,7 +95,8 @@ class WxWallpaperService : WallpaperService() {
             }
             scope.launch {
                 Sheets.of(app).arrived.drop(1).collect {
-                    if (mountedKind == "sky") reloadScene()
+                    // A sheet that stands here may be the one before the one that has just come.
+                    if (mountedKind == "sky" || mountedKind == "sheet" && mountedLand?.let { Sheets.of(app).standing(it) } != mountedSheet) reloadScene()
                 }
             }
             reloadScene()
@@ -268,6 +271,8 @@ class WxWallpaperService : WallpaperService() {
             val sheets = Sheets.of(app)
             val land = sheets.land(place.lat, place.lon)
             if (land != null && !sheets.isPending(land)) {
+                mountedLand = land
+                mountedSheet = sheets.standing(land)
                 return "sheet" to sheets.source(land, place.lat, page) { page.forecast ?: initialForecast }
             }
             return "sky" to null
