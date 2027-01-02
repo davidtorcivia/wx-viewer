@@ -138,8 +138,9 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
     val said = remember(story) { story.stops.map { Triple(it.headline, it.line, it.number) } }
     val widths = remember(density) { Widths(ruler(measurer, density, PageLie(0f, 0f, 0f, 0f, density.fontScale))) }
     val margin = if (dark) NIGHT_WALL else WALL
-    // On its side the phone has its three buttons at one edge and its camera at the other: there is bare paper, and no word or door of the page.
-    BoxWithConstraints(modifier.fillMaxSize().drawBehind { paper(margin, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+    // On its side the phone has its three buttons at one edge and its camera at the other: there is bare paper, and no word, door or picture of the page,
+    // not even while the days pass and the glass hangs half beyond the edge.
+    BoxWithConstraints(modifier.fillMaxSize().drawBehind { paper(margin, fibres) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).clipToBounds()) {
         val insets = WindowInsets.safeDrawing
         // A warning has the place of the date, so what is wrong besides needs that of the small line.
         val isBoth = PageLines(story.warning, doors).isBoth
