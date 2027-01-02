@@ -23,7 +23,7 @@ internal class Season private constructor(val turned: Double, val bare: Double, 
 
 /**
  * Colours by season, for a city that names them (`turns` in its pack, `year` on an ink). They are of the day of the page, which is one for all its hours, so nothing turns under the
- * finger. An ink is another colour before any light falls on it; snow, ice and frost lie over it as over every other.
+ * finger. An ink is another colour before any light falls on it, and what a light says to it by name goes along with it ([Light.on]); snow, ice and frost lie over it as over every other.
  * Not [Season], which lets leaves turn and fall: that is asked for by `leaves`, and by Boston alone.
  */
 internal object SeasonColours {

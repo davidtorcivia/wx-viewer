@@ -90,6 +90,25 @@ class SeasonTest {
         assertEquals("the hill has another colour each time but in summer, when it is as it was drawn", 5, seen.size)
     }
 
+    /** A light of the city may name an ink. In the season it was drawn in it has that colour to the last number, in another one it goes along. */
+    @Test
+    fun anInkThatALightNamesGoesAlongWithTheSeason() {
+        val named = coloured { put("light", (optJSONObject("light") ?: JSONObject()).also { l -> seasons.getJSONObject("light").let { s -> for (n in s.keys()) l.put(n, s.getJSONObject(n)) } }) }
+        val moments = seasons.getJSONArray("named").let { l -> List(l.length()) { l.getJSONObject(it) } }
+        fun of(m: JSONObject, day: Int?) = palette(named, day, Weather.Clear, m.getDouble("clock"))
+        for (m in moments) {
+            val day = m.optInt("day").takeIf { it > 0 }
+            val told = m.getJSONArray("0")
+            val here = of(m, day)
+            for (i in 0 until told.length()) assertEquals("day $day at ${m.get("clock")}, ink ${i / 4 + 1}, number ${i % 4}", told.getDouble(i), here[4 + i].toDouble(), 2e-4)
+            // The hill has no colour for summer: it is as it was drawn.
+            fun hill(p: FloatArray) = List(3) { p[3 * 4 + it] }
+            if (day == 200) assertEquals(hill(of(m, null)), hill(here))
+            if (day == 300 || day == 20) assertTrue("day $day at ${m.get("clock")}", hill(of(m, null)) != hill(here))
+        }
+        assertEquals(15, moments.size)
+    }
+
     /** Whoever tells no day, or has no colours to tell, prints as ever. */
     @Test
     fun withoutADayOrWithoutThreeDaysNothingTurns() {

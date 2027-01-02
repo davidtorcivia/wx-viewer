@@ -191,10 +191,11 @@ internal class Light(
 
     /**
      * An ink of [noon] in this light, and then in the haze: far things take the colour of the foot of the sky. [own] is what the city says of it itself. With another [tone] it
-     * is the same moment under another light.
+     * is the same moment under another light. [drawn]: the colour the ink was drawn in, where the season gives it another. What the city says by name was said of the drawn one:
+     * it keeps that, and goes as far from it as the rule of this light carries the season.
      */
-    fun on(noon: DoubleArray, own: Said?, depth: Double, line: Boolean = false, people: Boolean = false, tone: Tone = this.tone): DoubleArray {
-        val rule = when {
+    fun on(noon: DoubleArray, own: Said?, depth: Double, line: Boolean = false, people: Boolean = false, tone: Tone = this.tone, drawn: DoubleArray? = null): DoubleArray {
+        fun rule(noon: DoubleArray): DoubleArray = when {
             line -> tone.colour(Tone.Part.line)
             else -> {
                 val lo = tone[Tone.Part.lo]
@@ -210,7 +211,12 @@ internal class Light(
                 )
             }
         }
-        val c = own?.over(rule) ?: rule
+        val here = rule(noon)
+        val c = when {
+            own == null -> here
+            drawn == null -> own.over(here)
+            else -> rule(drawn).let { was -> DoubleArray(3) { own.part[it] + here[it] - was[it] * (1 - own.rest) } }
+        }
         val haze = clamp(tone[Tone.Part.haze] * (1 - depth).pow(1.3) * (1 + .6 * air.heat + .5 * air.smoke))
         return Colour.mix(c, tone.sky(Tone.ROWS - 1), if (line) haze * .8 else haze)
     }

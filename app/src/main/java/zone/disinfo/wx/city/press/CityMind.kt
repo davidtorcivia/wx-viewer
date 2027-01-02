@@ -29,7 +29,10 @@ internal class CityMind(
 
     private fun ofTheDay(k: InkFacts): InkFacts {
         val turns = facts.turns
-        return if (k.year == null || turns == null || hours.day == null) k else k.copy(colour = SeasonColours.of(k.year, k.colour, turns, hours.day))
+        if (k.year == null || turns == null || hours.day == null) return k
+        val colour = SeasonColours.of(k.year, k.colour, turns, hours.day)
+        // In the season it was drawn in nothing is reckoned at all.
+        return k.copy(colour = colour, drawn = k.colour.takeIf { c -> c.indices.any { abs(c[it] - colour[it]) > 1e-9 } })
     }
 
     override val city: PressCity = PressCity(
@@ -184,7 +187,7 @@ internal class CityMind(
     private fun onBeam(a: Light): WordInk? {
         val key = facts.topOn ?: return null
         val j = inks.indexOfFirst { it.key == key }
-        val colour = if (j >= 0) inks[j].let { a.on(it.colour, a.said(key), it.depth, woods[j].key, woods[j].people) } else a.said(key)?.part ?: return null
+        val colour = if (j >= 0) inks[j].let { a.on(it.colour, a.said(key), it.depth, woods[j].key, woods[j].people, drawn = it.drawn) } else a.said(key)?.part ?: return null
         val ground = Colour.brightness(Colour.rgb(colour)) + .05
         fun WordInk.bright() = Colour.brightness(doubleArrayOf(red.toDouble(), green.toDouble(), blue.toDouble())) + .05
         return if (WordInk.Pale.bright() / ground > ground / WordInk.Dark.bright()) WordInk.Pale else WordInk.Dark
@@ -650,8 +653,8 @@ internal class CityMind(
             when {
                 named != null -> Colour.density(named, palette, to)
                 shade != null -> for (c in 0..2) palette[to + c] = palette[from + c] + shade[c] * f.facts.shade.second.toFloat()
-                other != null -> Colour.density(a.on(colour(k), Light.said(other.own) { it.ink(k.key) }, k.depth, wood.key, wood.people, other.tone), palette, to)
-                else -> Colour.density(a.on(colour(k), a.said(k.key), k.depth, wood.key, wood.people), palette, to)
+                other != null -> Colour.density(a.on(colour(k), Light.said(other.own) { it.ink(k.key) }, k.depth, wood.key, wood.people, other.tone, k.drawn), palette, to)
+                else -> Colour.density(a.on(colour(k), a.said(k.key), k.depth, wood.key, wood.people, drawn = k.drawn), palette, to)
             }
             palette[to + 3] = palette[from + 3]
             val manner = (PressFrame.PALETTE_WIDTH + j + 1) * 4
@@ -712,7 +715,7 @@ internal class CityMind(
         val w = a.air
         val own = a.said(k.key)
         val s = season
-        var c = a.on(colour(k), own, k.depth, wood.key, wood.people)
+        var c = a.on(colour(k), own, k.depth, wood.key, wood.people, drawn = k.drawn)
         var load = k.load
         if (s != null && k.loose) load *= s.fallen
         var kind = 0

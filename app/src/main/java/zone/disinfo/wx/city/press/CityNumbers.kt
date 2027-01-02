@@ -648,6 +648,8 @@ internal data class InkFacts(
     val isGround: Boolean = false, val isMatt: Boolean = false,
     /** Its colours in spring, summer, autumn and winter; where one is null it is [colour]. Only for a city with [CityFacts.turns]. */
     val year: List<DoubleArray?>? = null,
+    /** The [colour] of the pack, if this ink has that of a season in its place. */
+    val drawn: DoubleArray? = null,
 )
 
 internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double, /** One wipe of light with the grain, and a stronger one. */ val soft: Boolean = false, val strong: Boolean = false, /** On and off by the clock; null: with all others. */ val hours: List<Double>? = null)
