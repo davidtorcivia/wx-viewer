@@ -125,7 +125,8 @@ class PlacesTest(unittest.TestCase):
         self.app.write({**cities, "ny": {**cities["ny"], "bytes": 5}})
         self.before = self.state()
         self.refused("belongs to New York", said={**SOUND, "city": "ny"})
-        self.refused("needs a higher version than 14", said={**SOUND, "city": "ny", "name": "New York", "version": 14}, circle=[])
+        now = cities["ny"]["version"]
+        self.refused(f"needs a higher version than {now}", said={**SOUND, "city": "ny", "name": "New York", "version": now}, circle=[])
 
     def test_another_pack_of_a_city_keeps_its_circle_and_brings_its_kind(self):
         code, said = self.add(said={**SOUND, "city": "la", "name": "Los Angeles", "version": 35}, circle=[], values=["la numbers 1"])
