@@ -238,7 +238,7 @@ The numbers stayed, but for the lightning, which now has fewer points: `scripts/
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times, and two of New York, one of Atlanta and two of Los Angeles: without words, 412 x 725 dp from the corner of the drawing. A new pack of one of those needs these prints anew
-(`app/src/androidTest/assets/press/`, a quarter of the size, made with `kit_golden.js`: page `{"width":824,"height":1450,"cam":{"x0":0,"y0":0,"s":1,"w":412,"slide":0,"band":null}}`, with `slide` 1 for Atlanta and Los Angeles; the upper 1448 rows, each 4 x 4 dots to their mean, WebP without loss).
+(`app/src/androidTest/assets/press/`, a quarter of the size, made with `kit_golden.js`: page `{"width":824,"height":1450,"cam":{"x0":0,"y0":0,"s":1,"w":412,"slide":0,"band":null}}`, with `slide` 1 for Atlanta and Los Angeles and .5 for the proving city; the upper 1448 rows, each 4 x 4 dots to their mean, WebP without loss).
 
 **Chance is the same on every chip.** Grain, stars, rain and snow come from whole numbers of 32 bits (`PressPrograms.CHANCE`), no longer from the last digits
 of a sine, which every chip rounds its own way. `ChanceTest` holds the numbers against those of the web press, and `CityPressDeviceTest` asks the chip for them bit
