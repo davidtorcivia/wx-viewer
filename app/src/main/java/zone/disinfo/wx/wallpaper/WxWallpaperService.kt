@@ -48,6 +48,12 @@ import zone.disinfo.wx.ui.city.SeenPictures
 import zone.disinfo.wx.ui.city.pageStory
 
 /**
+ * Whether a wallpaper that shows a scene of this [kind] is to be opened again when a pack of a city has come. Over a city only if its own place has another pack now than the one with the checksum [city]:
+ * new dresses are cut for the new one, and over the old one none would ever be worn again. [standing] is what [Cities.standing] says.
+ */
+internal fun isOutdone(kind: String?, city: String?, standing: Pair<String, String>?): Boolean = kind != "city" || standing != null && standing.second != city
+
+/**
  * Android Live Wallpaper rendering the user's active place as a live, weather-accurate woodblock
  * print via the shared headless [SceneHost].
  *
@@ -78,6 +84,8 @@ class WxWallpaperService : WallpaperService() {
         private var tickerJob: Job? = null
         private var placeId: String? = null
         private var mountedKind: String? = null
+        /** The checksum of its pack. */
+        private var mountedCity: String? = null
         private var mountedLand: String? = null
         private var mountedSheet: String? = null
         /** What the scene wears that stands here. */
@@ -96,7 +104,7 @@ class WxWallpaperService : WallpaperService() {
             // Upgrade automatically if the active city or regional sheet finishes downloading.
             scope.launch {
                 Cities.of(app).arrived.drop(1).collect {
-                    if (mountedKind != "city") reloadScene()
+                    if (isOutdone(mountedKind, mountedCity, activePlace()?.let { (place) -> Cities.of(app).standing(place) })) reloadScene()
                 }
             }
             scope.launch {
@@ -294,7 +302,10 @@ class WxWallpaperService : WallpaperService() {
             if (pack != null) {
                 val engine = CityEngine(page, File(app.cacheDir, "city"), AssetStock(app), { page.forecast ?: initialForecast }, wardrobe = wears.wardrobe)
                 val made = runCatching { engine.scene(pack) }.getOrNull()
-                if (made != null) return "city" to PackScene(made) { e -> cities.refuse(pack, e.why) }
+                if (made != null) {
+                    mountedCity = pack.sha256
+                    return "city" to PackScene(made) { e -> cities.refuse(pack, e.why) }
+                }
                 pack.close()
             }
             val sheets = Sheets.of(app)
