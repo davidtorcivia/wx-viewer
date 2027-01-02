@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Test
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.PlaneBytes
@@ -20,29 +21,37 @@ import zone.disinfo.wx.city.press.PressBlock
  * With PLACE_QUICK=<city> this one is written first; scripts/places/add does that. `all` writes every one.
  */
 class QuickPackTest {
-    private val kit = PackKit.catalogue.entries.filter { it.kind == CityNumbers.KIND }
+    companion object {
+        private val kit = PackKit.catalogue.entries.filter { it.kind == CityNumbers.KIND }
 
-    private fun file(city: String) = File(PackKit.assets, city + QuickPack.ENDING)
+        private fun file(city: String) = File(PackKit.assets, city + QuickPack.ENDING)
 
-    /** The lists of single dots serve only to unpack the planes. */
-    private fun CityPack.texts() = parts.filter { it.kind == CityPack.Kind.Text && !it.id.startsWith("dots/") }.associate { it.id to text(it.id) }
+        /** The lists of single dots serve only to unpack the planes. */
+        private fun CityPack.texts() = parts.filter { it.kind == CityPack.Kind.Text && !it.id.startsWith("dots/") }.associate { it.id to text(it.id) }
 
-    private fun CityPack.blocks(take: (PressBlock) -> Unit) = PlaneShelf(this, CityNumbers.of(this), null).all(take)
+        private fun CityPack.blocks(take: (PressBlock) -> Unit) = PlaneShelf(this, CityNumbers.of(this), null).all(take)
 
-    private fun laidOpen(city: String): ByteArray {
-        val bytes = PackKit.file(city)
-        val sha = PackKit.sha(bytes)
-        return CityPack.open(bytes, sha).use { pack ->
-            val blocks = ArrayList<Pair<String, ByteArray>>()
-            pack.blocks { blocks += it.name to PlaneBytes.write(it, sha, Deflater.BEST_COMPRESSION) }
-            QuickPack.write(sha, CityPack.tableOf(bytes), pack.texts(), blocks)
+        private fun laidOpen(city: String): ByteArray {
+            val bytes = PackKit.file(city)
+            val sha = PackKit.sha(bytes)
+            return CityPack.open(bytes, sha).use { pack ->
+                val blocks = ArrayList<Pair<String, ByteArray>>()
+                pack.blocks { blocks += it.name to PlaneBytes.write(it, sha, Deflater.BEST_COMPRESSION) }
+                QuickPack.write(sha, CityPack.tableOf(bytes), pack.texts(), blocks)
+            }
+        }
+
+        /** Before any test, for no order of them is promised: one that ran earlier would find the file of the pack before. */
+        @BeforeClass
+        @JvmStatic
+        fun write() {
+            val asked = System.getenv("PLACE_QUICK") ?: return
+            kit.filter { asked == "all" || it.city == asked }.parallelStream().forEach { file(it.city).writeBytes(laidOpen(it.city)) }
         }
     }
 
     @Test
     fun `every city of the kit lies open beside its pack, and is the same`() {
-        val asked = System.getenv("PLACE_QUICK")
-        kit.filter { asked == "all" || it.city == asked }.parallelStream().forEach { file(it.city).writeBytes(laidOpen(it.city)) }
         assertEquals("Run scripts/places/add", kit.map { it.city + QuickPack.ENDING }.toSet(), PackKit.assets.list()!!.filter { it.endsWith(QuickPack.ENDING) }.toSet())
         for (city in kit.map { it.city }) {
             val bytes = PackKit.file(city)
