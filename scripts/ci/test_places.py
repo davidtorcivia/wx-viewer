@@ -144,7 +144,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(1, self.remove("river")[0])
         code, said = self.remove("phl")
         self.assertEqual(1, code)
-        self.assertIn("atl, augusta, chicago, door", said)
+        self.assertIn("There are: " + ", ".join(sorted(self.app.cities())) + "\n", said + "\n")
         self.assertEqual(self.before, self.state())
 
     def test_whoever_takes_a_city_out_hears_what_still_speaks_of_it(self):
