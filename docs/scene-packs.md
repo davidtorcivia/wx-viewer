@@ -99,7 +99,7 @@ who comes by the weather but for those in `stay`, and for the whole day whoever 
 | what | where | says |
 | --- | --- | --- |
 | is this hour of the page kept? | `dressed: (Double) -> Boolean`, the last word of `Hours` and of `Hours.of` | for an hour counted from the first of the page, as everywhere: whether the local date and clock of **that** hour belong to the day. Left out: no |
-| the dress | `wardrobe`, of `CityEngine` and of `SceneEngine.here` | `dress(over)` gives the file for this pack, opened by `CityPack.open(bytes, sha256)`, or null. It is asked once, on a worker, when a city is opened; a dress that is fetched later comes with the next opening. `refused(why)` tells that it was no good |
+| the dress | `wardrobe`, of `CityEngine` and of `SceneEngine.here` | `dress(over)` gives a `HandedDress` for this pack, or null: `read` opens the file by `CityPack.open(bytes, sha256)`. It is asked once, on a worker, when a city is opened; a dress that is fetched later comes with the next opening. its `refused(why)` tells that this very one was no good |
 
 - At an hour that is not kept the city is what it is without a dress, to the number, and nothing of the dress is read but its words. A weather that somebody chooses belongs to the hour of the page on which it is chosen.
 - No first picture waits for a dress: its blocks are read behind it, when an hour that shows them is near, and its people come in softly. They are kept in memory and never on the disk.

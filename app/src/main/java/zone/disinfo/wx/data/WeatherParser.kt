@@ -78,7 +78,7 @@ object WeatherParser {
                 } catch (_: Exception) {
                     false
                 }
-            } ?: "UTC"
+            }
         val station =
             root.optJSONObject("station")?.let { st ->
                 st.string("id")?.let { ForecastStation(it, st.number("km")) }
@@ -87,7 +87,8 @@ object WeatherParser {
             observation = observation,
             hours = hours,
             days = days,
-            timeZone = zone,
+            timeZone = zone ?: "UTC",
+            isZoneTold = zone != null,
             building = root.optBoolean("building", false),
             dailyBuilding = root.optBoolean("daily_building", false),
             fetchedAt = fetchedAt,

@@ -9,6 +9,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +47,8 @@ internal object DressHost {
 internal class Dress(
     val day: String,
     val sha256: String,
-    private val days: DressDays,
+    /** As the list that counts tells them now, which may be another one than when the page was opened; null if it has the dress no more. */
+    private val days: () -> DressDays?,
     /** The switch in the settings, as it stands now. */
     private val isOn: () -> Boolean,
     private val bytes: () -> ByteArray,
@@ -58,12 +60,15 @@ internal class Dress(
     @Volatile private var isRefused = false
 
     /**
-     * Whether it is worn at an hour of a page that has these [hours], 0 is the first. What is asked here is reckoned once, so that the answer may be asked for with every picture, from any thread.
-     * Once it is switched off or refused, the answer is no, whatever is open.
+     * Whether it is worn at an hour of a page that has these [hours], 0 is the first. What is asked here is reckoned once for each list, so that the answer may be asked for with every picture, from any thread.
+     * Once it is switched off, refused or withdrawn, the answer is no, whatever is open; and if the list gives it other days, it goes by those.
      */
     fun kept(hours: PageHours): (Double) -> Boolean {
-        val on = days.on(hours)
-        return { hour -> !isRefused && on(hour) && isOn() }
+        val last = AtomicReference<Pair<DressDays, (Double) -> Boolean>?>()
+        return { hour ->
+            val now = days()
+            now != null && !isRefused && isOn() && (last.get()?.takeIf { it.first === now } ?: (now to now.on(hours)).also(last::set)).second(hour)
+        }
     }
 
     /** The whole file, whose checksum has been found right. To be called when an hour is dressed and the first picture stands, on a worker. Throws [PackRefused]. */
@@ -112,7 +117,7 @@ internal class Dresses(
 
     private val answers = MutableStateFlow(0)
 
-    /** Goes up whenever a dress that somebody has open may be worn no longer, or again: it was switched, refused or withdrawn. Nothing need be opened for that, but pictures of such hours are others now. */
+    /** Goes up whenever a dress that somebody has open may be worn no longer, or again: it was switched, refused, withdrawn or given other days. Nothing need be opened for that, but pictures of such hours are others now. */
     val answered: StateFlow<Int> = answers.asStateFlow()
 
     /** The switch in the settings. Until somebody has told it, nothing is fetched and nothing worn. */
@@ -126,18 +131,19 @@ internal class Dresses(
     /** The one list that counts: the host's, or the app's own if that is newer or the host has none. Never both, or what was taken out of the one would live on in the other. */
     private fun list(): DressCatalogue {
         val theirs = fetcher?.listText()?.let { text -> (hosted?.takeIf { it.first == text } ?: DressCatalogue.read(text)?.let { text to it }?.also { hosted = it })?.second }
-        return (theirs?.takeIf { it.serial >= own.serial } ?: own).also {
-            val before = names
-            names = it.names
-            if (!it.names.containsAll(before)) {
+        return (theirs?.takeIf { it.serial >= own.serial } ?: own).also { list ->
+            val before = days
+            if (list.entries.size == before.size && list.entries.all { before[it.name] === it.days }) return@also
+            days = list.entries.associate { it.name to it.days }
+            if (before.any { (name, old) -> days[name] != old }) {
                 news.update { n -> n + 1 }
                 answers.update { n -> n + 1 }
             }
         }
     }
 
-    /** What is in the list, as it was last read. A dress that is taken out of it is worn no longer, on an open page too. */
-    @Volatile private var names: Set<String> = emptySet()
+    /** When each of the list is worn, as it was last read. What is open goes by it too: a dress that is taken out is worn no longer, and one whose days are mended only on the right ones. */
+    @Volatile private var days: Map<String, DressDays> = emptyMap()
 
     /** By the checksum of a file, that of the pack it lies over, as its head says it. */
     private val overs = ConcurrentHashMap<String, String>()
@@ -223,7 +229,7 @@ internal class Dresses(
         return list().entries.filter { it.over == base }
             .mapNotNull { e -> e.days.next(page)?.let { e to it } }.sortedBy { it.second }
             .firstNotNullOfOrNull { (e) -> e.takeIf { it.sha256 !in broken && isHere(it) } ?: elder(e) }
-            ?.let { e -> Dress(e.day, e.sha256, e.days, { isOn == true && e.name in names }, { bytes(e) }, { refuse(e, it) }) }
+            ?.let { e -> Dress(e.day, e.sha256, { days[e.name] }, { isOn == true }, { bytes(e) }, { refuse(e, it) }) }
     }
 
     private fun bytes(entry: DressEntry): ByteArray {

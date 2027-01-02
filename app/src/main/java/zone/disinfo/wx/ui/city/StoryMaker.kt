@@ -213,7 +213,7 @@ internal fun pageStory(
         TenDaysHead.of(today, daily.mapIndexed { i, (day, d) -> day to dayWords.falls(day, d, daily.getOrNull(i + 1)?.takeIf { it.first == day.plusDays(1) }?.second) }),
         tenDaysContext = tenDaysTrend(daily, today, units),
         modelSplit = modelSplitCue(hours, precipTypes, units, now),
-        isZoneTold = placeZone != null,
+        isZoneTold = placeZone != null && forecast.isZoneTold,
     )
 }
 
