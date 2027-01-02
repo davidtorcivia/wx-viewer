@@ -25,6 +25,7 @@ import zone.disinfo.wx.city.press.DayAt
 import zone.disinfo.wx.city.press.DayLook
 import zone.disinfo.wx.city.press.DayPrint
 import zone.disinfo.wx.city.press.PictureCase
+import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.city.press.StripLand
 import zone.disinfo.wx.city.press.Weather
@@ -59,6 +60,10 @@ internal class SheetSource(
     private val programs: ProgramShelf? = null,
     private val wear: (DressBase) -> Dress? = { null },
     private val over: (SheetPack, Dress?) -> SheetPack = ::dressed,
+    /** What the next day that is kept lays over this land, if the phone has it. */
+    private val dress: SheetDress? = null,
+    /** Of a forecast: whether an hour of its axis belongs to that day, by the date and the clock of the place at that hour, not by today's. */
+    private val kept: (CityForecast) -> (Double) -> Boolean = { { false } },
 ) : SceneSource {
     private val begun = System.nanoTime()
     private val readers = workers(READERS)
@@ -77,6 +82,7 @@ internal class SheetSource(
             pack?.let { return it }
         }
         val made = open().let { over(it, wear(DressBase(DressKind.Land, land, it.sha256))) }
+        dress?.let(made::wear)
         synchronized(door) {
             if (!closed) return made.also { pack = it }
         }
@@ -103,7 +109,7 @@ internal class SheetSource(
         if (before != null && measure === before.measure && told === before.forecast) return before
         val window = measure.window(SheetCamera.NUMBER) ?: return null
         val pack = pack()
-        val hours = before?.takeIf { it.forecast === told }?.hours ?: SheetHours(told.hours, lat)
+        val hours = before?.takeIf { it.forecast === told }?.hours ?: SheetHours(told.hours, lat, kept(told))
         val seat = SheetCamera.place(window, pack)
         val days = days(told, hours, seat)
         val made = Lie(told, measure, hours, seat, SheetScene(pack, told, hours, seat, days) { skyline }, days)
@@ -159,7 +165,7 @@ internal class SheetSource(
             val whole = seat.place
             val place = SheetPlace(whole.left, whole.top, whole.width, whole.height * share, emptyList(), whole.foot)
             val (w, h) = size(seat, share, if (day.day == DayAt.EVE) WHOLE else DAY)
-            val picture = pictures.bitmap(pack().still(lie.hours.state(day.hour.toFloat()), place, w, h))
+            val picture = pictures.bitmap(finished(lie.hours.state(day.hour.toFloat()), place, w, h))
             synchronized(door) { if (!closed) page.prints[day.day] = DayPrint(picture, share, day.look, printed = true) }
         }
         // Still no press: then a finished picture is what this phone shows, and it is made finer.
@@ -199,10 +205,26 @@ internal class SheetSource(
         val lie = lie(::state) ?: return null
         val state = state(lie.hours)
         val (w, h) = size(lie.seat, 1f, if (look.isFine) WHOLE else FIRST)
-        return pictures.bitmap(pack().still(state, lie.seat.place, w, h)).also { told() }
+        return pictures.bitmap(finished(state, lie.seat.place, w, h)).also { told() }
     }
 
-    private var isTold = false
+    /** Without the chip. The dress is read only when one picture stands already, and one that cannot be worn is none. */
+    private fun finished(state: SheetState, place: SheetPlace, width: Int, height: Int): Pixels {
+        if (state.dress && (isTold || prints.count == 0L)) try {
+            pack().dressed()
+        } catch (e: PackRefused) {
+            if (e.why == Refusal.Closed) throw e
+            Log.w(TAG, "The dress of $land is not worn", e)
+        }
+        return try {
+            pack().still(state, place, width, height)
+        } catch (e: PackRefused) {
+            if (!state.dress || e.why == Refusal.Closed) throw e
+            pack().still(state.copy(dress = false), place, width, height)
+        }
+    }
+
+    @Volatile private var isTold = false
 
     private fun told() {
         if (isTold) return
