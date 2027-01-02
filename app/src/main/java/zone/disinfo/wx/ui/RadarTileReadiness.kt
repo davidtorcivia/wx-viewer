@@ -5,8 +5,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.maplibre.android.tile.TileOperation
+import kotlin.math.PI
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.log2
+import kotlin.math.tan
 
 // A visible, nonzero layer is needed for MapLibre to load its raster source. At this
 // opacity its contribution is less than one 8-bit color step, including overlapping tiles.
@@ -17,6 +20,16 @@ internal fun radarRasterCoverZoom(cameraZoom: Double, tileSize: Int, maxZoom: Fl
     if (!cameraZoom.isFinite() || tileSize <= 0 || !maxZoom.isFinite() || maxZoom < 3f) return null
     val covering = floor(cameraZoom + log2(512.0 / tileSize) + .5).toInt()
     return covering.takeIf { it >= 3 }?.coerceAtMost(maxZoom.toInt())
+}
+
+/** Whether [tile], "z/x/y/wrap/overscaled", is one of those that cover this view. Of [cover] only: a tile that failed before the map was zoomed leaves no hole now. */
+internal fun radarTileInView(tile: String, cover: Int?, west: Double, south: Double, east: Double, north: Double): Boolean {
+    val (z, x, y, wrap) = tile.split('/').map { it.toIntOrNull() ?: return false }.takeIf { it.size >= 4 } ?: return false
+    if (z != cover) return false
+    val side = (1 shl z).toDouble()
+    fun row(lat: Double) = ln(tan(PI / 4 + Math.toRadians(lat.coerceIn(-85.0, 85.0)) / 2)).let { (1 - it / PI) / 2 * side }
+    val left = x + wrap * side
+    return left < (east + 180) / 360 * side && left + 1 > (west + 180) / 360 * side && y < row(south) && y + 1 > row(north)
 }
 
 /** Source-local completion, never a timer masquerading as loaded weather tiles. */
@@ -84,6 +97,7 @@ internal class RadarTileReadiness {
         sources[id]?.let { it.parsedCover.isNotEmpty() && it.pending.isEmpty() && it.failed.isEmpty() } == true
     }
     fun failed(ids: Collection<String>): Boolean = ids.any { sources[it]?.failed?.isNotEmpty() == true }
+    fun failedTiles(source: String): Set<String> = sources[source]?.failed.orEmpty()
     /** Diagnostic only: parsed cover, pending and failed tile counts. */
     fun summary(ids: Collection<String>): String = ids.mapNotNull { sources[it] }.let { states ->
         "cover=${states.sumOf { it.parsedCover.size }} pending=${states.sumOf { it.pending.size }} " +

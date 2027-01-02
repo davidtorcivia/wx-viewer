@@ -131,6 +131,10 @@ class CitiesTest {
         assertNull(at(30.451, -91.187)) // Baton Rouge
         assertEquals("miami", at(26.12, -80.14)) // Fort Lauderdale
         assertNull(at(26.36, -80.08)) // Boca Raton
+        assertEquals("denver", at(40.015, -105.271)) // Boulder
+        assertNull(at(39.742, -105.515)) // Idaho Springs, in the mountains
+        assertEquals("dallas", at(32.755, -97.331)) // Fort Worth
+        assertNull(at(31.549, -97.147)) // Waco
         for ((lat, lon) in listOf(39.95 to -75.17, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 

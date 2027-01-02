@@ -99,6 +99,13 @@ Canceling requests first invalidates their generation and clears the ownership
 map, preventing canceled completions from relaunching work or mutating an active
 iteration.
 
+When the tiles of a frame fail (the server answers with an error), the last
+painted frame stays with its own time, and the map says "Radar unavailable" with
+Retry: at once if nothing is painted yet, otherwise after two such frames. Holes
+in the painted frame itself are told as "Part of the radar is missing". Ground
+without rain must never mean "no answer". The next painted frame takes the line
+away. Offline has its own words.
+
 A saved still image is used for offline/unavailable data and labeled as saved.
 Finding one on disk does not replace an online interactive map or clear the
 user's play intent. Offline transport is visibly disabled; reconnect refreshes

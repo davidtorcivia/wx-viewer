@@ -4,10 +4,10 @@ import kotlin.math.abs
 import zone.disinfo.wx.city.CityCatalogue
 import zone.disinfo.wx.city.CityEntry
 
-/** The eleven settings; [land] is the name of the file, as SHEET.md has it. */
+/** The fourteen settings; [land] is the name of the file, as SHEET.md has it. */
 internal enum class Setting(val land: String) {
     Plains("plains"), Rockies("rockies"), Maine("maine"), Southwest("southwest"), South("south"), Florida("florida"), Marsh("marsh"), Lakes("lakes"), Appalachia("appalachia"),
-    Northwest("northwest"), California("california"),
+    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"), HillCountry("hillcountry"),
 }
 
 /**
@@ -22,7 +22,7 @@ internal class Home(val city: CityEntry?, val setting: Setting, val leafless: Se
  *
  * The lines follow the land and not the states: crests, the foot of the mountains, the end of the tide, the belt of woods round the Lakes. They are drawn by hand and good to some ten miles, which is less
  * than the land itself takes to change. The first area that holds a place has it; so an area may be drawn carelessly where an earlier one lies over it. What lies in none is open land, the Plains:
- * from the wheat of the Dakotas over the corn of Illinois to the hill country of Texas.
+ * from the wheat of the Dakotas over the corn of Illinois to the plains of Texas.
  */
 internal object SettingChoice {
     /** Cities first, by their circles in the [catalogue]. */
@@ -107,6 +107,11 @@ internal object SettingChoice {
             27.8, -98.0, 26.0, -98.6, 24.0, -98.4, 24.0, -97.0, 28.3, -94.0, 28.3, -89.0, 29.0, -84.5, 29.0, -83.6, 30.0, -83.4, 30.75, -82.9, 30.75, -81.8, 32.3, -81.2, 33.0, -80.2, 33.8, -79.1,
             34.5, -78.1, 35.1, -77.5, 35.7, -77.5, 36.5, -77.5, 35.6, -81.0, 35.2, -85.0, 35.4, -88.0,
         ),
+        // Limestone, live oak and clear rivers: the edge of the Balcones from Georgetown to Uvalde, and the plateau behind it.
+        Area(
+            Setting.HillCountry, 30.75, -97.5, 30.2, -97.55, 29.8, -97.85, 29.4, -98.2, 29.1, -98.6, 29.1, -99.95, 29.35, -100.5, 30.0, -100.45, 30.6, -100.1, 31.0, -99.95, 31.35, -99.1, 31.3, -98.1,
+            30.95, -97.85,
+        ),
         // West of the crest of the Cascades, and down the coast as far as the redwoods stand in the fog.
         Area(
             Setting.Northwest, 49.6, -120.9, 48.5, -120.8, 47.4, -121.3, 46.8, -121.45, 46.2, -121.4, 45.75, -121.45, 45.3, -121.65, 44.4, -121.85, 43.9, -121.95, 42.9, -122.15, 42.0, -122.45,
@@ -153,9 +158,11 @@ internal object SettingChoice {
     }
 
     private val BOXES = listOf(
-        // Alaska: wet firs along the Gulf, a fishing coast in the Aleutians, mountains, and the open tundra (none).
-        Box(Setting.Northwest, 54.0, 60.2, -141.0, -129.9), Box(Setting.Northwest, 55.5, 60.3, -156.0, -141.0), Box(Setting.Northwest, 60.3, 61.2, -148.9, -145.0), Box(Setting.Maine, 51.0, 56.5, -180.0, -156.0),
-        Box(Setting.Maine, 51.0, 54.0, 172.0, 180.0), Box(Setting.Rockies, 60.2, 68.0, -157.0, -124.0),
+        // Alaska, from the border of the Yukon to the last of the Aleutians, over the date line; the step at 64.2 leaves Chukotka out. Its southeast keeps the wet firs, and the Yukon the mountains.
+        Box(Setting.Alaska, 51.0, 64.2, -180.0, -141.0), Box(Setting.Alaska, 64.2, 72.0, -169.0, -141.0), Box(Setting.Alaska, 51.0, 54.0, 172.0, 180.0),
+        Box(Setting.Northwest, 54.0, 60.2, -141.0, -129.9), Box(Setting.Rockies, 60.2, 68.0, -141.0, -124.0),
+        // Hawaii, as far as Midway.
+        Box(Setting.Hawaii, 18.5, 29.0, -179.0, -154.0),
         // Canada.
         Box(Setting.Northwest, 49.5, 51.5, -128.5, -122.6), Box(Setting.Northwest, 51.5, 55.5, -134.0, -127.0), Box(Setting.Rockies, 49.5, 60.2, -134.0, -114.2), Box(Setting.Plains, 49.5, 60.0, -114.2, -95.5),
         Box(Setting.Lakes, 49.5, 60.0, -95.5, -70.0), Box(Setting.Lakes, 60.0, 65.0, -124.0, -100.0), Box(Setting.Maine, 43.0, 61.0, -70.0, -52.0), Box(Setting.Maine, 59.0, 84.0, -60.0, -12.0),
@@ -189,11 +196,11 @@ internal object SettingChoice {
     fun leafless(lat: Double, lon: Double, metres: Double? = null): Set<Int> {
         if (!isPlace(lat, lon)) return emptySet()
         val setting = of(lat, lon, metres)
-        if (setting == Setting.Florida || abs(lat) < 25) return emptySet()
+        if (setting == Setting.Florida || setting == Setting.Hawaii || abs(lat) < 25) return emptySet()
         val height = metres?.takeIf { it.isFinite() && it in -500.0..9000.0 } ?: when (setting) {
             Setting.Rockies -> 1700.0
             Setting.Southwest -> 900.0
-            Setting.Plains, Setting.Appalachia -> 300.0
+            Setting.Plains, Setting.HillCountry, Setting.Appalachia -> 300.0
             else -> 50.0
         }
         val north = abs(lat) + height / 160 - if (setting == Setting.Northwest) 9 else 0

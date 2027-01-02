@@ -326,6 +326,7 @@ internal class Sheets(
             "desert" to "Desert Southwest",
             "gulf" to "Gulf Coast",
             "hawaii" to "Hawaii",
+            "hillcountry" to "Hill Country",
             "midwest" to "Midwest",
             "newengland" to "New England",
             "northwest" to "Pacific Northwest",

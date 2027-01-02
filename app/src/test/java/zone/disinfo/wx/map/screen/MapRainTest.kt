@@ -256,6 +256,23 @@ class MapRainTest {
     }
 
     @Test
+    fun `when the list comes and none of its pictures, the radar is out of reach and not dry`() = runBlocking {
+        val s = Server(frames(), sheet)
+        val r = MapRain(
+            CoroutineScope(Dispatchers.Unconfined + s.job),
+            { saved -> if (saved) throw IOException("none") else RadarFrames(s.list) },
+            { throw RadarImageHttpException(502) }, "https://x", { now },
+        ) { s.changes++ }
+        assertTrue(r.refresh())
+        r.look(atlanta, 9.4)
+        assertTrue(r.whole)
+        assertEquals(MapRain.Trouble.OUT_OF_REACH, r.trouble)
+        assertNull(r.rain)
+        assertTrue(r.timeline.scans.isEmpty())
+        r.close()
+    }
+
+    @Test
     fun `without a server it says so, and another source is not taken for this one`() = runBlocking {
         val s = Server(emptyList(), sheet)
         val dead = MapRain(CoroutineScope(Dispatchers.Unconfined + s.job), { throw IOException() }, { s.get(it) }, "https://x", { now }) {}

@@ -260,14 +260,17 @@ fun WxApp(
                 // Only hide Weather's SurfaceView when another SurfaceView (Radar) is active;
                 // opaque Compose rooms (Plumes, Alerts, Settings, Places) sit cleanly over it with zero EGL teardown!
                 if (activePlace != null && (cityPage || cityMounted)) {
-                    CityWeatherScreen(
-                        state,
-                        doors(activePlace),
-                        onNoPicture = {},
-                        onTop = { cityTop = it },
-                        active = cityPage,
-                        surfaceVisible = weatherSurfaceVisible,
-                    )
+                    // Another place is another page, which begins at Now; each keeps the hour that was looked at there.
+                    pageStates.SaveableStateProvider("${activePlace.id}:City") {
+                        CityWeatherScreen(
+                            state,
+                            doors(activePlace),
+                            onNoPicture = {},
+                            onTop = { cityTop = it },
+                            active = cityPage,
+                            surfaceVisible = weatherSurfaceVisible,
+                        )
+                    }
                 }
                 if (activePlace != null && !cannotPaint && (painted || mapMounted)) {
                     PaintedMapScreen(

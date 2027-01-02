@@ -175,7 +175,8 @@ internal class SeenPictures private constructor(context: Context) {
     }
     private val memoryLock = Any()
 
-    private fun told(how: String) = Log.i(TAG, "a remembered picture, $how, ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after the start of the app")
+    /** Says in the log that a remembered picture is there, and [how] it came: the press lane reads it. */
+    fun told(how: String) = Log.i(TAG, "a remembered picture, $how, ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after the start of the app")
 
     fun recordWindowSize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
@@ -318,6 +319,7 @@ internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> F
         val hot = pictures.peek(target)
         if (hot != null) {
             seen = hot
+            pictures.told("at hand")
             return@LaunchedEffect
         }
         val loaded = withContext(Dispatchers.IO) { pictures.take(target) }

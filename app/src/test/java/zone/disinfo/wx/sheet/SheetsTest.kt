@@ -55,7 +55,7 @@ class SheetsTest {
         // Wherever on earth one stands, there is a setting for it.
         val sheets = Sheets(::asset)
         for (lat in -90..90 step 5) for (lon in -180..180 step 5) assertNotNull("$lat, $lon", sheets.land(lat.toDouble(), lon.toDouble()))
-        for (land in listOf("appalachia", "california", "florida", "lakes", "maine", "marsh", "northwest", "plains", "rockies", "south", "southwest")) assertNotNull(land, list[land])
+        for (land in listOf("alaska", "appalachia", "california", "florida", "hawaii", "hillcountry", "lakes", "maine", "marsh", "northwest", "plains", "rockies", "south", "southwest")) assertNotNull(land, list[land])
     }
 
     @Test

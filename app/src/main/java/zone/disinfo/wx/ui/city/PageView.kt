@@ -143,7 +143,8 @@ internal fun PageView(story: PageStory, turn: PageTurn, page: CityPage, doors: P
             )
             PageMeasure(fit(false), fit(true), story, numeral, density.density)
         }
-        LaunchedEffect(both, turn) {
+        // Also for a new [page]: two places may lie alike and have the same hours, and a page without a measure is never printed.
+        LaunchedEffect(both, turn, page) {
             turn.lies(both.plain.width - both.plain.panel)
             if (page.measure != both) page.measure = both
         }

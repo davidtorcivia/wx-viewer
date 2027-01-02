@@ -118,6 +118,14 @@ private fun radarUnavailable(overlay: String, range: String): String =
         else -> "Radar unavailable"
     }
 
+/** Some tiles of the picture on the map did not come: what is bare there is not dry. */
+private fun radarIncomplete(overlay: String, range: String): String =
+    when {
+        overlay == "satellite" -> "Part of the satellite picture is missing"
+        overlay in radarFields || range != "now" -> "Part of the forecast is missing"
+        else -> "Part of the radar is missing"
+    }
+
 internal data class RadarFrame(
     val time: Long,
     val source: String,
@@ -1607,6 +1615,14 @@ private class NativeRadarController(
     private var pendingAfterSerial = 0L
     private var readinessJob: Job? = null
     private val tileReadiness = RadarTileReadiness()
+    private var failedTilesJob: Job? = null
+    private val absence = RadarAbsence { said ->
+        error(when (said) {
+            RadarAbsence.Said.NOTHING -> null
+            RadarAbsence.Said.PART -> radarIncomplete(session.overlay, session.effectiveRange)
+            RadarAbsence.Said.ALL -> radarUnavailable(session.overlay, session.effectiveRange)
+        })
+    }
     private var nowcastSlot = 0
     private val cached = linkedSetOf<String>()
     private val rasterInstances = RadarRasterInstances()
@@ -1683,6 +1699,7 @@ private class NativeRadarController(
     private val tileAction = MapView.OnTileActionListener { operation, x, y, z, wrap, overscaledZ, sourceId ->
         if (!disposed && sourceId.startsWith("wx-")) {
             tileReadiness.record(sourceId, "$z/$x/$y/$wrap/$overscaledZ", operation, z)
+            if (operation == org.maplibre.android.tile.TileOperation.Error) watchFailedTiles()
             if (pendingLayers?.keys?.any { "$it-source" == sourceId } == true) {
                 if (operation == org.maplibre.android.tile.TileOperation.EndParse) {
                     // CPU parsing is not a GPU upload fence. Draw the staged source
@@ -1859,6 +1876,7 @@ private class NativeRadarController(
             if (!disposed && request == styleRequest) {
                 styleWaitJob?.cancel()
                 style = loaded
+                absence.begin()
                 error(null)
                 updateLayers()
                 loadAlerts()
@@ -1988,6 +2006,7 @@ private class NativeRadarController(
             paintedLayers.clear()
             paintedFrame = null
             painted(null)
+            absence.begin()
             grid = null
             updateNumbers()
             loading(false)
@@ -2029,7 +2048,8 @@ private class NativeRadarController(
             }
             if (forecast != null) updateNowcast() else {
                 stageFrame(targets, current)
-                error(null)
+                // That the pictures do not come stays said until one is painted; the next hour asked for is no news.
+                if (absence.said == RadarAbsence.Said.NOTHING) error(null)
                 releaseWhenPainted(s)
                 view.post {
                     if (!disposed && style === s && request == frameRequest) {
@@ -2058,7 +2078,44 @@ private class NativeRadarController(
         rasterWaitJob = radarPlaybackRelease(scope,
             { !disposed && style === s && request == frameRequest && !nowcastBusy },
             { pendingLayers?.let { !tileReadiness.failed(replacementSources(it)) } == true },
-            { waiting(false) })
+            {
+                waiting(false)
+                missedPending()
+            })
+    }
+
+    /** The frame that is staged has had its time and its tiles have failed. Offline that is said elsewhere, and is no fault. */
+    private fun missedPending() {
+        val failed = pendingLayers?.let { tileReadiness.failed(replacementSources(it)) } == true
+        if (failed && DisplayCache.isOnline()) absence.missed(bare = paintedFrame == null)
+    }
+
+    /** Whether a tile of the picture on the map is missing where the map stands now. */
+    private fun paintedHoles(): Boolean {
+        val ready = map ?: return false
+        val zoom = ready.cameraPosition.zoom
+        val seen by lazy { ready.projection.visibleRegion.latLngBounds }
+        return listOfNotNull(paintedFrame, backdrop).distinctBy { it.key }.any { frame ->
+            val id = rasterInstances.existing(frame.key)?.takeIf { it in paintedLayers } ?: return@any false
+            val cover = radarRasterCoverZoom(zoom, weatherRasterTileSize(frame), frame.maxZoom)
+            tileReadiness.failedTiles("$id-source").any {
+                radarTileInView(it, cover, seen.longitudeWest, seen.latitudeSouth, seen.longitudeEast, seen.latitudeNorth)
+            }
+        } && DisplayCache.isOnline()
+    }
+
+    /** A still map has no next frame that would tell of failed tiles, and a pan brings new ones into a picture that is painted already. */
+    private fun watchFailedTiles() {
+        if (failedTilesJob?.isActive == true) return
+        failedTilesJob = scope.launch {
+            do {
+                delay(RADAR_PLAYBACK_RELEASE_MS)
+                // A later answer repairs a tile, and the next pass finds it.
+                if (android.os.SystemClock.uptimeMillis() - pendingSince >= RADAR_PLAYBACK_RELEASE_MS) missedPending()
+                val holes = paintedHoles()
+                absence.holes(holes)
+            } while (resumed && (holes || pendingLayers?.let { tileReadiness.failed(replacementSources(it)) } == true))
+        }
     }
 
     private fun stageFrame(layers: Map<String, Float>, frame: RadarFrame?) {
@@ -2112,6 +2169,9 @@ private class NativeRadarController(
         paintedLayers.addAll(next.keys)
         paintedFrame = pendingFrame
         painted(paintedFrame)
+        val holes = paintedHoles()
+        absence.painted(holes)
+        if (holes) watchFailedTiles()
         pendingLayers = null
         pendingFrame = null
         grid = paintedFrame?.let { gridCache[it.key] }
@@ -2138,7 +2198,7 @@ private class NativeRadarController(
         if (disposed || base.isBlank()) return
         nowcastBusy = true
         loading(true)
-        error(null)
+        if (absence.said == RadarAbsence.Said.NOTHING) error(null)
         val viewBounds = ready.projection.visibleRegion.latLngBounds
         val bounds =
             try {

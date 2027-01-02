@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +48,8 @@ internal fun PagesRow(lie: PageLie, own: String, told: Boolean, away: Boolean, i
         linkSpots(lie, away) { text, size, weight -> ruler(measurer, density, lie).width(text, size, Face(size, weight)) }.filter { told || it.link != PageLie.TEN_DAYS }
     }
     val signed = lie.rows == FootRows.One
-    for (spot in spots) {
+    // Each sign stays itself when Ten days comes in before it with the forecast: a finger that lies on Radar just then is on Radar still.
+    for (spot in spots) key(if (spot.link == PageLie.NOW) PageLie.WEATHER else spot.link) {
         val isOwn = spot.link == own || spot.link == PageLie.NOW && own == PageLie.WEATHER
         Box(
             Modifier.offset(spot.from.dp, (lie.foot + spot.top).dp).size((spot.to - spot.from).dp, spot.high.dp)

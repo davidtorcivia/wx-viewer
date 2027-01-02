@@ -77,10 +77,12 @@ internal fun DetailsSheet(lie: PageLie, of: () -> PageStop, fibres: Brush?, sky:
             val size = min(Face.HEAD.size * lie.letters, (lie.width - lie.panel) * .085f)
             Row(Modifier.fillMaxWidth()) {
                 BasicText(PageLie.glued(stop.title), Modifier.weight(1f).padding(top = 5.6.dp, bottom = if (stop.almanac != null || ribbon != null) 4.dp else 11.2.dp, end = 12.dp).semantics { heading() }.lines(size * 1.15f, PageLie.SEAT * size), lie.style(density, Face.HEAD, size * 1.15f, size).copy(ink))
+                // The word stands at the middle of the title. What would reach over the edge of the sheet is cut off there, for the finger too, so the place to touch begins at the edge.
+                val over = 5.6f + size * .575f - TAP / 2
                 Box(
-                    Modifier.offset(y = (5.6f + size * .575f - TAP / 2).dp).size((Face.LINK.size * 3 * lie.letters).coerceAtLeast(FINGER).dp, TAP.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose),
+                    Modifier.offset(y = max(0f, over).dp).size((Face.LINK.size * 3 * lie.letters).coerceAtLeast(FINGER).dp, TAP.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = onClose),
                     Alignment.CenterEnd,
-                ) { Seated("Close", lie, Face.LINK, 20 * lie.letters, colour = ink) }
+                ) { Seated("Close", lie, Face.LINK, 20 * lie.letters, Modifier.offset(y = min(0f, over).dp), colour = ink) }
             }
             stop.almanac?.let { meta ->
                 BasicText(

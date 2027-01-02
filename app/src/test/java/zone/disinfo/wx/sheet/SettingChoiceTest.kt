@@ -57,7 +57,7 @@ class SettingChoiceTest {
         val catalogue = checkNotNull(CityCatalogue.read(File("src/main/assets/cities/catalogue.json").readText()))
         fun city(lat: Double, lon: Double) = SettingChoice.home(catalogue, lat, lon).city?.city
         val cities = catalogue.entries.filter { it.around != null }
-        assertEquals(setOf("atl", "augusta", "chicago", "dc", "door", "la", "miami", "nola", "ny", "seattle", "sf"), cities.map { it.city }.toSet())
+        assertEquals(setOf("atl", "augusta", "chicago", "dallas", "dc", "denver", "door", "la", "miami", "nola", "ny", "seattle", "sf"), cities.map { it.city }.toSet())
         for (c in cities) {
             val o = c.around!!
             assertEquals(c.name, c.city, city(o.lat, o.lon))
@@ -67,8 +67,8 @@ class SettingChoiceTest {
         }
         // Without its city each of them is still in a land that fits, for the day on which a pack is broken.
         assertEquals(
-            listOf(Setting.South, Setting.South, Setting.Lakes, Setting.Marsh, Setting.Marsh, Setting.California, Setting.Florida, Setting.South, Setting.Marsh, Setting.Northwest, Setting.California),
-            listOf("atl", "augusta", "chicago", "dc", "door", "la", "miami", "nola", "ny", "seattle", "sf").map { n -> catalogue[n]!!.around!!.let { SettingChoice.of(it.lat, it.lon) } },
+            listOf(Setting.South, Setting.South, Setting.Lakes, Setting.Plains, Setting.Marsh, Setting.Rockies, Setting.Marsh, Setting.California, Setting.Florida, Setting.South, Setting.Marsh, Setting.Northwest, Setting.California),
+            listOf("atl", "augusta", "chicago", "dallas", "dc", "denver", "door", "la", "miami", "nola", "ny", "seattle", "sf").map { n -> catalogue[n]!!.around!!.let { SettingChoice.of(it.lat, it.lon) } },
         )
         assertNull("the river stands for no place", city(38.63, -90.20))
         val nowhere = SettingChoice.home(catalogue, Double.NaN, 0.0)
@@ -123,6 +123,9 @@ class SettingChoiceTest {
         assertEquals("Thibodaux", listOf(1, 2, 12), months(29.80, -90.82))
         assertEquals("Okeechobee", emptyList<Int>(), months(27.24, -80.83))
         assertEquals("Honolulu", emptyList<Int>(), months(21.31, -157.86))
+        assertEquals("Anchorage", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(61.22, -149.90))
+        assertEquals("Midway, north of the line of the palms", emptyList<Int>(), months(28.21, -177.38))
+        assertEquals("Austin", listOf(1, 2, 12), months(30.27, -97.74))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -144,6 +147,10 @@ class SettingChoiceTest {
 
     private companion object {
         const val SURE = """
+Austin TX | 30.27 | -97.74 | 150 | hillcountry
+San Antonio TX | 29.42 | -98.49 | 200 | hillcountry
+Honolulu HI | 21.31 | -157.86 | 5 | hawaii
+Anchorage | 61.22 | -149.90 | 30 | alaska
 Red Cloud NE | 40.09 | -98.52 | 520 | plains
 Lincoln NE | 40.81 | -96.70 | 360 | plains
 Omaha NE | 41.26 | -95.94 | 330 | plains
@@ -322,6 +329,27 @@ Sonora CA | 37.98 | -120.38 | 545 | california
 """
 
         const val DOUBTFUL = """
+Georgetown TX | 30.63 | -97.68 | 230 | hillcountry
+San Marcos TX | 29.88 | -97.94 | 187 | hillcountry
+New Braunfels TX | 29.70 | -98.12 | 192 | hillcountry
+Fredericksburg TX | 30.28 | -98.87 | 516 | hillcountry
+Kerrville TX | 30.05 | -99.14 | 500 | hillcountry
+Leakey TX | 29.73 | -99.76 | 490 | hillcountry
+Uvalde TX | 29.21 | -99.79 | 277 | hillcountry
+Junction TX | 30.49 | -99.77 | 521 | hillcountry
+Mason TX | 30.75 | -99.23 | 472 | hillcountry
+Llano TX | 30.76 | -98.68 | 314 | hillcountry
+Lampasas TX | 31.06 | -98.18 | 313 | hillcountry
+Rocksprings TX | 30.02 | -100.21 | 732 | hillcountry
+Brady TX | 31.14 | -99.34 | 511 | hillcountry
+Waco TX | 31.55 | -97.15 | 143 | plains
+Temple TX | 31.10 | -97.34 | 219 | plains
+Killeen TX | 31.12 | -97.73 | 270 | plains
+San Angelo TX | 31.46 | -100.44 | 562 | plains
+Lockhart TX | 29.88 | -97.67 | 158 | plains
+Pleasanton TX | 28.97 | -98.48 | 114 | plains
+Del Rio TX | 29.36 | -100.90 | 304 | southwest
+Eagle Pass TX | 28.71 | -100.50 | 222 | southwest
 Denver CO | 39.74 | -104.99 | 1609 | rockies
 Trinidad CO | 37.17 | -104.50 | 1835 | plains
 Casper WY | 42.85 | -106.32 | 1560 | plains
@@ -341,8 +369,6 @@ Cedar City UT | 37.68 | -113.06 | 1780 | rockies
 Grand Junction CO | 39.06 | -108.55 | 1400 | southwest
 Flagstaff AZ | 35.20 | -111.65 | 2106 | rockies
 Midland TX | 32.00 | -102.08 | 850 | plains
-Austin TX | 30.27 | -97.74 | 150 | plains
-San Antonio TX | 29.42 | -98.49 | 200 | plains
 Laredo TX | 27.51 | -99.51 | 137 | southwest
 Brownsville TX | 25.90 | -97.50 | 10 | south
 Tyler TX | 32.35 | -95.30 | 165 | south
@@ -381,15 +407,45 @@ Bemidji MN | 47.47 | -94.88 | 410 | lakes
 """
 
         const val FAR = """
-Anchorage | 61.22 | -149.90 | 30 | rockies
-Fairbanks | 64.84 | -147.72 | 136 | rockies
+Kailua-Kona | 19.64 | -155.99 | 5 | hawaii
+Volcano | 19.44 | -155.24 | 1220 | hawaii
+Naalehu | 19.06 | -155.59 | 205 | hawaii
+Kahului | 20.89 | -156.47 | 5 | hawaii
+Hana | 20.76 | -155.99 | 30 | hawaii
+Lanai City | 20.83 | -156.92 | 490 | hawaii
+Kaunakakai | 21.09 | -157.02 | 3 | hawaii
+Lihue | 21.98 | -159.37 | 60 | hawaii
+Puuwai | 21.90 | -160.20 | 10 | hawaii
+Midway | 28.21 | -177.38 | 4 | hawaii
+Willow | 61.75 | -150.05 | 67 | alaska
+Homer | 59.64 | -151.55 | 29 | alaska
+Seward | 60.10 | -149.44 | 5 | alaska
+Valdez | 61.13 | -146.35 | 10 | alaska
+Cordova | 60.54 | -145.76 | 10 | alaska
+Tok | 63.34 | -142.99 | 500 | alaska
+Eagle | 64.79 | -141.20 | 270 | alaska
+Bethel | 60.79 | -161.76 | 10 | alaska
+Gambell | 63.78 | -171.74 | 5 | alaska
+Utqiagvik | 71.29 | -156.79 | 3 | alaska
+Adak | 51.88 | -176.65 | 5 | alaska
+Shemya | 52.72 | 174.11 | 30 | alaska
+Yakutat | 59.55 | -139.73 | 10 | northwest
+Skagway | 59.46 | -135.31 | 10 | northwest
+Sitka | 57.05 | -135.33 | 8 | northwest
+Hyder | 55.92 | -130.02 | 10 | northwest
+Prince Rupert | 54.32 | -130.32 | 40 | northwest
+Whitehorse | 60.72 | -135.06 | 640 | rockies
+Dawson | 64.06 | -139.43 | 320 | rockies
+Beaver Creek | 62.38 | -140.87 | 650 | rockies
+Old Crow | 67.57 | -139.83 | 250 | rockies
+Provideniya | 64.42 | -173.23 | 10 | plains
+Fairbanks | 64.84 | -147.72 | 136 | alaska
 Juneau | 58.30 | -134.42 | 17 | northwest
 Ketchikan | 55.34 | -131.65 | 5 | northwest
-Kodiak | 57.79 | -152.41 | 10 | northwest
-Dutch Harbor | 53.89 | -166.54 | 5 | maine
-Nome | 64.50 | -165.41 | 6 | plains
-Honolulu | 21.31 | -157.86 | 5 | florida
-Hilo | 19.71 | -155.08 | 18 | florida
+Kodiak | 57.79 | -152.41 | 10 | alaska
+Dutch Harbor | 53.89 | -166.54 | 5 | alaska
+Nome | 64.50 | -165.41 | 6 | alaska
+Hilo | 19.71 | -155.08 | 18 | hawaii
 San Juan | 18.47 | -66.11 | 8 | florida
 Nassau | 25.05 | -77.35 | 5 | florida
 Vancouver | 49.26 | -123.11 | 70 | northwest
