@@ -3,7 +3,7 @@
 How a finished scene gets into the app: a **city** (one named town) or a **region** (all places of one kind of land). The scene is made in the art library, not here; its `BUILD.md` says how and what
 "finished" means there. What arrives here is one file. Nothing else from that library is copied into this repository, for this one is public.
 
-**State on 25 December 2026.** Cities: everything below works. Regions: all twelve are in the app, see [A region](#a-region).
+**State on 25 December 2026.** Cities: everything below works. Regions: all thirteen are in the app, see [A region](#a-region).
 
 ## What you need
 - JDK 17 and the Android SDK 35, `ANDROID_HOME` set ([BUILDING.md](../BUILDING.md)).
@@ -120,7 +120,7 @@ scripts/places/add <region>.sheets --check      # only look
 scripts/places/add <region>.sheets              # put in, or put a newer one in the place of the old
 ```
 It writes the file and its line in the list (`app/src/main/assets/sheets/`), lets the app's own reader open every table and cut and its own press print two days of July and two of January on a chip of paper (`SheetPacksTest`), and takes all out
-again if a test fails. A newer file keeps the `version` and the `bounds` that its line has. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all twelve are there.
+again if a test fails. A newer file keeps the `version` and the `bounds` that its line has. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all thirteen are there.
 
 **2. Look at it.** A chip of paper does not see colours:
 ```sh
@@ -129,7 +129,7 @@ SHEET_LOOK=<that folder> bash ./gradlew :app:testDebugUnitTest --tests '*SheetLo
 python3 -I scripts/sheets/look.py png <that folder>
 ```
 
-**A new region**, one that is none of the twelve: first the code, then the sheet, one region at a time.
+**A new region**, one that is none of the thirteen: first the code, then the sheet, one region at a time.
 1. Its name in `Setting` and its area in `SettingChoice` (with towns in `SettingChoiceTest`), its ridge for the strip in `SheetSkyline`, its title in `Sheets.LAND_TITLES`, and in `SheetPacksTest.theWeatherThatIsToldIsPrintedInEveryMonth` the weathers for which
    it has no light. `scripts/places/add` runs these tests, also with `--check`, and takes the sheet out again if the code does not know it.
 2. `scripts/places/add <region>.sheets` as above, and its weight in [app-size.md](app-size.md).

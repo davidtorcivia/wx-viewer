@@ -4,10 +4,10 @@ import kotlin.math.abs
 import zone.disinfo.wx.city.CityCatalogue
 import zone.disinfo.wx.city.CityEntry
 
-/** The twelve settings; [land] is the name of the file, as SHEET.md has it. */
+/** The thirteen settings; [land] is the name of the file, as SHEET.md has it. */
 internal enum class Setting(val land: String) {
     Plains("plains"), Rockies("rockies"), Maine("maine"), Southwest("southwest"), South("south"), Florida("florida"), Marsh("marsh"), Lakes("lakes"), Appalachia("appalachia"),
-    Northwest("northwest"), California("california"), Alaska("alaska"),
+    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"),
 }
 
 /**
@@ -156,6 +156,8 @@ internal object SettingChoice {
         // Alaska, from the border of the Yukon to the last of the Aleutians, over the date line; the step at 64.2 leaves Chukotka out. Its southeast keeps the wet firs, and the Yukon the mountains.
         Box(Setting.Alaska, 51.0, 64.2, -180.0, -141.0), Box(Setting.Alaska, 64.2, 72.0, -169.0, -141.0), Box(Setting.Alaska, 51.0, 54.0, 172.0, 180.0),
         Box(Setting.Northwest, 54.0, 60.2, -141.0, -129.9), Box(Setting.Rockies, 60.2, 68.0, -141.0, -124.0),
+        // Hawaii, as far as Midway.
+        Box(Setting.Hawaii, 18.5, 29.0, -179.0, -154.0),
         // Canada.
         Box(Setting.Northwest, 49.5, 51.5, -128.5, -122.6), Box(Setting.Northwest, 51.5, 55.5, -134.0, -127.0), Box(Setting.Rockies, 49.5, 60.2, -134.0, -114.2), Box(Setting.Plains, 49.5, 60.0, -114.2, -95.5),
         Box(Setting.Lakes, 49.5, 60.0, -95.5, -70.0), Box(Setting.Lakes, 60.0, 65.0, -124.0, -100.0), Box(Setting.Maine, 43.0, 61.0, -70.0, -52.0), Box(Setting.Maine, 59.0, 84.0, -60.0, -12.0),
@@ -189,7 +191,7 @@ internal object SettingChoice {
     fun leafless(lat: Double, lon: Double, metres: Double? = null): Set<Int> {
         if (!isPlace(lat, lon)) return emptySet()
         val setting = of(lat, lon, metres)
-        if (setting == Setting.Florida || abs(lat) < 25) return emptySet()
+        if (setting == Setting.Florida || setting == Setting.Hawaii || abs(lat) < 25) return emptySet()
         val height = metres?.takeIf { it.isFinite() && it in -500.0..9000.0 } ?: when (setting) {
             Setting.Rockies -> 1700.0
             Setting.Southwest -> 900.0

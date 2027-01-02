@@ -124,6 +124,7 @@ class SettingChoiceTest {
         assertEquals("Okeechobee", emptyList<Int>(), months(27.24, -80.83))
         assertEquals("Honolulu", emptyList<Int>(), months(21.31, -157.86))
         assertEquals("Anchorage", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(61.22, -149.90))
+        assertEquals("Midway, north of the line of the palms", emptyList<Int>(), months(28.21, -177.38))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -145,6 +146,7 @@ class SettingChoiceTest {
 
     private companion object {
         const val SURE = """
+Honolulu HI | 21.31 | -157.86 | 5 | hawaii
 Anchorage | 61.22 | -149.90 | 30 | alaska
 Red Cloud NE | 40.09 | -98.52 | 520 | plains
 Lincoln NE | 40.81 | -96.70 | 360 | plains
@@ -383,6 +385,16 @@ Bemidji MN | 47.47 | -94.88 | 410 | lakes
 """
 
         const val FAR = """
+Kailua-Kona | 19.64 | -155.99 | 5 | hawaii
+Volcano | 19.44 | -155.24 | 1220 | hawaii
+Naalehu | 19.06 | -155.59 | 205 | hawaii
+Kahului | 20.89 | -156.47 | 5 | hawaii
+Hana | 20.76 | -155.99 | 30 | hawaii
+Lanai City | 20.83 | -156.92 | 490 | hawaii
+Kaunakakai | 21.09 | -157.02 | 3 | hawaii
+Lihue | 21.98 | -159.37 | 60 | hawaii
+Puuwai | 21.90 | -160.20 | 10 | hawaii
+Midway | 28.21 | -177.38 | 4 | hawaii
 Willow | 61.75 | -150.05 | 67 | alaska
 Homer | 59.64 | -151.55 | 29 | alaska
 Seward | 60.10 | -149.44 | 5 | alaska
@@ -411,8 +423,7 @@ Ketchikan | 55.34 | -131.65 | 5 | northwest
 Kodiak | 57.79 | -152.41 | 10 | alaska
 Dutch Harbor | 53.89 | -166.54 | 5 | alaska
 Nome | 64.50 | -165.41 | 6 | alaska
-Honolulu | 21.31 | -157.86 | 5 | florida
-Hilo | 19.71 | -155.08 | 18 | florida
+Hilo | 19.71 | -155.08 | 18 | hawaii
 San Juan | 18.47 | -66.11 | 8 | florida
 Nassau | 25.05 | -77.35 | 5 | florida
 Vancouver | 49.26 | -123.11 | 70 | northwest

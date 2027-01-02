@@ -114,7 +114,7 @@ class SheetPacksTest {
                 }
             }
         }
-        assertEquals(sortedSetOf("alaska snow", "california snow", "florida snow", "south snow", "southwest snow", "plains storm 1", "plains storm 2", "plains storm 3", "plains storm 12"), under)
+        assertEquals(sortedSetOf("alaska snow", "california snow", "florida snow", "hawaii snow", "south snow", "southwest snow", "plains storm 1", "plains storm 2", "plains storm 3", "plains storm 12"), under)
     }
 
     /**
