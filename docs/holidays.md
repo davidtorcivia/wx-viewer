@@ -2,7 +2,7 @@
 
 On some evenings the picture keeps the day: pumpkins on a stoop, a tree in a window. The page never says which day it is, and never greets. Morning, words, number and weather are those of any other day; only who and what is in the picture changes.
 
-**State on 2 January 2027.** 450 dresses are in the list, for the nineteen cities and the sixteen lands, eight to thirteen days a place and a feast of several evenings counted once: everywhere Christmas and the Fourth of July, almost everywhere New Year, Halloween, Thanksgiving and Easter, and days that belong to one place, such as the lanterns of 18 April in Boston or the swallows of the last summer days on the Marsh. They weigh 22.1 of 32 MB. Eleven more were taken out on that day, because a figure in them read as a caricature; they come back redrawn. No phone sees any of them before they are published.
+**State on 2 January 2027.** 444 dresses are in the list, for the nineteen cities and the sixteen lands, seven to thirteen days a place and a feast of several evenings counted once: everywhere Christmas and the Fourth of July, almost everywhere New Year, Halloween, Thanksgiving and Easter, and days that belong to one place, such as the lanterns of 18 April in Boston or the swallows of the last summer days on the Marsh. They weigh 21.7 of 32 MB. 17 more were taken out on that day, because a figure in them read as a caricature; they come back redrawn. No phone sees any of them before they are published.
 
 ## What it is
 A **dress** is one small file, `<place>-<day>.dress`, laid over the finished pack of a city or a land. The pack stays as it is, byte for byte. A dress names the pack it was cut for by its SHA-256 and is worn over no other: after a new pack of a place its dresses must be built
