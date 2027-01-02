@@ -30,19 +30,38 @@ internal class PageSteps(private val device: UiDevice, private val until: (what:
     /** A word lies in the sign that is chosen, a drawing is that sign itself. */
     private fun isOpen(tab: UiObject2) = generateSequence(tab) { it.parent }.take(3).any { it.isSelected }
 
-    /** One tap and no second one: a tap that is lost is a fault of the app. */
+    /**
+     * One tap and no second one: a tap that is lost is a fault of the app. It is given when the sign rests, seen twice at
+     * the same place: in the first picture of a cold start the page does not know yet how high the bar of the system is,
+     * the sign lies under its buttons, and the finger would press Back or Home and not the sign. A sign that stays there
+     * is a fault of the app, and then this fails.
+     */
     fun openTab(name: String) {
-        until("the sign of the page $name") {
-            val tab = tab(name) ?: return@until false
-            if (!isOpen(tab)) tab.click()
+        var last: Rect? = null
+        var tapped = "it was open already"
+        until("the sign of the page $name, at rest and clear of the buttons of the system") {
+            val tab = tab(name)
+            val at = tab?.visibleBounds
+            if (tab == null || at == null || at != last || underSystem(at)) {
+                last = at
+                return@until false
+            }
+            if (!isOpen(tab)) {
+                tapped = "tapped at ${at.toShortString()}"
+                tab.click()
+            }
             true
         }
         try {
             until("the page $name to be the chosen one") { tab(name)?.let(::isOpen) == true }
         } catch (e: IllegalStateException) {
             // Which page stands there instead tells whether the tap was lost, went to a neighbour, or the next page never came.
-            throw IllegalStateException("${e.message}; the foot: ${foot()}", e)
+            throw IllegalStateException("${e.message}; $tapped; in front: ${device.currentPackageName}; the foot: ${foot()}", e)
         }
+    }
+
+    private fun underSystem(sign: Rect) = listOf("Back", "Home", "Recents").any { button ->
+        device.findObjects(By.desc(button).clickable(true)).any { it.applicationPackage in BARS && Rect.intersects(it.visibleBounds, sign) }
     }
 
     private fun foot() = SIGNS.joinToString { name ->
@@ -123,6 +142,9 @@ internal class PageSteps(private val device: UiDevice, private val until: (what:
 
     companion object {
         private val SIGNS = listOf("Weather", "Now", "Ten days", "Radar", "Plumes", "Alerts")
+
+        /** Whose buttons Back, Home and Recents are: those of the system itself, or of its home screen, by the age of Android. */
+        private val BARS = setOf("com.android.systemui", "com.android.launcher3")
 
         /** What the © of the painted map says of itself. */
         const val OTHER_MAPS = "Sources, other maps, speed of the rain and your location"
