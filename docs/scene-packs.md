@@ -4,9 +4,9 @@ A city's scene is one file, a pack: blocks, numbers, words, licences and small f
 from it on the phone. This page says how the app gets, checks, keeps and hands over packs. The code is in `city/` and, for the
 screen, in `print/ScenePress.kt` and `print/LivingPlace.kt`.
 
-**State on 30 December 2026.** All eight packs remain in the repository for tests and optional bundled builds (`-Pwx.bundlePlaces=true`), while default builds (`wx.bundlePlaces=false`) package only `assets/cities/catalogue.json` and fetch `<city>.pack`, `<city>.quick`, and `<city>.looks` on demand from Cloudflare R2 + Worker at `https://packs.disinfo.zone` (`CityHost.ADDRESS`). A place whose city the press of the kit can print has a page of its
+**State on 30 December 2026.** All nine packs remain in the repository for tests and optional bundled builds (`-Pwx.bundlePlaces=true`), while default builds (`wx.bundlePlaces=false`) package only `assets/cities/catalogue.json` and fetch `<city>.pack`, `<city>.quick`, and `<city>.looks` on demand from Cloudflare R2 + Worker at `https://packs.disinfo.zone` (`CityHost.ADDRESS`). A place whose city the press of the kit can print has a page of its
 own (`ui/city`, `CityWeatherScreen`) as long as the painted pages are switched on, which they are from the start in debug builds only
-([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago and San Francisco follow.** The eighth pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. Places outside all city circles receive their regional land sheet ([land sheets](land-sheets.md)). The debug app also has a screen of its own for [Boston](#boston). Live Cloudflare endpoints and JVM unit tests have been verified; no real phone has shown the page yet.
+([the switch](painted-map.md)). **Boston was the first such city, New York, Atlanta, Los Angeles, Augusta, Chicago, San Francisco and Seattle follow.** One pack, the river, is drawn for an older press and has no kit numbers: the engine says so, and no place has it for its own. Places outside all city circles receive their regional land sheet ([land sheets](land-sheets.md)). The debug app also has a screen of its own for [Boston](#boston). Live Cloudflare endpoints and JVM unit tests have been verified; no real phone has shown the page yet.
 
 ## What is in a pack
 
@@ -31,7 +31,7 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 `assets/cities/catalogue.json` lists city, name, kind, version, format, engine, size, SHA-256, and a circle: `lat`, `lon`, `km`. The kind says which
 press a pack is made for: a place whose city is of the kind `kit` gets the page with the living picture, and the app knows that before it opens a pack. The phone
 measures the distance from the place that is shown to the middle of each circle. The nearest circle that holds it wins; outside all
-circles it is the picture of its land ([land sheets](land-sheets.md)). The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, San Francisco 50, Augusta in Georgia 40) and can be
+circles it is the picture of its land ([land sheets](land-sheets.md)). The circles are a first proposal (Los Angeles 80 km, Atlanta and New York 60, San Francisco 50, Seattle 35 so that Tacoma and Everett keep the Northwest, Augusta in Georgia 40) and can be
 changed in this one file.
 
 No place is sent anywhere, not even rounded. But when packs are hosted, **whoever hosts them sees which city's file an internet address
@@ -246,6 +246,7 @@ New York was held so on 25 December 2026 on pages of 412 x 892, 360 x 640, 412 x
 Atlanta likewise, sixteen moments on 412 x 892, 360 x 640 and 412 x 1100 dp, among them the lamp that throws the light of a window on the boards: mean at most .001, the worst square .39.
 Los Angeles likewise, seventeen moments on the same three pages: mean at most .001, the worst square .21. And Augusta, twelve moments on two pages: mean at most .001, the worst square 1.33. No device has printed them yet.
 Chicago likewise on 26 December 2026, thirteen moments at 412 x 892 dp: mean at most .0002, the worst square .01.
+For the cities of January 2027, Seattle first, only the numbers are held against the web press, moment by moment (`values-<city>.json.gz`), and the eight prints of `scripts/places/add` were looked at.
 
 `KitCitiesTest` reads every city of the kind `kit` with the app's reader, all 48 hours and all weathers with its mind, and prints eight moments with its hand. `cities-golden.txt` is what the kit's own reader finds in the packs
 (`scripts/cities/golden.js`), and `CityPackTest` compares the app's reader with that.

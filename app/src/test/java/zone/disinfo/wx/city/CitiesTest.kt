@@ -123,6 +123,8 @@ class CitiesTest {
         assertEquals("chicago", at(41.77, -88.15)) // Naperville
         assertNull(at(43.04, -87.91)) // Milwaukee
         assertEquals("sf", at(37.442, -122.143)) // Palo Alto (43 km from SF)
+        assertEquals("seattle", at(47.381, -122.235)) // Kent
+        assertNull(at(47.253, -122.444)) // Tacoma, 41 km from Seattle, is a town of its own
         for ((lat, lon) in listOf(39.95 to -75.17, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
