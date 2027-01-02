@@ -77,6 +77,12 @@ still take. A picture's own size is read from its first lines before a decoder s
 
 Every refusal is a `PackRefused` with one of: `Short Magic Head Version Length Big Engine Licence Table Newer Missing Damaged Closed`.
 
+## Colours by season
+
+A city may say in its pack on which days of the year its leaves are out, turn, and have fallen (`turns`), and give any ink colours for spring, summer, autumn and winter (`year`). `SeasonColours` lays them in place of the colour the city was drawn in, softly within 20 days, for the day of
+the page (`Hours.day`), so nothing turns under the finger. Without a day, or for a city that says nothing, all is as drawn; the small finished pictures always are. An app from before passes both words over. It is not `leaves`, by which Boston's leaves turn, fall and lie about. `SeasonTest` holds it against the
+web press on five days of the year.
+
 ## A dress: a holiday over a city
 
 A dress is a small file in the same box, kind `dress`, that lies over one pack and names it by its checksum (`over`). It brings figures and inks of its own and says who of the usual company is away: in the hours of `quiet` everybody
