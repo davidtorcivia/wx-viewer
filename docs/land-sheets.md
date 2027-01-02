@@ -31,7 +31,7 @@ On a few days a year a land is kept otherwise: a dress, `<land>-<day>.dress`, li
 - **When it is read.** When an hour that is kept stands on the page and a first picture of it is there; by a worker, once. It is worn from the picture on for which all of it lies on the chip: nobody comes late into it.
 - **Who is there.** Its own company first; then the land's, but for those who are `gone`, and within the `quiet` hours for all who are not to `stay`. In hours that are not kept the page is that of any day.
 - **What moves** is a row of drawings on whole beats, by whole-number chance: the web press shows the same one at the same moment. Where nothing else moves it asks for seven pictures a second (`Moves.Steps`).
-- **Refused** is one that was made for another file of the land (by its SHA-256), a broken and a too new one, and one that is too much together with its land. The land goes on undressed, also if only one of its pictures turns out to be broken.
+- **Refused** is one that was made for another file of the land (by its SHA-256), a broken and a too new one, and one that is too much together with its land. The land goes on undressed, also if only one of its pictures turns out to be broken; then none of them is asked for again until the page is opened anew. Whoever gave it hears why, and a phone that was short of memory has said nothing against it (`Big`).
 - A chosen weather is of no day, so it is never dressed.
 
 ## Limits

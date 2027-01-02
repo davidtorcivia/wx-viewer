@@ -99,7 +99,7 @@ who comes by the weather but for those in `stay`, and for the whole day whoever 
 - No first picture waits for a dress: its blocks are read behind it, when an hour that shows them is near, and its people come in softly. They are kept in memory and never on the disk.
 - The last living print of a kept hour belongs to the dress, so that nobody sees it on the day after.
 - All 250 places for inks may be taken by the city. Then an ink of the dress has the place of another whose figures are never there together with its own (`Worn.shares`); `CityMind` asks at every light who is there.
-- The reader refuses with the words above: another pack `Checksum`, a newer dress `Engine`, a broken one `Damaged`, and that for the whole file at once, so that it never breaks in the middle of an evening. The city goes on without it.
+- The reader refuses with the words above: another pack `Checksum`, a newer dress `Engine`, a broken one `Damaged`, and its words, sizes and checksums are all held when it is opened. If a block cannot be unpacked all the same, its somebody is nobody and the whole dress is refused then. The city goes on without it, and **nothing that is wrong with a dress is ever said of the city's pack** (`Dressing`, `DressedShelf`).
 
 `CityDressTest` holds two small dresses, made for it alone, against the web press (`values-dress-<city>.json.gz`: all numbers of the last pass, the palette, who is there), and the undressed hours against the city without one.
 `scripts/cities/kit_golden.js` takes a dress as its last word. The days and their rules, the list, the fetching, the switch and who hands both in: [holidays](holidays.md).

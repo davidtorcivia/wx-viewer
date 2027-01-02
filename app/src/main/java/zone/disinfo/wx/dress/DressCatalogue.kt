@@ -33,7 +33,9 @@ internal data class DressEntry(val over: DressBase, val day: String, val days: D
 }
 
 /** All dresses that there are, built in or on the host: docs/holidays.md. */
-internal class DressCatalogue(val entries: List<DressEntry>) {
+internal class DressCatalogue(val entries: List<DressEntry>, /** Goes up with every change. Of two lists that of the higher number is the newer one. */ val serial: Long) {
+    val names: Set<String> = entries.mapTo(HashSet()) { it.name }
+
     companion object {
         const val FOLDER = "dresses"
         const val FILE = "dresses.json"
@@ -41,7 +43,6 @@ internal class DressCatalogue(val entries: List<DressEntry>) {
         const val MOST = 1_000_000L
         private const val FORMAT = 1L
         private const val MAX_DRESSES = 1_000
-        private val DAY = Regex("[a-z0-9]{1,24}")
         private val SHA = Regex("[0-9a-f]{64}")
 
         /** Null if anything in it is not as it should be: a list that is half right is not trusted by half. */
@@ -49,12 +50,13 @@ internal class DressCatalogue(val entries: List<DressEntry>) {
             if (text.length > CityCatalogue.MAX_BYTES) return null
             val all = PlainJson.read(text) ?: return null
             if (all.whole("format", FORMAT..FORMAT) == null) return null
+            val serial = all.whole("serial", 1..999_999_999L) ?: return null
             val list = all.optJSONArray("dresses")?.all<JSONObject>()?.takeIf { it.size <= MAX_DRESSES } ?: return null
             val entries = list.map { o ->
                 val kind = DressKind.entries.find { it.word == o.word("kind") } ?: return null
                 DressEntry(
                     DressBase(kind, o.word("place")?.takeIf(kind.place::matches) ?: return null, o.word("over")?.takeIf(SHA::matches) ?: return null),
-                    o.word("day")?.takeIf(DAY::matches) ?: return null,
+                    o.word("day")?.takeIf(DressHead.DAY::matches) ?: return null,
                     o.optJSONArray("on")?.let(DressDays::read) ?: return null,
                     (o.whole("bytes", 1..MOST) ?: return null).toInt(),
                     o.word("sha256")?.takeIf(SHA::matches) ?: return null,
@@ -62,7 +64,7 @@ internal class DressCatalogue(val entries: List<DressEntry>) {
                 )
             }
             // By the name of the file: a city and a land may not share one either.
-            return DressCatalogue(entries).takeIf { entries.distinctBy { it.name }.size == entries.size }
+            return DressCatalogue(entries, serial).takeIf { it.names.size == entries.size }
         }
     }
 }

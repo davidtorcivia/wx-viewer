@@ -60,7 +60,8 @@ internal fun pageStory(
     airReport: AirReport? = null,
     precipTypes: List<PrecipTypeHour> = emptyList(),
 ): PageStory {
-    val zone = forecast?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() } ?: ZoneId.systemDefault()
+    val placeZone = forecast?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() }
+    val zone = placeZone ?: ZoneId.systemDefault()
     val origin = now - Math.floorMod(now, HOUR)
     val start = Instant.ofEpochMilli(origin).atZone(zone)
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -212,6 +213,7 @@ internal fun pageStory(
         TenDaysHead.of(today, daily.mapIndexed { i, (day, d) -> day to dayWords.falls(day, d, daily.getOrNull(i + 1)?.takeIf { it.first == day.plusDays(1) }?.second) }),
         tenDaysContext = tenDaysTrend(daily, today, units),
         modelSplit = modelSplitCue(hours, precipTypes, units, now),
+        isZoneTold = placeZone != null,
     )
 }
 

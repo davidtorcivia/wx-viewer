@@ -63,6 +63,9 @@ internal class SheetSource(
     @Volatile private var closed = false
     private var pack: SheetPack? = null
 
+    /** The checksum of the dress that the pack was given. */
+    @Volatile private var given: String? = null
+
     /** Opened by whoever needs it first; the others wait for it. */
     @Synchronized
     private fun pack(): SheetPack {
@@ -71,7 +74,10 @@ internal class SheetSource(
             pack?.let { return it }
         }
         val made = open()
-        dress(made.sha256)?.let(made::wear)
+        dress(made.sha256)?.let {
+            given = it.sha256
+            made.wear(it)
+        }
         synchronized(door) {
             if (!closed) return made.also { pack = it }
         }
@@ -125,7 +131,7 @@ internal class SheetSource(
         val s = hours.state(hour.toFloat())
         val sun = told.hours.light(hour.toDouble())
         val much = listOf(s.cloud, s.storm, s.rain, s.snow, s.white, s.fog, s.wet).fold(0.0) { a, b -> a * 7 + (b * 100).roundToInt() }
-        return DayLook(told.hours.weather(hour.toDouble()), much, s.wind.toDouble(), s.clock.toDouble(), sun.sunrise, sun.sunset, listOf(s.month), seat.run { listOf(width, height, foot, scale, place.left.toDouble()) }.map { it.toFloat() })
+        return DayLook(told.hours.weather(hour.toDouble()), much, s.wind.toDouble(), s.clock.toDouble(), sun.sunrise, sun.sunset, listOf(s.month), seat.run { listOf(width, height, foot, scale, place.left.toDouble()) }.map { it.toFloat() }, given.takeIf { s.dress })
     }
 
     /* ---------------------------------------------------------------- the days */
@@ -154,8 +160,11 @@ internal class SheetSource(
             val whole = seat.place
             val place = SheetPlace(whole.left, whole.top, whole.width, whole.height * share, emptyList(), whole.foot)
             val (w, h) = size(seat, share, if (day.day == DayAt.EVE) WHOLE else DAY)
-            val picture = pictures.bitmap(finished(lie.hours.state(day.hour.toFloat()), place, w, h))
-            synchronized(door) { if (!closed) page.prints[day.day] = DayPrint(picture, share, day.look, printed = true) }
+            val state = lie.hours.state(day.hour.toFloat())
+            val picture = pictures.bitmap(finished(state, place, w, h))
+            // It is kept as what it is: without the dress if that could not be worn yet, so that the next round makes it again.
+            val look = if (wears(state)) day.look else day.look.copy(dress = null)
+            synchronized(door) { if (!closed) page.prints[day.day] = DayPrint(picture, share, look, printed = true) }
         }
         // Still no press: then a finished picture is what this phone shows, and it is made finer.
         if (page.printed.isNaN() && prints.count > 0) isFine = true
@@ -197,19 +206,27 @@ internal class SheetSource(
         return pictures.bitmap(finished(state, lie.seat.place, w, h)).also { told() }
     }
 
-    /** Without the chip. The dress is read only when one picture stands already, and one that cannot be worn is none. */
+    /** Whether the dress is worn in this [state]. It is read only when one picture stands already, and one that cannot be worn is none. */
+    private fun wears(state: SheetState): Boolean = state.dress && (isTold || prints.count == 0L) && try {
+        pack().dressed()
+    } catch (e: PackRefused) {
+        if (e.why == Refusal.Closed) throw e
+        Log.w(TAG, "The dress of $land is not worn", e)
+        false
+    }
+
+    /** Without the chip. */
     private fun finished(state: SheetState, place: SheetPlace, width: Int, height: Int): Pixels {
-        if (state.dress && (isTold || prints.count == 0L)) try {
-            pack().dressed()
-        } catch (e: PackRefused) {
-            if (e.why == Refusal.Closed) throw e
-            Log.w(TAG, "The dress of $land is not worn", e)
-        }
+        if (!wears(state)) return pack().still(state.copy(dress = false), place, width, height)
         return try {
             pack().still(state, place, width, height)
         } catch (e: PackRefused) {
-            if (!state.dress || e.why == Refusal.Closed) throw e
-            pack().still(state.copy(dress = false), place, width, height)
+            if (e.why == Refusal.Closed) throw e
+            // Only if the land can be printed without it was it the dress. If not, this throws what is wrong with the land.
+            pack().still(state.copy(dress = false), place, width, height).also {
+                Log.w(TAG, "The dress of $land is taken off", e)
+                pack().undress(e)
+            }
         }
     }
 

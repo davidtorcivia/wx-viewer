@@ -168,10 +168,11 @@ class SheetRobeTest {
         fun all() { while (jobs.isNotEmpty()) jobs.removeFirst().run() }
     }
 
-    private class Stage(file: ByteArray, val hours: (Float) -> SheetHour) {
+    private class Stage(file: ByteArray, pictures: SheetPictures = SheetKit.pictures, val hours: (Float) -> SheetHour) {
         var asked = 0
+        val refused = ArrayList<Refusal>()
         val reader = Reader()
-        val file = SheetKit.open(SheetKit.sample()).also { it.wear(SheetDress("") { asked++; file }) }
+        val file = SheetReader.open(SheetKit.sample(), "sha", pictures).also { it.wear(SheetDress("", { no -> refused += no.why }) { asked++; file }) }
         val press = SheetPress(this.file, { hours(it) }, { _, _ -> SheetKit.PLACE }, reader, {}).also { it.open() }
 
         fun work(times: Int = 60): Boolean = (0 until times).map { reader.all(); press.work() }.any { it }
@@ -239,11 +240,51 @@ class SheetRobeTest {
             while (!s.at(21.5f)) s.work(1)
             repeat(40) { s.work(1); s.at(21.5f) }
             assertEquals(1, s.asked)
+            assertEquals(1, s.refused.size)
             paper.forget()
             assertTrue(s.at(12f))
             s.work()
             assertTrue(s.at(12f))
             assertEquals(listOf(woman), paper.laid().takeLast(1))
         }
+    }
+
+    /** What reads the pictures says what was wrong, or what it was short of. [spoil] gives no picture, or throws. */
+    private fun spoilt(reads: ArrayList<Int>, spoil: () -> Dots?) = object : SheetPictures {
+        override fun read(file: ByteArray, part: Int, shrink: Int): Dots? {
+            reads += part
+            return if (part >= LAND) spoil() else SheetKit.pictures.read(file, part, shrink)
+        }
+    }
+
+    /** It lasts until the next hour is asked for, if nobody thinks of it: read, refused, asked for again, and the glass prints without end. */
+    @Test
+    fun aPictureThatCannotBeReadIsAskedForOnce() {
+        for ((why, spoil) in listOf<Pair<Refusal, () -> Dots?>>(Refusal.Damaged to { null }, Refusal.Big to { throw OutOfMemoryError("no room") })) SheetPaper().use { paper ->
+            val reads = ArrayList<Int>()
+            val s = Stage(dress(), spoilt(reads, spoil)) { hour(clock = 21.5, sun = -12.0).copy(dress = true) }
+            while (!s.at(21.5f)) s.work(1)
+            repeat(40) { s.work(1); s.at(21.5f) }
+            assertEquals("it is refused once, for what it was", listOf(why), s.refused)
+            val asked = reads.size
+            assertTrue("each was read no more than once: ${reads.filter { it >= LAND }}", reads.filter { it >= LAND }.let { it.isNotEmpty() && it.distinct().size == it.size })
+            paper.forget()
+            s.at(21.5f)
+            assertFalse("there is nothing left to do", s.work())
+            assertEquals(asked, reads.size)
+            assertEquals("the land stands as on any day", emptyList<Any>(), paper.laid())
+        }
+    }
+
+    @Test
+    fun aDayMayHaveANumber() {
+        assertEquals("hanukkah1", checkNotNull(worn(dress { put("day", "hanukkah1") }).robe).day)
+        refused("a day with a sign", dress { put("day", "new-year") }, Refusal.Table)
+        refused("a day in capitals", dress { put("day", "Fourth") }, Refusal.Table)
+    }
+
+    private companion object {
+        /** So many parts has the land; those of the dress are numbered on behind them. */
+        const val LAND = 13
     }
 }

@@ -147,7 +147,9 @@ internal fun CityWeatherScreen(
     val dresses = remember { Dresses.of(context) }
     val hoursNow = story.axis
     val dress = remember(page) { PageDress(dresses, hoursNow) }
-    val forecast = remember(page, hoursNow, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky.keeping(dress.kept(hoursNow)), days = days(story)) }
+    // Switched or refused, a dressed hour is another picture on the same page, and so is its print among the days.
+    val dressAnswered by dress.answered.collectAsState()
+    val forecast = remember(page, hoursNow, dressAnswered, key(story.sky), story.days.map { it.day to it.at }) { CityForecast(story.sky.keeping(dress.kept(hoursNow)), days = days(story)) }
     val newest by rememberUpdatedState(forecast)
     val cities = remember { Cities.of(context) }
     val sheets = remember { Sheets.of(context) }

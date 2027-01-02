@@ -36,17 +36,23 @@ internal class CityEngine(
     }
 
     /** What the city has on in these days. A dress that is no good is left off, and the city is as on any other day. */
-    private fun dress(pack: CityPack, numbers: CityNumbers): CityDress? {
+    private fun dress(pack: CityPack, numbers: CityNumbers): Dressing? {
         var file: CityPack? = null
         return try {
-            file = wardrobe.dress(pack)
-            file?.let { CityDress.of(it, pack, numbers) }
+            ofDress {
+                file = wardrobe.dress(pack)
+                file?.let { Dressing(CityDress.of(it, pack, numbers), numbers, ::refused) }
+            }
         } catch (e: PackRefused) {
-            Log.w(PressHand.TAG, "No dress for ${numbers.city.name}", e)
             file?.close()
-            wardrobe.refused(e)
+            refused(e)
             null
         }
+    }
+
+    private fun refused(why: PackRefused) {
+        Log.w(PressHand.TAG, "The dress is not worn", why)
+        wardrobe.refused(why)
     }
 }
 
@@ -65,9 +71,9 @@ internal class CitySource(
     private val forecast: (CityNumbers) -> CityForecast,
     private val pictures: PictureCase,
     workers: () -> ExecutorService,
-    private val dress: CityDress? = null,
+    private val dress: Dressing? = null,
 ) : SceneSource {
-    private val numbers = if (dress == null) own else own.wearing(dress)
+    private val numbers = dress?.worn ?: own
     private val begun = System.nanoTime()
     private val shelf = PlaneShelf(pack, own, root?.let { File(it, "planes") })
     private val dressed = dress?.let { DressedShelf(shelf, own, it) }
@@ -215,7 +221,7 @@ internal class CitySource(
         Log.i(PressHand.TAG, "$what of ${numbers.city.name} after ${(System.nanoTime() - begun) / 1_000_000} ms")
     }
 
-    private fun of(lie: Lie) = LastPrint.Of(pack.city, if (dress != null && lie.hours.isDressed(0.0)) dress.pack.sha256 else pack.sha256, lie.placed.page.lay, lie.hours.air(0.0).weather)
+    private fun of(lie: Lie) = LastPrint.Of(pack.city, if (dress != null && lie.hours.isDressed(0.0)) dress.dress.pack.sha256 else pack.sha256, lie.placed.page.lay, lie.hours.air(0.0).weather)
 
     override fun strokes(hour: Float): Strokes? = page.view?.takeIf { it.numbers === numbers }?.strokes(hour, page.wish)
 

@@ -293,9 +293,12 @@ class PublishDressesTest(PublishRunTest):
         super().setUp()
         self.dresses = self.root / "dresses"
         self.dresses.mkdir()
+        self.serial = 0
         self.wear({"aaa-halloween": "city", "plains-fourth": "land"})
 
-    def wear(self, names):
+    def wear(self, names, serial=None):
+        """Another list, and so a higher number, as scripts/places/add and remove write it."""
+        self.serial = serial or self.serial + 1
         packs = {c["city"]: c["sha256"] for c in publish.load_city_catalogue(self.cities)["cities"]} | {s["land"]: s["sha256"] for s in publish.load_sheet_catalogue(self.sheets)["sheets"]}
         lines = []
         for name, kind in names.items():
@@ -303,7 +306,7 @@ class PublishDressesTest(PublishRunTest):
             data = f"{name} over {packs[place]}".encode()
             (self.dresses / f"{name}.dress").write_bytes(data)
             lines.append({"place": place, "kind": kind, "day": day, "on": [{"on": "10-31"}], "over": packs[place], "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "version": 1})
-        (self.dresses / "dresses.json").write_text(publish.dress_list(lines))
+        (self.dresses / "dresses.json").write_text(publish.dress_list(lines, self.serial))
 
     def worn(self):
         """What the host's list of dresses names."""
@@ -381,7 +384,27 @@ class PublishDressesTest(PublishRunTest):
         self.publish()
         self.wear({})
         self.assertEqual(0, self.publish()[0])
-        self.assertEqual({"format": 1, "dresses": []}, json.loads(self.host["dresses/dresses.json"]))
+        self.assertEqual({"format": 1, "serial": 2, "dresses": []}, json.loads(self.host["dresses/dresses.json"]))
+
+    def test_a_dress_that_is_taken_out_goes_with_whatever_is_published_next(self):
+        self.publish()
+        self.wear({"plains-fourth": "land"})
+        self.puts.clear()
+        self.assertEqual(0, self.publish("--city", "aaa")[0], "its place has none left that could be named")
+        self.assertIn("dresses/dresses.json", self.puts)
+        self.assertEqual(1, len(self.worn()))
+
+    def test_a_list_that_phones_would_not_believe_is_not_published(self):
+        self.publish()
+        self.wear({"aaa-halloween": "city"}, serial=1)
+        said = self.refused("has the number 1 too, and names others", "--dress", "aaa-halloween")
+        self.assertIn('Write 2 behind "serial"', said)
+        self.wear({"aaa-halloween": "city"}, serial=5)
+        self.assertEqual(0, self.publish()[0])
+        self.wear({"aaa-halloween": "city", "plains-fourth": "land"}, serial=4)
+        self.refused("this repository is behind")
+        self.wear({"aaa-halloween": "city"}, serial=6)
+        self.refused("has the number 5, that of the repository 6", "--verify")
 
     def test_the_names_are_those_that_the_app_and_the_host_know(self):
         key = publish.hosted_dress_key({"place": "new-york", "day": "halloween", "version": 3, "sha256": "0123456789ab" + "0" * 52})

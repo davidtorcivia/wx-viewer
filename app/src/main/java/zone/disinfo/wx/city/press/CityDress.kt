@@ -4,6 +4,7 @@ import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.PlainJson
 import zone.disinfo.wx.city.Refusal
+import zone.disinfo.wx.dress.DressHead
 
 /**
  * A holiday as it is laid over a finished city: a small file of its own with more people and things, and with who of the usual company stays away. It changes nothing of the city: the
@@ -61,7 +62,7 @@ internal class CityDress private constructor(
                 CityNumbers.person(o).also { if (it.weathers == null) o.missing("wx"); if (it.window != null || it.who !in known || it.on !in flats) all.wrong("people[$i]") }
             }
             return CityDress(
-                pack, all.word("day"), all.numbersOr("quiet", 2), all.wordsOr("stay").orEmpty().toSet(), all.wordsOr("gone").orEmpty().toSet(), people, inks, places,
+                pack, all.word("day").also { if (!DressHead.DAY.matches(it)) all.wrong("day") }, all.numbersOr("quiet", 2), all.wordsOr("stay").orEmpty().toSet(), all.wordsOr("gone").orEmpty().toSet(), people, inks, places,
                 figures.map { f -> f.printedIn(IntArray(f.inks.size) { i -> f.inks[i].let { if (it > own) places[it - own - 1] else it } }) },
                 inks.indices.map { k -> figures.indices.filterTo(HashSet()) { own + 1 + k in figures[it].inks } },
             )
@@ -80,6 +81,8 @@ internal class Worn(
     val first: Int,
     /** Places that more than one ink has, from 0. Of each the inks that stand there only while one of their figures is there; while none is, the one in [CityNumbers.inks] does. */
     val shares: Map<Int, List<Guest>>,
+    /** The checksum of its file. */
+    val sha256: String,
 ) {
     class Guest(val ink: InkFacts, val figures: Set<Int>)
 
@@ -97,16 +100,39 @@ internal class Worn(
     }
 }
 
-/** The blocks of a city and those of its dress, which are read from the [file] only when somebody asks for one, and never laid by on the disk. */
-internal class DressedShelf(private val city: PlaneShelf, numbers: CityNumbers, dress: CityDress) : PressPlanes {
+/** A dress that has been held against its city, [numbers], in everything that can be known before one of its blocks is unpacked. [refused] hears if one cannot be. */
+internal class Dressing(val dress: CityDress, numbers: CityNumbers, val refused: (PackRefused) -> Unit) {
+    /** The city with the dress over it. */
+    val worn = numbers.wearing(dress)
+    /** Its blocks are read from the file only when somebody asks for one, and never laid by on the disk. Here they are held against its figures. */
+    val planes = PlaneShelf(dress.pack, numbers.figuresAlone(dress.figures), null)
+}
+
+/** Whatever goes wrong with a dress is a word about the dress, and never one about the place that it lies over. */
+internal inline fun <T> ofDress(work: () -> T): T = try {
+    work()
+} catch (e: OutOfMemoryError) {
+    throw PackRefused(Refusal.Big, "no room for the dress")
+} catch (e: RuntimeException) {
+    throw PackRefused(Refusal.Damaged, "the dress makes no sense: $e")
+}
+
+/** The blocks of a city and those of its dress. One that the dress cannot give spoils no city: it is taken for nobody, and the whole dress is refused, so that no half of it is worn. */
+internal class DressedShelf(private val city: PlaneShelf, numbers: CityNumbers, private val dressing: Dressing) : PressPlanes {
     private val first = numbers.figures.size
-    private val own = PlaneShelf(dress.pack, numbers.figuresAlone(dress.figures), null)
+    private val own = dressing.planes
 
     val weights: IntArray = city.weights + own.weights
 
     override fun flat(number: Int) = city.flat(number)
     override fun cloud(cloud: Int) = city.cloud(cloud)
-    override fun figure(figure: Int) = if (figure < first) city.figure(figure) else own.figure(figure - first)
+    override fun figure(figure: Int) = if (figure < first) city.figure(figure) else try {
+        ofDress { own.sure(figure - first) }
+    } catch (e: PackRefused) {
+        if (e.why == Refusal.Closed) throw e
+        dressing.refused(e)
+        null
+    }
 
     override fun close() {
         own.close()

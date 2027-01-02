@@ -204,6 +204,26 @@ def build_sheet_entries(sheets_dir: Path = SHEETS_DIR, added: dict[str, Any] | N
     return hosted_entries, uploads
 
 
+def dress_serial(text: str | None) -> int | None:
+    """The number of a list of dresses; None if it has none that a phone would read."""
+    try:
+        serial = json.loads(text or "")["serial"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return serial if type(serial) is int else None
+
+
+def hosted_serial(origin: str, ours: str) -> int | None:
+    """The number of the list on the host, if the list [ours] may take its place. Phones go by it: a list with a lower number would be taken for an older one, and one with the same for the same."""
+    there = remote_text(origin, "dresses/dresses.json")
+    serial, mine = dress_serial(there), dress_serial(ours)
+    if serial is not None and mine < serial:
+        raise Stop(f"Nothing was uploaded. The list of dresses on the host has the number {serial} and that of the repository only {mine}: this repository is behind, and phones would not believe it. Bring it up to date first")
+    if serial == mine and json.loads(there) != json.loads(ours):
+        raise Stop(f"Nothing was uploaded. The list of dresses on the host has the number {serial} too, and names others. Write {serial + 1} behind \"serial\" in app/src/main/assets/dresses/dresses.json, or phones would not take the new one")
+    return serial
+
+
 def build_dress_entries(dresses_dir: Path, cities: list[dict[str, Any]], sheets: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[tuple[str, Path]]] | None:
     """The same for the dresses, which must lie over the packs that go with them. None where there is no list of them."""
     if not (dresses_dir / "dresses.json").is_file():
@@ -363,7 +383,7 @@ def named_files(what: str, entries: list[dict[str, Any]]) -> dict[str, int]:
     return {hosted_city_key(e, ext): e[size] for e in entries for ext, size in (("pack", "bytes"), ("quick", "quickBytes"), ("looks", "looksBytes")) if size in e}
 
 
-def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], dresses: list[dict[str, Any]] | None, concurrency: int) -> int:
+def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any]], dresses: list[dict[str, Any]] | None, concurrency: int, dresses_text: str | None = None) -> int:
     """Holds the host against its own lists and against the repository. Only reads."""
     wrong: list[str] = []
     wanted: dict[str, tuple[int, str]] = {}
@@ -394,6 +414,8 @@ def verify(origin: str, cities: list[dict[str, Any]], sheets: list[dict[str, Any
                 wrong.append(f"{key} on the host names {one}, which is not in the repository")
             elif here[one] != told[one]:
                 wrong.append(f"{key} on the host has another {one} than the repository")
+    if dresses is not None and (told := dress_serial(remote_text(origin, "dresses/dresses.json"))) != (mine := dress_serial(dresses_text)):
+        wrong.append(f"dresses/dresses.json on the host has the number {told}, that of the repository {mine}")
     if remote_text(origin, "manifest.json") != format_manifest(origin, cities, sheets, dresses):
         wrong.append("manifest.json on the host is another than the repository's")
     there, silent = hosted(origin, {key: size for key, (size, _) in wanted.items()}, concurrency)
@@ -440,7 +462,7 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_
             parser.error("--verify looks at everything and changes nothing: it goes with --origin and --concurrency only")
         cities, sheets = build_city_entries(cities_dir)[0], build_sheet_entries(sheets_dir)[0]
         worn = build_dress_entries(dresses_dir, cities, sheets)
-        return verify(args.origin, cities, sheets, worn[0] if worn else None, args.concurrency)
+        return verify(args.origin, cities, sheets, worn[0] if worn else None, args.concurrency, (dresses_dir / "dresses.json").read_text(encoding="utf-8") if worn else None)
 
     added = None
     if args.add_region:
@@ -451,6 +473,7 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_
     sheet_entries, sheet_uploads = build_sheet_entries(sheets_dir, added, args.add_region)
     worn = build_dress_entries(dresses_dir, city_entries, sheet_entries)
     dress_entries, dress_uploads = worn or (None, [])
+    dresses_text = None if worn is None else dress_list(dress_entries, dress_serial((dresses_dir / "dresses.json").read_text(encoding="utf-8")))
     of_place = {dress_name(d): d["place"] in (args.city if d["kind"] == "city" else args.region) for d in dress_entries or []}
     for what, asked, there in (("city", args.city, {e["city"] for e in city_entries}), ("region", args.region, {e["land"] for e in sheet_entries}), ("dress", args.dress, set(of_place))):
         if unknown := [name for name in asked if name not in there]:
@@ -474,6 +497,7 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_
         why = f"\nThe host did not answer for all of them: {silent}" if silent else ""
         raise Stop(f"Nothing was uploaded. The lists would name files that are not on {args.origin}, and phones would ask for them in vain:\n{lines}{why}\n"
                    f"This uploads them too:\n  {helping_command(args, missing)}")
+    serial = None if dresses_text is None else hosted_serial(args.origin, dresses_text)
     if args.add_region and not args.dry_run:
         register_region(args.add_region, args.bounds, sheets_dir)
 
@@ -502,8 +526,9 @@ def publish(argv: list[str] | None, cities_dir: Path, sheets_dir: Path, dresses_
     if not only_some or args.region:
         print(put_text(args.bucket, "sheets/catalogue.json", format_sheet_catalogue(sheet_entries), args.dry_run), flush=True)
     # After the lists of the packs, for it speaks of them.
-    if dress_entries is not None and (not only_some or any(key.startswith("dresses/") for key in selected)):
-        print(put_text(args.bucket, "dresses/dresses.json", dress_list(dress_entries), args.dry_run), flush=True)
+    # Also if only one was taken out: its place may have none left that could be named.
+    if dress_entries is not None and (not only_some or any(key.startswith("dresses/") for key in selected) or serial is not None and serial < dress_serial(dresses_text)):
+        print(put_text(args.bucket, "dresses/dresses.json", dresses_text, args.dry_run), flush=True)
     print(put_text(args.bucket, "manifest.json", format_manifest(args.origin, city_entries, sheet_entries, dress_entries), args.dry_run), flush=True)
 
     if args.deploy:

@@ -106,10 +106,12 @@ internal class SheetShelf(private val file: SheetFile, private val chip: PressCh
         val dots = try {
             ask.take()
         } catch (e: PackRefused) {
-            // A dress that is broken spoils no land.
+            // A dress that is broken spoils no land, and none of it is asked for again.
             if (!file.isOfDress(key.part) || e.why == Refusal.Closed) throw e
             Log.w("SheetShelf", "The dress is taken off", e)
-            file.undress()
+            file.undress(e)
+            plan = plan.filterNot { file.isOfDress(it.part) }
+            needed = needed.filterNotTo(HashSet()) { file.isOfDress(it.part) }
             return key
         }
         if (key in plan && key !in lies) {

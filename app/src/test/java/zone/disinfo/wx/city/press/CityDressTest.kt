@@ -217,7 +217,7 @@ class CityDressTest {
 
     /** The blocks of both lie on one shelf, each read from its own file. */
     @Test
-    fun theShelfHasTheBlocksOfBoth() = DressedShelf(PlaneShelf(CityPack.open(proving.bytes, CityStore.sha256(proving.bytes)), proving.own, null), proving.own, CityDress.of(CityPack.open(proving.file, CityStore.sha256(proving.file)), proving.pack, proving.own)).use { shelf ->
+    fun theShelfHasTheBlocksOfBoth() = shelf(proving.file).use { shelf ->
         val n = proving.numbers.figures
         assertEquals(n.size, shelf.weights.size)
         n.forEachIndexed { i, f ->
@@ -227,6 +227,65 @@ class CityDressTest {
         }
         assertEquals("far", proving.own.flats[0].name)
         assertNotNull(shelf.flat(1))
+    }
+
+    private fun shelf(file: ByteArray, refused: (PackRefused) -> Unit = { throw it }) =
+        DressedShelf(PlaneShelf(CityPack.open(proving.bytes, CityStore.sha256(proving.bytes)), proving.own, null), proving.own, Dressing(open(file), proving.own, refused))
+
+    /** One after the other, whether its part must be there or not: whoever asks gets nobody, the dress is refused, and the city gives all of its own. */
+    @Test
+    fun aBlockThatTheDressCannotGiveIsSaidToBeTheDresses() {
+        val parts = PackKit.sections(PackKit.table(proving.file)).filter { it["type"] == "sheets" }
+        assertTrue(parts.isNotEmpty())
+        for (part in parts) for (must in 0..1) {
+            // Six bytes of it are left, with a right checksum: it ends too early.
+            val file = PackKit.spoilt(proving.file) { p, b -> if (p["id"] == part["id"]) b.copyOf(6).also { p.put("must", must) } else b }
+            val refused = ArrayList<Refusal>()
+            shelf(file) { refused += it.why }.use { shelf ->
+                val blocks = PackKit.blocks(part)
+                val first = proving.own.figures.size
+                proving.numbers.figures.forEachIndexed { f, it ->
+                    val isHit = f >= first && "people.${it.name}" in blocks
+                    val before = refused.size
+                    assertEquals("${part["id"]}, must $must: ${it.name}", !isHit, shelf.figure(f) != null)
+                    assertEquals(it.name, if (isHit) 1 else 0, refused.size - before)
+                }
+            }
+            assertTrue("${refused.toSet()}", refused.isNotEmpty() && refused.all { it == Refusal.Damaged })
+        }
+    }
+
+    /** The small picture of a day is made anew when its look changes. A dress that brings nobody, and only takes a tree away, must change it too. */
+    @Test
+    fun theLookOfADaySaysWhatIsWorn() {
+        val text = JSONObject(dc.dress.pack.text(CityNumbers.PART)).put("people", JSONArray()).put("figs", JSONArray()).put("inks", JSONArray()).put("gone", JSONArray("[\"plant0\"]")).apply { remove("quiet") }
+        val worn = dc.own.wearing(CityDress.read(dc.dress.pack, text.toString(), dc.own))
+        fun look(numbers: CityNumbers, isOn: Boolean) = CityDays.look(numbers, hours(numbers, Weather.Clear, 60.0) { isOn }, Company.Weather, 14, page.lay)
+        assertEquals("on any other day it is that of the city", look(dc.own, false), look(worn, false))
+        assertEquals(CityStore.sha256(dc.file), look(worn, true).dress)
+        assertTrue(look(worn, true) != look(worn, false))
+        assertTrue("and another dress is another look", look(proving.numbers, true).dress != look(worn, true).dress)
+    }
+
+    /** Somebody switches the days off while the picture stands still: whose ink lies in a place that two have must be asked again, though the light is the same. */
+    @Test
+    fun whoeverHasLentAPlaceGetsItBack() {
+        val inks = proving.own.inks.size
+        var hits = 0
+        for (q in 0 until 96) {
+            var isOn = true
+            val told = hours(proving.own, Weather.Clear, 60.0) { isOn }
+            fun CityMind.inks() = frame(PressMoment(q / 4.0, 9.0, true), page).palette.let { all -> INKS.flatMap { y -> (4 until (inks + 1) * 4).map { all[y * PressFrame.PALETTE_WIDTH * 4 + it] } } }
+            val mind = CityMind(proving.numbers, told)
+            val dressed = mind.inks()
+            isOn = false
+            val bare = CityMind(proving.numbers, told).inks()
+            if (dressed != bare) hits++
+            assertEquals("off at ${q / 4.0}", bare, mind.inks())
+            isOn = true
+            assertEquals("and on again", dressed, mind.inks())
+        }
+        assertTrue("nobody has lent a place at any hour", hits > 0)
     }
 
     private companion object {

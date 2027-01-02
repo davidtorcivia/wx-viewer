@@ -12,6 +12,7 @@ import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.PlainJson
 import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.Grey
+import zone.disinfo.wx.dress.DressHead
 import zone.disinfo.wx.sheet.SheetFraming
 import zone.disinfo.wx.sheet.SheetPack
 
@@ -135,7 +136,7 @@ internal object SheetReader {
             val land = checkNotNull(over)
             known(t)
             val day = word(t, "day", "a dress")
-            if (!DAY.matches(day)) wrong("a dress for $day")
+            if (!DressHead.DAY.matches(day)) wrong("a dress for $day")
             val months = months(t, "months")?.takeIf { it.isNotEmpty() } ?: wrong("a dress without months")
             fun names(name: String) = t.list(name, 64, name).map { it as? String ?: wrong(name) }.toSet()
             val quiet = if (t.isNull("quiet")) null else exact(t.opt("quiet"), 2, 0.0, 24.0, "quiet").let { Span(it[0], it[1]) }
@@ -369,7 +370,6 @@ internal object SheetReader {
     private const val PARTS = 160
     private const val SIDE = 4096
     private const val DENSE = 3
-    private val DAY = Regex("[a-z]{1,24}")
     private val INK = Regex("#[0-9a-fA-F]{6}")
     private val KNOWN = setOf("cuts", "where", "glow", "front", "company", "shadows", "heaven", "dust", "stages", "seasons")
     private val GROWS = setOf(Amount.White, Amount.Wet, Amount.Fog, Amount.Tide)

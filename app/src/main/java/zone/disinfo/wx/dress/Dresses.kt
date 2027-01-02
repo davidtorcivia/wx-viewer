@@ -99,7 +99,7 @@ internal class Dresses(
             built(DressCatalogue.FILE).use { it.upTo(CityCatalogue.MAX_BYTES + 1) }.decodeToString().let(DressCatalogue::read)
         } catch (_: IOException) {
             null
-        } ?: DressCatalogue(emptyList())
+        } ?: DressCatalogue(emptyList(), 0)
     }
 
     /** The host's list with the text it was read from: it is asked for with every page, and read anew only when it has changed. */
@@ -110,6 +110,11 @@ internal class Dresses(
     /** Goes up whenever [of] may answer something else than before. */
     val arrived: StateFlow<Int> = news.asStateFlow()
 
+    private val answers = MutableStateFlow(0)
+
+    /** Goes up whenever a dress that somebody has open may be worn no longer, or again: it was switched, refused or withdrawn. Nothing need be opened for that, but pictures of such hours are others now. */
+    val answered: StateFlow<Int> = answers.asStateFlow()
+
     /** The switch in the settings. Until somebody has told it, nothing is fetched and nothing worn. */
     @Volatile private var isOn: Boolean? = null
     private val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -118,10 +123,33 @@ internal class Dresses(
     private var work: Job? = null
     private var fetching: Job? = null
 
-    /** All that this app knows of, the best of each name and base first: the higher version, and of two the host's. */
-    private fun all(): List<DressEntry> {
+    /** The one list that counts: the host's, or the app's own if that is newer or the host has none. Never both, or what was taken out of the one would live on in the other. */
+    private fun list(): DressCatalogue {
         val theirs = fetcher?.listText()?.let { text -> (hosted?.takeIf { it.first == text } ?: DressCatalogue.read(text)?.let { text to it }?.also { hosted = it })?.second }
-        return (theirs?.entries.orEmpty() + own.entries).sortedByDescending { it.version }.distinctBy { it.name to it.over }
+        return (theirs?.takeIf { it.serial >= own.serial } ?: own).also {
+            val before = names
+            names = it.names
+            if (!it.names.containsAll(before)) {
+                news.update { n -> n + 1 }
+                answers.update { n -> n + 1 }
+            }
+        }
+    }
+
+    /** What is in the list, as it was last read. A dress that is taken out of it is worn no longer, on an open page too. */
+    @Volatile private var names: Set<String> = emptySet()
+
+    /** By the checksum of a file, that of the pack it lies over, as its head says it. */
+    private val overs = ConcurrentHashMap<String, String>()
+
+    private fun isHere(entry: DressEntry) = store.has(entry.stored) || isBuiltIn(entry)
+
+    /** An older file of the same day over the same pack, which serves until [entry] itself is here. When it is worn the list says: that of two never meet was held only against that. */
+    private fun elder(entry: DressEntry): DressEntry? {
+        val stored = store.of(entry.name).filter { it.version < entry.version && it.sha256 !in broken && (overs[it.sha256] ?: store.read(it)?.let(DressHead::over)?.also { over -> overs[it.sha256] = over }) == entry.over.sha256 }
+            .map { entry.copy(bytes = it.file.length().toInt(), sha256 = it.sha256, version = it.version) }
+        val built = own.entries.filter { it.name == entry.name && it.over == entry.over && it.version < entry.version && it.sha256 !in broken && isBuiltIn(it) }.map { it.copy(days = entry.days) }
+        return (stored + built).maxByOrNull { it.version }
     }
 
     /** The same for somebody who works where no page may be open, as a wallpaper does: what the page has said goes before what he has [read] in the settings, for that may be older. */
@@ -134,8 +162,9 @@ internal class Dresses(
         if (isOn == on) return
         isOn = on
         // The list is read while the page opens its pack, so that nobody waits for it.
-        if (on) scope.launch { all() } else after { empty() }
+        if (on) scope.launch { list() } else after { empty() }
         news.update { it + 1 }
+        answers.update { it + 1 }
     }
 
     /**
@@ -162,10 +191,10 @@ internal class Dresses(
 
     private suspend fun fetch(fetcher: CityFetcher, shown: DressBase?, saved: List<DressBase>) {
         // Before anything else, for a phone without a network too.
-        store.keepOnly(due().map { it.stored })
+        store.keepOnly(due().flatMap(::files))
         fetcher.refreshCatalogue()
         val due = due()
-        store.keepOnly(due.map { it.stored })
+        store.keepOnly(due.flatMap(::files))
         val wanted = (listOfNotNull(shown) + saved).distinct().flatMap { base -> due.filter { it.over == base } }
         if (wanted.isEmpty()) return
         val use = CityUse(wanted.first().name, wanted.mapTo(HashSet()) { it.name })
@@ -175,6 +204,9 @@ internal class Dresses(
         }
     }
 
+    /** What is kept of [entry]: the file, and until that is here the one before it. */
+    private fun files(entry: DressEntry) = listOfNotNull(entry, if (store.has(entry.stored)) null else elder(entry)).map { it.stored }
+
     /**
      * What is worn somewhere between now and [BEFORE] days from now. Where, it does not ask: the day begins first and ends last at the
      * two ends of the world, and for the one day more nobody needs to know the zone of a place that is not on the screen.
@@ -182,16 +214,16 @@ internal class Dresses(
     private fun due(): List<DressEntry> {
         fun wall(offset: ZoneOffset) = LocalDateTime.ofInstant(Instant.ofEpochMilli(now()), offset)
         val until = wall(ZoneOffset.ofHours(14)).plusDays(BEFORE)
-        return all().filter { it.days.next(wall(ZoneOffset.ofHours(-12)), until) != null }.sortedBy { it.days.next(wall(ZoneOffset.ofHours(-12)), until) }
+        return list().entries.filter { it.days.next(wall(ZoneOffset.ofHours(-12)), until) != null }.sortedBy { it.days.next(wall(ZoneOffset.ofHours(-12)), until) }
     }
 
-    /** What the page with these [hours] wears over [base]: of two days the nearer one. Null on most days. It looks at the disk, so not on the main thread. */
+    /** What the page with these [hours] wears over [base]: of two days the nearer one that is here. Null on most days. It looks at the disk, so not on the main thread. */
     fun of(base: DressBase, page: PageHours): Dress? {
         if (isOn != true) return null
-        return all().filter { it.over == base && it.sha256 !in broken }
+        return list().entries.filter { it.over == base }
             .mapNotNull { e -> e.days.next(page)?.let { e to it } }.sortedBy { it.second }
-            .firstOrNull { (e) -> store.has(e.stored) || isBuiltIn(e) }
-            ?.let { (e) -> Dress(e.day, e.sha256, e.days, { isOn == true }, { bytes(e) }, { refuse(e, it) }) }
+            .firstNotNullOfOrNull { (e) -> e.takeIf { it.sha256 !in broken && isHere(it) } ?: elder(e) }
+            ?.let { e -> Dress(e.day, e.sha256, e.days, { isOn == true && e.name in names }, { bytes(e) }, { refuse(e, it) }) }
     }
 
     private fun bytes(entry: DressEntry): ByteArray {
@@ -207,7 +239,7 @@ internal class Dresses(
         return own
     }
 
-    private fun isBuiltIn(entry: DressEntry): Boolean = entry in own.entries && try {
+    private fun isBuiltIn(entry: DressEntry): Boolean = own.entries.any { it.name == entry.name && it.sha256 == entry.sha256 } && try {
         built(entry.file).close()
         true
     } catch (_: IOException) {
@@ -215,6 +247,7 @@ internal class Dresses(
     }
 
     private fun refuse(entry: DressEntry, why: Refusal) {
+        if (why != Refusal.Closed) answers.update { it + 1 }
         if (why == Refusal.Big || why == Refusal.Closed || !broken.add(entry.sha256)) return
         Log.w(TAG, "${entry.file} is not worn: $why")
         news.update { it + 1 }

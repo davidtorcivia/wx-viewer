@@ -147,7 +147,7 @@ class CitySceneTest {
     fun theCityIsOpenedAgainForADressOnlyWhenThePageTurns() {
         val b = pack(1)
         val d = ByteArray(1000) { it.toByte() }
-        val list = """{"format":1,"dresses":[{"place":"west","kind":"city","day":"halloween","on":[{"on":"10-31"}],"over":"${PackKit.sha(b)}","bytes":1000,"sha256":"${PackKit.sha(d)}","version":1}]}"""
+        val list = """{"format":1,"serial":1,"dresses":[{"place":"west","kind":"city","day":"halloween","on":[{"on":"10-31"}],"over":"${PackKit.sha(b)}","bytes":1000,"sha256":"${PackKit.sha(d)}","version":1}]}"""
         val files = mapOf("dresses.json" to list.toByteArray(), "west-halloween.dress" to d)
         val dresses = Dresses({ files[it]?.inputStream() ?: throw FileNotFoundException(it) }, CityStore(temporary.newFolder("dresses"), ending = ".dress"), null, scope)
         val zone = java.time.ZoneId.of("America/Los_Angeles")
