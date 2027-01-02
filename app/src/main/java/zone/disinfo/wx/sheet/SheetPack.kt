@@ -1,6 +1,7 @@
 package zone.disinfo.wx.sheet
 
 import java.util.concurrent.Executor
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ScenePress
@@ -16,6 +17,14 @@ internal class SheetFront(val behind: SheetInks, val isLeft: Boolean, val edge: 
 
 /** Colours for the strip of hours, ARGB: near ground, far ground, and the sky from its top down. */
 internal class SheetStrip(val ground: Int, val far: Int, val sky: IntArray)
+
+/** What a day lays over a land, `<land>-<day>.dress`. [read] gives its bytes: asked once, by a worker, when an hour that is kept stands on the page and a picture of it is there already. */
+internal class SheetDress(
+    val sha256: String,
+    /** Hears that it was no good, and why: then the land goes on without it. */
+    val refused: (PackRefused) -> Unit = {},
+    val read: () -> ByteArray,
+)
 
 /**
  * A setting, `<land>.sheets`, opened: one place through the whole day, lands/gallery/sheet/FORMAT.md. All it says has been checked. What lies in it, lights, company, shadows, cuts, and how they are
@@ -35,6 +44,15 @@ internal interface SheetPack : AutoCloseable {
 
     /** Units that rain falls to the left for each unit down in a whole wind, as in [zone.disinfo.wx.print.Strokes]; below 0 to the right. */
     val slant: Float
+
+    /**
+     * Gives the land the dress of a day, once, before anything is printed. Nothing is read yet. It is worn in the hours whose state says [SheetState.dress], and in no other; one that was made for another file, or is broken, is not worn
+     * at all. Another day's dress waits for the next opening.
+     */
+    fun wear(dress: SheetDress) {}
+
+    /** Reads the dress, if there is one, so that [still] wears it too; the press does it by itself. True if it can be worn. For a worker, and only when a picture stands already. A [zone.disinfo.wx.city.PackRefused] comes once. */
+    fun dressed(): Boolean = false
 
     /** Reads what [inks] and [front] ask for at this hour, a few hundredths of a second for each light. For a worker. */
     fun ready(state: SheetState, place: SheetPlace)

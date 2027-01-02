@@ -34,11 +34,14 @@ internal class CityCast(private val numbers: CityNumbers) {
     private val figureOf = numbers.figures.withIndex().associate { it.value.name to it.index }
 
     /** The way of a walk: how far each of its corners is from the start. */
-    private val ways: Map<Person, DoubleArray> = numbers.story.people.filter { it.walk != null }.associateWith { p ->
+    private val ways: Map<Person, DoubleArray> = (numbers.story.people + numbers.dress?.people.orEmpty()).filter { it.walk != null }.associateWith { p ->
         val w = p.walk!!
         DoubleArray(w.size).also { d -> for (k in 1 until w.size) d[k] = d[k - 1] + hypot(w[k][0] - w[k - 1][0], w[k][1] - w[k - 1][1]) }
     }
     private val windows = CityWindows(numbers)
+
+    /** The dress, if it is worn at this [hour]. Only a forecast has days that are kept, never the city's own example. */
+    private fun worn(hours: Hours, hour: Double, weather: Weather?): Worn? = numbers.dress?.takeIf { weather != null && hours.isDressed(hour) }
 
     private fun flat(name: String): Int = flatOf[name] ?: numbers.flats.lastIndex
 
@@ -59,25 +62,27 @@ internal class CityCast(private val numbers: CityNumbers) {
 
     private fun ClosedFloatingPointRange<Double>.holds(warmth: Double) = warmth >= start && warmth < endInclusive
 
-    /** Who is there at [hour] while nothing moves. */
-    fun at(hours: Hours, hour: Double, company: Company): List<Actor> = at(hours, hour, hours.clock(hour), hours.air(hour), null, company, 0.0, false, 0.0)
+    /** Who is there at [hour] while nothing moves. [asUsual]: on a day that nobody keeps. */
+    fun at(hours: Hours, hour: Double, company: Company, asUsual: Boolean = false): List<Actor> = at(hours, hour, hours.clock(hour), hours.air(hour), null, company, 0.0, false, 0.0, asUsual)
 
-    fun at(hours: Hours, hour: Double, clock: Double, air: Air, wish: Wish?, company: Company, step: Double, moving: Boolean, slide: Double): List<Actor> {
+    fun at(hours: Hours, hour: Double, clock: Double, air: Air, wish: Wish?, company: Company, step: Double, moving: Boolean, slide: Double, asUsual: Boolean = false): List<Actor> {
         val out = ArrayList<Actor>()
+        val weather = byWeather(weatherAt(hours, hour), wish, company)
+        val worn = if (asUsual) null else worn(hours, hour, weather)
         val lull = 1 - exp(-air.wind / 22)
         val lee = if (numbers.city.windFromRight) -1 else 1
         numbers.figures.forEachIndexed { i, f ->
             val p = f.plant ?: return@forEachIndexed
+            if (worn?.isGone(f.name) == true) return@forEachIndexed
             val j = flat(f.on)
             val gust = sin(step * .21 + p.x * .05) * .5 + sin(step * .13 + p.x * .11) * .5
             val bend = p.sway * p.size * (.02 * (if (moving) gust else 0.0) + lee * .11 * lull * (1 + if (moving) .35 * gust else 0.0))
             out += Actor(i, p.x + numbers.flats[j].slide[0] * slide, p.y + numbers.flats[j].slide[1] * slide, 0, j + 1, p.flip, bend, soft = false, plant = true, moves = p.sway != 0.0)
         }
-        val weather = byWeather(weatherAt(hours, hour), wish, company)
         val warmth = if (wish == null) warmth(hours, hour) else wish.temperature
-        for (p in numbers.story.people) {
-            val i = figureOf[p.who] ?: continue
-            if (!p.isThere(hour, clock, weather, warmth, wish) { air.lid }) continue
+        fun come(p: Person) {
+            val i = figureOf[p.who] ?: return
+            if (!p.isThere(hour, clock, weather, warmth, wish) { air.lid }) return
             val f = numbers.figures[i]
             val j = flat(p.on)
             var x: Double
@@ -118,6 +123,8 @@ internal class CityCast(private val numbers: CityNumbers) {
             }
             out += Actor(i, x + numbers.flats[j].slide[0] * slide + (p.tall?.get(0) ?: 0.0) * (1 - slide), y + numbers.flats[j].slide[1] * slide + (p.tall?.get(1) ?: 0.0) * (1 - slide), pose % f.poses, j + 1, flip, 0.0, p.soft || p.window != null, plant = false, moves = p.glide != 0.0 || (p.poses?.distinct()?.size ?: 1) > 1, size = size, person = p)
         }
+        for (p in numbers.story.people) if (worn?.sendsAway(p, clock) != true) come(p)
+        worn?.people?.forEach(::come)
         out.sortWith { a, b -> if (a.flat != b.flat) a.flat - b.flat else a.y.compareTo(b.y) }
         return out
     }
@@ -167,22 +174,29 @@ internal class CityCast(private val numbers: CityNumbers) {
         }
         numbers.figures.forEachIndexed { i, f -> if (f.plant != null) put(i, 0.0) }
         val told = wish == null && company == Company.Story
-        for (p in numbers.story.people) {
-            val i = figureOf[p.who] ?: continue
+        /** Somebody of the city whom no dress sends away, or [ofTheDay] and that day is kept. */
+        fun Person.comes(ofTheDay: Boolean, h: Double, clock: Double, weather: Weather?, warmth: Double?, wish: Wish?, lid: () -> Double): Boolean {
+            val worn = worn(hours, h, weather)
+            return (if (ofTheDay) worn != null else worn?.sendsAway(this, clock) != true) && isThere(h, clock, weather, warmth, wish, lid)
+        }
+        fun look(p: Person, ofTheDay: Boolean) {
+            val i = figureOf[p.who] ?: return
             when {
                 p.window == null && p.weathers == null -> if (told) put(i, if (hour < p.from) p.from - hour else if (hour > p.to) hour - p.to else 0.0)
                 wish != null -> {
                     val lid = { Air.of(wish.weather, wish.amount, wish.wind).lid }
-                    if (p.isThere(hour, wish.clock, wish.weather, wish.temperature, wish, lid)) put(i, 0.0)
-                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.isThere(hour, (wish.clock + d + 24) % 24, wish.weather, wish.temperature, wish, lid)) put(i, k / 4.0)
+                    if (p.comes(ofTheDay, hour, wish.clock, wish.weather, wish.temperature, wish, lid)) put(i, 0.0)
+                    else for (k in 1..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) if (p.comes(ofTheDay, hour, (wish.clock + d + 24) % 24, wish.weather, wish.temperature, wish, lid)) put(i, k / 4.0)
                 }
                 told && p.weathers != null && p.window == null -> Unit
                 else -> for (k in 0..(reach * 4).toInt()) for (d in doubleArrayOf(k / 4.0, -k / 4.0)) {
                     val h = hour + d
-                    if (h == clamp(h, 0.0, max(last, hour)) && p.isThere(h, hours.clock(h), if (told) null else weatherAt(hours, h), warmth(hours, h), null) { hours.air(h).lid }) put(i, k / 4.0)
+                    if (h == clamp(h, 0.0, max(last, hour)) && p.comes(ofTheDay, h, hours.clock(h), if (told) null else weatherAt(hours, h), warmth(hours, h), null) { hours.air(h).lid }) put(i, k / 4.0)
                 }
             }
         }
+        for (p in numbers.story.people) look(p, false)
+        numbers.dress?.people?.forEach { look(it, true) }
         return far
     }
 

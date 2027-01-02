@@ -1,7 +1,9 @@
 package zone.disinfo.wx.ui.city
 
 import java.time.LocalDate
+import java.time.ZoneId
 import zone.disinfo.wx.city.press.Hours
+import zone.disinfo.wx.dress.PageHours
 
 /** One line of Details: "Wind", "7 mph, gusts 11". Optional [link] opens a companion room (e.g. "Plumes"). */
 internal class PageFact(val name: String, val says: String, val link: String? = null)
@@ -89,6 +91,8 @@ internal class PageStory(
     val place: String,
     /** What the press prints: every hour of the axis, to the evening of the last day. */
     val sky: Hours,
+    /** The place's own, by which its days begin and end. */
+    val zone: ZoneId,
     /** Up to 48; the first is now. Where no forecast is here yet, that one alone, without words and number. */
     val hours: List<PageHour>,
     /** From today to the last day of the forecast, at most ten, for Ten days. */
@@ -101,6 +105,9 @@ internal class PageStory(
     /** Quiet ensemble confidence cue when models diverge sharply or disagree on rain/snow changeover. */
     val modelSplit: String? = null,
 ) {
+    /** The hours of [sky] by the clock and the calendar of the place. */
+    val axis: PageHours get() = PageHours(hours.first().time, zone)
+
     /** Where the page rests: at every hour, then on every day whose noon lies behind the last hour. */
     val stops: List<PageStop> = hours + days.filter { it.at > hours.last().at }
 }

@@ -23,13 +23,16 @@ import java.io.IOException
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.diag.WxDiag
+import zone.disinfo.wx.dress.PageDress
 
 /**
  * One scene takes the place of another, with never more than one of them on the chip: the finished picture of the next one
@@ -123,6 +126,8 @@ internal fun LivingPlace(
     glass: LivingGlass? = null,
     visible: Boolean = true,
     surfaceVisible: Boolean = visible,
+    /** What the page wears on some days. The [engine] has it too; here it only says when the city is to be opened again. */
+    dress: PageDress? = null,
     onState: (LiveLoop.State) -> Unit = {},
 ) {
     val now by rememberUpdatedState(hour)
@@ -130,7 +135,7 @@ internal fun LivingPlace(
         SceneChange(river, waits = engine != null && place != null) { scene -> withContext(Dispatchers.IO) { scene.still(scene.still(now()))?.asImageBitmap() } }
     }
     DisposableEffect(change) { onDispose(change::close) }
-    if (engine != null && place != null) City(change, place, engine, moving)
+    if (engine != null && place != null) City(change, place, engine, moving, dress)
     else LaunchedEffect(change) { change.to(null, moving) }
     val none by rememberUpdatedState(onNone)
     LaunchedEffect(change) { snapshotFlow { !change.waiting && change.shown === river }.collect { if (it) none() } }
@@ -177,26 +182,27 @@ private fun Remembered(picture: ImageBitmap, change: SceneChange, hour: () -> Fl
 private const val GONE = 180
 
 @Composable
-private fun City(change: SceneChange, place: Place, engine: SceneEngine, moving: Boolean) {
+private fun City(change: SceneChange, place: Place, engine: SceneEngine, moving: Boolean, dress: PageDress?) {
     val context = LocalContext.current
     val motion by rememberUpdatedState(moving)
-    val city = remember(change, engine) { CityScene(change, Cities.of(context), engine) }
+    val city = remember(change, engine, dress) { CityScene(change, Cities.of(context), engine, dress) }
     LaunchedEffect(city, place.lat, place.lon) { city.follow(place) { motion } }
 }
 
 /** Puts the city of a place on the screen through [change], and the river where there is none or none that can be read. */
-internal class CityScene(private val change: SceneChange, private val cities: Cities, private val engine: SceneEngine) {
-    /** What was opened last, by its checksum, and what became of it. */
-    private var last = ""
+internal class CityScene(private val change: SceneChange, private val cities: Cities, private val engine: SceneEngine, private val dress: PageDress? = null) {
+    /** What was opened last, by the checksum of the pack and by how often the page had turned to wear something else, and what became of it. */
+    private var last: Pair<String, Int>? = null
     private var scene: SceneSource? = null
 
-    /** Opens the pack of [place], again whenever [Cities.arrived] says so, and shows it if it is another one than before. */
-    suspend fun follow(place: Place, moving: () -> Boolean) = cities.arrived.collectLatest { show(place, moving()) }
+    /** Opens the pack of [place], again whenever [Cities.arrived] or [PageDress.turned] says so, and shows it if it is another one than before. */
+    suspend fun follow(place: Place, moving: () -> Boolean) = combine(cities.arrived, dress?.turned ?: flowOf(0)) { _, _ -> }.collectLatest { show(place, moving()) }
 
     private suspend fun show(place: Place, moving: Boolean) {
         val pack = cities.open(place)
         if (pack == null && cities.isPending(place)) return
-        if (pack != null && pack.sha256 == last && scene === change.shown) {
+        val next = pack?.let { it.sha256 to (dress?.turned?.value ?: 0) }
+        if (pack != null && next == last && scene === change.shown) {
             pack.close()
             // It may have been stopped half way while it came in.
             change.to(change.shown, moving)
@@ -204,7 +210,7 @@ internal class CityScene(private val change: SceneChange, private val cities: Ci
         }
         try {
             scene = pack?.let { made(it) }
-            last = pack?.sha256.orEmpty()
+            last = next
             change.to(scene, moving)
         } catch (e: IOException) {
             // If the pack is to blame, `arrived` has gone up, and this begins again with the next best one.

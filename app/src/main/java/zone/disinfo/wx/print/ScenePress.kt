@@ -12,6 +12,7 @@ import zone.disinfo.wx.city.press.CityEngine
 import zone.disinfo.wx.city.press.CityForecast
 import zone.disinfo.wx.city.press.CityNumbers
 import zone.disinfo.wx.city.press.CityPage
+import zone.disinfo.wx.city.press.Wardrobe
 
 /** What of a picture moves by itself. */
 internal enum class Moves {
@@ -113,10 +114,10 @@ internal fun interface SceneEngine {
     companion object {
         /**
          * The press of the kit. It prints the cities that are made of numbers; of any other it reads no more than what kind it is, and
-         * says null. [hours] gives the forecast that a city is printed for, [page] is where it lies and which weather somebody has chosen.
+         * says null. [hours] gives the forecast that a city is printed for, [page] is where it lies and which weather somebody has chosen; [wardrobe] has what it wears on a holiday.
          */
-        fun here(context: Context, page: CityPage, hours: (CityNumbers) -> CityForecast): SceneEngine =
-            context.applicationContext.let { CityEngine(page, File(it.cacheDir, "city"), AssetStock(it), hours) }
+        fun here(context: Context, page: CityPage, wardrobe: Wardrobe = Wardrobe.EMPTY, hours: (CityNumbers) -> CityForecast): SceneEngine =
+            context.applicationContext.let { CityEngine(page, File(it.cacheDir, "city"), AssetStock(it), hours, wardrobe = wardrobe) }
     }
 }
 

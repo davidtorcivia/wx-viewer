@@ -79,6 +79,26 @@ if [ "$bundled_lands" -gt 0 ] && [ "$bundled_lands" != "$(wc -w <<< "$lands")" ]
   echo "Preview contains a setting that its list does not name" >&2
   exit 1
 fi
+# And for what a place wears on some days. An app without any has an empty list, never none.
+days=$(unzip -p "$apk" assets/dresses/dresses.json)
+if ! grep -q '"dresses": \[' <<< "$days"; then
+  echo "Preview is missing its list of dresses" >&2
+  exit 1
+fi
+dresses=$(sed -nE 's/.*"place": "([a-z0-9_-]+)".*"day": "([a-z0-9]+)".*"sha256": "([0-9a-f]{64})".*/\1-\2 \3/p' <<< "$days")
+bundled_dresses=$(grep -c '^assets/dresses/.*\.dress$' <<< "$entries" || true)
+if [ "$bundled_dresses" -gt 0 ]; then
+  if [ "$bundled_dresses" != "$(grep -c . <<< "$dresses" || true)" ]; then
+    echo "Preview does not contain the dresses that its list names" >&2
+    exit 1
+  fi
+  while read -r dress told; do
+    if [ "$told" != "$(unzip -p "$apk" "assets/dresses/$dress.dress" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)" ]; then
+      echo "Preview does not carry the dress $dress as its list tells it" >&2
+      exit 1
+    fi
+  done <<< "$dresses"
+fi
 # The proving city and the prints it is held against lie with the device tests.
 if grep -qE '^assets/press/(proving|boston)|proving[^/]*\.pack$' <<< "$entries"; then
   echo "Preview contains what belongs to the tests" >&2

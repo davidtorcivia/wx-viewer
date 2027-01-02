@@ -1,4 +1,4 @@
-// Cloudflare Worker serving WX Viewer city packs and regional land sheets from R2.
+// Cloudflare Worker serving WX Viewer city packs, regional land sheets and the dresses of some days from R2.
 //
 // Contract (docs/scene-packs.md, CityFetcher.kt, SheetFetcher.kt):
 //   - Immutable content-addressed binaries: Cache-Control: public, max-age=31536000, immutable
@@ -8,6 +8,8 @@
 
 const CITY_PACK_RE = /^\/(?:cities\/)?([a-z0-9_-]{1,32}\.\d{1,9}\.[0-9a-f]{12}\.(?:pack|quick|looks))$/;
 const SHEET_PACK_RE = /^\/sheets\/([a-z]{1,24}(?:\.\d{1,9})?\.[0-9a-f]{12}\.sheets)$/;
+
+const DRESS_RE = /^\/dresses\/([a-z0-9_-]{1,32}-[a-z0-9]{1,24}\.\d{1,9}\.[0-9a-f]{12}\.dress)$/;
 
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const CATALOGUE_CACHE = "public, max-age=300, stale-while-revalidate=3600";
@@ -25,6 +27,9 @@ function resolveRoute(pathname: string): Route | null {
   if (pathname === "/sheets/catalogue.json") {
     return { kind: "catalogue", key: "sheets/catalogue.json" };
   }
+  if (pathname === "/dresses/dresses.json") {
+    return { kind: "catalogue", key: "dresses/dresses.json" };
+  }
   if (pathname === "/manifest.json") {
     return { kind: "catalogue", key: "manifest.json" };
   }
@@ -32,6 +37,8 @@ function resolveRoute(pathname: string): Route | null {
   if (city) return { kind: "binary", key: `cities/${city[1]}` };
   const sheet = SHEET_PACK_RE.exec(pathname);
   if (sheet) return { kind: "binary", key: `sheets/${sheet[1]}` };
+  const dress = DRESS_RE.exec(pathname);
+  if (dress) return { kind: "binary", key: `dresses/${dress[1]}` };
   return null;
 }
 

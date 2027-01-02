@@ -286,6 +286,112 @@ class PublishRunTest(unittest.TestCase):
                 publish.main(["--verify", *other], self.cities, self.sheets)
 
 
+class PublishDressesTest(PublishRunTest):
+    """The same small repository, and everything that held for it, when two of its places wear something on a day."""
+
+    def setUp(self):
+        super().setUp()
+        self.dresses = self.root / "dresses"
+        self.dresses.mkdir()
+        self.wear({"aaa-halloween": "city", "plains-fourth": "land"})
+
+    def wear(self, names):
+        packs = {c["city"]: c["sha256"] for c in publish.load_city_catalogue(self.cities)["cities"]} | {s["land"]: s["sha256"] for s in publish.load_sheet_catalogue(self.sheets)["sheets"]}
+        lines = []
+        for name, kind in names.items():
+            place, day = name.split("-")
+            data = f"{name} over {packs[place]}".encode()
+            (self.dresses / f"{name}.dress").write_bytes(data)
+            lines.append({"place": place, "kind": kind, "day": day, "on": [{"on": "10-31"}], "over": packs[place], "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "version": 1})
+        (self.dresses / "dresses.json").write_text(publish.dress_list(lines))
+
+    def worn(self):
+        """What the host's list of dresses names."""
+        return {publish.hosted_dress_key(d) for d in json.loads(self.host["dresses/dresses.json"])["dresses"]}
+
+    # Those of the class above that count files or change a region, told anew for a repository with dresses.
+
+    def test_everything_goes_up_before_the_lists_that_name_it(self):
+        code, said = self.publish()
+        self.assertEqual(0, code, said)
+        self.assertEqual(["cities/catalogue.json", "sheets/catalogue.json", "dresses/dresses.json", "manifest.json"], self.puts[-4:])
+        self.assertEqual(7 + 2 + 2 + 4, len(self.puts))
+        self.assertEqual(2, len(self.worn() & self.host.keys()))
+        self.assertEqual(self.worn(), {d["url"].removeprefix(publish.DEFAULT_ORIGIN + "/") for d in json.loads(self.host["manifest.json"])["dresses"]})
+        self.puts.clear()
+        self.assertEqual(0, self.publish()[0])
+        self.assertEqual(4, len(self.puts), "what is there is not sent again")
+
+    def test_a_city_alone_goes_up_only_if_the_host_has_all_the_others(self):
+        said = self.refused("Nothing was uploaded", "--city", "aaa")
+        command = said.strip().splitlines()[-1].strip()
+        self.assertEqual("scripts/places/publish --city aaa --city bbb --city river --region plains --region rockies --dress plains-fourth", command)
+        code, said = self.publish(*shlex.split(command)[1:])
+        self.assertEqual(0, code, said)
+        self.assertLessEqual(self.named() | self.worn(), self.host.keys())
+
+    def test_a_region_alone_too(self):
+        self.publish()
+        self.host = {k: v for k, v in self.host.items() if not k.startswith(("sheets/plains", "dresses/plains"))}
+        self.refused("scripts/places/publish --region rockies --region plains --dress plains-fourth", "--region", "rockies")
+
+    def test_looking_at_the_host_only_reads(self):
+        self.assertIn("dresses/dresses.json is not on the host", self.refused("cities/catalogue.json is not on the host", "--verify"))
+        self.publish()
+        self.puts.clear()
+        code, said = self.publish("--verify")
+        self.assertEqual((0, []), (code, self.puts), said)
+        self.assertIn("11 files and four lists", said)
+        self.wear({"aaa-halloween": "city", "aaa-newyear": "city"})
+        said = self.refused("dresses/dresses.json on the host does not name aaa-newyear", "--verify")
+        self.assertIn("dresses/dresses.json on the host names plains-fourth, which is not in the repository", said)
+
+    def test_a_dress_alone(self):
+        self.publish()
+        self.wear({"aaa-halloween": "city", "aaa-newyear": "city", "plains-fourth": "land"})
+        self.puts.clear()
+        code, said = self.publish("--dress", "aaa-newyear")
+        self.assertEqual(0, code, said)
+        self.assertEqual(["dresses/aaa-newyear.1.", "dresses/dresses.json", "manifest.json"], [self.puts[0][:22], *self.puts[1:]])
+        self.refused("There is no dress aaa-easter", "--dress", "aaa-easter")
+
+    def test_a_place_takes_its_dresses_with_it(self):
+        self.publish()
+        self.wear({"aaa-halloween": "city", "aaa-newyear": "city", "plains-fourth": "land"})
+        self.puts.clear()
+        self.assertEqual(0, self.publish("--city", "aaa")[0])
+        self.assertTrue(any(k.startswith("dresses/aaa-newyear") for k in self.puts))
+        self.puts.clear()
+        self.assertEqual(0, self.publish("--city", "bbb")[0])
+        self.assertEqual(["cities/catalogue.json", "manifest.json"], self.puts, "it wears nothing")
+
+    def test_a_dress_over_another_pack_is_not_published(self):
+        data = b"another pack of aaa"
+        (self.cities / "aaa.pack").write_bytes(data)
+        cities = publish.load_city_catalogue(self.cities)["cities"]
+        cities[0].update(version=2, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (self.cities / "catalogue.json").write_text(publish.format_city_catalogue(cities))
+        self.refused("aaa-halloween.dress is cut for another pack of aaa")
+        new = self.root / "plains.sheets"
+        new.write_bytes(b"new sheets of plains")
+        self.wear({"plains-fourth": "land"})
+        self.refused("plains-fourth.dress is cut for another pack of plains", "--add-region", str(new))
+
+    def test_the_last_dress_is_taken_off_by_an_empty_list(self):
+        self.publish()
+        self.wear({})
+        self.assertEqual(0, self.publish()[0])
+        self.assertEqual({"format": 1, "dresses": []}, json.loads(self.host["dresses/dresses.json"]))
+
+    def test_the_names_are_those_that_the_app_and_the_host_know(self):
+        key = publish.hosted_dress_key({"place": "new-york", "day": "halloween", "version": 3, "sha256": "0123456789ab" + "0" * 52})
+        self.assertEqual("dresses/new-york-halloween.3.0123456789ab.dress", key)
+        pattern = (ROOT / "places-host/src/index.ts").read_text().split("const DRESS_RE = /", 1)[1].split("/;", 1)[0].replace("\\/", "/")
+        self.assertRegex("/" + key, pattern)
+        self.assertNotRegex("/dresses/new-york.3.0123456789ab.dress".replace("new-york", "ny"), pattern)
+        self.assertIn('"https://packs.disinfo.zone/dresses"', (ROOT / "app/src/main/java/zone/disinfo/wx/dress/Dresses.kt").read_text())
+
+
 class HostAnswersTest(unittest.TestCase):
     """What an answer of the host means; the network is replaced."""
 

@@ -57,7 +57,7 @@ scripts/places/publish --verify                     # five minutes later; only r
 ```
 This validates SHA-256/sizes, uploads the content-addressed `<city>.<version>.<sha12>.{pack,quick,looks}` blobs to R2 bucket `wx-places`, and updates `cities/catalogue.json` + `manifest.json` on `https://packs.disinfo.zone`.
 
-**The lists always name every city and region of the repository**, not only the one you ask for. So if another new place is committed and not published yet, nothing is uploaded, and the command that takes it along is printed: otherwise phones there would wait for a
+**The lists always name every city, region and dress of the repository**, not only the one you ask for. So if another new place is committed and not published yet, nothing is uploaded, and the command that takes it along is printed: otherwise phones there would wait for a
 file that nobody has. It also stops at a name that does not exist, and at a city of the kit without its `.quick` or `.looks`. Publish only when you are asked to, and **before** an app that knows the new place goes out: that app looks for it at once.
 
 **7. Commit** on the branch you were given: pack, catalogue, check values, test, documents. Say in the message what the city weighs. Push only if you were told to. Then CI runs by itself.
@@ -67,6 +67,10 @@ The same command; without `--lat --lon --km` it keeps its circle. The version mu
 - **Boston** (`door`) is what the press itself is proved with. A new pack of it needs new prints and numbers from the web press in the same commit: [scene-packs.md](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved).
 - **A city that asks for engine 2 or more** needs new numbers of the web press in the same commit, `values-<city>.json.gz`: `CityValuesTest` says so if they are missing or of another pack ([how](scene-packs.md#the-hand-of-the-press-and-how-it-is-proved)).
 - **The river** is a pack of an older press. `CityPackTest` takes it apart for what only such packs have, so it must stay what it is.
+
+## What a place wears on some days
+One small file a day, `<place>-<day>.dress`, goes in with the same `scripts/places/add`, any number at once: [holidays.md](holidays.md). **It fits one pack only.** After a new version of a city or a region `add` names the dresses that no longer fit; build them anew or take them out in the same commit,
+for the tests fail until then and `publish` stops.
 
 ## When it says no
 | it says | then |
@@ -120,7 +124,7 @@ scripts/places/add <region>.sheets --check      # only look
 scripts/places/add <region>.sheets              # put in, or put a newer one in the place of the old
 ```
 It writes the file and its line in the list (`app/src/main/assets/sheets/`), lets the app's own reader open every table and cut and its own press print two days of July and two of January on a chip of paper (`SheetPacksTest`), and takes all out
-again if a test fails. A newer file keeps the `version` and the `bounds` that its line has. `scripts/places/remove` is for cities only: a place whose region goes has the plain page, and `SheetsTest` holds that all fifteen are there.
+again if a test fails. A newer file keeps the `version` and the `bounds` that its line has. `scripts/places/remove` is for cities and [dresses](holidays.md) only: a place whose region goes has the plain page, and `SheetsTest` holds that all fifteen are there.
 
 **2. Look at it.** A chip of paper does not see colours:
 ```sh

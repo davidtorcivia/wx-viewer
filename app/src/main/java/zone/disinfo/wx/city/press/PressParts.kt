@@ -75,6 +75,8 @@ internal class PressFigure(
     val rows: Int,
     val poses: Int,
     val inks: IntArray,
+    /** No first picture waits for it: nothing of it is read before there is one. */
+    val isLate: Boolean = false,
 )
 
 /**

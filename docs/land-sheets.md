@@ -24,6 +24,16 @@ The code is in `sheet/`, the press in `sheet/press/`. The word on the format is 
 - **`SheetScene`** answers the page: the inks of words and number, the edge of a storm and the inks behind it, what falls over a finished picture. A line of words has the ink of the side on which its middle lies; the number is parted along the edge.
 - **The strip** is `StripPainter`, as for a city, but in the colours of the sheet's own light, on the ridge that the library drew for the land (`SheetSkyline`). Night is dark there also where a land has no night for its snow or fog.
 
+## The dress of a day
+On a few days a year a land is kept otherwise: a dress, `<land>-<day>.dress`, lies over its sheet and adds who comes that evening (`press/SheetRobe.kt`; chapter 12 of FORMAT.md). It has pictures and a table of its own; the sheet itself is never changed.
+- **Who gives it.** `SheetSource` takes `dress`, which for the checksum of the opened sheet has a `SheetDress` (its own checksum, who hears that it was refused, and a function that gives the bytes), and `kept`: of a forecast, a function that says for any hour of its axis yes or no. It must go by the date and the clock of the place **at that hour**,
+  not by today's. `SheetHours` puts the answer into `SheetState.dress`. Neither this page nor the press knows a date. Without the two nothing is other than on any day. `Sheets.source` gives both for a page or a wallpaper: the days, the list, the store and the switch are in [holidays](holidays.md).
+- **When it is read.** When an hour that is kept stands on the page and a first picture of it is there; by a worker, once. It is worn from the picture on for which all of it lies on the chip: nobody comes late into it.
+- **Who is there.** Its own company first; then the land's, but for those who are `gone`, and within the `quiet` hours for all who are not to `stay`. In hours that are not kept the page is that of any day.
+- **What moves** is a row of drawings on whole beats, by whole-number chance: the web press shows the same one at the same moment. Where nothing else moves it asks for seven pictures a second (`Moves.Steps`).
+- **Refused** is one that was made for another file of the land (by its SHA-256), a broken and a too new one, and one that is too much together with its land. The land goes on undressed, also if only one of its pictures turns out to be broken.
+- A chosen weather is of no day, so it is never dressed.
+
 ## Limits
 4 MB a setting, 48 MB all of them in the repository and in an app that has them built in ([app size](app-size.md)). The host's list is held to 4 MB a setting and 64 lands, not to their sum, for a phone fetches only the lands of its places.
 It keeps at most 64 MB of them (`SheetStore`), fifteen of the heaviest and one more; the land on the screen never goes, also not for one that is taken from the shelf for a journey. On the chip 70 MB are aimed at and 120 MB is the most. `SheetPacksTest` counts it for every setting on a chip of paper with a window of 824 x 1784 dots: 50 to 52 MB, and 73 to 75 with the

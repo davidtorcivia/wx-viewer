@@ -47,12 +47,15 @@ internal val SheetPlace.isTall: Boolean get() = (foot - top) * z >= 722
  * Which lights an hour has and how much of each, who is there, where a storm's edge stands: `mix`, `wants` and `edgeAt` of press.js, number for number. No byte and no chip; the picture without a chip, the inks of the
  * letters and the living press all ask here. [leaves] reads a map of steps at half a dot to a unit.
  */
-internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val told: SheetHour, val place: SheetPlace, private val leaves: ((Int) -> Grey)? = null) {
+internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val told: SheetHour, val place: SheetPlace, private val leaves: ((Int) -> Grey)? = null, /** That of the file, whether it is worn or not. */ val given: Robe? = null) {
     /** [night]: how far it goes through the night, 0 for a light that has one of its own. */
     class Weight(val light: Light, val share: Double, val night: Double)
 
     /** A light that comes over the page instead of being mixed. [way]: how far it has come. */
     class Front(val light: Light, val way: Double, val night: Double, val goes: Boolean)
+
+    /** The dress, in an hour that is kept. */
+    val robe: Robe? = given.takeIf { told.dress }
 
     private val kinds = land.lights(told.month)
 
@@ -204,14 +207,17 @@ internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val tol
 
     /* ------------------------------------------------------------ who is there */
 
-    /** Everybody who is there at this hour, by [Somebody.who], never two of the same: first those that ask nobody, then those that do not come while another is there, then those that go with another. */
+    /** Everybody who is there at this hour, by [Somebody.who], never two of the same: first those that ask nobody, then those that do not come while another is there, then those that go with another.
+     * A dress comes first, by the same three turns among its own, and takes the place of their [Somebody.who]; then those of the land whom it leaves there. */
     fun wants(): Map<String, Somebody> {
         val out = LinkedHashMap<String, Somebody>()
         fun isThere(ids: List<String>) = out.values.any { it.id in ids }
-        for (pass in 0..2) for (c in land.company) {
+        fun take(all: List<Somebody>) { for (pass in 0..2) for (c in all) {
             if (c.who in out || c.frame != null && c.frame != (if (isTall) Frame.Tall else Frame.Short)) continue
             if (c.whens.any { q -> (if (q.of != null) 2 else if (q.unless != null) 1 else 0) == pass && holds(q) && (q.of == null || isThere(q.of)) && (q.unless == null || !isThere(q.unless)) }) out[c.who] = c
-        }
+        } }
+        robe?.let { take(it.company) }
+        take(robe?.let { r -> land.company.filter { r.leaves(it, hour.clock) } } ?: land.company)
         return out
     }
 
@@ -238,20 +244,23 @@ internal class SheetMix(val land: SheetLand, /** As it was asked for. */ val tol
      * The light in which [c] stands. While a front goes over the page it is that of the ground on which it stands: so nobody is black on snow that still lies there. It turns as the edge goes by, softly, and at the front itself
      * with it; so it is the same as without a front before that comes and after it has gone.
      */
-    fun lit(c: Somebody): Lit {
+    fun lit(c: Somebody, sheet: Laid? = c.sheet): Lit {
         val f = front ?: return under
         if (c.step > 2) return lit(if (stage == 2) 1.0 else 0.0)
-        val at = c.sheet?.at ?: return under
+        val at = sheet?.at ?: return under
         val y = at[1] + at[3]
         val e = (fr[0] + fr[3] * (y - 380) - (at[0] + at[2] / 2)) * fr[1] - 70 * c.step
         val soft = (at[2] / 2.0).coerceIn(48.0, 120.0)
         return lit(ss(-soft, soft, e.toDouble()).let { if (f.goes) 1 - it else it })
     }
 
+    /** The shadows that may lie there, those of a dress while it is worn. */
+    val casts: List<Shadow> get() = robe?.let { land.shadows + it.shadows } ?: land.shadows
+
     /** What the land is shaded by while [here] says who is there, and how strongly. Where morning and evening cast the same shadow it is one: laid twice it would grow pale at noon. */
     fun shadows(here: (String) -> Boolean): List<Pair<Shadow, Double>> {
         val out = ArrayList<Pair<Shadow, Double>>()
-        for (c in land.shadows) {
+        for (c in casts) {
             val k = strength(c, here)
             if (k <= 0) continue
             val i = if (c.isMorning == null || c.isMoon) -1 else out.indexOfFirst { (o, _) -> o.isMorning == !c.isMorning && !o.isMoon && o.sheet.part == c.sheet.part && o.sheet.at.contentEquals(c.sheet.at) && o.ink.contentEquals(c.ink) }

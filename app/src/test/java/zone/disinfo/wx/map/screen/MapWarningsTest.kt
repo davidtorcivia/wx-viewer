@@ -109,6 +109,13 @@ class MapWarningsTest {
     }
 
     @Test
+    fun `holidays are kept until somebody says otherwise`() {
+        assertEquals(true, SettingsCodec.decode("{}").holidays)
+        assertEquals(true, SettingsCodec.decode("""{"holidays": "no"}""").holidays)
+        for (kept in listOf(true, false)) assertEquals(kept, SettingsCodec.decode(SettingsCodec.encode(AppSettings(holidays = kept))).holidays)
+    }
+
+    @Test
     fun `painted pages are always enabled across debug and release builds`() {
         val fresh = SettingsCodec.decode(SettingsCodec.encode(AppSettings()))
         assertNull(fresh.paintedMap)

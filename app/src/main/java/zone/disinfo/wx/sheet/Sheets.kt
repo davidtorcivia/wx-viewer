@@ -37,6 +37,7 @@ import zone.disinfo.wx.data.NetworkAvailability
 import zone.disinfo.wx.data.NetworkConnectivity
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.normalizeServerUrl
+import zone.disinfo.wx.dress.PageDress
 import zone.disinfo.wx.print.PackScene
 import zone.disinfo.wx.print.SceneSource
 import zone.disinfo.wx.sheet.press.SheetReader
@@ -235,8 +236,9 @@ internal class Sheets(
         return ours.sha256 == entry.sha256 && isBuiltIn(entry)
     }
 
-    fun source(land: String, lat: Double, page: CityPage, forecast: () -> CityForecast): SceneSource =
-        PackScene(SheetSource(land, lat, { open(land) }, page, forecast, programs = programs)) { refuse(land, it) }
+    /** [dress]: what the page wears on some days, if it wears anything. The forecast says in which of its hours. */
+    fun source(land: String, lat: Double, page: CityPage, dress: PageDress? = null, forecast: () -> CityForecast): SceneSource =
+        PackScene(SheetSource(land, lat, { open(land) }, page, forecast, programs = programs, dress = { dress?.ofLand(land, it) }, kept = { it.hours::isDressed })) { refuse(land, it) }
 
     private fun open(land: String): SheetPack {
         val entry = catalogue[land]?.takeIf { !isLost(it) } ?: throw PackRefused(Refusal.Missing, "no sheets of $land")

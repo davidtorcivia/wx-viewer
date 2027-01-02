@@ -255,6 +255,17 @@ internal class Cities(
         return !isBuiltIn(entry.city) && !store.has(entry)
     }
 
+    /** The name of the city of [place] and the checksum of the pack that [open] would take for it now; null if it would find none. */
+    fun standing(place: Place): Pair<String, String>? {
+        val city = catalogue().near(place)?.city ?: return null
+        val ours = own[city]?.takeIf { it.readable }
+        val fetched = if (fetcher == null) emptyList() else store.of(city).filter { it.sha256 !in broken }
+        val sha256 = fetched.firstOrNull { ours == null || it.version > ours.version }?.sha256
+            ?: ours?.sha256?.takeIf { it !in broken && isBuiltIn(city) }
+            ?: fetched.firstOrNull()?.sha256
+        return sha256?.let { city to it }
+    }
+
     /** The newest sound pack of [city], wherever it lies. A spoilt one is thrown away and the next older one is taken. */
     fun open(city: String): CityPack? {
         val ours = own[city]?.takeIf { it.readable }

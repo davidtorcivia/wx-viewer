@@ -3,6 +3,7 @@ package zone.disinfo.wx.sheet.press
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import org.json.JSONArray
@@ -12,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import zone.disinfo.wx.sheet.MoonAt
+import zone.disinfo.wx.sheet.SheetDress
 import zone.disinfo.wx.sheet.SheetBox
 import zone.disinfo.wx.sheet.SheetPlace
 
@@ -41,11 +43,24 @@ class SheetProofTest {
         }
     }
 
-    private fun open(folder: File, land: String): SheetFile {
+    private fun sizes(file: ByteArray): (Int) -> Pair<Int, Int> {
+        val parts = JSONObject(String(file, 16, ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).getInt(12))).getJSONArray("parts")
+        return { i -> parts.getJSONObject(i).let { it.getInt("w") to it.getInt("h") } }
+    }
+
+    /** With the [dress] of a day laid by, if there is one: its parts are numbered on behind those of the land. */
+    private fun open(folder: File, land: String, dress: String = ""): SheetFile {
         val file = File(folder, "$land.sheets").readBytes()
-        val length = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
-        val parts = JSONObject(String(file, 16, length)).getJSONArray("parts")
-        return SheetReader.open(file, land, Unpacked(File(folder, land)) { i -> parts.getJSONObject(i).let { it.getInt("w") to it.getInt("h") } })
+        val sha = MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(it) }
+        val own = Unpacked(File(folder, land), sizes(file))
+        if (dress.isEmpty()) return SheetReader.open(file, sha, own)
+        val day = File(folder, "$land-$dress.dress").readBytes()
+        val first = JSONObject(String(file, 16, ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).getInt(12))).getJSONArray("parts").length()
+        val its = Unpacked(File(folder, "$land-$dress")) { sizes(day)(it - first) }
+        val both = object : SheetPictures {
+            override fun read(file: ByteArray, part: Int, shrink: Int): Dots = (if (part < first) own else its).read(file, part, shrink)
+        }
+        return SheetReader.open(file, sha, both).also { it.wear(SheetDress("") { day }) }
     }
 
     private fun JSONArray.floats() = FloatArray(length()) { getDouble(it).toFloat() }
@@ -63,7 +78,7 @@ class SheetProofTest {
         val moon = s.optJSONObject("moon")?.let { m -> m.optDouble("t", Double.NaN).takeIf { !it.isNaN() }?.let { MoonAt(it.toFloat(), m.getDouble("lit").toFloat()) } }
         return SheetHour(
             amount("sun"), s.getString("half") == "am", number("day"), moon, amount("cloud"), amount("storm"), amount("rain"), amount("snow"), amount("hail"), amount("white"), amount("fog"), amount("wind"), s.getInt("month"), amount("hour"),
-            amount("deg"), out.getBoolean("storm"), out.getBoolean("white"), amount("wet"), number("since"), number("tide"), number("noon"), amount("dust"), out.getBoolean("dust"), number("after"),
+            amount("deg"), out.getBoolean("storm"), out.getBoolean("white"), amount("wet"), number("since"), number("tide"), number("noon"), amount("dust"), out.getBoolean("dust"), number("after"), dress = amount("dress") > 0,
         )
     }
 
@@ -78,8 +93,9 @@ class SheetProofTest {
         for (n in 0 until all.length()) {
             val day = all.getJSONObject(n)
             // A browser makes its small copies of the plates in a way of its own. With those of the web press every ink must be the same; with the app's own a few on a restless ground are not.
-            val pack = open(folder, day.getString("land"))
-            val own = open(folder, day.getString("land"))
+            val pack = open(folder, day.getString("land"), day.optString("dress"))
+            val own = open(folder, day.getString("land"), day.optString("dress"))
+            assertEquals(day.has("dress"), pack.dressed())
             for (f in checkNotNull(File(folder, day.getString("land")).listFiles { f -> f.name.endsWith(".small") })) {
                 val b = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
                 val (w, h) = b.getInt() to b.getInt()
@@ -90,8 +106,8 @@ class SheetProofTest {
             for (q in 0 until hours.length()) {
                 val want = hours.getJSONObject(q)
                 val at = hour(want.getJSONObject("state"))
-                val m = SheetMix(pack.table, at, seat)
-                val where = "${day.getString("day")} ${seat.height.toInt()} ${at.clock}"
+                val m = SheetMix(pack.table, at, seat, given = pack.robe)
+                val where = "${day.getString("day")} ${day.optString("dress")} ${seat.height.toInt()} ${at.clock}"
                 fun near(what: String, a: Double, b: Double, by: Double = 1e-6) = assertTrue("$where $what: $b, not $a", abs(a - b) <= by * maxOf(1.0, abs(a)))
                 // A share that nobody can see is not printed here.
                 val lights = want.getJSONArray("lights")
@@ -110,7 +126,7 @@ class SheetProofTest {
                 want.getJSONArray("nk").floats().forEachIndexed { i, v -> near("nk $i", v.toDouble(), m.under.nk[i].toDouble(), .004) }
                 want.getJSONArray("tint").floats().forEachIndexed { i, v -> near("tint $i", v.toDouble(), m.under.tint[i].toDouble(), .004) }
                 val lit = want.getJSONObject("lit")
-                for (c in m.land.company) lit.optJSONArray(c.id)?.floats()?.let { a -> m.lit(c).run { tint + nk + night.toFloat() }.forEachIndexed { i, v -> near("light $i of ${c.id}", a[i].toDouble(), v.toDouble(), .006) } }
+                for (c in m.land.company + m.robe?.company.orEmpty()) lit.optJSONArray(c.id)?.floats()?.let { a -> m.lit(c).run { tint + nk + night.toFloat() }.forEachIndexed { i, v -> near("light $i of ${c.id}", a[i].toDouble(), v.toDouble(), .006) } }
                 assertEquals("$where company", want.getJSONArray("who").let { a -> List(a.length()) { a.getString(it) } }, m.wants().values.map { it.id }.sorted())
                 fun ink(what: String, a: String, b: Int) {
                     inks++
@@ -143,7 +159,7 @@ class SheetProofTest {
             for (i in 0 until shots.length()) {
                 val shot = shots.getJSONObject(i)
                 val name = shot.getString("name")
-                val pack = open(folder, shot.getString("land"))
+                val pack = open(folder, shot.getString("land"), shot.optString("dress"))
                 val seat = place(shot)
                 val at = hour(shot.getJSONObject("state"))
                 val (w, h) = shot.getInt("W") to shot.getInt("H")
@@ -155,6 +171,12 @@ class SheetProofTest {
                 while (!press.printAt(12f, times[0].toDouble(), w, h)) {
                     jobs.removeFirstOrNull()?.run()
                     press.work()
+                }
+                // A dress comes after the first picture. Here the one with all of it counts.
+                if (pack.hasDress && at.dress) {
+                    repeat(4) { press.printAt(12f, times[0].toDouble(), w, h); repeat(60) { jobs.removeFirstOrNull()?.run(); press.work() } }
+                    checkNotNull(pack.robe)
+                    press.printAt(12f, times[0].toDouble(), w, h)
                 }
                 paper.name("$name+10")
                 for (t in times.drop(1)) {

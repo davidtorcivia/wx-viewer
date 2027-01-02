@@ -17,14 +17,14 @@ internal class CameraScene(
     companion object {
         /**
          * With the boxes in which people stand in any of these [hours]. They are looked for every six minutes, so a new forecast that brings other people
-         * can move the picture; the hour cannot.
+         * can move the picture; the hour cannot, and neither can a day that is kept: its people stand where the page has room for them.
          */
         fun of(numbers: CityNumbers, hours: Hours, company: Company = Company.Weather, last: Double = 47.0): CameraScene {
             val cast = CityCast(numbers)
             val lives = LinkedHashMap<Int, DoubleArray>()
             var h = 0.0
             while (h <= last + .001) {
-                for (a in cast.at(hours, h, company)) {
+                for (a in cast.at(hours, h, company, asUsual = true)) {
                     if (a.plant || a.soft) continue
                     val b = cast.box(a)
                     if (b[2] < 4 || b[0] > OLD_WIDTH - 4) continue

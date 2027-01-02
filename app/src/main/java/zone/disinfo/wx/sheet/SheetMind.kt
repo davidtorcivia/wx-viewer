@@ -23,12 +23,13 @@ internal interface SheetMind {
  * [wet]: how wet the ground still is; [since]: hours since a storm has turned the page, null without one; [tide]: 0 to 100, null where nobody knows of one.
  * [noon]: hours from the middle between sunrise and sunset, -12 to 12; null: morning turns to evening at once. [dust]: a wall of it. [after]: hours since a storm has left the page, [NEVER] if there was
  * none in the last twelve, null while it stands.
+ * [dress]: a day is kept in this hour, so the dress of the land is worn, if it has one.
  * [stormGoes], [whiteGoes], [dustGoes]: it is less in the next whole hour than in the last, so a front moves out and not in.
  */
 internal data class SheetState(
     val sun: Float, val isMorning: Boolean, val day: Float?, val moon: MoonAt?, val cloud: Float, val storm: Float, val rain: Float, val snow: Float, val hail: Float, val white: Float, val fog: Float,
     val wind: Float, val month: Int, val clock: Float, val degrees: Float, val stormGoes: Boolean, val whiteGoes: Boolean, val wet: Float, val since: Float?, val tide: Float? = null,
-    val noon: Float? = null, val dust: Float = 0f, val dustGoes: Boolean = false, val after: Float? = null, val smoke: Float = 0f,
+    val noon: Float? = null, val dust: Float = 0f, val dustGoes: Boolean = false, val after: Float? = null, val smoke: Float = 0f, val dress: Boolean = false,
 ) {
     companion object {
         const val NEVER = 999f

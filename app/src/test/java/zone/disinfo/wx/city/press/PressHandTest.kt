@@ -65,10 +65,10 @@ class PressHandTest {
     private val mind = Mind()
 
     /** With [hasFronts] a city in which a front goes over the sheet from hour 2 on. */
-    private inner class Mind(private val hasFronts: Boolean = false) : PressMind {
+    private inner class Mind(private val hasFronts: Boolean = false, private val late: Int = -1) : PressMind {
         private fun box() = floatArrayOf(0f, 0f, 20f, 15f)
         override val city = PressCity(
-            "test", 9, FloatArray(PressCity.GRAIN_ROWS * 4 * 4), FloatArray(3), List(4) { PressFlat(it + 1, "f$it", box(), 0f, 0f, IntArray(64)) }, List(3) { PressFigure("p$it", box(), 2, 1, 2, IntArray(64)) },
+            "test", 9, FloatArray(PressCity.GRAIN_ROWS * 4 * 4), FloatArray(3), List(4) { PressFlat(it + 1, "f$it", box(), 0f, 0f, IntArray(64)) }, List(3) { PressFigure("p$it", box(), 2, 1, 2, IntArray(64), isLate = it == late) },
             clouds = if (hasFronts) listOf(PressCloud("c", 0, 0, 8, 8)) else emptyList(), cloudWidth = 8, cloudHeight = 8, hasFronts = hasFronts,
         )
         private val palette = FloatArray(PressFrame.PALETTE_WIDTH * PressFrame.PALETTE_HEIGHT * 4)
@@ -289,6 +289,28 @@ class PressHandTest {
         }
         assertTrue("a new picture is wanted now", shows)
         assertTrue(hand.shows(2))
+    }
+
+    /** A holiday must not cost a city the time to its first picture. */
+    @Test
+    fun whoBelongsToADayIsNotReadBeforeTheFirstPictureAndThenComesInSoftly() {
+        needs = PressNeeds(listOf(0, 2), listOf(1))
+        val hand = hand(mind = Mind(late = 2))
+        hand.open()
+        while (!hand.go()) {
+            hand.work()
+            assertFalse("$asked", "figure 2" in asked)
+        }
+        assertTrue(hand.shows(0))
+        assertFalse("somebody is still to come", hand.isWhole)
+        // A new picture is asked for without anybody touching the page, and it brings him.
+        repeat(20) { if (hand.work()) hand.go() }
+        assertEquals(1, asked.count { it == "figure 2" })
+        assertTrue(hand.shows(2))
+        now += 1_000_000_000
+        hand.go()
+        hand.go()
+        assertTrue(hand.isWhole)
     }
 
     /** Works and prints, with somebody missing or not, until [end]; gives what every picture on the glass was made of. */

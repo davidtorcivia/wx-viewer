@@ -25,6 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import zone.disinfo.wx.alerts.AlertScheduler
 import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.dress.Dresses
 import zone.disinfo.wx.location.UNNAMED_CURRENT_PLACE
 import zone.disinfo.wx.location.currentPlace
 import zone.disinfo.wx.location.isSamePlace
@@ -123,6 +124,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
     private var lastNetworkAvailability: NetworkAvailability? = null
 
     init {
+        Dresses.of(application).keep(initial.holidays)
         refresh()
         refreshChipTemperatures()
     }
@@ -600,6 +602,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
                 DisplayCache.clear()
                 Cities.of(getApplication()).clear()
                 Sheets.of(getApplication()).clear()
+                Dresses.of(getApplication()).clear()
                 withContext(Dispatchers.IO) { SeenPictures.of(getApplication()).clear() }
                 WeatherRepository.clearMemoryCache()
                 EnsembleRepository.clearMemoryCache()
@@ -794,6 +797,7 @@ class WxViewModel(application: Application) : AndroidViewModel(application) {
         if (next == previous) return
         val before = state.place
         state = state.copy(settings = next)
+        Dresses.of(getApplication()).keep(next.holidays)
         val after = state.place
         if (next.places != previous.places) {
             Cities.of(getApplication()).look(after, state.places)

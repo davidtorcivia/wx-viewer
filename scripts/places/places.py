@@ -4,6 +4,7 @@ Whether a pack can be printed is asked of the app itself: KitCitiesTest reads it
 Nothing of that is written down here a second time. What is reckoned here is only what lies outside a pack: sizes, versions, circles, licences.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import math
@@ -20,6 +21,11 @@ ROOT = Path(__file__).resolve().parents[2]
 CITY_LIMIT, ALL_LIMIT = 1_000_000, 16_000_000
 LAND_LIMIT, LANDS_LIMIT = 4_000_000, 48_000_000
 LAND_KEYS = ("land", "bytes", "sha256", "version", "bounds")
+# What a place wears on some days: docs/holidays.md. One over a city, one over a region, and all of them together.
+DRESS_LIMITS, DRESSES_LIMIT = {"city": 100_000, "land": 120_000}, 16_000_000
+# In these years no two dresses of one place may be worn at the same hour. DressCatalogueTest.kt holds the same.
+DRESS_YEARS = range(2027, 2037)
+DRESS_KEYS = ("place", "kind", "day", "on", "over", "bytes", "sha256", "version")
 KEYS = ("city", "name", "kind", "version", "engine", "format", "bytes", "sha256", "lat", "lon", "km")
 # Every test that goes through the cities of the catalogue.
 TESTS = ("*.city.CitiesTest", "*.city.CityPackTest", "*.city.press.CityEngineTest", "*.city.press.KitCitiesTest")
@@ -32,6 +38,10 @@ QUICK_TEST = ("*.city.QuickPackTest",)
 
 # Every test that goes through the regions of the list: which there are, whether each opens and prints, and which place gets which.
 LAND_TESTS = ("*.sheet.SheetsTest", "*.sheet.SheetPacksTest", "*.sheet.SettingChoiceTest")
+
+# Every test that goes through the dresses of the list, and the one that lays the head of a dress open.
+DRESS_TESTS = ("*.dress.DressCatalogueTest",)
+DRESS_HEAD_TEST = ("*.dress.DressHeadTest",)
 
 
 class Stop(Exception):
@@ -49,6 +59,8 @@ class App:
         self.licences = self.root / "app/src/main/assets/licenses/Cities.txt"
         self.sheets = self.root / "app/src/main/assets/sheets"
         self.lands = self.sheets / "catalogue.json"
+        self.dresses = self.root / "app/src/main/assets/dresses"
+        self.days = self.dresses / "dresses.json"
 
     def cities(self):
         return {c["city"]: c for c in json.loads(self.catalogue.read_text())["cities"]}
@@ -66,6 +78,13 @@ class App:
         lines = ["  " + json.dumps({k: lands[c][k] for k in LAND_KEYS if k in lands[c]}) for c in sorted(lands)]
         self.lands.write_text('{"format": 2, "sheets": [\n' + ",\n".join(lines) + "\n]}\n")
 
+    def worn(self):
+        """The dresses by their names, <place>-<day>."""
+        return {f"{d['place']}-{d['day']}": d for d in json.loads(self.days.read_text())["dresses"]}
+
+    def write_worn(self, dresses):
+        self.days.write_text(dress_list(dresses.values()))
+
     def write_golden(self, city, lines):
         """The lines of [city] in the place of its old ones; none takes it out. In the order of the catalogue, as golden.js writes them all."""
         rest = [line for line in self.golden.read_text().splitlines() if line.split(" ", 1)[0] != city]
@@ -73,6 +92,91 @@ class App:
 
     def files(self, city):
         return self.catalogue, self.golden, *(self.assets / f"{city}.{ending}" for ending in BESIDE)
+
+
+def dress_list(dresses):
+    """One a line, as for the cities."""
+    lines = ["  " + json.dumps({k: d[k] for k in DRESS_KEYS}) for d in sorted(dresses, key=lambda d: (d["place"], d["day"]))]
+    return '{"format": 1, "dresses": [\n' + ",\n".join(lines) + "\n]}\n" if lines else '{"format": 1, "dresses": []}\n'
+
+
+def wrong_rules(rules):
+    """What DressDays.kt would not read in the days of a dress; None if it reads them. Both are held against scripts/ci/fixtures/dress-days.json."""
+    def whole(v, low, high):
+        return type(v) in (int, float) and v == int(v) and low <= v <= high
+
+    def date(text, form):
+        try:
+            return type(text) is str and datetime.datetime.strptime("2028-" + text if form == "%m-%d" else text, "%Y-%m-%d").strftime(form) == text
+        except ValueError:
+            return False
+
+    if type(rules) is not list or not 1 <= len(rules) <= 12:
+        return "\"on\" is a list of one to twelve rules"
+    for rule in rules:
+        if type(rule) is not dict or len(kinds := set(rule) - {"from", "to"}) != 1:
+            return f"{json.dumps(rule)}: a rule has one of on, nth, easter and dates, and from and to if need be"
+        kind, = kinds
+        v = rule[kind]
+        right = {
+            "on": lambda: date(v, "%m-%d"),
+            "nth": lambda: type(v) is list and len(v) == 3 and whole(v[0], 1, 12) and whole(v[1], 0, 6) and whole(v[2], -1, 5) and v[2] != 0,
+            "easter": lambda: whole(v, -80, 80),
+            "dates": lambda: type(v) is list and 1 <= len(v) <= 60 and all(date(d, "%Y-%m-%d") for d in v),
+        }.get(kind, lambda: False)()
+        begin, end = rule.get("from", 0), rule.get("to", 24)
+        if not right or not all(type(c) in (int, float) for c in (begin, end)) or not (0 <= begin < 24 and 0 < end <= 24 and begin != end):
+            return f"{json.dumps(rule)} is no day: holidays/BUILD.md of the art library says how one is told"
+    return None
+
+
+def easter(year):
+    """Easter Sunday, as DayRule.Easter reckons it."""
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    n = h + l - 7 * m + 114
+    return datetime.date(year, n // 31, n % 31 + 1)
+
+
+def is_on(rule, date):
+    """Whether [rule] begins on [date], as the DayRules of DressDays.kt say it."""
+    if "on" in rule:
+        return f"{date:%m-%d}" == rule["on"]
+    if "nth" in rule:
+        month, weekday, n = rule["nth"]
+        if date.month != month or date.isoweekday() % 7 != weekday:
+            return False
+        return (date + datetime.timedelta(7)).month != month if n < 0 else (date.day - 1) // 7 + 1 == n
+    if "easter" in rule:
+        return date == easter(date.year) + datetime.timedelta(rule["easter"])
+    return f"{date:%Y-%m-%d}" in rule["dates"]
+
+
+def worn_hours(rules):
+    """From when to when a dress with these rules is worn in DRESS_YEARS, by the clock on the wall; what ends at an hour does not hold at it."""
+    begin, end = datetime.datetime(DRESS_YEARS[0], 1, 1), datetime.datetime(DRESS_YEARS[-1] + 1, 1, 1)
+    spans = []
+    # What begins on the last evening before may still go on.
+    for day in range(-1, (end - begin).days):
+        date = begin + datetime.timedelta(day)
+        for rule in rules:
+            if is_on(rule, date.date()):
+                clock, to = rule.get("from", 0), rule.get("to", 24)
+                spans.append((date + datetime.timedelta(hours=clock), date + datetime.timedelta(hours=to if to > clock else to + 24)))
+    return [(max(a, begin), min(b, end)) for a, b in spans if b > begin and a < end]
+
+
+def both_worn(dresses):
+    """Of each two dresses of one place that would be worn at the same hour: their names, and the first such moment."""
+    hours = [(f"{d['place']}-{d['day']}", d["place"], worn_hours(d["on"])) for d in dresses]
+    found = []
+    for i, (one, place, mine) in enumerate(hours):
+        for other, elsewhere, theirs in hours[i + 1:]:
+            if place == elsewhere and (both := [max(a, c) for a, b in mine for c, d in theirs if max(a, c) < min(b, d)]):
+                found.append((one, other, min(both)))
+    return found
 
 
 def kilometres(a, b):
@@ -169,6 +273,16 @@ def tail(log, lines=25):
     return "\n".join(log.read_text(errors="replace").strip().splitlines()[-lines:])
 
 
+def dress_heads(app, files, log, flags):
+    """What the app's own reader finds at the head of each dress, by the name of its file."""
+    told = log.with_name("heads.json")
+    told.unlink(missing_ok=True)
+    gradle(app.root, DRESS_HEAD_TEST, log, flags, PLACE_DRESS=os.pathsep.join(str(f.resolve()) for f in files), PLACE_PROOF=str(told))
+    if not told.exists():
+        raise Stop(f"The app's own test did not get as far as the dresses: {log}\n{tail(log)}")
+    return json.loads(told.read_text())
+
+
 def golden(app, kit, city):
     reader = next((f for f in (kit / "pack", kit) if (f / "unpack.js").exists()), None) if kit else None
     if reader is None:
@@ -193,9 +307,9 @@ def say(title, lines):
             print(f"  - {line}")
 
 
-def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=looks):
-    parser = argparse.ArgumentParser(prog="scripts/places/add", description="Holds a finished city pack, or the sheets of a region, against the app, prints it with the app's own press and puts it in. docs/ADD_A_PLACE.md")
-    parser.add_argument("pack", type=Path, help="<city>.pack, as the kit builds it, or <region>.sheets")
+def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=looks, heads=dress_heads):
+    parser = argparse.ArgumentParser(prog="scripts/places/add", description="Holds a finished city pack, the sheets of a region or the dresses of some days against the app and puts them in; a city is printed with the app's own press. docs/ADD_A_PLACE.md, docs/holidays.md")
+    parser.add_argument("pack", type=Path, nargs="+", help="<city>.pack, as the kit builds it, or <region>.sheets; or any number of <place>-<day>.dress")
     parser.add_argument("--lat", type=float, help="middle of the circle in which people get this city, degrees north")
     parser.add_argument("--lon", type=float, help="degrees east: in America below nought")
     parser.add_argument("--km", type=float, help="how far the circle reaches")
@@ -206,8 +320,13 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=l
     args = parser.parse_args(argv)
     app = app or App()
     try:
-        if not args.pack.is_file():
-            raise Stop(f"There is no file {args.pack}")
+        if lost := [str(f) for f in args.pack if not f.is_file()]:
+            raise Stop(f"There is no file {', '.join(lost)}")
+        if args.pack[0].suffix == ".dress":
+            return add_dresses(app, args, test, heads)
+        if len(args.pack) > 1:
+            raise Stop("One city or region at a time. Only dresses go in together, and nothing else with them")
+        args.pack = args.pack[0]
         if args.pack.suffix == ".sheets":
             return add_region(app, args, test)
         data = args.pack.read_bytes()
@@ -233,6 +352,7 @@ def add(argv=None, app=None, ask=ask_app, values=golden, test=gradle, pictures=l
             return 0
         put(app, line, data, args, values, test, pictures, folder / "log.txt")
         print(f"\n{line['name']} is in the app, for {line['km']:g} km around {line['lat']}, {line['lon']}. The tests that go through the cities passed.")
+        say_unfit(app, line["city"], line["sha256"])
         print("Still to do by hand: docs/ADD_A_PLACE.md, from step 4. Phones get it only when it is published, step 6.")
         return 0
     except Stop as e:
@@ -270,7 +390,122 @@ def add_region(app, args, test):
             for f, old in before.items():
                 f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
     say("To know:", [f"{land} weighs {len(data):,} bytes, all regions {total:,} of {LANDS_LIMIT:,}"])
+    if not args.check:
+        say_unfit(app, land, hashlib.sha256(data).hexdigest())
     print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{land} is in the app. Look at it: docs/ADD_A_PLACE.md, \"A region\". Phones get it only when it is published.")
+    return 0
+
+
+def say_unfit(app, place, sha256):
+    """A dress is cut for one pack. Under another one nobody is shown it, and the tests of the app fail until it is made anew or taken out."""
+    unfit = [name for name, d in app.worn().items() if d["place"] == place and d["over"] != sha256]
+    say("These dresses were cut for the pack before this one. Build them anew and add them, or take them out with scripts/places/remove:", unfit)
+
+
+def told_days(file, sha256):
+    """The line that the art library wrote of this very file, in the dresses.json beside it. None if there is none."""
+    beside = file.with_name("dresses.json")
+    if not beside.is_file():
+        return None
+    try:
+        return next((d for d in json.loads(beside.read_text(encoding="utf-8"))["dresses"] if d.get("sha256") == sha256), None)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Stop(f"{beside} is no list of dresses")
+
+
+def dress_line(app, file, data, told, worn):
+    """The line of the list for one dress, and what is wrong with it. Its place is that of the pack it lies over and its day that of its head; what the file is called says nothing."""
+    if "head" not in told:
+        return None, [f"the app cannot read its head: {told.get('wrong', 'nothing was said')}"]
+    head, wrong = told["head"], []
+    kind = "land" if data[:8] == b"WXSHEETS" else "city"
+    over = head["over"] if isinstance(head.get("over"), dict) else {}
+    packs, sha256 = app.cities() if kind == "city" else app.regions(), hashlib.sha256(data).hexdigest()
+    # The library's own name for a place may be another than the app's: the pack decides.
+    place, day = next((name for name, p in packs.items() if p["sha256"] == over.get("sha256")), over.get("id")), head.get("day")
+    if head.get("kind") != "dress" or type(place) is not str or type(day) is not str or not re.fullmatch("[a-z0-9]{1,24}", day):
+        return None, ["it is no dress: its head must have \"kind\":\"dress\", \"day\", \"on\" and \"over\" with the id and sha256 of the pack it lies over"]
+    name = f"{place}-{day}"
+    base = packs.get(place)
+    if base is None:
+        wrong.append(f"the app has no {'city' if kind == 'city' else 'region'} \"{place}\"")
+    elif over.get("sha256") != base["sha256"]:
+        wrong.append(f"it is cut for another pack of {place} than the app has: build it over that one, {base['sha256'][:12]}")
+    days, beside = head.get("on"), told_days(file, sha256)
+    if days is None and beside:
+        days = beside.get("on")
+    if days is None:
+        wrong.append("nobody says on which days it is worn: neither \"on\" in its head, nor a line with its sha256 in a dresses.json beside it")
+    elif why := wrong_rules(days):
+        wrong.append(why)
+    elif beside and beside.get("on") != days:
+        wrong.append("its head and the dresses.json beside it tell other days")
+    if len(data) > DRESS_LIMITS[kind]:
+        wrong.append(f"it is {len(data):,} bytes, over the limit of {DRESS_LIMITS[kind]:,} for one over a {'city' if kind == 'city' else 'region'}: make it lighter")
+    version = head.get("version", 1)
+    if type(version) is not int or not 1 <= version <= 999_999_999:
+        wrong.append(f"{json.dumps(version)} is no version")
+        version = 1
+    licences = [{"what": one.get("what", ""), "licence": one.get("licence", "")} for one in head.get("licence", [])] if kind == "city" else []
+    wrong += [f"app/src/main/assets/licenses/Cities.txt, which people read in the app, lacks this line: \"- {one}\"" for one in unlicensed({"licences": licences}, app.licences.read_text())]
+    old = worn.get(name)
+    if old and old["kind"] != kind:
+        wrong.append(f"{name} is there already, over a {old['kind']}: give the day another name")
+    elif old and old["sha256"] != sha256:
+        # Phones take the higher number. The art library does not count, so it is done here.
+        version = max(version, old["version"] + 1)
+    elif old:
+        version = old["version"]
+    return {"place": place, "kind": kind, "day": day, "on": days, "over": over.get("sha256"), "bytes": len(data), "sha256": sha256, "version": version}, wrong
+
+
+def add_dresses(app, args, test, heads):
+    """All of them or none: so the app is asked only twice, however many there are."""
+    if any(v is not None for v in (args.lat, args.lon, args.km)):
+        raise Stop("A dress has no circle: it is for the places of the pack it lies over")
+    if other := [f.name for f in args.pack if f.suffix != ".dress"]:
+        raise Stop(f"Dresses go in by themselves, without {', '.join(other)}")
+    if len({f.name for f in args.pack}) != len(args.pack):
+        raise Stop("Two files of one name: the app tells them apart by it. One after the other")
+    log = app.root / "app/build/outputs/places/dresses/log.txt"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("")
+    print("The app reads the heads. This takes a minute or some.", flush=True)
+    told, worn = heads(app, args.pack, log, args.gradle.split()), app.worn()
+    new, files, wrong = {}, {}, []
+    for file in args.pack:
+        data = file.read_bytes()
+        line, faults = dress_line(app, file, data, told.get(file.name, {}), worn)
+        wrong += [f"{file.name}: {fault}" for fault in faults]
+        if line and not faults:
+            name = f"{line['place']}-{line['day']}"
+            if name in new:
+                wrong.append(f"{file.name}: {name} is there twice")
+            new[name], files[app.dresses / f"{name}.dress"] = line, data
+    for one, other, first in both_worn({**worn, **new}.values()):
+        wrong.append(f"{one} and {other} would both be worn on {first:%Y-%m-%d}, from {first:%H:%M} on: strike the date from the one that gives way (docs/holidays.md)")
+    total = sum(d["bytes"] for d in {**worn, **new}.values())
+    if total > DRESSES_LIMIT:
+        wrong.append(f"all dresses together would be {total:,} bytes, over the limit of {DRESSES_LIMIT:,}: the owner of the app decides what goes or whether it may grow")
+    say("Wrong, and to be mended first:", wrong)
+    if wrong:
+        print("\nNothing was put in.")
+        return 1
+    before = {f: f.read_bytes() if f.exists() else None for f in (app.days, *files)}
+    done = False
+    try:
+        for file, data in files.items():
+            file.write_bytes(data)
+        app.write_worn({**worn, **new})
+        if test(app.root, DRESS_TESTS, log, args.gradle.split()):
+            raise Stop(f"\nThe tests that go through the dresses fail with them, so they were taken out again. More in {log}\n{failures(log)}")
+        done = not args.check
+    finally:
+        if not done:
+            for f, old in before.items():
+                f.unlink(missing_ok=True) if old is None else f.write_bytes(old)
+    say("To know:", [f"{name} weighs {d['bytes']:,} bytes and is version {d['version']}" for name, d in new.items()] + [f"all dresses weigh {total:,} bytes of {DRESSES_LIMIT:,}"])
+    print("\nNothing is wrong. Nothing was put in, for --check only looks." if args.check else f"\n{', '.join(new)}: in the app. Phones get them only when they are published: docs/holidays.md.")
     return 0
 
 
@@ -306,11 +541,15 @@ def failures(log):
 
 
 def remove(argv=None, app=None):
-    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again. Its places get the picture of their region.")
-    parser.add_argument("city", help="its short name, \"city\" in the catalogue")
+    parser = argparse.ArgumentParser(prog="scripts/places/remove", description="Takes a city out of the app again, with its dresses; its places get the picture of their region. Or takes out one dress.")
+    parser.add_argument("city", help="its short name, \"city\" in the catalogue; or <place>-<day> of a dress")
     args = parser.parse_args(argv)
     app = app or App()
-    cities = app.cities()
+    cities, worn = app.cities(), app.worn()
+    if (dress := args.city.removesuffix(".dress")) in worn and dress not in cities:
+        undress(app, worn, [dress])
+        print(f"{dress} is out: its file and its line in the list. Phones throw theirs away when the list without it is published: scripts/places/publish")
+        return 0
     if args.city not in cities:
         print(f"There is no city \"{args.city}\". There are: {', '.join(cities)}", file=sys.stderr)
         return 1
@@ -322,11 +561,20 @@ def remove(argv=None, app=None):
     app.write_golden(args.city, [])
     for ending in BESIDE:
         (app.assets / f"{args.city}.{ending}").unlink(missing_ok=True)
-    print(f"{name} is out: its pack, its line in the catalogue and its check values.")
+    dresses = [n for n, d in worn.items() if d["kind"] == "city" and d["place"] == args.city]
+    undress(app, worn, dresses)
+    print(f"{name} is out: its pack, its line in the catalogue and its check values{', and what it wore: ' + ', '.join(dresses) if dresses else ''}.")
     word = re.compile(rf"\b{re.escape(args.city)}\.pack\b|\"{re.escape(args.city)}\"|\b{re.escape(name)}\b")
     told = [f for folder in ("app/src", "docs", "scripts") for f in sorted((app.root / folder).rglob("*")) if f.suffix in (".kt", ".md", ".js", ".sh", ".py", ".txt") and word.search(f.read_text(errors="replace"))]
     say("These still speak of it, or of something of the same name. Look at each:", [str(f.relative_to(app.root)) for f in told])
     return 0
+
+
+def undress(app, worn, names):
+    if names:
+        app.write_worn({n: d for n, d in worn.items() if n not in names})
+        for name in names:
+            (app.dresses / f"{name}.dress").unlink(missing_ok=True)
 
 
 def host(argv=None, app=None):

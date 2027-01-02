@@ -152,4 +152,20 @@ class SheetHoursTest {
         assertTrue(s.state(300f).fog > .3f)
         assertEquals(6, s.state(0f).month)
     }
+
+    /** The days are not its business: it asks of each hour of the axis, and says no where nobody answers. */
+    @Test
+    fun aKeptHourIsToldAsSuch() {
+        val h = hours(48 to clear)
+        val asked = ArrayList<Double>()
+        val s = SheetHours(h, 40.0) { asked += it; it in 12.0..20.5 }
+        assertEquals(listOf(false, true, true, false, false), listOf(11.9f, 12f, 20.5f, 20.6f, 36f).map { s.state(it).dress })
+        assertEquals(36.0, asked.last(), 0.0)
+        assertFalse("a chosen weather is of no day", s.state(14f, Wish(Weather.Rain, 14.0)).dress)
+        for (q in 0..40) {
+            val plain = SheetHours(h, 40.0).state(q / 2f)
+            assertFalse(plain.dress)
+            assertEquals("nothing else is other", plain, s.state(q / 2f).copy(dress = false))
+        }
+    }
 }

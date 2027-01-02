@@ -9,6 +9,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.Moves
@@ -74,6 +75,11 @@ internal class SheetPress(
     private var show: Map<String, Somebody> = emptyMap()
     private var stage = 0
     private var beat = Long.MIN_VALUE
+
+    /** The dress of a day, while it is read; whether it is worn; and its pictures for which an hour that is kept still waits. */
+    private var robing: Ask<Boolean>? = null
+    private var isWorn = false
+    private var awaited: List<Lying> = emptyList()
 
     private var t = SheetWind.TM
     private var lastStep = -1.0
@@ -184,6 +190,16 @@ internal class SheetPress(
                 isNew = true
             }
         }
+        if (robing?.isThere == true) {
+            try {
+                robing?.take()
+                isNew = true
+            } catch (e: PackRefused) {
+                // The page goes on without it.
+                Log.w(TAG, "The dress of ${file.land} is not worn", e)
+            }
+            robing = null
+        }
         val uploaded = shelf.work()
         if (uploaded != null) {
             if (shelf.isNeeded(uploaded)) {
@@ -237,6 +253,7 @@ internal class SheetPress(
 
     override fun spare() {
         isSpare = true
+        undress()
         chip.rest()
         shelf.spare()
         planned = Float.NaN
@@ -263,7 +280,7 @@ internal class SheetPress(
         if (m.hour.wet > .01) wet(m)?.let { out += Lying(it.part, Way.Mask) }
         if (m.sun != null) table.heaven.sunPath?.let { out += Lying(it.sheet.part, Way.Mask) }
         if (m.moon != null) table.heaven.path?.let { out += Lying(it.sheet.part, Way.Mask) }
-        for (c in wants) c.sheet?.let { out += Lying(it.part, Way.Sheet) }
+        for (c in wants) c.sheets.forEach { out += Lying(it.part, Way.Sheet) }
         m.cuts?.takes(m.isTall)?.let { out += Lying(it.part, Way.Mask) }
         if (m.cuts != null) table.tone?.let { out += Lying(it, Way.Sheet) }
         falls.where?.let { out += Lying(it, Way.Mask) }
@@ -289,7 +306,8 @@ internal class SheetPress(
         val seat = checkNotNull(place)
         shelf.room = if (isSpare) 0 else max(ROOM - width * height * 4L * GLASS - (table.cutLight?.let { CUTS } ?: 0), LEAST)
         val now = LinkedHashSet(needs(m, false))
-        for (c in show.values) c.sheet?.let { now += Lying(it.part, Way.Sheet) }
+        for (c in show.values) c.sheets.forEach { now += Lying(it.part, Way.Sheet) }
+        now += awaited
         val soon = ArrayList<Lying>()
         var cuts = m.cuts?.cuts(m.isTall)
         if (!isSpare) {
@@ -324,7 +342,7 @@ internal class SheetPress(
 
     override fun printBetween(hour: Float, step: Double, width: Int, height: Int): Boolean {
         val seat = placeAt(width, height) ?: return false
-        val now = hourAt(hour)
+        val now = hourAt(hour).let { if (it.dress && !isDressed(it, seat)) it.copy(dress = false) else it.also { h -> if (!h.dress) undress() } }
         val isMoved = now != this.hour || seat !== place
         if (isMoved) {
             this.hour = now
@@ -332,7 +350,7 @@ internal class SheetPress(
             m = file.mix(now, seat)
             isStale = true
         }
-        if (isMoved && (shelf.lacks(needs(m, false)) || abs(hour - planned) >= .1f) || planned.isNaN()) plan(hour, width, height)
+        if (isMoved && (shelf.lacks(needs(m, false)) || abs(hour - planned) >= .1f) || planned.isNaN() || shelf.lacks(awaited)) plan(hour, width, height)
         if (!isReady()) return false
         tick(step)
         // Where nothing moves there are no beats: whoever comes or goes does it with the finger.
@@ -343,6 +361,30 @@ internal class SheetPress(
         }
         hasPrinted = true
         return true
+    }
+
+    /**
+     * Whether an hour that is kept may be told so. Not before the first picture, for which nobody shall wait longer; not where room is short; and not before all that the dress shows in it lies there, or some would come late into it
+     * and others would be gone already. Until then the land stands as on any day.
+     */
+    private fun isDressed(now: SheetHour, seat: SheetPlace): Boolean {
+        awaited = emptyList()
+        if (!hasPrinted || isSpare) return false
+        if (file.robe == null) {
+            isWorn = false
+            if (robing == null && file.hasDress) robing = Ask(worker, wake) { file.dressed() }
+            return false
+        }
+        if (isWorn) return true
+        val all = file.mix(now, seat).wants().values.flatMap { c -> c.sheets.map { Lying(it.part, Way.Sheet) } }
+        isWorn = shelf.has(all)
+        if (!isWorn) awaited = all
+        return isWorn
+    }
+
+    private fun undress() {
+        isWorn = false
+        awaited = emptyList()
     }
 
     /** The clock of the wind. [step] counts sevenths of a second and begins again now and then; a pause is no time. */
@@ -382,7 +424,7 @@ internal class SheetPress(
         if (wants == show) return
         val gone = show.values.map { it.id }.toSet()
         val here = wants.values.map { it.id }.toSet()
-        if (table.shadows.any { it.of != null && (it.of in gone) != (it.of in here) }) isStale = true
+        if (m.casts.any { it.of != null && (it.of in gone) != (it.of in here) }) isStale = true
         show = wants
         ids = here
     }
@@ -443,6 +485,7 @@ internal class SheetPress(
         flakes(0)
         shower(VEIL)
         shower(STROKES, 0)
+        if (m.robe != null) company(0)
         company(1)
         val hung = hung?.takeIf { m.cuts != null && hungAt === m.cuts?.cuts(m.isTall) }
         var isWet = false
@@ -477,7 +520,7 @@ internal class SheetPress(
 
         val isRain = m.rain != null
         val isSnow = hour.snow * table.snow.amount >= FAINT || hour.hail * table.hail.amount >= FAINT
-        moves = if (isRain || isSnow || hung != null) Moves.Lives else Moves.Nothing
+        moves = if (isRain || isSnow || hung != null) Moves.Lives else if (show.values.any { it.turns != null }) Moves.Steps else Moves.Nothing
         sort = (if (isRain) 1 else 0) + (if (isSnow) 2 else 0) + (if (hung != null) 4 else 0) + if (m.front != null) 8 else 0
     }
 
@@ -643,11 +686,13 @@ internal class SheetPress(
     private fun company(step: Int) {
         if (ids.isEmpty()) return
         GLES30.glBindVertexArray(bare)
-        for (c in table.company) {
-            if (c.step != step || c.id !in ids || c.sheet == null) continue
-            val lit = m.lit(c)
-            lay(c.sheet, Way.Sheet, 2, 1.0, if (c.ownInk) ONE else lit.tint, if (c.isOver) 9f else step.toFloat(), grow = c.grows?.let { min(1.0, it.of(m.hour)) } ?: -1.0, lit = lit.takeIf { !c.ownInk })
-        }
+        for (c in table.company) if (c.step == step && c.id in ids && c.sheet != null) somebody(c, c.sheet)
+        for (c in m.robe?.company.orEmpty()) if (c.step == step && c.id in ids) (if (c.turns != null) c.turns.at(beat) else c.sheet)?.let { somebody(c, it) }
+    }
+
+    private fun somebody(c: Somebody, sheet: Laid) {
+        val lit = m.lit(c, sheet)
+        lay(sheet, Way.Sheet, 2, 1.0, if (c.ownInk) ONE else lit.tint, if (c.isOver) 9f else c.step.toFloat(), grow = c.grows?.let { min(1.0, it.of(m.hour)) } ?: -1.0, lit = lit.takeIf { !c.ownInk })
     }
 
     /* ------------------------------------------------------------ what falls */

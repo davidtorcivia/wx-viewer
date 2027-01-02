@@ -100,6 +100,7 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
         ground()
         shadows()
         heaven()
+        if (m.robe != null) company(0)
         company(1)
         m.cuts?.let { light -> light.cuts(m.isTall)?.let { cuts(light, file.cuts(it)) } }
         company(2)
@@ -260,12 +261,14 @@ internal class SheetStill(private val file: SheetFile, private val m: SheetMix) 
     }
 
     private fun company(step: Int) {
-        for (c in land.company) {
+        // What moves stands as it does at the marked moment.
+        for (c in m.robe?.let { land.company + it.company } ?: land.company) {
             if (c.step != step || c.id !in there) continue
-            val at = c.sheet?.at ?: continue
-            val wood = Wood(file.dots(c.sheet.part))
+            val sheet = (if (c.turns != null) c.turns.at(0) else c.sheet) ?: continue
+            val at = sheet.at
+            val wood = Wood(file.dots(sheet.part))
             val d = FloatArray(4)
-            val lit = m.lit(c)
+            val lit = m.lit(c, sheet)
             val ink = if (c.ownInk) ONE else lit.tint
             val night = if (c.ownInk) 0f else lit.night.toFloat()
             val grow = c.grows?.let { min(1.0, it.of(m.hour)).toFloat() }

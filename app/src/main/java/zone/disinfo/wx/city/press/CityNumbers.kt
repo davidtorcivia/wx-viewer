@@ -33,7 +33,27 @@ internal class CityNumbers(
     val skyHeight: Int = 0,
     /** Windows one by one; the place in this list + 1 is the number of a window everywhere. */
     val panes: List<PaneFacts> = emptyList(),
+    /** What is laid over the city for a day; null: nothing ever. With it [figures] has those of the day behind its own, and [inks] as many places more as it needs. */
+    val dress: Worn? = null,
 ) {
+    /** The same city with a [dress] over it. At every hour for which [Hours.isDressed] says no it prints what it prints without. */
+    fun wearing(dress: CityDress): CityNumbers {
+        val places = inks.toMutableList()
+        val shares = HashMap<Int, MutableList<Worn.Guest>>()
+        for (i in dress.inks.indices.sortedBy { dress.places[it] }) {
+            val place = dress.places[i] - 1
+            if (place == places.size) places += dress.inks[i]
+            else shares.getOrPut(place) { ArrayList() } += Worn.Guest(dress.inks[i], dress.printed[i].mapTo(HashSet()) { figures.size + it })
+        }
+        return with(places, figures + dress.figures, flats, Worn(dress.day, dress.quiet, dress.stay, dress.gone, dress.people, figures.size, shares))
+    }
+
+    /** For a shelf on which nothing else lies. */
+    fun figuresAlone(figures: List<FigureFacts>): CityNumbers = with(inks, figures, emptyList(), null)
+
+    private fun with(inks: List<InkFacts>, figures: List<FigureFacts>, flats: List<FlatFacts>, dress: Worn?) =
+        CityNumbers(city, story, lights, ownLights, wordInks, words, inks, grades, lamps, flats, figures, if (flats.isEmpty()) emptyList() else skies, skyWidth, skyHeight, panes, dress)
+
     /** The two days that the city was drawn with, as an example. The press does not know them unless it is told. */
     fun example(): Hours = Hours(city.start, story.weather, listOf(DayLight(city.sunrise, city.sunset)), temperatures = city.temperatures, story = story)
 
@@ -147,7 +167,7 @@ internal class CityNumbers(
                 pan = o.realOr("pan") ?: .2, lintel = o.realOr("lintel"), least = o.realOr("least", .01..10.0), wide = o.realOr("wide", 1.0..10000.0), widePan = o.realOr("widePan"),
                 boxes = if (o.has("boxes")) o.list("boxes", 0..200).map { b -> CameraBox(b.wordOr("n").orEmpty(), b.word("kind"), b.wordOr("flat").orEmpty(), b.box("box"), b.realOr("gap") ?: 0.0, b.realOr("cost")) } else emptyList(),
                 air = o.numbersOr("air", 4), temperatures = if (o.has("temp")) o.rows("temp", 2..200).map { it.numbers(2).let { t -> t[0] to t[1] } }.also { t -> if (t.zipWithNext().any { (a, b) -> a.first >= b.first }) o.wrong("temp") } else emptyList(),
-                leaves = o.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) o.wrong("leaves") },
+                leaves = o.numbersOr("leaves", 3)?.also { if (!Season.isYear(it)) o.wrong("leaves") }, turns = o.numbersOr("turns", 3)?.also { if (!SeasonColours.isYear(it)) o.wrong("turns") },
                 fogIsLow = o.wordOr("fog") == "low", snowOn = snow?.let { it.wordsOr("on").orEmpty() }, hasDeck = o.flag("deck", true), hasHead = o.flag("head", true), twinkle = o.realOr("twinkle", 0.0..1.0) ?: 0.0,
                 sunriseKeys = o.oneOr("keys")?.let { clockKeys(it, "sunrise") }, sunsetKeys = o.oneOr("keys")?.let { clockKeys(it, "sunset") }, hold = o.realOr("hold", 1.0..64.0), boltGap = o.realOr("boltgap") ?: 40.0,
                 cloudsTold = o.has("clouds"), slides = if (o.has("slides")) o.row("slides").all(1..32).also { s -> if (s.any { it !in 0.0..1.0 }) o.wrong("slides") } else listOf(1.0),
@@ -266,7 +286,7 @@ internal class CityNumbers(
             )
         }
 
-        private fun person(p: Told): Person {
+        fun person(p: Told): Person {
             val walk = if (p.has("walk")) p.rows("walk", 2..200).map { it.numbers(2) } else null
             val at = if (walk == null) p.numbers("at", 2) else null
             val poses = if (p.has("poses")) p.row("poses").all(1..1000).map { v -> v.toInt().also { if (v < 0 || it.toDouble() != v) p.wrong("poses") } } else null
@@ -315,7 +335,7 @@ internal class CityNumbers(
             return OwnLight(sky, parts, inks, inks["band"], if (o.has("words")) o.wordInks("words") else null, !noBand)
         }
 
-        private fun ink(o: Told): InkFacts {
+        fun ink(o: Told): InkFacts {
             val key = o.word("key")
             val manner = o.wordOr("as").let { name -> if (name == null) Manner.Plain else Manner.entries.find { it.name.equals(name, ignoreCase = true) } ?: o.wrong("as") }
             val mirror = if (!o.has("mirror")) null else if (o.isNumber("mirror")) doubleArrayOf(o.real("mirror"), 0.0) else o.numbers("mirror", 2)
@@ -331,6 +351,7 @@ internal class CityNumbers(
                 flat = o.wordOr("flat"), panes = panes, pane = if (o.has("pane")) o.name("pane") else null, snows = o.flag("sn"),
                 fronts = if (o.has("fr")) o.row("fr").all(0..MAX_WAYS).map { v -> v.toInt().also { if (it.toDouble() != v) o.wrong("fr") } } else emptyList(),
                 isGround = o.flag("ground"), isMatt = o.flag("matt"),
+                year = if (o.has("year")) o.rowOf("year", 4..4).let { r -> List(4) { if (r.has(it)) Colour.lab(r.colour(it)) else null } } else null,
             )
         }
 
@@ -348,7 +369,7 @@ internal class CityNumbers(
             )
         }
 
-        private fun figure(o: Told, inks: Int): FigureFacts {
+        fun figure(o: Told, inks: Int): FigureFacts {
             val poses = o.whole("poses", 1..1000)
             val columns = o.wholeOr("cols", 1..1000) ?: poses
             val rows = o.wholeOr("rows", 1..1000) ?: 1
@@ -393,6 +414,8 @@ internal class CityFacts(
     val temperatures: List<Pair<Double, Double>>,
     /** Days of the year on which the leaves are out, turn, and have fallen; null: as they are drawn, always. */
     val leaves: DoubleArray? = null,
+    /** The same three days for a city whose inks have colours by season: see [SeasonColours]. */
+    val turns: DoubleArray? = null,
     /** `fog: "low"`: fog lies in the land as clouds of the city's own; sky and light stay clear. */
     val fogIsLow: Boolean = false,
     /** Flats on which snow lies, while it rains on all others; null where it lies everywhere. */
@@ -603,7 +626,7 @@ internal class HourWords(val headline: List<String>?, val line: String?)
 /** `as` of the kit: when an ink is there and what it does. */
 internal enum class Manner { Plain, Shade, Damp, Lamp, Glass, Water, Wet, Snow, Ice, Dry, Bare, Beacon, WetLamp, Cast }
 
-internal class InkFacts(
+internal data class InkFacts(
     val key: String, val depth: Double, /** As it is printed at noon, OKLab. */ val colour: DoubleArray, val manner: Manner, val load: Double, val takes: Double?, val side: String?,
     val mirror: DoubleArray?, val ripple: Double, val own: Double, /** Which wipe, 0 none. */ val grade: Int, val lit: DoubleArray?,
     /** Of a window: how dark it must be, lit until, lit again from. */
@@ -623,6 +646,8 @@ internal class InkFacts(
     val fronts: List<Int> = emptyList(),
     /** Open ground, which shines when it is wet; and what takes no light of a lamp. */
     val isGround: Boolean = false, val isMatt: Boolean = false,
+    /** Its colours in spring, summer, autumn and winter; where one is null it is [colour]. Only for a city with [CityFacts.turns]. */
+    val year: List<DoubleArray?>? = null,
 )
 
 internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double, /** One wipe of light with the grain, and a stronger one. */ val soft: Boolean = false, val strong: Boolean = false, /** On and off by the clock; null: with all others. */ val hours: List<Double>? = null)
@@ -636,7 +661,9 @@ internal class FigureFacts(
     /** The true box of each pose. */
     val each: List<DoubleArray>,
     val on: String, val plant: PlantFacts?, val inks: IntArray,
-)
+) {
+    fun printedIn(inks: IntArray) = FigureFacts(name, box, width, height, dots, poses, columns, rows, step, each, on, plant, inks)
+}
 
 internal class PlantFacts(val x: Double, val y: Double, val sway: Double, val size: Double, val flip: Boolean)
 

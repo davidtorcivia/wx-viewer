@@ -37,6 +37,12 @@ import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.PackServer
 import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.dress.Dress
+import zone.disinfo.wx.dress.DressBase
+import zone.disinfo.wx.dress.DressKind
+import zone.disinfo.wx.dress.Dresses
+import zone.disinfo.wx.dress.PageDress
+import zone.disinfo.wx.dress.PageHours
 
 /** A pack that opens may still be broken inside. Then the next best one comes, in the end the river, and never a crash. */
 class CitySceneTest {
@@ -134,6 +140,35 @@ class CitySceneTest {
         assertEquals(listOf(0), closed())
         change.close()
         assertEquals(listOf(1), closed())
+    }
+
+    /** The press of the cities asks for the dress whenever it opens a pack; the page has it open one again when it is to wear another. */
+    @Test
+    fun theCityIsOpenedAgainForADressOnlyWhenThePageTurns() {
+        val b = pack(1)
+        val d = ByteArray(1000) { it.toByte() }
+        val list = """{"format":1,"dresses":[{"place":"west","kind":"city","day":"halloween","on":[{"on":"10-31"}],"over":"${PackKit.sha(b)}","bytes":1000,"sha256":"${PackKit.sha(d)}","version":1}]}"""
+        val files = mapOf("dresses.json" to list.toByteArray(), "west-halloween.dress" to d)
+        val dresses = Dresses({ files[it]?.inputStream() ?: throw FileNotFoundException(it) }, CityStore(temporary.newFolder("dresses"), ending = ".dress"), null, scope)
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val page = PageDress(dresses, PageHours(java.time.ZonedDateTime.of(2027, 10, 30, 20, 0, 0, 0, zone).toInstant().toEpochMilli(), zone))
+        val given = java.util.concurrent.CopyOnWriteArrayList<Dress?>()
+        val dressing = SceneEngine { pack -> Scene(pack).also { given += page.wear(DressBase(DressKind.City, pack.city, pack.sha256)); synchronized(made) { made += it } } }
+        val cities = cities(b)
+        runBlocking {
+            val job = launch { CityScene(change, cities, dressing, page).follow(place) { false } }
+            until("the city of every day") { change.shown !== River }
+            assertEquals(listOf(null), given.toList())
+            dresses.keep(true)
+            delay(50)
+            assertEquals("not by itself", 1, given.size)
+            assertTrue(page.isAnother())
+            page.turn()
+            until("the dressed one") { given.size == 2 && closed() == listOf(1, 0) }
+            assertEquals(listOf(false, true), listOf(3.9, 4.0).map(page.kept(page.hours)))
+            assertEquals(1000, given[1]!!.read().size)
+            job.cancelAndJoin()
+        }
     }
 
     @Test

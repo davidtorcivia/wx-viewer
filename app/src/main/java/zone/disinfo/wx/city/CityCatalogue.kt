@@ -21,11 +21,13 @@ internal data class CityEntry(
     val around: Circle?,
     /** The [CityPack.kind] of its pack; null for the first kind of all. */
     val kind: String? = null,
+    /** What its file ends with. A dress is stored and fetched as a pack is, under its own ending. */
+    val ending: String = CityStore.PACK,
 ) {
     data class Circle(val lat: Double, val lon: Double, val km: Double)
 
     /** On a host. A file of this name never changes, so it may be kept for ever by everybody on the way. */
-    val hosted: String get() = "$city.$version.${sha256.take(12)}.pack"
+    val hosted: String get() = "$city.$version.${sha256.take(12)}$ending"
 
     /** Whether this app can print it. What is too new is not even fetched. */
     val readable: Boolean get() = format == CityPack.FORMAT && engine <= CityPack.ENGINE

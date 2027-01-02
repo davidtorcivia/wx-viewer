@@ -40,6 +40,7 @@ import zone.disinfo.wx.city.press.Hours
 import zone.disinfo.wx.city.press.Weather
 import zone.disinfo.wx.city.press.Wish
 import zone.disinfo.wx.data.Place
+import zone.disinfo.wx.dress.PageDress
 import zone.disinfo.wx.print.LivingGlass
 import zone.disinfo.wx.sheet.NumberSeat
 import zone.disinfo.wx.sheet.PageLook
@@ -298,7 +299,7 @@ private fun seenKey(place: Place, size: IntSize, sky: Hours, hour: Float, told: 
  * give way to one of the right weather. Of what [glass] shows at rest a copy is kept for the next time.
  */
 @Composable
-internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> Float, page: CityPage, turn: PageTurn, glass: LivingGlass): Seen? {
+internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> Float, page: CityPage, turn: PageTurn, glass: LivingGlass, dress: PageDress): Seen? {
     val context = LocalContext.current
     val size = LocalWindowInfo.current.containerSize
     val pictures = remember { SeenPictures.of(context) }
@@ -336,7 +337,8 @@ internal fun rememberSeen(place: Place, sky: Hours, told: Boolean, hour: () -> F
             val saveKey = seenKey(place, size, now, printed, true)
             val scene = page.scene ?: return@collectLatest
             // The edge of a storm is somewhere else the next time.
-            if (page.wish != null || withContext(Dispatchers.IO) { pictures.isFresh(saveKey) } || scene.front(printed, null) != null) return@collectLatest
+            // Nor does a kept day stay in a picture that is shown for days after it.
+            if (page.wish != null || dress.isWorn(printed) || withContext(Dispatchers.IO) { pictures.isFresh(saveKey) } || scene.front(printed, null) != null) return@collectLatest
             val look = SeenLook.of(scene, printed)
             val copy = glass.copy() ?: return@collectLatest
             withContext(Dispatchers.IO + NonCancellable) { pictures.keep(saveKey, look, copy) }

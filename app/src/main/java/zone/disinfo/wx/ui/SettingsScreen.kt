@@ -25,6 +25,7 @@ import zone.disinfo.wx.city.Fetched
 import zone.disinfo.wx.city.PackItem
 import zone.disinfo.wx.city.PackStatus
 import zone.disinfo.wx.data.*
+import zone.disinfo.wx.dress.Dresses
 import zone.disinfo.wx.sheet.Sheets
 
 /** [after] is the settings right after removal, so any later change retires the offer to undo. */
@@ -151,7 +152,7 @@ internal fun DownloadedData(state: WxState, model: WxViewModel) {
     }
     LaunchedEffect(citiesRev, sheetsRev, cityLoading, sheetLoading, state.clearingCache) {
         val loaded = withContext(Dispatchers.IO) {
-            Triple(cities.shelf(), sheets.shelf(), cities.diskBytes() + sheets.diskBytes())
+            Triple(cities.shelf(), sheets.shelf(), cities.diskBytes() + sheets.diskBytes() + Dresses.of(context).diskBytes())
         }
         cityItems = loaded.first
         sheetItems = loaded.second

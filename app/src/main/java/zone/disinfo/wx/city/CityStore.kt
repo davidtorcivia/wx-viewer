@@ -34,7 +34,11 @@ internal class CityStore(
     private val now: () -> Long = System::currentTimeMillis,
     private val free: () -> Long = { roomAt(folder) },
     private val write: (File, Boolean) -> OutputStream = ::FileOutputStream,
+    /** What the files in it end with: [CityEntry.ending]. */
+    private val ending: String = PACK,
 ) {
+    private val named = Regex("(" + NAME + ")\\.(\\d{1,9})\\.([0-9a-f]{64})" + Regex.escape(ending))
+
     class Stored(val file: File, val city: String, val version: Int, val sha256: String) {
         /** What the pack and the files beside it are called, without the ending. */
         val stem: String get() = "$city.$version.$sha256"
@@ -54,7 +58,7 @@ internal class CityStore(
     }
 
     private fun name(entry: CityEntry) = "${entry.city}.${entry.version}.${entry.sha256}"
-    private fun file(entry: CityEntry) = File(folder, name(entry) + PACK)
+    private fun file(entry: CityEntry) = File(folder, name(entry) + ending)
     private fun part(entry: CityEntry) = File(folder, name(entry) + PART)
     private fun bad(entry: CityEntry) = File(folder, name(entry) + BAD)
     /** The pack and what lies beside it. */
@@ -111,7 +115,7 @@ internal class CityStore(
     private fun files(): List<File> = folder.listFiles().orEmpty().toList()
 
     private fun stored(): List<Stored> = files().mapNotNull { f ->
-        NAME.matchEntire(f.name)?.destructured?.let { (city, version, sha) -> Stored(f, city, version.toInt(), sha) }
+        named.matchEntire(f.name)?.destructured?.let { (city, version, sha) -> Stored(f, city, version.toInt(), sha) }
     }
 
     @Synchronized
@@ -130,7 +134,7 @@ internal class CityStore(
     }
 
     @Synchronized
-    fun has(entry: CityEntry): Boolean = lengths()[name(entry) + PACK] == entry.bytes.toLong()
+    fun has(entry: CityEntry): Boolean = lengths()[name(entry) + ending] == entry.bytes.toLong()
 
     /** The packs of [city], the newest first. */
     @Synchronized
@@ -228,6 +232,14 @@ internal class CityStore(
             // An older pack that is still shown until the new one has come keeps what makes it quick.
             if (stem != f.name && stem !in names && !(stem in here && BESIDE.any(f.name::endsWith))) f.delete()
         }
+        invalidateIndex()
+    }
+
+    /** Throws out every file, whole or begun, that belongs to none of [entries]: what was for a time only, and the time is over. */
+    @Synchronized
+    fun keepOnly(entries: Collection<CityEntry>) {
+        val names = entries.mapTo(HashSet(), ::name)
+        files().filter { f -> OURS.matches(f.name) && names.none { f.name.startsWith("$it.") } }.forEach { it.delete() }
         invalidateIndex()
     }
 
@@ -356,14 +368,15 @@ internal class CityStore(
         const val RESERVE = 50_000_000L
         const val CONDEMNED = 24 * 3_600_000L
         const val ALLOWANCE = "allowance"
-        private const val PACK = ".pack"
+        const val PACK = ".pack"
         private const val PART = ".part"
         private const val BAD = ".bad"
         private const val TEMPORARY = ".tmp"
         private val BESIDE = listOf(QuickPack.ENDING, QuickPack.LOOKS)
-        private val NAME = Regex("([a-z0-9_-]{1,32})\\.(\\d{1,9})\\.([0-9a-f]{64})\\.pack")
+        /** A city, or a place and its day. */
+        private const val NAME = "[a-z0-9_-]{1,64}"
         /** Anything that belongs to one city, whatever its ending. */
-        private val OURS = Regex("([a-z0-9_-]{1,32})\\.\\d{1,9}\\.[0-9a-f]{64}\\..+")
+        private val OURS = Regex("($NAME)\\.\\d{1,9}\\.[0-9a-f]{64}\\..+")
 
         /** The free bytes where [folder] is or will be: of a folder that is not there yet, the system says 0. */
         private fun roomAt(folder: File): Long = generateSequence(folder.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0

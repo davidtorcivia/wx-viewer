@@ -153,6 +153,7 @@ class CitiesTest {
         for (e in PackKit.catalogue.entries) {
             val middle = e.around?.let { place(e.name, it.lat, it.lon) } ?: continue
             assertEquals(e.city, e.kind, cities.kind(middle))
+            assertEquals("what a dress must lie over", e.city to e.sha256, cities.standing(middle))
             val pack = checkNotNull(cities.open(middle)) { "${e.city} does not open" }
             pack.use { assertEquals(e.city to e.version, it.city to it.version) }
         }
@@ -261,6 +262,30 @@ class CitiesTest {
     }
 
     /* From a host */
+
+    /** A dress is cut for one pack, so it must be known which one is in use, without opening it. */
+    @Test
+    fun whatStandsIsWhatWouldBeOpened() = runBlocking {
+        val first = toy("west")
+        val second = toy("west", 2)
+        built["catalogue.json"] = catalogue(line(first, "west", 1, west))
+        built["west.pack"] = first
+        hosts("catalogue.json" to catalogue(line(second, "west", 2, west)), "west.2.#.pack" to second)
+        val cities = cities(hosted = true)
+        suspend fun held(what: String, sha256: String?) {
+            assertEquals(what, sha256?.let { "west" to it }, cities.standing(inTheWest))
+            assertEquals(what, sha256, cities.open(inTheWest)?.use { it.sha256 })
+        }
+        held("built in", PackKit.sha(first))
+        cities.look(inTheWest, emptyList())
+        settle()
+        held("the newer one from the host", PackKit.sha(second))
+        cities.open(inTheWest)!!.use { assertTrue(cities.refuse(it, Refusal.Damaged)) }
+        held("the newer one is broken", PackKit.sha(first))
+        cities.open(inTheWest)!!.use { assertTrue(cities.refuse(it, Refusal.Damaged)) }
+        held("and the other one too", null)
+        assertNull("no city", cities.standing(inTheEast))
+    }
 
     @Test
     fun leavingThePackOutAndSettingTheAddressIsAllItTakes() = runBlocking {

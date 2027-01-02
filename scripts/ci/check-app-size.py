@@ -16,7 +16,7 @@ Two sizes count, both in decimal megabytes:
 
 The scenes of the cities, assets/cities/*.pack, are counted for themselves: both sizes are those of the app without them, and
 they have limits of their own. So have the same scenes laid open, assets/cities/*.quick, which spare the phone the unpacking, and their first pictures, assets/cities/*.looks. They are packed already, so a ZIP takes off hardly anything. The settings of all other places, assets/sheets/*.sheets, are counted in the
-same way, with limits of their own.
+same way, with limits of their own. So are the dresses of some days, assets/dresses/*.dress.
 """
 import argparse
 import re
@@ -41,6 +41,9 @@ LOOKS_LIMIT = 32_000_000
 # One setting, and all of them. The director of the pictures has set these; the owner has not said yet whether they hold: docs/app-size.md.
 SETTING_LIMIT = 4_000_000
 SETTINGS_LIMIT = 48_000_000
+# What a place wears on some days: docs/holidays.md. One, which over a city may have only 100_000 (scripts/places/places.py holds that), and all of them.
+DRESS_LIMIT = 120_000
+DRESSES_LIMIT = 16_000_000
 
 LIBRARY = re.compile(r"lib/([^/]+)/[^/]+\.so$")
 CODE = re.compile(r"classes\d*\.dex$")
@@ -48,6 +51,7 @@ CITY = re.compile(r"assets/cities/([^/]+)\.pack$")
 QUICK = re.compile(r"assets/cities/([^/]+)\.quick$")
 LOOK = re.compile(r"assets/cities/([^/]+)\.looks$")
 SETTING = re.compile(r"assets/sheets/([^/]+)\.sheets$")
+DRESS = re.compile(r"assets/dresses/([^/]+)\.dress$")
 
 
 def kind(name):
@@ -65,6 +69,8 @@ def kind(name):
         return "first pictures of the cities"
     if SETTING.match(name):
         return "settings"
+    if DRESS.match(name):
+        return "dresses"
     if name.startswith("assets/"):
         return "assets"
     return "other"
@@ -81,7 +87,7 @@ def packed(path):
 
 def measure(path):
     path = Path(path)
-    parts, types, written_out, written_out_8, cities, quicks, looks, settings, sent, sent_quicks, sent_looks, sent_settings = {}, set(), 0, 0, {}, {}, {}, {}, 0, 0, 0, 0
+    parts, types, written_out, written_out_8, cities, quicks, looks, settings, dresses, sent, sent_quicks, sent_looks, sent_settings, sent_dresses = {}, set(), 0, 0, {}, {}, {}, {}, {}, 0, 0, 0, 0, 0
     with zipfile.ZipFile(path) as app:
         for entry in app.infolist():
             part = kind(entry.filename)
@@ -102,6 +108,10 @@ def measure(path):
             if setting:
                 settings[setting[1]] = entry.compress_size
                 sent_settings += len(zlib.compress(app.read(entry), 9))
+            dress = DRESS.match(entry.filename)
+            if dress:
+                dresses[dress[1]] = entry.compress_size
+                sent_dresses += len(zlib.compress(app.read(entry), 9))
             library = LIBRARY.match(entry.filename)
             if library:
                 types.add(library[1])
@@ -115,9 +125,10 @@ def measure(path):
     parts["file list, alignment, signature"] = size - sum(parts.values())
     return {"name": path.name, "types": sorted(types), "parts": parts, "file": size,
             "cities": cities, "cities_download": sent, "quicks": quicks, "quicks_download": sent_quicks, "looks": looks, "looks_download": sent_looks, "settings": settings, "settings_download": sent_settings,
-            "download": packed(path) - sent - sent_quicks - sent_looks - sent_settings,
-            "installed": size + written_out - pictures(cities, quicks, looks, settings),
-            "installed_8": size + written_out_8 - pictures(cities, quicks, looks, settings)}
+            "dresses": dresses, "dresses_download": sent_dresses,
+            "download": packed(path) - sent - sent_quicks - sent_looks - sent_settings - sent_dresses,
+            "installed": size + written_out - pictures(cities, quicks, looks, settings, dresses),
+            "installed_8": size + written_out_8 - pictures(cities, quicks, looks, settings, dresses)}
 
 
 def pictures(*kinds):
@@ -155,6 +166,12 @@ def faults(app, download_limit=DOWNLOAD_LIMIT, installed_limit=INSTALLED_LIMIT):
     if sum(app["settings"].values()) > SETTINGS_LIMIT:
         out.append(f"{app['name']}: all settings, {sum(app['settings'].values()):,} bytes, are over the limit of {SETTINGS_LIMIT:,}; "
                    f"{heaviest(app, 'settings')} is the heaviest")
+    for dress, size in app["dresses"].items():
+        if size > DRESS_LIMIT:
+            out.append(f"{app['name']}: the dress {dress}, {size:,} bytes, is over the limit of {DRESS_LIMIT:,}")
+    if sum(app["dresses"].values()) > DRESSES_LIMIT:
+        out.append(f"{app['name']}: all dresses, {sum(app['dresses'].values()):,} bytes, are over the limit of {DRESSES_LIMIT:,}; "
+                   f"{heaviest(app, 'dresses')} is the heaviest")
     return out
 
 
@@ -187,8 +204,10 @@ def table(apps):
     rows.append([f"heaviest first pictures (limit {mb(LOOK_LIMIT)})", *(heaviest(app, "looks") if app["looks"] else "none" for app in apps)])
     rows.append([f"**settings** (limit {mb(SETTINGS_LIMIT)})", *(mb(sum(app["settings"].values())) for app in apps)])
     rows.append([f"heaviest setting (limit {mb(SETTING_LIMIT)})", *(heaviest(app, "settings") if app["settings"] else "none" for app in apps)])
-    rows.append(["download with all", *(mb(app["download"] + app["cities_download"] + app["quicks_download"] + app["looks_download"] + app["settings_download"]) for app in apps)])
-    rows.append(["installed with all", *(mb(app["installed"] + pictures(app["cities"], app["quicks"], app["looks"], app["settings"])) for app in apps)])
+    rows.append([f"**dresses** (limit {mb(DRESSES_LIMIT)})", *(mb(sum(app["dresses"].values())) for app in apps)])
+    rows.append([f"heaviest dress (limit {mb(DRESS_LIMIT)})", *(heaviest(app, "dresses") if app["dresses"] else "none" for app in apps)])
+    rows.append(["download with all", *(mb(app["download"] + app["cities_download"] + app["quicks_download"] + app["looks_download"] + app["settings_download"] + app["dresses_download"]) for app in apps)])
+    rows.append(["installed with all", *(mb(app["installed"] + pictures(app["cities"], app["quicks"], app["looks"], app["settings"], app["dresses"])) for app in apps)])
     return "\n".join(f"| {' | '.join(row)} |" for row in rows)
 
 

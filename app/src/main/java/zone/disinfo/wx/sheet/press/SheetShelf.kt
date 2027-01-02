@@ -1,8 +1,11 @@
 package zone.disinfo.wx.sheet.press
 
 import android.opengl.GLES30
+import android.util.Log
 import java.io.IOException
 import java.util.concurrent.Executor
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.PressChip
 import zone.disinfo.wx.print.ChipRefused
 
@@ -100,7 +103,15 @@ internal class SheetShelf(private val file: SheetFile, private val chip: PressCh
     fun work(): Lying? {
         val (key, ask) = reading.entries.firstOrNull { it.value.isThere }?.toPair() ?: return null.also { ask() }
         reading.remove(key)
-        val dots = ask.take()
+        val dots = try {
+            ask.take()
+        } catch (e: PackRefused) {
+            // A dress that is broken spoils no land.
+            if (!file.isOfDress(key.part) || e.why == Refusal.Closed) throw e
+            Log.w("SheetShelf", "The dress is taken off", e)
+            file.undress()
+            return key
+        }
         if (key in plan && key !in lies) {
             make(cost(key))
             lies[key] = lay(key, dots)

@@ -21,6 +21,7 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 | --- | --- |
 | `PlaneCoder.kt` | unpacks the kit's own coding, with exactly the kit's numbers |
 | `CityPack.kt` | opens a file and gives its parts, or refuses it by name |
+| `press/CityDress.kt` | a holiday that is laid over a city |
 | `CityCatalogue.kt` | which cities there are, where, which version, size and checksum |
 | `CityStore.kt` | the fetched packs on the phone |
 | `CityFetcher.kt` | brings packs and the catalogue from a host |
@@ -76,6 +77,33 @@ still take. A picture's own size is read from its first lines before a decoder s
 
 Every refusal is a `PackRefused` with one of: `Short Magic Head Version Length Big Engine Licence Table Newer Missing Damaged Closed`.
 
+## Colours by season
+
+A city may say in its pack on which days of the year its leaves are out, turn, and have fallen (`turns`), and give any ink colours for spring, summer, autumn and winter (`year`). `SeasonColours` lays them in place of the colour the city was drawn in, softly within 20 days, for the day of
+the page (`Hours.day`), so nothing turns under the finger. Without a day, or for a city that says nothing, all is as drawn; the small finished pictures always are. An app from before passes both words over. It is not `leaves`, by which Boston's leaves turn, fall and lie about. `SeasonTest` holds it against the
+web press on five days of the year.
+
+## A dress: a holiday over a city
+
+A dress is a small file in the same box, kind `dress`, that lies over one pack and names it by its checksum (`over`). It brings figures and inks of its own and says who of the usual company is away: in the hours of `quiet` everybody
+who comes by the weather but for those in `stay`, and for the whole day whoever is `gone`. Nothing of the city changes, neither its file nor the numbers of its inks and figures, nor where the page lies. `CityDress.kt` reads it.
+
+**The press knows no dates.** Two things are handed in, and without them nothing is ever dressed:
+
+| what | where | says |
+| --- | --- | --- |
+| is this hour of the page kept? | `dressed: (Double) -> Boolean`, the last word of `Hours` and of `Hours.of` | for an hour counted from the first of the page, as everywhere: whether the local date and clock of **that** hour belong to the day. Left out: no |
+| the dress | `wardrobe`, of `CityEngine` and of `SceneEngine.here` | `dress(over)` gives the file for this pack, opened by `CityPack.open(bytes, sha256)`, or null. It is asked once, on a worker, when a city is opened; a dress that is fetched later comes with the next opening. `refused(why)` tells that it was no good |
+
+- At an hour that is not kept the city is what it is without a dress, to the number, and nothing of the dress is read but its words. A weather that somebody chooses belongs to the hour of the page on which it is chosen.
+- No first picture waits for a dress: its blocks are read behind it, when an hour that shows them is near, and its people come in softly. They are kept in memory and never on the disk.
+- The last living print of a kept hour belongs to the dress, so that nobody sees it on the day after.
+- All 250 places for inks may be taken by the city. Then an ink of the dress has the place of another whose figures are never there together with its own (`Worn.shares`); `CityMind` asks at every light who is there.
+- The reader refuses with the words above: another pack `Checksum`, a newer dress `Engine`, a broken one `Damaged`, and that for the whole file at once, so that it never breaks in the middle of an evening. The city goes on without it.
+
+`CityDressTest` holds two small dresses, made for it alone, against the web press (`values-dress-<city>.json.gz`: all numbers of the last pass, the palette, who is there), and the undressed hours against the city without one.
+`scripts/cities/kit_golden.js` takes a dress as its last word. The days and their rules, the list, the fetching, the switch and who hands both in: [holidays](holidays.md).
+
 ## Fetching
 
 Written and tested against a server on the test machine, and **switched off** as long as `CityHost.ADDRESS` is empty.
@@ -90,6 +118,8 @@ Written and tested against a server on the test machine, and **switched off** as
 - **A full phone:** nothing is fetched unless 50 MB stay free, neither a pack nor what lies beside it. If the disk fills up meanwhile, the beginning is deleted.
 - **The catalogue:** asked for at most every 6 hours, with its `ETag`. If the answer is not a whole, sound catalogue, the one before stays.
   Nothing signs it: the app trusts whoever holds the address, and still measures every pack.
+
+**A dress**, what a city wears on some days, comes by the same code (`CityStore` and `CityFetcher` with another ending, list and allowance), two weeks before its day: [holidays](holidays.md).
 
 ## Keeping
 
@@ -214,7 +244,7 @@ The numbers stayed, but for the lightning, which now has fewer points: `scripts/
 
 This proves formulas, layout, planes, camera and light. It does not prove a phone's chip, its compiler or its speed: for that there is
 `CityPressDeviceTest` in the press lane, which prints six moments of Boston on the emulator and logs the times, and two of New York, one of Atlanta and two of Los Angeles: without words, 412 x 725 dp from the corner of the drawing. A new pack of one of those needs these prints anew
-(`app/src/androidTest/assets/press/`, a quarter of the size, made with `kit_golden.js`: page `{"width":824,"height":1450,"cam":{"x0":0,"y0":0,"s":1,"w":412,"slide":0,"band":null}}`, with `slide` 1 for Atlanta and Los Angeles; the upper 1448 rows, each 4 x 4 dots to their mean, WebP without loss).
+(`app/src/androidTest/assets/press/`, a quarter of the size, made with `kit_golden.js`: page `{"width":824,"height":1450,"cam":{"x0":0,"y0":0,"s":1,"w":412,"slide":0,"band":null}}`, with `slide` 1 for Atlanta and Los Angeles and .5 for the proving city; the upper 1448 rows, each 4 x 4 dots to their mean, WebP without loss).
 
 **Chance is the same on every chip.** Grain, stars, rain and snow come from whole numbers of 32 bits (`PressPrograms.CHANCE`), no longer from the last digits
 of a sine, which every chip rounds its own way. `ChanceTest` holds the numbers against those of the web press, and `CityPressDeviceTest` asks the chip for them bit
@@ -237,7 +267,7 @@ all thirteen weathers. Date, headline, line and number stand where the page has 
 
 ```
 PLACE_PACK=<pack> PLACE_PROOF=<folder> PLACE_NAMES=h03,h22,snow-12 PLACE_SIZE=412x892 ./gradlew :app:testDebugUnitTest --tests '*KitCitiesTest*' --rerun      # writes page.json: where this page lies
-node scripts/cities/kit_golden.js <the kit> <pack> <folder>/page.json <prints> h03,h22,snow-12 [values.json.gz]
+node scripts/cities/kit_golden.js <the kit> <pack> <folder>/page.json <prints> h03,h22,snow-12 [values.json.gz [dress]]
 node scripts/cities/proof.js begin <folder> <prints>         # then the first line once more, and
 node scripts/cities/proof.js end <folder> <prints> <where to put the app's prints>
 ```
@@ -261,13 +291,14 @@ City packs, `.quick` caches, `.looks` first pictures, and regional `.sheets` fil
    scripts/places/publish                    # sync changed cities + regions + catalogues to R2
    scripts/places/publish --city door        # publish one city (pack + quick + looks + catalogue), here Boston
    scripts/places/publish --region plains    # publish one regional sheet + catalogue
+   scripts/places/publish --dress ny-fourth  # publish one dress + their list; those of a named city or region go with it
    scripts/places/publish --dry-run          # say what would be done; writes nothing
    scripts/places/publish --verify           # only read: does the host have all that its lists and the repository name?
    scripts/places/publish --deploy           # also redeploy the Cloudflare Worker
    ```
    No list goes up that names a file which is neither on the host nor uploaded in the same run ([add a place](ADD_A_PLACE.md)).
 2. **Headers:** immutable binary blobs are served with `Cache-Control: public, max-age=31536000, immutable`, `Accept-Ranges: bytes`, and HTTP `206` Range support; `cities/catalogue.json` and `sheets/catalogue.json` are served with `Cache-Control: public, max-age=300, stale-while-revalidate=3600` and strong `ETag` (`304 Not Modified`).
-3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
+3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets`/`.dress` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
 
 ## What was tested, and what was not
 

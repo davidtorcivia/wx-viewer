@@ -18,7 +18,7 @@ try { pw = require('playwright'); } catch { pw = require('/opt/node-tools/node_m
 const [, , step, folder, third, ...only] = process.argv;
 const MEAN = .5, SQUARE = 6;
 const TIMES = [10, 11.37, 21.9, 47.3];
-/* Each a land, one of its days, the hour, and what is said otherwise of it. P: height of the picture in page units. */
+/* Each a land, one of its days, the hour, and what is said otherwise of it. P: height of the picture in page units. dress: a day whose dress the library has for it (lands/sheets/days); then every quarter of an hour is reckoned dressed, too. */
 const SHOTS = {
   'appalachia-morning': { land: 'appalachia', hour: 10.5 },
   'appalachia-fog': { land: 'appalachia', hour: 6.8 },
@@ -70,6 +70,20 @@ const SHOTS = {
   'rockies-snow': { land: 'rockies', day: 'rockies_winter', hour: 17.5 },
   'northwest-rain': { land: 'northwest', hour: 16 },
   'south-storm': { land: 'south', hour: 15.5 },
+  'plains-fourth-dusk': { land: 'plains', dress: 'fourth', hour: 20.6, state: { dress: 1 } },
+  'plains-fourth': { land: 'plains', dress: 'fourth', hour: 22, state: { dress: 1, sun: -12, cloud: 0 } },
+  'plains-fourth-short': { land: 'plains', dress: 'fourth', hour: 22, P: 585, state: { dress: 1, sun: -12, cloud: 0 } },
+  'plains-fourth-storm': { land: 'plains', dress: 'fourth', hour: 21.5, state: { dress: 1, sun: -5, storm: 1, rain: 1, cloud: 1, since: 1, after: null } },
+  'lakes-halloween-before': { land: 'lakes', dress: 'halloween', hour: 12, state: { dress: 0, month: 10, sun: 40 } },
+  'lakes-halloween': { land: 'lakes', dress: 'halloween', hour: 20, state: { dress: 1, month: 10, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'lakes-halloween-after': { land: 'lakes', dress: 'halloween', hour: 3, state: { dress: 0, month: 10, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'maine-christmas-before': { land: 'maine', dress: 'christmas', hour: 12, state: { dress: 0, month: 12, sun: 40 } },
+  'maine-christmas': { land: 'maine', dress: 'christmas', hour: 19, state: { dress: 1, month: 12, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'maine-christmas-after': { land: 'maine', dress: 'christmas', hour: 3, state: { dress: 0, month: 12, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'hawaii-newyear-before': { land: 'hawaii', dress: 'newyear', hour: 12, state: { dress: 0, month: 12, sun: 40 } },
+  'hawaii-newyear': { land: 'hawaii', dress: 'newyear', hour: 23.5, state: { dress: 1, month: 12, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'hawaii-newyear-after': { land: 'hawaii', dress: 'newyear', hour: 3, state: { dress: 0, month: 12, sun: -14, cloud: 0, rain: 0, snow: 0, storm: 0, fog: 0 } },
+  'plains-fourth-off': { land: 'plains', dress: 'fourth', hour: 22, state: { dress: 0, sun: -12, cloud: 0 } },
 };
 /* AHEAD OF THE LIBRARY. Five faults were found in the app and in the web press alike and cured here first. Until its press.js has the cures, the copy that is held against the app gets them at the start: each place is looked
    for by its text, and if it is neither as it was nor cured, nothing is proven. The same lines are what the library has to take over.
@@ -110,17 +124,21 @@ function ready() {
     const [x, y, w, h] = L.view, z = w * 412;
     L.boxes = [[24, 78, 390, 176], [24, 229, 300, 342], [24, 700 * P / 752, 390, 730 * P / 752]].flatMap(b => [x + b[0] / z, y + b[1] / z, x + b[2] / z, y + b[3] / z]).concat([-999, -999, -998, -998]);
   };
-  window.live = async (name, P, W) => {
+  /* The dress of a day over a land, as read.js reads it. */
+  window.robes = {};
+  window.robe = async (name, day) => robes[name + day] ??= PACK.wear(await land(name), await (await fetch(`http://proof/${name}-${day}.dress`)).arrayBuffer(), BASES[name]).load();
+  window.live = async (name, P, W, day) => {
     const canvas = document.createElement('canvas'), L = new SHEETPRESS.Live(canvas, { ...await (await land(name)).load(P), edge: 'rim', keep: true });
     L.size(W, Math.round(W * P / 412));
     glass(L, P);
+    if (day) L.wear(await robe(name, day));
     return L;
   };
 }
 
 /* A picture as red, green, blue, alpha, not multiplied: as the web press gives it to its chip. */
-async function plain([name, i]) {
-  const pics = (await (window.loaded ??= {})[name] ?? await (loaded[name] = (await land(name)).load(752))).pics, image = pics[i];
+async function plain([name, i, day]) {
+  const pics = (day ? await robe(name, day) : await (window.loaded ??= {})[name] ?? await (loaded[name] = (await land(name)).load(752))).pics, image = pics[i];
   if (!image) return null;
   const gl = window.reader ??= document.createElement('canvas').getContext('webgl2'), t = gl.createTexture(), f = gl.createFramebuffer(), { width: w, height: h } = image;
   gl.bindTexture(gl.TEXTURE_2D, t);
@@ -130,21 +148,21 @@ async function plain([name, i]) {
   const d = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d);
   gl.deleteTexture(t); gl.deleteFramebuffer(f);
-  await fetch(`http://proof/part/${name}/${i}`, { method: 'POST', body: d });
+  await fetch(`http://proof/part/${name}${day ? '-' + day : ''}/${i}`, { method: 'POST', body: d });
   return [w, h];
 }
 
 /* What the web press reckons: lights and their shares, who is there, the edge, the inks. */
-async function hours([name, day, P]) {
-  const L = await live(name, P, 8), out = [];
+async function hours([name, day, P, dress]) {
+  const L = await live(name, P, 8, dress), out = [];
   for (let q = 0; q < 96; q++) {
-    const S = PACK.stateAt(day, q / 4 + .06);
+    const S = PACK.stateAt({ ...day, dress: !!dress }, q / 4 + .06);
     L.state(S, true);
     L.inkwas = {};
     const m = L.mix(), box = i => { const [x, y, w] = L.view, z = w * 412, b = L.boxes; return [(b[i * 4] - x) * z, (b[i * 4 + 1] - y) * z, (b[i * 4 + 2] - x) * z, (b[i * 4 + 3] - y) * z]; }, n = box(1), INKS = ['#faf3de', '#3a342b'];
     out.push({
       state: S, lights: m.W.map(v => [v[0].id, v[1], v[2]]), front: m.front && [m.front.l.id, m.front.w, m.front.n, m.front.out ? 1 : 0], fr: m.fr, stage: m.stage, main: m.main, og: m.og, open: m.open ?? -1, pair: m.pair, night: m.nightAll, nk: m.nkAll, tint: m.tint,
-      lit: Object.fromEntries((L.T.company || []).filter(c => c.part != null).map(c => [c.id, (k => [...k.tint, ...k.nk, k.night])(L.standsIn(c, m))])),
+      lit: Object.fromEntries(L.all().filter(c => c.part != null).map(c => [c.id, (k => [...k.tint, ...k.nk, k.night])(L.standsIn(c, m))])),
       who: Object.values(L.wants()).sort(), inks: [L.inkFor('a', box(0), INKS), L.inkFor('b', n, INKS)], behind: m.front ? [L.inkFor('c', box(0), INKS, true), L.inkFor('d', n, INKS, true)] : null,
       edge: m.front ? [0, .25, .5, .75, 1].map(k => { const e = L.edgeAt(n[1] + (n[3] - n[1]) * k, n[0] - 4, n[2] + 4); return [L.view[0] + e.x / L.z, e.left ? 1 : 0]; }) : null,
     });
@@ -195,7 +213,7 @@ async function play(lines) {
 async function held([name, shot, time, wantsPrints, still]) {
   if (window.at !== name) {
     window.web?.end();
-    window.web = await live(shot.land, shot.P, shot.W);
+    window.web = await live(shot.land, shot.P, shot.W, shot.dress);
     window.at = name;
     web.state(shot.state, true);
   }
@@ -251,10 +269,15 @@ async function held([name, shot, time, wantsPrints, still]) {
     fs.copyFileSync(path.join(from, 'read.js'), file('read.js'));
     fs.writeFileSync(file('press.js'), cured(fs.readFileSync(path.join(from, 'press.js'), 'utf8')));
     for (const l of new Set(Object.keys(SHOTS).filter(n => !only.length || only.includes(n) || only.includes(SHOTS[n].land)).map(n => SHOTS[n].land))) fs.copyFileSync(path.join(third, 'lands/sheets', l + '.sheets'), file(l + '.sheets'));
+    for (const s of Object.keys(SHOTS).filter(n => SHOTS[n].dress && (!only.length || only.includes(n) || only.includes(SHOTS[n].land))).map(n => SHOTS[n])) fs.copyFileSync(path.join(third, 'lands/sheets/days', `${s.land}-${s.dress}.dress`), file(`${s.land}-${s.dress}.dress`));
   }
   await page.goto('http://proof/');
-  for (const f of ['press.js', 'read.js']) await page.addScriptTag({ content: fs.readFileSync(file(f), 'utf8') });
-  await page.evaluate(ready);
+  const prepare = async () => {
+    for (const f of ['press.js', 'read.js']) await page.addScriptTag({ content: fs.readFileSync(file(f), 'utf8') });
+    await page.evaluate(b => { window.BASES = b; }, Object.fromEntries(fs.readdirSync(folder).filter(f => f.endsWith('.sheets')).map(f => [f.slice(0, -7), require('crypto').createHash('sha256').update(fs.readFileSync(file(f))).digest('hex')])));
+    await page.evaluate(ready);
+  };
+  await prepare();
   if (step === 'begin') {
     const names = Object.keys(SHOTS).filter(n => !only.length || only.includes(n) || only.includes(SHOTS[n].land)), days = {}, day = n => days[n] ??= JSON.parse(fs.readFileSync(path.join(third, 'lands/gallery/sheet/lands', n + '.day.json'), 'utf8'));
     const shots = [], reckoned = [];
@@ -262,14 +285,18 @@ async function held([name, shot, time, wantsPrints, still]) {
       const b = fs.readFileSync(file(l + '.sheets')), table = JSON.parse(b.subarray(16, 16 + b.readUInt32LE(12)));
       for (let i = 0; i < table.parts.length; i++) if (table.parts[i].as !== 'deflate') await page.evaluate(plain, [l, i]);
       for (const P of [752, 585]) for (const d of new Set([l, ...names.filter(n => SHOTS[n].land === l && SHOTS[n].day).map(n => SHOTS[n].day)])) reckoned.push({ land: l, day: d, ...await page.evaluate(hours, [l, day(d), P]) });
+      for (const dress of new Set(names.filter(n => SHOTS[n].land === l && SHOTS[n].dress).map(n => SHOTS[n].dress))) {
+        const d = fs.readFileSync(file(`${l}-${dress}.dress`)), own = JSON.parse(d.subarray(16, 16 + d.readUInt32LE(12)));
+        for (let i = 0; i < own.parts.length; i++) await page.evaluate(plain, [l, table.parts.length + i, dress]);
+        for (const P of [752, 585]) reckoned.push({ land: l, day: l, dress, ...await page.evaluate(hours, [l, day(l), P, dress]) });
+      }
       await page.reload();
-      for (const f of ['press.js', 'read.js']) await page.addScriptTag({ content: fs.readFileSync(file(f), 'utf8') });
-      await page.evaluate(ready);
+      await prepare();
     }
     for (const name of names) {
       const s = SHOTS[name], P = s.P ?? 752, W = 824;
       const state = { ...await page.evaluate(([d, h]) => PACK.stateAt(d, h), [day(s.day ?? s.land), s.hour]), ...s.state }, seat = reckoned.find(r => r.land === s.land && Math.abs(412 / P - r.view[3] / r.view[2]) < 1e-6);
-      shots.push({ name, land: s.land, P, W, H: Math.round(W * P / 412), state, view: seat.view, boxes: seat.boxes, foot: seat.foot, times: TIMES });
+      shots.push({ name, land: s.land, dress: s.dress, P, W, H: Math.round(W * P / 412), state, view: seat.view, boxes: seat.boxes, foot: seat.foot, times: TIMES });
     }
     fs.writeFileSync(file('shots.json'), JSON.stringify(shots));
     fs.writeFileSync(file('hours.json'), JSON.stringify(reckoned));

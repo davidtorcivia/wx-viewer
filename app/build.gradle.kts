@@ -87,14 +87,14 @@ android {
         dex.useLegacyPackaging = false
         jniLibs.useLegacyPackaging = false
     }
-    // Hosted cities & regional sheets are served on demand from Cloudflare R2 (packs.disinfo.zone).
+    // Hosted cities, regional sheets and dresses are served on demand from Cloudflare R2 (packs.disinfo.zone).
     // The files remain in src/main/assets/ for offline JVM tests and scripts/places/publish.py; pass
     // -Pwx.bundlePlaces=true to embed all 92.8 MB directly into an offline-only APK.
     val bundlePlaces = providers.gradleProperty("wx.bundlePlaces").map { it.toBoolean() }.getOrElse(false)
     androidResources {
-        noCompress += listOf("pack", "quick", "looks", "sheets")
+        noCompress += listOf("pack", "quick", "looks", "sheets", "dress")
         if (!bundlePlaces) {
-            ignoreAssetsPattern = "!*.pack:!*.quick:!*.looks:!*.sheets"
+            ignoreAssetsPattern = "!*.pack:!*.quick:!*.looks:!*.sheets:!*.dress"
         }
     }
     testOptions { unitTests.isReturnDefaultValues = true }

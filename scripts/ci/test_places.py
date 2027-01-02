@@ -25,7 +25,7 @@ class PlacesTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.app = places.App(Path(folder.name) / "app")
         real = places.App()
-        for ours, theirs in ((self.app.catalogue, real.catalogue), (self.app.lands, real.lands), (self.app.golden, real.golden), (self.app.licences, real.licences)):
+        for ours, theirs in ((self.app.catalogue, real.catalogue), (self.app.lands, real.lands), (self.app.days, real.days), (self.app.golden, real.golden), (self.app.licences, real.licences)):
             ours.parent.mkdir(parents=True, exist_ok=True)
             ours.write_text(theirs.read_text())
         self.app.licences.write_text("- drawing: ours\n")

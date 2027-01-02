@@ -157,6 +157,7 @@ internal fun pageStory(
     return PageStory(
         pageName(place),
         Hours.of(clock, all.map { it.sky }, suns, moons, gone, start.dayOfYear),
+        zone,
         hours.map { h ->
             val at = Instant.ofEpochMilli(h.time).atZone(zone)
             val before = at.minusHours(1)
