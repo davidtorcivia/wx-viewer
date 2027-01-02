@@ -252,7 +252,7 @@ class PlumeParityE2eTest {
     fun riverAndChartOfSnowAppearWhereTheRunsHoldSomeSynthetic() {
         openRiver()
         compose.onNodeWithTag("plume_subject_Total-SNO").performScrollTo().assertIsDisplayed()
-        openCharts()
+        openCharts(first = "Total-SNO")
         compose.onNodeWithTag("plumes_scroll").performScrollToNode(hasTestTag("plume_chart_Total-SNO"))
         compose.onNodeWithTag("plume_chart_Total-SNO").assertIsDisplayed()
         screenshot("plumes-full-snow-synthetic")
@@ -266,10 +266,11 @@ class PlumeParityE2eTest {
         compose.awaitTag("plume_value")
     }
 
-    private fun openCharts() {
+    /** [first]: the chart that stands at the head. Those under it are made only when somebody scrolls to them. Where snow is ahead it is the snow. */
+    private fun openCharts(first: String = "3hrly-TMP") {
         compose.onNodeWithTag("plume_charts").performClick()
         compose.onNodeWithTag("full_plumes").assertIsDisplayed()
-        compose.awaitTag("plume_chart_3hrly-TMP")
+        compose.awaitTag("plume_chart_$first")
     }
 
     private fun closeChartsAndReturnToWeather() {
