@@ -78,7 +78,7 @@ class PlacesTest(unittest.TestCase):
                           "sha256": hashlib.sha256(b"a pack").hexdigest(), "lat": 39.9, "lon": -72.5, "km": 40.0}, line)
         self.assertEqual(b"a pack", (self.app.assets / "open.pack").read_bytes())
         self.assertEqual(b"first pictures of a pack", (self.app.assets / "open.looks").read_bytes())
-        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "detroit", "door", "houston", "la", "miami", "nola", "ny", "open", "philly", "phoenix", "river", "seattle", "sf"], list(self.app.cities()))
+        self.assertEqual(["atl", "augusta", "chicago", "dallas", "dc", "denver", "detroit", "door", "houston", "la", "miami", "nola", "ny", "open", "philly", "phoenix", "river", "sandiego", "seattle", "sf"], list(self.app.cities()))
         self.assertIn("open numbers 1\nopen looks 2\nphilly ", self.app.golden.read_text())
         self.assertIn("app/src/main/assets/cities/open.pack", self.asked[0], "the tests run with the city in its place")
         self.assertEqual(2, len(self.asked), "it is laid open before the tests go through the cities")

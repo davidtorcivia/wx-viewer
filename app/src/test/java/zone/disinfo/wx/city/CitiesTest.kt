@@ -150,6 +150,10 @@ class CitiesTest {
         assertEquals("detroit", at(42.639, -83.291)) // Pontiac
         assertNull(at(42.281, -83.743)) // Ann Arbor
         assertNull(at(41.653, -83.536)) // Toledo
+        assertEquals("sandiego", at(32.847, -117.274)) // La Jolla
+        assertEquals("sandiego", at(32.514, -117.038)) // Tijuana
+        assertNull(at(33.196, -117.380)) // Oceanside
+        assertNull(at(33.079, -116.602)) // Julian, in the hills
         for ((lat, lon) in listOf(40.44 to -79.996, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
