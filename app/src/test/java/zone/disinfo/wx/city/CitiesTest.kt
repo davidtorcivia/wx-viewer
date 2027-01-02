@@ -139,6 +139,10 @@ class CitiesTest {
         assertEquals("philly", at(40.217, -74.743)) // Trenton
         assertNull(at(40.336, -75.927)) // Reading
         assertNull(at(39.364, -74.423)) // Atlantic City keeps the sea
+        assertEquals("houston", at(30.166, -95.461)) // The Woodlands
+        assertEquals("houston", at(29.564, -95.286)) // Pearland
+        assertNull(at(29.301, -94.797)) // Galveston keeps the sea
+        assertNull(at(30.724, -95.551)) // Huntsville
         for ((lat, lon) in listOf(40.44 to -79.996, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
