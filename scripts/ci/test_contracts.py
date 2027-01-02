@@ -43,6 +43,18 @@ def acquisition_limited(report, code='low_capture_cadence'):
     return report
 
 class InstrumentationContractTest(unittest.TestCase):
+    def test_gradle_knows_the_files_that_unit_tests_open(self):
+        # Else a commit that only changes packs or dresses gets the stored green result of the commit before.
+        app = HERE.parents[1] / 'app'
+        build = (app / 'build.gradle.kts').read_text()
+        told = re.search(r'withType<Test>\(\)\.configureEach \{\s*inputs\.files\(([^\n]*)\)\.withPropertyName', build)
+        self.assertIsNotNone(told)
+        folders = re.findall(r'fileTree\("([^"]+)"\)', told[1])
+        self.assertIn('src', folders)
+        for test in [*app.glob('src/test/**/*.kt'), *app.glob('src/testDebug/**/*.kt')]:
+            for path in re.findall(r'File\("(\.\./[^"]+)"', test.read_text()):
+                self.assertTrue(any(path.startswith(folder + '/') for folder in folders), f'{test.name} opens {path}')
+
     def test_parser_tracks_terminal_result_not_started_or_summary(self):
         raw = '\n'.join(['INSTRUMENTATION_STATUS: class=Example', 'INSTRUMENTATION_STATUS: test=works',
                          'INSTRUMENTATION_STATUS_CODE: 1', 'INSTRUMENTATION_STATUS: class=Example',
