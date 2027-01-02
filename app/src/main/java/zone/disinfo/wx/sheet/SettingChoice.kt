@@ -4,10 +4,10 @@ import kotlin.math.abs
 import zone.disinfo.wx.city.CityCatalogue
 import zone.disinfo.wx.city.CityEntry
 
-/** The thirteen settings; [land] is the name of the file, as SHEET.md has it. */
+/** The fourteen settings; [land] is the name of the file, as SHEET.md has it. */
 internal enum class Setting(val land: String) {
     Plains("plains"), Rockies("rockies"), Maine("maine"), Southwest("southwest"), South("south"), Florida("florida"), Marsh("marsh"), Lakes("lakes"), Appalachia("appalachia"),
-    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"),
+    Northwest("northwest"), California("california"), Alaska("alaska"), Hawaii("hawaii"), HillCountry("hillcountry"),
 }
 
 /**
@@ -22,7 +22,7 @@ internal class Home(val city: CityEntry?, val setting: Setting, val leafless: Se
  *
  * The lines follow the land and not the states: crests, the foot of the mountains, the end of the tide, the belt of woods round the Lakes. They are drawn by hand and good to some ten miles, which is less
  * than the land itself takes to change. The first area that holds a place has it; so an area may be drawn carelessly where an earlier one lies over it. What lies in none is open land, the Plains:
- * from the wheat of the Dakotas over the corn of Illinois to the hill country of Texas.
+ * from the wheat of the Dakotas over the corn of Illinois to the plains of Texas.
  */
 internal object SettingChoice {
     /** Cities first, by their circles in the [catalogue]. */
@@ -106,6 +106,11 @@ internal object SettingChoice {
             Setting.South, 37.2, -88.0, 37.2, -89.6, 36.3, -90.6, 35.6, -91.6, 34.9, -92.7, 34.2, -93.0, 34.2, -94.6, 33.8, -95.5, 32.6, -95.9, 31.3, -96.1, 30.7, -96.6, 29.7, -96.9, 28.9, -97.5,
             27.8, -98.0, 26.0, -98.6, 24.0, -98.4, 24.0, -97.0, 28.3, -94.0, 28.3, -89.0, 29.0, -84.5, 29.0, -83.6, 30.0, -83.4, 30.75, -82.9, 30.75, -81.8, 32.3, -81.2, 33.0, -80.2, 33.8, -79.1,
             34.5, -78.1, 35.1, -77.5, 35.7, -77.5, 36.5, -77.5, 35.6, -81.0, 35.2, -85.0, 35.4, -88.0,
+        ),
+        // Limestone, live oak and clear rivers: the edge of the Balcones from Georgetown to Uvalde, and the plateau behind it.
+        Area(
+            Setting.HillCountry, 30.75, -97.5, 30.2, -97.55, 29.8, -97.85, 29.4, -98.2, 29.1, -98.6, 29.1, -99.95, 29.35, -100.5, 30.0, -100.45, 30.6, -100.1, 31.0, -99.95, 31.35, -99.1, 31.3, -98.1,
+            30.95, -97.85,
         ),
         // West of the crest of the Cascades, and down the coast as far as the redwoods stand in the fog.
         Area(
@@ -195,7 +200,7 @@ internal object SettingChoice {
         val height = metres?.takeIf { it.isFinite() && it in -500.0..9000.0 } ?: when (setting) {
             Setting.Rockies -> 1700.0
             Setting.Southwest -> 900.0
-            Setting.Plains, Setting.Appalachia -> 300.0
+            Setting.Plains, Setting.HillCountry, Setting.Appalachia -> 300.0
             else -> 50.0
         }
         val north = abs(lat) + height / 160 - if (setting == Setting.Northwest) 9 else 0

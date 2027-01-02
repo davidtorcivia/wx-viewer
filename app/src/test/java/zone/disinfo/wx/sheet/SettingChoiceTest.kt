@@ -125,6 +125,7 @@ class SettingChoiceTest {
         assertEquals("Honolulu", emptyList<Int>(), months(21.31, -157.86))
         assertEquals("Anchorage", listOf(1, 2, 3, 4, 5, 10, 11, 12), months(61.22, -149.90))
         assertEquals("Midway, north of the line of the palms", emptyList<Int>(), months(28.21, -177.38))
+        assertEquals("Austin", listOf(1, 2, 12), months(30.27, -97.74))
         assertEquals("Buenos Aires", listOf(6, 7, 8), months(-34.6, -58.38, 25.0))
         assertTrue("no bare tree in January south of the Line", 1 !in months(-37.8, 145.0))
         assertEquals(emptyList<Int>(), months(Double.NaN, 0.0))
@@ -146,6 +147,8 @@ class SettingChoiceTest {
 
     private companion object {
         const val SURE = """
+Austin TX | 30.27 | -97.74 | 150 | hillcountry
+San Antonio TX | 29.42 | -98.49 | 200 | hillcountry
 Honolulu HI | 21.31 | -157.86 | 5 | hawaii
 Anchorage | 61.22 | -149.90 | 30 | alaska
 Red Cloud NE | 40.09 | -98.52 | 520 | plains
@@ -326,6 +329,27 @@ Sonora CA | 37.98 | -120.38 | 545 | california
 """
 
         const val DOUBTFUL = """
+Georgetown TX | 30.63 | -97.68 | 230 | hillcountry
+San Marcos TX | 29.88 | -97.94 | 187 | hillcountry
+New Braunfels TX | 29.70 | -98.12 | 192 | hillcountry
+Fredericksburg TX | 30.28 | -98.87 | 516 | hillcountry
+Kerrville TX | 30.05 | -99.14 | 500 | hillcountry
+Leakey TX | 29.73 | -99.76 | 490 | hillcountry
+Uvalde TX | 29.21 | -99.79 | 277 | hillcountry
+Junction TX | 30.49 | -99.77 | 521 | hillcountry
+Mason TX | 30.75 | -99.23 | 472 | hillcountry
+Llano TX | 30.76 | -98.68 | 314 | hillcountry
+Lampasas TX | 31.06 | -98.18 | 313 | hillcountry
+Rocksprings TX | 30.02 | -100.21 | 732 | hillcountry
+Brady TX | 31.14 | -99.34 | 511 | hillcountry
+Waco TX | 31.55 | -97.15 | 143 | plains
+Temple TX | 31.10 | -97.34 | 219 | plains
+Killeen TX | 31.12 | -97.73 | 270 | plains
+San Angelo TX | 31.46 | -100.44 | 562 | plains
+Lockhart TX | 29.88 | -97.67 | 158 | plains
+Pleasanton TX | 28.97 | -98.48 | 114 | plains
+Del Rio TX | 29.36 | -100.90 | 304 | southwest
+Eagle Pass TX | 28.71 | -100.50 | 222 | southwest
 Denver CO | 39.74 | -104.99 | 1609 | rockies
 Trinidad CO | 37.17 | -104.50 | 1835 | plains
 Casper WY | 42.85 | -106.32 | 1560 | plains
@@ -345,8 +369,6 @@ Cedar City UT | 37.68 | -113.06 | 1780 | rockies
 Grand Junction CO | 39.06 | -108.55 | 1400 | southwest
 Flagstaff AZ | 35.20 | -111.65 | 2106 | rockies
 Midland TX | 32.00 | -102.08 | 850 | plains
-Austin TX | 30.27 | -97.74 | 150 | plains
-San Antonio TX | 29.42 | -98.49 | 200 | plains
 Laredo TX | 27.51 | -99.51 | 137 | southwest
 Brownsville TX | 25.90 | -97.50 | 10 | south
 Tyler TX | 32.35 | -95.30 | 165 | south
