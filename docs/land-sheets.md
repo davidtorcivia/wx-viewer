@@ -1,9 +1,9 @@
 # Land sheets
 
-A place outside the circles of the cities has a picture of its land: one of fifteen settings, each a place that lives through the day. This page says how the app finds, opens and prints them.
+A place outside the circles of the cities has a picture of its land: one of sixteen settings, each a place that lives through the day. This page says how the app finds, opens and prints them.
 The code is in `sheet/`, the press in `sheet/press/`. The word on the format is `lands/gallery/sheet/FORMAT.md` of the art library.
 
-**State on 30 December 2026.** All fifteen regional sheets (39.3 MB total: alaska, appalachia, california, florida, hawaii, hillcountry, lakes, maine, marsh, midwest, northwest, plains, rockies, south, southwest) remain in the repository for tests and `-Pwx.bundlePlaces=true` offline builds, and are hosted on Cloudflare R2 + Worker at `https://packs.disinfo.zone/sheets` for default builds (`SheetStore.kt` + `SheetFetcher.kt` with HTTP Range resume, SHA-256 verification, atomic replace, and LRU cache, plus `ProgramShelf` shader binary caching in `sheet-programs`). They have the same page as a city
+**State on 30 December 2026.** All sixteen regional sheets (41.4 MB total: alaska, appalachia, california, florida, greatbasin, hawaii, hillcountry, lakes, maine, marsh, midwest, northwest, plains, rockies, south, southwest) remain in the repository for tests and `-Pwx.bundlePlaces=true` offline builds, and are hosted on Cloudflare R2 + Worker at `https://packs.disinfo.zone/sheets` for default builds (`SheetStore.kt` + `SheetFetcher.kt` with HTTP Range resume, SHA-256 verification, atomic replace, and LRU cache, plus `ProgramShelf` shader binary caching in `sheet-programs`). They have the same page as a city
 (`ui/city`), as long as the painted pages are switched on, which they are from the start in debug builds only ([the switch](painted-map.md)). **No device has shown one yet, neither phone nor emulator.**
 
 ## From a place to its picture
