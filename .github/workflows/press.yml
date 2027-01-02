@@ -89,8 +89,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-provider: basic
+      # The default build leaves the scenes with their host. This lane proves the press and not the network, so its app carries them.
       - name: Build the debug app and its device tests
-        run: bash ./gradlew --no-daemon --max-workers=4 :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash ./gradlew --no-daemon --max-workers=4 -Pwx.bundlePlaces=true :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable temporary runner KVM access
         shell: bash
         run: |

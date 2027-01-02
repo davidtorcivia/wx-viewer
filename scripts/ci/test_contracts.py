@@ -85,6 +85,8 @@ class InstrumentationContractTest(unittest.TestCase):
         root = HERE.resolve().parents[1]
         workflow = (root / '.github/workflows/press.yml').read_text()
         self.assertIn('run-device-lane.sh press', workflow)
+        # Its tests open the scenes out of the app, and the default build leaves them with their host.
+        self.assertIn('-Pwx.bundlePlaces=true :app:assembleDebug :app:assembleDebugAndroidTest', workflow)
         # Whatever its tests use must start the lane: the presses, how the land is dragged, what the river is baked from, the cities, and the settings.
         for path in ('app/src/**/print/**', 'app/src/**/city/**', 'app/src/main/assets/cities/**', 'app/src/**/sheet/**', 'app/src/main/assets/sheets/**', 'app/src/main/assets/press/**', 'app/src/debug/assets/press/**', 'app/src/**/map/**', 'app/src/main/assets/land/**', 'app/src/main/assets/paint/**', 'app/src/main/java/zone/disinfo/wx/ui/land/**', 'app/src/**/ui/city/**', 'app/src/main/assets/page/**', 'scripts/river/**'):
             with self.subTest(path=path):
