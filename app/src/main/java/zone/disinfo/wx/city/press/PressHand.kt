@@ -468,7 +468,7 @@ internal class PressHand(
         if (hold?.from?.wish?.weather == moment.wish?.weather || bench.isTight) hold = null
         if (hold == null && before != null && before.wish?.weather != moment.wish?.weather && !bench.isTight) hold = Hold(before, nanos())
         seat = page
-        val needs = mind.needs(moment)
+        val needs = mind.needs(moment).let { if (hasPrinted) it else early(it) }
         val old = hold?.let { mind.needs(it.from) }
         turnTo(if (old == null) needs else hold!!.needs(old, needs))
         if (!page.lay.same(wanted)) begin(page.lay)
@@ -511,8 +511,21 @@ internal class PressHand(
             stock.programs?.stands()
             if (moreMaking != null) wake()
         }
+        if (!hasPrinted && needs !== mind.needs(moment)) isNew = true
         hasPrinted = true
         return true
+    }
+
+    private var all: PressNeeds? = null
+    private var first = NOBODY
+
+    /** What a first picture may ask for: nobody who [PressFigure.isLate]. They come in softly as soon as it stands. */
+    private fun early(needs: PressNeeds): PressNeeds {
+        fun isLate(i: Int) = city.figures[i].isLate
+        if (needs.now.none(::isLate) && needs.next.none(::isLate)) return needs
+        if (needs !== all) first = PressNeeds(needs.now.filterNot(::isLate), needs.next.filterNot(::isLate))
+        all = needs
+        return first
     }
 
     private fun turnTo(needs: PressNeeds) {

@@ -21,6 +21,7 @@ dots that are laid in after the numbers have been grown by two dots. `CityPack.s
 | --- | --- |
 | `PlaneCoder.kt` | unpacks the kit's own coding, with exactly the kit's numbers |
 | `CityPack.kt` | opens a file and gives its parts, or refuses it by name |
+| `press/CityDress.kt` | a holiday that is laid over a city |
 | `CityCatalogue.kt` | which cities there are, where, which version, size and checksum |
 | `CityStore.kt` | the fetched packs on the phone |
 | `CityFetcher.kt` | brings packs and the catalogue from a host |
@@ -75,6 +76,27 @@ part is read, the app reckons how much memory that needs at its worst moment, an
 still take. A picture's own size is read from its first lines before a decoder sees it.
 
 Every refusal is a `PackRefused` with one of: `Short Magic Head Version Length Big Engine Licence Table Newer Missing Damaged Closed`.
+
+## A dress: a holiday over a city
+
+A dress is a small file in the same box, kind `dress`, that lies over one pack and names it by its checksum (`over`). It brings figures and inks of its own and says who of the usual company is away: in the hours of `quiet` everybody
+who comes by the weather but for those in `stay`, and for the whole day whoever is `gone`. Nothing of the city changes, neither its file nor the numbers of its inks and figures, nor where the page lies. `CityDress.kt` reads it.
+
+**The press knows no dates.** Two things are handed in, and without them nothing is ever dressed:
+
+| what | where | says |
+| --- | --- | --- |
+| is this hour of the page kept? | `dressed: (Double) -> Boolean`, the last word of `Hours` and of `Hours.of` | for an hour counted from the first of the page, as everywhere: whether the local date and clock of **that** hour belong to the day. Left out: no |
+| the dress | `wardrobe`, of `CityEngine` and of `SceneEngine.here` | `dress(over)` gives the file for this pack, opened by `CityPack.open(bytes, sha256)`, or null. It is asked once, on a worker, when a city is opened; a dress that is fetched later comes with the next opening. `refused(why)` tells that it was no good |
+
+- At an hour that is not kept the city is what it is without a dress, to the number, and nothing of the dress is read but its words. A weather that somebody chooses belongs to the hour of the page on which it is chosen.
+- No first picture waits for a dress: its blocks are read behind it, when an hour that shows them is near, and its people come in softly. They are kept in memory and never on the disk.
+- The last living print of a kept hour belongs to the dress, so that nobody sees it on the day after.
+- All 250 places for inks may be taken by the city. Then an ink of the dress has the place of another whose figures are never there together with its own (`Worn.shares`); `CityMind` asks at every light who is there.
+- The reader refuses with the words above: another pack `Checksum`, a newer dress `Engine`, a broken one `Damaged`, and that for the whole file at once, so that it never breaks in the middle of an evening. The city goes on without it.
+
+`CityDressTest` holds two small dresses, made for it alone, against the web press (`values-dress-<city>.json.gz`: all numbers of the last pass, the palette, who is there), and the undressed hours against the city without one.
+`scripts/cities/kit_golden.js` takes a dress as its last word. Not yet there: the days and their rules, the list of dresses, fetching, the switch.
 
 ## Fetching
 
@@ -239,7 +261,7 @@ all thirteen weathers. Date, headline, line and number stand where the page has 
 
 ```
 PLACE_PACK=<pack> PLACE_PROOF=<folder> PLACE_NAMES=h03,h22,snow-12 PLACE_SIZE=412x892 ./gradlew :app:testDebugUnitTest --tests '*KitCitiesTest*' --rerun      # writes page.json: where this page lies
-node scripts/cities/kit_golden.js <the kit> <pack> <folder>/page.json <prints> h03,h22,snow-12 [values.json.gz]
+node scripts/cities/kit_golden.js <the kit> <pack> <folder>/page.json <prints> h03,h22,snow-12 [values.json.gz [dress]]
 node scripts/cities/proof.js begin <folder> <prints>         # then the first line once more, and
 node scripts/cities/proof.js end <folder> <prints> <where to put the app's prints>
 ```

@@ -27,7 +27,7 @@ internal class CityMind(
     override val city: PressCity = PressCity(
         facts.id, facts.seed, grain(numbers), tint(facts.seed),
         numbers.flats.mapIndexed { i, f -> PressFlat(i + 1, f.name, sheetBox(f.box, f.width, f.height, f.dots), f.slide[0].toFloat(), f.slide[1].toFloat(), f.inks) },
-        numbers.figures.map { f -> PressFigure(f.name, sheetBox(f.box, f.width, f.height, f.dots), f.columns, f.rows, f.poses, f.inks) },
+        numbers.figures.mapIndexed { i, f -> PressFigure(f.name, sheetBox(f.box, f.width, f.height, f.dots), f.columns, f.rows, f.poses, f.inks, isLate = numbers.dress != null && i >= numbers.dress.first) },
         facts.master[0].toFloat(), facts.master[1].toFloat(), (facts.master[2] - facts.master[0]).toFloat(), (facts.master[3] - facts.master[1]).toFloat(),
         numbers.panes.map { p -> numbers.flats[p.flat - 1].slide.let { PressPane(p.flat, p.box, it[0], it[1]) } },
         numbers.skies.map { PressCloud(it.name, it.u, it.v, it.width, it.height) }, numbers.skyWidth, numbers.skyHeight, numbers.story.fronts.isNotEmpty(), numbers.inks.any { it.manner == Manner.Cast },
@@ -91,8 +91,22 @@ internal class CityMind(
     /** What of an ink does not change with the hour. */
     private class Wood(val takes: Double, val darkens: Double, val people: Boolean, val key: Boolean)
 
-    private val woods = numbers.inks.map { k ->
-        Wood(k.takes ?: takes(k.key), if (DRY.containsMatchIn(k.key)) 0.0 else .12, k.figure && !RIM.containsMatchIn(k.key), k.key.endsWith("key"))
+    private val woods = numbers.inks.map(::wood)
+
+    private fun wood(k: InkFacts) = Wood(k.takes ?: takes(k.key), if (DRY.containsMatchIn(k.key)) 0.0 else .12, k.figure && !RIM.containsMatchIn(k.key), k.key.endsWith("key"))
+
+    private class Seat(val ink: InkFacts, val wood: Wood, val figures: Set<Int>)
+
+    /** A city that has filled its places for inks lends some to a dress: of each, by its number from 0, who may sit there. */
+    private val seats: Map<Int, List<Seat>> = numbers.dress?.shares.orEmpty().mapValues { (_, l) -> l.map { Seat(it.ink, wood(it.ink), it.figures) } }
+    /** Who sits there in the light that is laid: whoever is called for by somebody who is there. The others have their own ink. */
+    private val sitting = HashMap<Int, Seat>()
+
+    private fun seat(a: Light) {
+        if (seats.isEmpty()) return
+        sitting.clear()
+        val there = cast.at(hours, a.hour, a.clock, a.air, a.wish, company, 0.0, false, 1.0).mapTo(HashSet()) { it.figure }
+        for ((place, guests) in seats) guests.firstOrNull { g -> g.figures.any { it in there } }?.let { sitting[place] = it }
     }
 
     fun light(moment: PressMoment): Light {
@@ -486,6 +500,7 @@ internal class CityMind(
             laidBeacon = beacon
             laidBeaconBehind = beaconBehind
             paletteTurn++
+            seat(a)
             season = if (facts.leaves != null && hours.day != null) Season.of(facts.leaves, hours, a.hour) else null
             laidSlide = slide
             if (first || slides) grades(slide)
@@ -616,7 +631,8 @@ internal class CityMind(
         val shade = f.facts.shade?.let { Colour.density(it.first) }
         for (j in numbers.inks.indices) {
             val shown = shown(j)
-            val k = numbers.inks[shown]
+            val k = sitting[j]?.ink ?: numbers.inks[shown]
+            val wood = sitting[j]?.wood ?: woods[shown]
             if (f.place !in k.fronts) continue
             val from = (j + 1) * 4
             val to = (PaletteDots.INKS_BEHIND * PressFrame.PALETTE_WIDTH + j + 1) * 4
@@ -626,8 +642,8 @@ internal class CityMind(
             when {
                 named != null -> Colour.density(named, palette, to)
                 shade != null -> for (c in 0..2) palette[to + c] = palette[from + c] + shade[c] * f.facts.shade.second.toFloat()
-                other != null -> Colour.density(a.on(colour(k), Light.said(other.own) { it.ink(k.key) }, k.depth, woods[shown].key, woods[shown].people, other.tone), palette, to)
-                else -> Colour.density(a.on(colour(k), a.said(k.key), k.depth, woods[shown].key, woods[shown].people), palette, to)
+                other != null -> Colour.density(a.on(colour(k), Light.said(other.own) { it.ink(k.key) }, k.depth, wood.key, wood.people, other.tone), palette, to)
+                else -> Colour.density(a.on(colour(k), a.said(k.key), k.depth, wood.key, wood.people), palette, to)
             }
             palette[to + 3] = palette[from + 3]
             val manner = (PressFrame.PALETTE_WIDTH + j + 1) * 4
@@ -639,7 +655,10 @@ internal class CityMind(
 
     /** All inks, the sky, lines and bare paper in one light: rows 0 to 4, or their places for what is behind a change of weather. */
     private fun light(a: Light, skyTop: Double, beacon: Double, isBehind: Boolean, slide: Double) {
-        for (j in numbers.inks.indices) shown(j).let { ink(j + 1, numbers.inks[it], woods[it], a, beacon, isBehind, slide) }
+        for (j in numbers.inks.indices) {
+            val guest = sitting[j]
+            if (guest != null) ink(j + 1, guest.ink, guest.wood, a, beacon, isBehind, slide) else shown(j).let { ink(j + 1, numbers.inks[it], woods[it], a, beacon, isBehind, slide) }
+        }
         val w = a.air
         val top = facts.master[1]
         val bottom = facts.master[3]

@@ -80,6 +80,51 @@ class CitySourceTest {
         return checkNotNull(CityEngine(page, root, stock, forecast, pictures, ::workers).scene(pack)).also { open += it }
     }
 
+    private val proving = File("src/androidTest/assets/press/proving.pack").readBytes()
+
+    /** The proving city, with whatever [file] is in the wardrobe, on a day that is kept. */
+    private fun kept(file: ByteArray, refused: ArrayList<Refusal>): SceneSource {
+        val told = { n: CityNumbers -> CityForecast(Hours.of(18.0, List(48) { HourSky(Weather.Clear, .7, null, 60.0) }, listOf(DayLight(n.city.sunrise, n.city.sunset)), dressed = { true })) }
+        val wardrobe = object : Wardrobe {
+            override fun dress(over: CityPack) = CityPack.open(file, CityStore.sha256(file))
+            override fun refused(why: PackRefused) { refused += why.why }
+        }
+        return checkNotNull(CityEngine(page, temporary.root, stock, told, pictures, ::workers, wardrobe).scene(CityPack.open(proving, CityStore.sha256(proving)))).also { open += it }
+    }
+
+    private fun there() = page.view!!.run { CityCast(numbers).at(forecast.hours, 0.0, forecast.company).map { numbers.figures[it.figure].name } }
+
+    @Test
+    fun aDayThatIsKeptIsOnThePage() {
+        page.measure = window()
+        val refused = ArrayList<Refusal>()
+        val press = kept(checkNotNull(javaClass.getResourceAsStream("/dress-proving.dress")).readBytes(), refused).press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        assertEquals(emptyList<Refusal>(), refused)
+        assertEquals(listOf("lantern.post", "lantern.walk"), there().sorted())
+        val end = System.nanoTime() + 60_000_000_000
+        // Kept is only a picture with everybody in it, the day's people too.
+        while (pictures.kept.isEmpty()) {
+            press.work()
+            press.print(0f, 0, 824, 1450)
+            Thread.sleep(5)
+            check(System.nanoTime() < end) { "never whole" }
+        }
+    }
+
+    @Test
+    fun withADressThatIsNoGoodTheCityIsThereWithout() {
+        page.measure = window()
+        val refused = ArrayList<Refusal>()
+        val press = kept(checkNotNull(javaClass.getResourceAsStream("/dress-dc.dress")).readBytes(), refused).press({ it.run() }) { woken++ }
+        press.open()
+        press.whole()
+        assertEquals(listOf(Refusal.Checksum), refused)
+        assertEquals(listOf("plant0"), there())
+        assertNull(page.view!!.numbers.dress)
+    }
+
     private fun window(width: Double = 412.0, height: Double = 725.0, foot: Double = height - 120) = CityPage.Measure { _, _ -> PressWindow(width, height, 2.0, 172.0, 46.0, foot, 1.612, 78.88) }
 
     private fun ScenePress.whole(hour: Float = 0f, step: Double = 0.0, width: Int = 824, height: Int = 1450) {

@@ -203,11 +203,13 @@ internal class MoonNight(val age: Double, val from: Double, val to: Double)
  * [until] is the first hour of which nothing is told any more, [day] the day of the year of hour 0, 1 to 366: the strip of hours ends with the one
  * and has the leaves of the other.
  * [story] is there only with the hours of a city's own example: its fronts, clouds and windows go by these hours. A forecast has none.
+ * [dressed] says of an hour of the page whether its day is kept there as a holiday: whoever makes the hours knows the date and the rules of the days, the press knows neither.
  */
 internal class Hours(
     val start: Double, spells: List<Spell>, val days: List<DayLight>, val nights: List<MoonNight> = emptyList(), val temperatures: List<Pair<Double, Double>> = emptyList(),
     val gone: Double = 0.0, val until: Double = Double.POSITIVE_INFINITY, val day: Int? = null,
     val story: Story? = null,
+    private val dressed: (Double) -> Boolean = { false },
 ) {
     val spells: List<Spell> = spells.sortedBy { it.from }
 
@@ -219,6 +221,9 @@ internal class Hours(
         require(day == null || day in 1..366) { "day $day of the year" }
         require(temperatures.zipWithNext().all { (a, b) -> a.first < b.first }) { "temperatures go back" }
     }
+
+    /** What a city has of [CityNumbers.dress] is worn at this hour. */
+    fun isDressed(hour: Double): Boolean = dressed(hour)
 
     fun clock(hour: Double): Double = ((hour + start) % 24 + 24) % 24
 
@@ -248,7 +253,7 @@ internal class Hours(
 
     companion object {
         /** From one entry an hour; hours of the same weather become one. */
-        fun of(start: Double, hours: List<HourSky>, days: List<DayLight>, nights: List<MoonNight> = emptyList(), gone: Double = 0.0, day: Int? = null): Hours {
+        fun of(start: Double, hours: List<HourSky>, days: List<DayLight>, nights: List<MoonNight> = emptyList(), gone: Double = 0.0, day: Int? = null, dressed: (Double) -> Boolean = { false }): Hours {
             val spells = ArrayList<Spell>()
             var last: HourSky? = null
             hours.forEachIndexed { i, h ->
@@ -256,7 +261,7 @@ internal class Hours(
                 if (l == null || l.weather != h.weather || l.amount != h.amount || l.wind != h.wind || l.smoke != h.smoke) spells += Spell(i.toDouble(), h.weather, h.amount, h.wind, h.smoke)
                 last = h
             }
-            return Hours(start, spells, days, nights, hours.mapIndexedNotNull { i, h -> h.temperature?.let { i.toDouble() to it } }, gone, hours.size.toDouble(), day)
+            return Hours(start, spells, days, nights, hours.mapIndexedNotNull { i, h -> h.temperature?.let { i.toDouble() to it } }, gone, hours.size.toDouble(), day, dressed = dressed)
         }
 
         /** The weather of a name; an unknown one is a grey sky, for that says least. */

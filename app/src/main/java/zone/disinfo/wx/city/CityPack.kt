@@ -39,9 +39,13 @@ internal class CityPack private constructor(
     /** The engine it was made for. */
     val engine: Int = table.engine
     val licences: List<Licence> = table.licences
+    /** Of a dress: the one pack over which it may lie. */
+    val over: Over? = table.over
     val parts: List<Part> = table.parts
 
     @Volatile private var file: ByteArray? = bytes
+
+    data class Over(val city: String, val version: Int, val sha256: String)
 
     data class Licence(val what: String, val licence: String)
 
@@ -68,7 +72,7 @@ internal class CityPack private constructor(
     /** One block of the place: [planes] are its loads and numbers, a byte a dot; null where there is nothing. */
     class Sheet(val name: String, val width: Int, val height: Int, val planes: List<ByteArray?>)
 
-    class Table(val city: String, val name: String, val kind: String, val version: Int, val engine: Int, val licences: List<Licence>, val parts: List<Part>)
+    class Table(val city: String, val name: String, val kind: String, val version: Int, val engine: Int, val licences: List<Licence>, val parts: List<Part>, val over: Over? = null)
 
     override fun close() {
         file = null
@@ -84,6 +88,9 @@ internal class CityPack private constructor(
         if (crc(all, body + part.at, part.size) != part.crc) throw PackRefused(Refusal.Damaged, "part ${part.id}")
         return all
     }
+
+    /** Holds every part against its checksum, for a file that is small and must be sound as a whole. */
+    fun prove() = parts.forEach { sound(it) }
 
     private fun piece(part: Part, at: Int = 0, size: Int = part.size): ByteArray = sound(part).let { it.copyOfRange(body + part.at + at, body + part.at + at + size) }
 
@@ -256,6 +263,8 @@ internal class CityPack private constructor(
         const val FORMAT = 1
         /** The engine this app has: it prints packs that ask for this one or an earlier one. */
         const val ENGINE = 4
+        /** How much of dresses this app knows: see `CityDress`. A file that asks for more is refused like a city for a newer engine. */
+        const val DRESS = 1
 
         const val MAX_FILE = 4 shl 20
         private const val MAX_TABLE = 96 shl 10
@@ -276,6 +285,7 @@ internal class CityPack private constructor(
         /** The numbers come before the loads, because they tell more. */
         private val CHANNELS = intArrayOf(1, 2, 0)
         private val CITY = Regex("[a-z0-9_-]{1,32}")
+        private val SHA = Regex("[0-9a-f]{64}")
 
         fun isCityName(text: String?) = text != null && CITY.matches(text)
 
@@ -329,6 +339,7 @@ internal class CityPack private constructor(
             if (list.size > MAX_PARTS) no(Refusal.Head, "too many parts")
             val engine = o.whole("engine", 0..1_000_000L) ?: no(Refusal.Head, "no engine")
             if (engine > ENGINE) no(Refusal.Engine, "needs engine $engine")
+            if (o.has("dress") && o.whole("dress", 1L..DRESS.toLong()) == null) no(Refusal.Engine, "a dress of edition ${o.opt("dress")}")
             val licences = o.optJSONArray("licence")?.all<JSONObject>()?.map { Licence(it.word("what").orEmpty(), it.word("licence").orEmpty()) }
             if (licences.isNullOrEmpty() || licences.any { it.what.isBlank() || it.licence.isBlank() }) no(Refusal.Licence, "no licence")
             val names = HashSet<String>()
@@ -371,7 +382,15 @@ internal class CityPack private constructor(
                 )
             }
             if (end != bytes.toLong()) no(Refusal.Length, "bytes nobody owns")
-            return Table(city!!, o.word("name") ?: city, o.word("kind").orEmpty(), (o.whole("version", 0..1_000_000_000L) ?: 0).toInt(), engine.toInt(), licences, parts)
+            return Table(city!!, o.word("name") ?: city, o.word("kind").orEmpty(), (o.whole("version", 0..1_000_000_000L) ?: 0).toInt(), engine.toInt(), licences, parts, over(o))
+        }
+
+        /** Over which pack a dress lies, said so that nothing else is meant. */
+        private fun over(o: JSONObject): Over? = o.optJSONObject("over")?.let {
+            val city = it.word("id")
+            val sha = it.word("sha256")
+            if (!isCityName(city) || sha == null || !SHA.matches(sha)) no(Refusal.Head, "over what does not read")
+            Over(city!!, (it.whole("version", 0..1_000_000_000L) ?: 0).toInt(), sha)
         }
 
         private fun JSONObject.flag(name: String) = when (opt(name)) {

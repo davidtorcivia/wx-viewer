@@ -1,18 +1,21 @@
 /* WHAT THE WEB PRESS MAKES OF A PACK, FOR THE APP'S OWN PRESS TO BE HELD AGAINST. Prints for proof.js, and numbers for the test CityValuesTest.
-   node scripts/cities/kit_golden.js <the kit> <pack> <page.json> <folder for the prints, or -> <name of moment,...> [values.json.gz]
+   node scripts/cities/kit_golden.js <the kit> <pack> <page.json> <folder for the prints, or -> <name of moment,...> [values.json.gz [dress]]
    <page.json>  the page as KitCitiesTest wrote it (PLACE_PROOF): where the picture lies, the boxes of words and number, the strip
    a moment     h16_5 an hour of the two days the city was drawn with ; rain-13 a weather at a clock ; +46 behind it: step 46 of all that moves
+   a dress     is laid over the pack, and every weather at a clock is an hour of its day ; the two days of the city itself are never dressed
    Only the pack is asked: its numbers, its blocks. The prints are without loss, and go with the hairs of the city, stock/hairs.webp. */
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
-const [, , kit, file, about, out, list, values] = process.argv;
+const [, , kit, file, about, out, list, values, dress] = process.argv;
 if (!list) { console.error('kit_golden.js <the kit> <pack> <page.json> <folder or -> <moments> [values.json.gz]'); process.exit(1); }
 const X = require(path.resolve(kit, 'run.js'));
 (async () => {
   const { b, p, errs } = await X.open();
-  await X.load(p, [['light.js', X.R('light.js')], ...['codec', 'sheets', 'unpack', 'write'].map(f => [f + '.js', X.R('pack/' + f + '.js')])]);
+  await X.load(p, [['light.js', X.R('light.js')], ...['codec', 'sheets', 'unpack', 'write', ...(dress ? ['dress'] : [])].map(f => [f + '.js', X.R('pack/' + f + '.js')])]);
   const page = JSON.parse(fs.readFileSync(about, 'utf8'));
   const B = await p.evaluate(([b64, cums, deck]) => { window.PB = PACKER.read(Uint8Array.from(atob(b64), c => c.charCodeAt(0)), { cums, deck }); }, [fs.readFileSync(file).toString('base64'), X.b64('page/cums.webp'), X.b64('page/deck.webp')]);
+  const sha = f => require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  if (dress) await p.evaluate(([b64, sha256]) => { window.DAY = 1; window.PB = DRESS.lay(PB, PACKER.undress(Uint8Array.from(atob(b64), c => c.charCodeAt(0)), { id: PB.city.id, sha256 })); }, [fs.readFileSync(dress).toString('base64'), sha(file)]);
   await p.evaluate(s => (0, eval)(s), X.press());
   const seed = await p.evaluate(async page => {
     const c = document.createElement('canvas');
@@ -32,7 +35,7 @@ const X = require(path.resolve(kit, 'run.js'));
       P.step = step ? +step : 0; P.playing = !!step;
       if (/^h[0-9_]+$/.test(what)) return LIGHTS.at(PB, +what.slice(1).replace('_', '.'));
       const [weather, clock] = what.split('-');
-      return LIGHTS.at(PB, 0, { clock: +clock, weather, amount: .7 });
+      return LIGHTS.at(PB, 0, { clock: +clock, weather, amount: .7, ...(window.DAY ? { dress: 1 } : {}) });
     };
     P.size(page.width, page.height);
     P.last = AT('h00');
@@ -87,7 +90,7 @@ const X = require(path.resolve(kit, 'run.js'));
     const same = {}, first = said[0].frame;
     for (const k in first) if (said.every(o => JSON.stringify(o.frame[k]) === JSON.stringify(first[k]))) same[k] = first[k];
     for (const o of said) for (const k in same) delete o.frame[k];
-    const packed = zlib.gzipSync(JSON.stringify({ page, seed, sha256: require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex'), same, moments: said }), { level: 9 });
+    const packed = zlib.gzipSync(JSON.stringify({ page, seed, sha256: sha(file), ...(dress ? { dress: sha(dress) } : {}), same, moments: said }), { level: 9 });
     packed[9] = 255; // no operating system: the same bytes everywhere
     fs.writeFileSync(values, packed);
     console.log(path.basename(values), packed.length, 'bytes');

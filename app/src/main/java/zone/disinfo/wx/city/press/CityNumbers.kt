@@ -33,7 +33,27 @@ internal class CityNumbers(
     val skyHeight: Int = 0,
     /** Windows one by one; the place in this list + 1 is the number of a window everywhere. */
     val panes: List<PaneFacts> = emptyList(),
+    /** What is laid over the city for a day; null: nothing ever. With it [figures] has those of the day behind its own, and [inks] as many places more as it needs. */
+    val dress: Worn? = null,
 ) {
+    /** The same city with a [dress] over it. At every hour for which [Hours.isDressed] says no it prints what it prints without. */
+    fun wearing(dress: CityDress): CityNumbers {
+        val places = inks.toMutableList()
+        val shares = HashMap<Int, MutableList<Worn.Guest>>()
+        for (i in dress.inks.indices.sortedBy { dress.places[it] }) {
+            val place = dress.places[i] - 1
+            if (place == places.size) places += dress.inks[i]
+            else shares.getOrPut(place) { ArrayList() } += Worn.Guest(dress.inks[i], dress.printed[i].mapTo(HashSet()) { figures.size + it })
+        }
+        return with(places, figures + dress.figures, flats, Worn(dress.day, dress.quiet, dress.stay, dress.gone, dress.people, figures.size, shares))
+    }
+
+    /** For a shelf on which nothing else lies. */
+    fun figuresAlone(figures: List<FigureFacts>): CityNumbers = with(inks, figures, emptyList(), null)
+
+    private fun with(inks: List<InkFacts>, figures: List<FigureFacts>, flats: List<FlatFacts>, dress: Worn?) =
+        CityNumbers(city, story, lights, ownLights, wordInks, words, inks, grades, lamps, flats, figures, if (flats.isEmpty()) emptyList() else skies, skyWidth, skyHeight, panes, dress)
+
     /** The two days that the city was drawn with, as an example. The press does not know them unless it is told. */
     fun example(): Hours = Hours(city.start, story.weather, listOf(DayLight(city.sunrise, city.sunset)), temperatures = city.temperatures, story = story)
 
@@ -266,7 +286,7 @@ internal class CityNumbers(
             )
         }
 
-        private fun person(p: Told): Person {
+        fun person(p: Told): Person {
             val walk = if (p.has("walk")) p.rows("walk", 2..200).map { it.numbers(2) } else null
             val at = if (walk == null) p.numbers("at", 2) else null
             val poses = if (p.has("poses")) p.row("poses").all(1..1000).map { v -> v.toInt().also { if (v < 0 || it.toDouble() != v) p.wrong("poses") } } else null
@@ -315,7 +335,7 @@ internal class CityNumbers(
             return OwnLight(sky, parts, inks, inks["band"], if (o.has("words")) o.wordInks("words") else null, !noBand)
         }
 
-        private fun ink(o: Told): InkFacts {
+        fun ink(o: Told): InkFacts {
             val key = o.word("key")
             val manner = o.wordOr("as").let { name -> if (name == null) Manner.Plain else Manner.entries.find { it.name.equals(name, ignoreCase = true) } ?: o.wrong("as") }
             val mirror = if (!o.has("mirror")) null else if (o.isNumber("mirror")) doubleArrayOf(o.real("mirror"), 0.0) else o.numbers("mirror", 2)
@@ -348,7 +368,7 @@ internal class CityNumbers(
             )
         }
 
-        private fun figure(o: Told, inks: Int): FigureFacts {
+        fun figure(o: Told, inks: Int): FigureFacts {
             val poses = o.whole("poses", 1..1000)
             val columns = o.wholeOr("cols", 1..1000) ?: poses
             val rows = o.wholeOr("rows", 1..1000) ?: 1
@@ -636,7 +656,9 @@ internal class FigureFacts(
     /** The true box of each pose. */
     val each: List<DoubleArray>,
     val on: String, val plant: PlantFacts?, val inks: IntArray,
-)
+) {
+    fun printedIn(inks: IntArray) = FigureFacts(name, box, width, height, dots, poses, columns, rows, step, each, on, plant, inks)
+}
 
 internal class PlantFacts(val x: Double, val y: Double, val sway: Double, val size: Double, val flip: Boolean)
 

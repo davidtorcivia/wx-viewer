@@ -10,6 +10,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
 import zone.disinfo.wx.city.CityPack
+import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
 import zone.disinfo.wx.print.SceneEngine
@@ -25,11 +26,27 @@ internal class CityEngine(
     private val forecast: (CityNumbers) -> CityForecast,
     private val pictures: PictureCase = PictureCase.System,
     private val workers: () -> ExecutorService = PlaneShelf::workers,
+    private val wardrobe: Wardrobe = Wardrobe.EMPTY,
 ) : SceneEngine {
     override fun scene(pack: CityPack): SceneSource? {
         // The five older cities are drawn for another press. That stands in the first lines of a pack, so nothing else of it is read.
         if (pack.kind != CityNumbers.KIND) return null
-        return CitySource(pack, CityNumbers.of(pack), page, root, stock, forecast, pictures, workers)
+        val numbers = CityNumbers.of(pack)
+        return CitySource(pack, numbers, page, root, stock, forecast, pictures, workers, dress(pack, numbers))
+    }
+
+    /** What the city has on in these days. A dress that is no good is left off, and the city is as on any other day. */
+    private fun dress(pack: CityPack, numbers: CityNumbers): CityDress? {
+        var file: CityPack? = null
+        return try {
+            file = wardrobe.dress(pack)
+            file?.let { CityDress.of(it, pack, numbers) }
+        } catch (e: PackRefused) {
+            Log.w(PressHand.TAG, "No dress for ${numbers.city.name}", e)
+            file?.close()
+            wardrobe.refused(e)
+            null
+        }
     }
 }
 
@@ -41,16 +58,19 @@ internal class CityEngine(
  */
 internal class CitySource(
     private val pack: CityPack,
-    private val numbers: CityNumbers,
+    own: CityNumbers,
     private val page: CityPage,
     root: File?,
     private val stock: PressStock,
     private val forecast: (CityNumbers) -> CityForecast,
     private val pictures: PictureCase,
     workers: () -> ExecutorService,
+    private val dress: CityDress? = null,
 ) : SceneSource {
+    private val numbers = if (dress == null) own else own.wearing(dress)
     private val begun = System.nanoTime()
-    private val shelf = PlaneShelf(pack, numbers, root?.let { File(it, "planes") })
+    private val shelf = PlaneShelf(pack, own, root?.let { File(it, "planes") })
+    private val dressed = dress?.let { DressedShelf(shelf, own, it) }
     private val land: StripLand? by lazy { StripLand.of(pack, shelf::strip) }
     private val last = root?.let { LastPrint(File(it, "last")) }
     private val pool = workers()
@@ -195,7 +215,7 @@ internal class CitySource(
         Log.i(PressHand.TAG, "$what of ${numbers.city.name} after ${(System.nanoTime() - begun) / 1_000_000} ms")
     }
 
-    private fun of(lie: Lie) = LastPrint.Of(pack.city, pack.sha256, lie.placed.page.lay, lie.hours.air(0.0).weather)
+    private fun of(lie: Lie) = LastPrint.Of(pack.city, if (dress != null && lie.hours.isDressed(0.0)) dress.pack.sha256 else pack.sha256, lie.placed.page.lay, lie.hours.air(0.0).weather)
 
     override fun strokes(hour: Float): Strokes? = page.view?.takeIf { it.numbers === numbers }?.strokes(hour, page.wish)
 
@@ -211,11 +231,11 @@ internal class CitySource(
             }
         }
         val told = page.forecast ?: opened
-        val hand = PressHand(mind(told), shelf, stock, { w, h -> lay(placed() ?: throw ChipRefused("${numbers.city.name} was let go"), w, h) }, mine, wake = wake)
+        val hand = PressHand(mind(told), dressed ?: shelf, stock, { w, h -> lay(placed() ?: throw ChipRefused("${numbers.city.name} was let go"), w, h) }, mine, wake = wake)
         return Press(hand, told, wake)
     }
 
-    private fun mind(told: CityForecast) = CityMind(numbers, told.hours, told.company, weights = shelf.weights)
+    private fun mind(told: CityForecast) = CityMind(numbers, told.hours, told.company, weights = dressed?.weights ?: shelf.weights)
 
     /** Something for later that no picture waits for. It may fail: then it is as if it had not been begun. */
     private fun aside(what: () -> Unit) {
@@ -416,7 +436,7 @@ internal class CitySource(
             if (page.view?.numbers === numbers) page.view = null
         }
         pool.shutdown()
-        shelf.close()
+        (dressed ?: shelf).close()
     }
 
     private companion object {
