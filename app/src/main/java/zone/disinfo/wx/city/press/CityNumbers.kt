@@ -267,7 +267,6 @@ internal class CityNumbers(
             val people = if (o.has("people")) o.list("people", 0..MAX_PEOPLE).map(::person) else emptyList()
             val lamps = if (o.has("lamps")) o.row("lamps").all(2..32) else null
             if (lamps != null && (lamps.size % 2 != 0 || lamps.any { it !in 0.0..48.0 })) o.wrong("lamps")
-            val lampsSet = o.realOr("lampsSet", 12.0..24.0)
             val lies = o.oneOr("lies")?.let { LiesFacts(it.wordsOr("on").orEmpty(), it.way("at", 1..1)) }
             val windows = o.oneOr("windows")?.let { w -> w.names().also { if (it.size > MAX_PANES) o.wrong("windows") }.associateWith { window(w.rowOf(it, 1..MAX_SPANS + 2)) } }.orEmpty()
             return Story(
@@ -284,7 +283,7 @@ internal class CityNumbers(
                     )
                 },
                 if (o.has("stars")) o.rows("stars", 0..Int.MAX_VALUE).take(PressFrame.STARS).map { r -> r.all(3..4).let { if (it.size == 4) it else it + 1.0 } } else emptyList(),
-                lampsSet,
+                o.flag("lampsFixed"), o.realOr("lampsSet", 12.0..24.0),
             )
         }
 
@@ -390,7 +389,7 @@ internal class CityNumbers(
             val pool = o.numbers("pool", 3)
             if (pool[0] <= 0 || pool[1] <= 0) o.wrong("pool")
             return LampFacts(o.real("x"), o.real("y"), o.real("r", .01..1000.0), pool, o.realOr("kind") == 1.0, o.realOr("dx") ?: 0.0, o.realOr("dy") ?: 0.0, o.flag("soft"), o.flag("strong"),
-                if (o.has("hours")) o.row("hours").all(2..32).also { h -> if (h.size % 2 != 0 || h.any { it !in 0.0..48.0 }) o.wrong("hours") } else null,
+                if (o.has("hours")) o.row("hours").all(2..32).also { h -> if (h.size % 2 != 0 || h.any { it !in 0.0..48.0 }) o.wrong("hours") } else null, o.flag("fixed"),
             )
         }
 
@@ -489,7 +488,9 @@ internal class Story(
     val steam: SteamFacts? = null,
     /** Stars that the city has cut itself: x, y, radius, how bright. None: they are strewn. */
     val stars: List<List<Double>> = emptyList(),
-    /** The sunset for which [lamps] was written: see [CityLight.lampHours]. Null: they know the clock alone. */
+    /** [lamps] are meant by the clock on every day: see [CityLight.lampHours]. */
+    val lampsAreFixed: Boolean = false,
+    /** The sunset for which the hours of the lamps were written; null: that of the city's own day. */
     val lampsSet: Double? = null,
 )
 
@@ -656,7 +657,7 @@ internal data class InkFacts(
     val drawn: DoubleArray? = null,
 )
 
-internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double, /** One wipe of light with the grain, and a stronger one. */ val soft: Boolean = false, val strong: Boolean = false, /** On and off by the clock; null: with all others. */ val hours: List<Double>? = null)
+internal class LampFacts(val x: Double, val y: Double, val radius: Double, val pool: DoubleArray, val beacon: Boolean, val dx: Double, val dy: Double, /** One wipe of light with the grain, and a stronger one. */ val soft: Boolean = false, val strong: Boolean = false, /** On and off by the clock; null: with all others. */ val hours: List<Double>? = null, /** They are so on every day: see [CityLight.lampHours]. */ val isFixed: Boolean = false)
 
 internal class FlatFacts(val name: String, val box: DoubleArray, val width: Int, val height: Int, val dots: Double, val depth: Double, val indoor: Boolean, val slide: DoubleArray, val winter: DoubleArray?, val inks: IntArray, /** Its own drawing line. */ val key: DoubleArray? = null, /** 1: it keeps its own light and dark behind the words; 2, 3: only below them, only below the number. */ val plain: Int = 0, /** No lamp lights it. */ val isUnlit: Boolean = false)
 

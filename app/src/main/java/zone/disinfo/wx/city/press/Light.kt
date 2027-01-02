@@ -328,7 +328,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         val top = tone.sky(0)
         return Light(
             hour, wish?.clock ?: hours.clock(hour), named[name].like, tone, air, d, sun(c, sunlight), soft(.25, .7, tone[Tone.Part.lamp]),
-            numbers.story.lamps?.let { lampsBy(lampHours(it, numbers.story.lampsSet, sunlight), c) } ?: soft(.25, .7, tone[Tone.Part.lamp]),
+            numbers.story.lamps?.let { lampsBy(lampHours(it, city, sunlight, numbers.story.lampsSet, numbers.story.lampsAreFixed), c) } ?: soft(.25, .7, tone[Tone.Part.lamp]),
             moonUp, clamp((up - night.from) / (night.to - night.from)), night.age,
             wish?.let { Beacon.of(it.weather) } ?: Beacon.ahead(hours.spells, hour),
             // It is wiped from the edge down: the place names stand on it in pale letters. In fog there is none.
@@ -408,15 +408,20 @@ internal class CityLight(private val numbers: CityNumbers) {
         private fun turn(f: Double) = soft(.28, .72, f)
 
         /**
-         * [times] on the day of [sun], if they were written for a sunset at [set]: whatever comes on from noon to midnight comes on as much earlier or later as the sun sets. Who puts a light on
-         * in the morning, or out, goes by the clock. A dusk after its off leaves that lamp dark. Where the sun does not set they are as written.
+         * [times] were written for the sun of the day a city was [drawn] on. On the day of [sun] whatever comes on from noon to midnight goes along with the sunset, and whatever goes off in the
+         * morning, from three to noon, with the sunrise. Who gets up early, or goes to bed, goes by the clock. Where nothing is left between on and off that lamp stays dark. Where the sun does
+         * not set, and where hours are [fixed], they are as written.
+         * [set]: the sunset they were written for, where a city names another than its own.
          */
-        fun lampHours(times: List<Double>, set: Double?, sun: DayLight): List<Double> {
-            val by = if (set == null || !sun.ends) 0.0 else sun.sunset - set
-            if (by == 0.0) return times
-            return times.chunked(2).flatMap { (on, off) ->
-                val end = if (off < on) off + 24 else off
-                if (on < 12 || on >= 24) listOf(on, off) else if (on + by < end) listOf(on + by, end) else emptyList()
+        fun lampHours(times: List<Double>, drawn: CityFacts, sun: DayLight, set: Double?, fixed: Boolean): List<Double> {
+            val late = sun.sunset - (set ?: drawn.sunset)
+            val early = sun.sunrise - drawn.sunrise
+            if (fixed || !sun.ends || late == 0.0 && early == 0.0) return times
+            return times.chunked(2).flatMap { (from, to) ->
+                val end = if (to < from) to + 24 else to
+                val on = if (from % 24 >= 12) from + late else from
+                val off = if (end % 24 in 3.0..<12.0) end + early else end
+                if (on < off) listOf(on, off) else emptyList()
             }
         }
 

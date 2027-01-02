@@ -85,8 +85,9 @@ web press on five days of the year.
 
 ## Lamps that know the dusk
 
-`lamps` in a story are hours of the clock: on, off, on, off. With `lampsSet` beside them, the sunset for which they were written, whatever comes on from noon to midnight comes on as much earlier or later as the sun of the day sets. Who puts a light on in the morning, or out, goes by the clock.
-Without the word, or where the sun does not set, they are as written. `LampHoursTest` holds it against the web press.
+`lamps` in a story, and `hours` of a single lamp, are hours of the clock: on, off, on, off. They were written for the sun of the day the city was drawn on (`sunrise` and `sunset` of its numbers). On another day whatever comes on from noon to midnight moves with the sunset, and whatever goes off in the morning,
+from three to noon, with the sunrise. Who gets up early, or goes to bed, goes by the clock. Where nothing is left between on and off that lamp stays dark; where the sun does not set all is as written. This holds for every pack, old ones too. One whose hours were written for another sunset than its own says which, in `lampsSet`. One that means its hours by the clock says so: `lampsFixed` in the story, `fixed` on a lamp.
+`LampHoursTest` holds it against the web press.
 
 ## A dress: a holiday over a city
 

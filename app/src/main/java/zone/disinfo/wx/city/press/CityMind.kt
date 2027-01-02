@@ -269,7 +269,7 @@ internal class CityMind(
             nc = clouds.size, cw = clouds.flat(4) { it.place }, ci = clouds.flat(4) { it.cut },
             fd = depths.also { d -> numbers.flats.forEachIndexed { i, f -> d[i * 4 + 6] = (f.slide[1] * lay.slide).toFloat() } },
             nl = lamps.size,
-            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house * (l.hours?.let { CityLight.lampsBy(it, a.skyClock) } ?: 1.0) * twinkle(l, step, moving)) },
+            lp = lamps.flat(4) { l -> floats(l.x + l.dx * lay.slide, l.y + l.dy * lay.slide, l.radius, if (l.beacon) seen * .95 else a.house * (l.hours?.let { CityLight.lampsBy(CityLight.lampHours(it, facts, a.sunlight, numbers.story.lampsSet, l.isFixed), a.skyClock) } ?: 1.0) * twinkle(l, step, moving)) },
             lq = lamps.flat(4) { l -> floats(if (l.soft) -l.pool[0] else l.pool[0], if (l.strong) -l.pool[1] else l.pool[1], l.pool[2], if (l.beacon) 0.0 else max(w.wet, w.rain)) },
             lc = lamps.flat(3) { l -> if (l.beacon) Colour.density(Colour.lab(a.beacon.colour)) else kWarm },
             nz = bolt.size / 3, bz = bolt,
