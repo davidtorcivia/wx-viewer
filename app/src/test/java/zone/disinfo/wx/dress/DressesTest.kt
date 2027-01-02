@@ -537,11 +537,68 @@ class DressesTest {
         look()
         val city = PageDress(dresses, page("2027-10-31T12:00"))
         val pack = PackKit.pack(PackKit.words("numbers", "a city")) { put("city", "nyc") }.let { zone.disinfo.wx.city.CityPack.open(it, nyc.sha256) }
-        val no = assertThrows(PackRefused::class.java) { city.wardrobe.dress(pack) }
+        val handed = city.wardrobe.dress(pack)!!
+        val no = assertThrows(PackRefused::class.java) { handed.read() }
         assertTrue(city.kept(city.hours)(0.0))
-        city.wardrobe.refused(no)
+        handed.refused(no)
         assertFalse(city.kept(city.hours)(0.0))
         assertNull(city.wardrobe.dress(pack))
+    }
+
+    /** A city comes in over the one before it, and that one still reads. What it finds broken is its own dress, not the one that has just been handed to the other. */
+    @Test
+    fun aLateRefusalFallsOnTheDressThatWasHandedOut() {
+        val eve = bytes(7)
+        host(
+            line(nyc, "newyear", """[{"on": "12-31"}]""", eve) to eve,
+            line(nyc, "christmas", """[{"on": "12-24"}, {"on": "12-25"}]""", snow) to snow,
+        )
+        dresses.keep(true)
+        clock = at("2027-12-23T12:00", "America/New_York")
+        look()
+        val city = PageDress(dresses, page("2027-12-23T12:00"))
+        val pack = PackKit.pack(PackKit.words("numbers", "a city")) { put("city", "nyc") }.let { zone.disinfo.wx.city.CityPack.open(it, nyc.sha256) }
+        val before = city.wardrobe.dress(pack)!!
+        city.hours = page("2027-12-26T00:00")
+        assertNotNull(city.wardrobe.dress(pack))
+        before.refused(PackRefused(Refusal.Damaged, "a picture"))
+        assertTrue("the new one is worn on", city.kept(city.hours)(5 * 24.0))
+        assertEquals("newyear", dresses.of(nyc, city.hours!!)!!.day)
+        assertEquals("and the old one is not given again", "newyear", dresses.of(nyc, page("2027-12-23T12:00"))!!.day)
+    }
+
+    /** A date was wrong, and the list is mended while a page or a wallpaper is open. */
+    @Test
+    fun aPageThatIsOpenGoesByTheDaysOfTheNewList() {
+        clock = at("2027-10-25T10:00", "America/New_York")
+        val old = dress(nyc, 1)
+        host(line(nyc, "halloween", """[{"on": "10-31"}]""", old) to old)
+        dresses.keep(true)
+        look()
+        val page = PageDress(dresses, page("2027-10-30T12:00"))
+        page.wear(nyc)!!
+        val kept = page.kept(page.hours)
+        fun hours() = (0..240).filter { kept(it.toDouble()) }
+        fun mended(list: () -> Unit) {
+            val (arrived, answered) = dresses.arrived.value to dresses.answered.value
+            serial++
+            list()
+            clock += 24 * 3_600_000
+            look()
+            assertTrue("whoever shows it hears of it", dresses.arrived.value > arrived && dresses.answered.value > answered)
+        }
+        assertEquals((12..35).toList(), hours())
+        mended { host(line(nyc, "halloween", """[{"on": "10-31", "from": 18}]""", old) to old) }
+        assertEquals((30..35).toList(), hours())
+        // The new file is not here yet, so the one before it stands in, on the new day.
+        mended { server.files["/dresses/dresses.json"] = list(line(nyc, "halloween", """[{"on": "11-01"}]""", dress(nyc, 2), version = 2)) }
+        assertEquals((36..59).toList(), hours())
+        assertEquals(PackKit.sha(old), dresses.of(nyc, page.hours!!)!!.sha256)
+        assertFalse("nothing need be opened for that", page.isAnother())
+        mended { host(line(nyc, "halloween", """[{"on": "12-30"}]""", old) to old) }
+        assertEquals("no day of this page", emptyList<Int>(), hours())
+        assertFalse(page.isWorn(13f))
+        assertFalse(page.isAnother())
     }
 
     @Test

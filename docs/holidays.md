@@ -27,7 +27,7 @@ Each may have `from` and `to`, hours of the clock: `{"on": "01-01", "to": 3}` is
 All of it is in `app/src/main/java/zone/disinfo/wx/dress/`.
 
 - **The list**, `assets/dresses/dresses.json`, is in every app; another one comes from the host at most every six hours. Each has a number, `serial`, which `add` and `remove` raise with every change. **One list counts, and it alone**: the host's, unless it is missing or has a lower number than the app's own. So a dress that is taken out goes from every phone that hears
-  of it, file and all, and from a page that is open; and its successor by another name is never due together with it.
+  of it, file and all, and from a page that is open, which also goes by the new days at once if the list changes them; and its successor by another name is never due together with it.
 - **The older file** of a day is worn on until the newer one is here, if it lies over the same pack. Its hours are those of the newer line, for only those are held against the other days.
 - **Fetching** (`Dresses`): for the place on the screen and the saved ones, from 14 days before the day until it is over everywhere on earth; then the file is thrown away. Only if it lies over the very pack that is in use, and only when the page has its first picture and prints, or after ten
   seconds where no chip prints. Store and fetcher are those of the packs ([scene packs](scene-packs.md#fetching)) with a folder of their own (`files/dresses`, at most 8 MB) and an allowance of their own: 1 MB in 30 days over networks that cost money. The owner has confirmed both numbers.
@@ -40,7 +40,7 @@ All of it is in `app/src/main/java/zone/disinfo/wx/dress/`.
 - **The small prints of the days** know by its checksum which dress was worn in them, so they are made anew when it comes, goes or is switched off.
 - **The remembered picture** with which a page begins is never one of a dressed hour: it would be shown for days afterwards.
 - **The switch** is in Settings, "Holidays are kept", on from the start. Off, nothing is fetched or worn, and what was fetched goes at once.
-- **The live wallpaper** wears what the page would. It looks every quarter of an hour while it is seen, and fetches too, but not before something stands on it. The widget and the small prints of Your places wear nothing.
+- **The live wallpaper** wears what the page would. It looks every quarter of an hour while it is seen, and fetches too, but not before something stands on it. When a newer pack of its city has come, it opens that, for the new dresses are cut for it. The widget and the small prints of Your places wear nothing.
 
 ## Add one, or take one out
 ```sh

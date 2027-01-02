@@ -88,10 +88,7 @@ class CitySourceTest {
     /** The proving city, with whatever [file] is in the wardrobe, on a day that is kept. */
     private fun kept(file: ByteArray, refused: MutableList<Refusal>, read: () -> CityPack = { CityPack.open(file, CityStore.sha256(file)) }): SceneSource {
         val told = { n: CityNumbers -> CityForecast(Hours.of(18.0, List(48) { HourSky(Weather.Clear, .7, null, 60.0) }, listOf(DayLight(n.city.sunrise, n.city.sunset)), dressed = { refused.isEmpty() })) }
-        val wardrobe = object : Wardrobe {
-            override fun dress(over: CityPack) = read()
-            override fun refused(why: PackRefused) { refused += why.why }
-        }
+        val wardrobe = Wardrobe { HandedDress({ refused += it.why }, read) }
         return checkNotNull(CityEngine(page, temporary.root, stock, told, pictures, ::workers, wardrobe).scene(CityPack.open(proving, CityStore.sha256(proving)))).also { open += it }
     }
 

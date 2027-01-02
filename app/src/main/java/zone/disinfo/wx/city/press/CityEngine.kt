@@ -37,22 +37,24 @@ internal class CityEngine(
 
     /** What the city has on in these days. A dress that is no good is left off, and the city is as on any other day. */
     private fun dress(pack: CityPack, numbers: CityNumbers): Dressing? {
+        val handed = try {
+            ofDress { wardrobe.dress(pack) }
+        } catch (e: PackRefused) {
+            Log.w(PressHand.TAG, "No dress could be looked for", e)
+            null
+        } ?: return null
+        fun refused(why: PackRefused) {
+            Log.w(PressHand.TAG, "The dress is not worn", why)
+            handed.refused(why)
+        }
         var file: CityPack? = null
         return try {
-            ofDress {
-                file = wardrobe.dress(pack)
-                file?.let { Dressing(CityDress.of(it, pack, numbers), numbers, ::refused) }
-            }
+            ofDress { handed.read().let { file = it; Dressing(CityDress.of(it, pack, numbers), numbers, ::refused) } }
         } catch (e: PackRefused) {
             file?.close()
             refused(e)
             null
         }
-    }
-
-    private fun refused(why: PackRefused) {
-        Log.w(PressHand.TAG, "The dress is not worn", why)
-        wardrobe.refused(why)
     }
 }
 

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import zone.disinfo.wx.city.Cities
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.press.HandedDress
 import zone.disinfo.wx.city.press.Wardrobe
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.sheet.SheetDress
@@ -57,14 +58,8 @@ internal class PageDress(private val dresses: Dresses, hours: PageHours?) {
         isTurning = false
     }
 
-    /** For the press of the cities. What is no good is not given again. */
-    val wardrobe: Wardrobe = object : Wardrobe {
-        override fun dress(over: CityPack): CityPack? = wear(DressBase(DressKind.City, over.city, over.sha256))?.let { CityPack.open(it.read(), it.sha256) }
-
-        override fun refused(why: PackRefused) {
-            given?.dress?.refuse(why.why)
-        }
-    }
+    /** For the press of the cities. What is no good is not given again. While a city comes in over the one before it, that one still reads its own dress, so each hears only of itself. */
+    val wardrobe = Wardrobe { over -> wear(DressBase(DressKind.City, over.city, over.sha256))?.let { dress -> HandedDress({ dress.refuse(it.why) }) { CityPack.open(dress.read(), dress.sha256) } } }
 
     /** For the press of the lands: what lies over the sheets of [land] with this checksum, or null. It is read when the press wants it. */
     fun ofLand(land: String, sha256: String): SheetDress? = wear(DressBase(DressKind.Land, land, sha256))?.let { dress -> SheetDress(dress.sha256, { dress.refuse(it.why) }, dress::read) }
@@ -86,7 +81,7 @@ internal class PageDress(private val dresses: Dresses, hours: PageHours?) {
     fun isWorn(hour: Float): Boolean = shown.value?.let { given?.dress?.kept(it) }?.invoke(hour.toDouble()) == true
 
     /**
-     * Whether [wear] would now give something else, so that the scene must be opened again. Not if it would give nothing: what was given then says no for every hour, and that looks the same.
+     * Whether [wear] would now give something else, so that the scene must be opened again. Not if it would give nothing: what was given then says no for every hour, for it goes by the same list, and that looks the same.
      * Not for the main thread.
      */
     fun isAnother(): Boolean {

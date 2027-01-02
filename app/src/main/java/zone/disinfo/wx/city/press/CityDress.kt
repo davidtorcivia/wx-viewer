@@ -141,14 +141,19 @@ internal class DressedShelf(private val city: PlaneShelf, numbers: CityNumbers, 
 }
 
 /** Whoever has the dresses. */
-internal interface Wardrobe {
-    /** The dress that belongs over the pack [over] in these days, opened by [CityPack.open] with its checksum; null if there is none. It is called on a worker, when a city is opened. */
-    fun dress(over: CityPack): CityPack?
-
-    /** That one was no good: the city goes on without it. */
-    fun refused(why: PackRefused) = Unit
+internal fun interface Wardrobe {
+    /** The dress that belongs over the pack [over] in these days; null if there is none. It is called on a worker, when a city is opened. */
+    fun dress(over: CityPack): HandedDress?
 
     companion object {
-        val EMPTY = object : Wardrobe { override fun dress(over: CityPack): CityPack? = null }
+        val EMPTY = Wardrobe { null }
     }
 }
+
+/** One dress as it is handed out. Two cities may be open at once, so whatever is wrong is said to the very one that was read. */
+internal class HandedDress(
+    /** Hears that it was no good, and why: the city goes on without it. */
+    val refused: (PackRefused) -> Unit = {},
+    /** Opens it by [CityPack.open] with its checksum. */
+    val read: () -> CityPack,
+)
