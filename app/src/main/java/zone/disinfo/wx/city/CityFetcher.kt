@@ -48,14 +48,21 @@ internal class CityFetcher(
     private val http: WeatherHttpClient = WeatherHttpClient(Semaphore(3)),
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    /** The list beside the packs, and whether a text is a sound one. */
+    private val list: String = CityCatalogue.FILE,
+    private val isSound: (String) -> Boolean = { CityCatalogue.read(it) != null },
+    /** So many bytes in 30 days over networks that may cost money. */
+    private val allowance: Long = METERED,
 ) {
     private val turn = Mutex()
     private val restUntil = HashMap<String, Long>()
-    @Volatile private var catalogueLoaded = false
+    @Volatile private var listLoaded = false
+    @Volatile private var cachedList: String? = null
     @Volatile private var cachedCatalogue: CityCatalogue? = null
 
     fun invalidateCatalogue() {
-        catalogueLoaded = false
+        listLoaded = false
+        cachedList = null
         cachedCatalogue = null
     }
 
@@ -221,24 +228,26 @@ internal class CityFetcher(
         return if (left == 0) Fetched.Here else Fetched.Interrupted
     }
 
-    /** The host's catalogue, as it was last seen; null if there is none yet. Memory-cached after first read. */
-    fun catalogue(): CityCatalogue? {
-        if (catalogueLoaded) return cachedCatalogue
-        val parsed = store.text(CityCatalogue.FILE)?.let { CityCatalogue.read(it.substringAfter('\n')) }
-        cachedCatalogue = parsed
-        catalogueLoaded = true
-        return parsed
+    /** The host's list as it was last seen, if it is sound; null if there is none yet. Kept in memory after it was read once. */
+    fun listText(): String? {
+        if (listLoaded) return cachedList
+        cachedList = store.text(list)?.substringAfter('\n')?.takeIf(isSound)
+        listLoaded = true
+        return cachedList
     }
+
+    /** The same as the catalogue of the cities. */
+    fun catalogue(): CityCatalogue? = cachedCatalogue ?: listText()?.let(CityCatalogue::read)?.also { cachedCatalogue = it }
 
     /** Asks the host whether its catalogue is still the same, not more often than every [CATALOGUE_AGE]. */
     suspend fun refreshCatalogue() = turn.withLock {
         val seen = store.text(SEEN)?.toLongOrNull()
-        if (seen != null && now() - seen in 0 until CATALOGUE_AGE || resting(CityCatalogue.FILE)) return
+        if (seen != null && now() - seen in 0 until CATALOGUE_AGE || resting(list)) return
         if (!network.isOnline() || !mayTake(1)) return
-        val old = store.text(CityCatalogue.FILE)?.takeIf { catalogue() != null }
+        val old = store.text(list)?.takeIf { listText() != null }
         val tag = old?.substringBefore('\n').orEmpty()
         val result = try {
-            http.load("$address/${CityCatalogue.FILE}", if (tag.isNotEmpty()) mapOf("If-None-Match" to tag) else emptyMap(), totalTimeoutMs = 30_000) { reply ->
+            http.load("$address/$list", if (tag.isNotEmpty()) mapOf("If-None-Match" to tag) else emptyMap(), totalTimeoutMs = 30_000) { reply ->
                 when (reply.code) {
                     304 -> old.orEmpty()
                     200 -> reply.body.use { stream ->
@@ -261,15 +270,16 @@ internal class CityFetcher(
         } catch (_: Exception) {
             ""
         }
-        if (result.isEmpty() || CityCatalogue.read(result.substringAfter('\n')) == null) {
+        if (result.isEmpty() || !isSound(result.substringAfter('\n'))) {
             // The one from before stays, or the app's own.
-            rest(CityCatalogue.FILE)
+            rest(list)
             return
         }
         if (result != old) {
-            store.keepText(CityCatalogue.FILE, result)
-            cachedCatalogue = CityCatalogue.read(result.substringAfter('\n'))
-            catalogueLoaded = true
+            store.keepText(list, result)
+            cachedList = result.substringAfter('\n')
+            cachedCatalogue = null
+            listLoaded = true
         }
         store.keepText(SEEN, now().toString())
     }
@@ -287,7 +297,7 @@ internal class CityFetcher(
         return if (now() - since > MONTH) now() to 0L else minOf(since, now()) to bytes
     }
 
-    private fun mayTake(bytes: Int): Boolean = !network.isMetered() || spent().second + bytes <= METERED
+    private fun mayTake(bytes: Int): Boolean = !network.isMetered() || spent().second + bytes <= allowance
 
     /** For what lies beside a pack. The pack comes at the same time and is counted only when it is here. */
     private fun mayTakeBeside(entry: CityEntry, bytes: Int): Boolean = mayTake(bytes + if (store.has(entry)) 0 else entry.bytes)

@@ -1,0 +1,311 @@
+package zone.disinfo.wx.dress
+
+import java.io.File
+import java.io.FileNotFoundException
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import zone.disinfo.wx.city.CityNetwork
+import zone.disinfo.wx.city.CityStore
+import zone.disinfo.wx.city.PackKit
+import zone.disinfo.wx.city.PackRefused
+import zone.disinfo.wx.city.PackServer
+import zone.disinfo.wx.city.Refusal
+
+/** When a dress is fetched, when it goes, and what a page is given. To this door a dress is bytes with a checksum: only the presses read it. */
+class DressesTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private val server = PackServer()
+    private val scope = CoroutineScope(Job() + Dispatchers.IO)
+    private val folder by lazy { File(temporary.root, "dresses") }
+    private var clock = at("2027-10-20T12:00", "America/New_York")
+    private var online = true
+    private var metered = false
+    private val network = object : CityNetwork {
+        override fun isOnline() = online
+        override fun isMetered() = metered
+    }
+    private val nyc = DressBase(DressKind.City, "nyc", "a1".repeat(32))
+    private val rockies = DressBase(DressKind.Land, "rockies", "b2".repeat(32))
+    private val built = HashMap<String, ByteArray>()
+    private val store by lazy { CityStore(folder, Dresses.MAX_BYTES, { clock }, { 1_000_000_000L }, ending = DressEntry.ENDING) }
+    private val dresses by lazy { door() }
+
+    private fun door() = Dresses({ built[it]?.inputStream() ?: throw FileNotFoundException(it) }, store, Dresses.fetcher("https://packs.test/dresses", store, network, server.client(), { clock }, {}), scope) { clock }
+
+    @After
+    fun stop() {
+        scope.cancel()
+        server.close()
+    }
+
+    private fun at(text: String, zone: String) = LocalDateTime.parse(text).atZone(ZoneId.of(zone)).toInstant().toEpochMilli()
+    private fun page(text: String, zone: String = "America/New_York") = PageHours(at(text, zone), ZoneId.of(zone))
+    private fun bytes(seed: Int, size: Int = 30_000) = ByteArray(size).also { java.util.Random(seed.toLong()).nextBytes(it) }
+
+    private fun line(over: DressBase, day: String, on: String, b: ByteArray, version: Int = 1): JSONObject = JSONObject().put("place", over.place).put("kind", over.kind.word).put("day", day)
+        .put("on", JSONArray(on)).put("over", over.sha256).put("bytes", b.size).put("sha256", PackKit.sha(b)).put("version", version)
+
+    private fun list(vararg lines: JSONObject) = JSONObject().put("format", 1).put("dresses", JSONArray(lines.toList())).toString().toByteArray()
+
+    private val halloween = bytes(1)
+    private val thanksgiving = bytes(2)
+    private val snow = bytes(3)
+
+    private fun host(vararg lines: Pair<JSONObject, ByteArray>) {
+        server.files["/dresses/dresses.json"] = list(*lines.map { it.first }.toTypedArray())
+        for ((l, b) in lines) server.files["/dresses/${l["place"]}-${l["day"]}.${l["version"]}.${PackKit.sha(b).take(12)}.dress"] = b
+    }
+
+    private fun hostAll() = host(
+        line(nyc, "halloween", """[{"on": "10-31"}]""", halloween) to halloween,
+        line(nyc, "thanksgiving", """[{"nth": [11, 4, 4]}]""", thanksgiving) to thanksgiving,
+        line(rockies, "christmas", """[{"on": "12-24"}, {"on": "12-25"}]""", snow) to snow,
+    )
+
+    private fun here() = folder.list().orEmpty().filter { it.endsWith(".dress") }.map { it.substringBefore('.') }.toSet()
+    private fun asked() = server.asked.map { it.path.substringAfterLast('/').substringBefore('.') }
+
+    /** Looks and waits until that is done: a clearing would wait for it too, so what is left of the scope's work is joined. */
+    private fun look(shown: DressBase? = nyc, saved: List<DressBase> = emptyList(), by: Dresses = dresses) {
+        by.look(shown, saved)
+        quiet()
+    }
+
+    private fun quiet() = runBlocking { withTimeout(20_000) { while (scope.coroutineContext[Job]!!.children.any()) delay(2) } }
+
+    @Test
+    fun fourteenDaysBeforeItComesAndWhenTheDayIsOverItGoes() {
+        hostAll()
+        dresses.keep(true)
+        clock = at("2027-10-16T01:00", "America/New_York")
+        look()
+        assertEquals("too early", emptySet<String>(), here())
+        clock = at("2027-10-17T00:00", "America/New_York")
+        look()
+        assertEquals(setOf("nyc-halloween"), here())
+        clock = at("2027-11-01T02:00", "America/New_York")
+        look()
+        assertEquals("somewhere it is still the 31st", setOf("nyc-halloween"), here())
+        clock = at("2027-11-02T00:00", "America/New_York")
+        online = false
+        look()
+        assertEquals("without a network too", emptySet<String>(), here())
+        online = true
+        clock = at("2027-11-11T00:00", "America/New_York")
+        look()
+        assertEquals(setOf("nyc-thanksgiving"), here())
+        assertEquals("each once", listOf("nyc-halloween", "nyc-thanksgiving"), asked().filter { it != "dresses" })
+    }
+
+    @Test
+    fun onlyForThePackThatIsInUse() {
+        hostAll()
+        dresses.keep(true)
+        look(nyc.copy(sha256 = "00".repeat(32)))
+        look(nyc.copy(kind = DressKind.Land))
+        look(nyc.copy(place = "boston"))
+        assertEquals(emptyList<String>(), asked().filter { it != "dresses" })
+        look()
+        assertEquals(setOf("nyc-halloween"), here())
+        val page = page("2027-10-25T10:00")
+        assertNotNull(dresses.of(nyc, page))
+        assertNull(dresses.of(nyc.copy(sha256 = "00".repeat(32)), page))
+    }
+
+    @Test
+    fun theSavedPlacesHaveTheirsToo() {
+        hostAll()
+        dresses.keep(true)
+        clock = at("2027-12-20T12:00", "America/Denver")
+        look(nyc, listOf(rockies, rockies))
+        assertEquals(setOf("rockies-christmas"), here())
+    }
+
+    @Test
+    fun aPageIsGivenTheFileAndItsHours() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val dress = dresses.of(nyc, page("2027-10-30T22:00"))!!
+        assertEquals("halloween", dress.day)
+        assertEquals(PackKit.sha(halloween), dress.sha256)
+        assertArrayEquals(halloween, dress.read())
+        assertEquals((2..25).toList(), (0..240).filter { dress.isWorn(it.toDouble()) })
+        assertNull("ten days are a page, and it is further off", dresses.of(nyc, page("2027-10-20T12:00")))
+        assertNull("it is over", dresses.of(nyc, page("2027-11-01T00:00")))
+        // The same hour on a phone elsewhere changes nothing: the zone is that of the place.
+        assertEquals(true, dresses.of(nyc, PageHours(at("2027-10-31T00:00", "America/New_York"), ZoneId.of("America/New_York")))!!.isWorn(0.0))
+    }
+
+    @Test
+    fun ofTwoDaysTheNearerOneIsWorn() {
+        val eve = bytes(7)
+        host(
+            line(nyc, "newyear", """[{"on": "12-31"}, {"on": "01-01", "to": 3}]""", eve) to eve,
+            line(nyc, "christmas", """[{"on": "12-24"}, {"on": "12-25"}]""", snow) to snow,
+        )
+        dresses.keep(true)
+        clock = at("2027-12-23T12:00", "America/New_York")
+        look()
+        assertEquals(setOf("nyc-newyear", "nyc-christmas"), here())
+        assertEquals("christmas", dresses.of(nyc, page("2027-12-23T12:00"))!!.day)
+        assertEquals("christmas", dresses.of(nyc, page("2027-12-25T23:00"))!!.day)
+        assertEquals("newyear", dresses.of(nyc, page("2027-12-26T00:00"))!!.day)
+        // If the nearer one is not here, the page is not without one.
+        store.of("nyc-christmas").forEach(store::drop)
+        assertEquals("newyear", dresses.of(nyc, page("2027-12-23T12:00"))!!.day)
+    }
+
+    @Test
+    fun switchedOffNothingIsFetchedAndNothingWorn() {
+        hostAll()
+        look()
+        assertEquals("nobody has said yet whether they are wanted", 0, server.asked.size)
+        dresses.keep(true)
+        look()
+        val page = page("2027-10-25T10:00")
+        val worn = dresses.of(nyc, page)!!
+        val before = dresses.arrived.value
+        dresses.keep(false)
+        assertNull("at once", dresses.of(nyc, page))
+        assertTrue(dresses.arrived.value > before)
+        quiet()
+        assertEquals(emptySet<String>(), folder.list().orEmpty().toSet() - CityStore.ALLOWANCE)
+        assertEquals(Refusal.Closed, assertThrows(PackRefused::class.java) { worn.read() }.why)
+        val asked = server.asked.size
+        look()
+        assertEquals(asked, server.asked.size)
+        dresses.keep(true)
+        look()
+        assertNotNull(dresses.of(nyc, page))
+    }
+
+    @Test
+    fun aSwitchThatWasOffFromTheStartFindsNothingLeftBehind() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val next = door()
+        next.keep(false)
+        quiet()
+        assertEquals(emptySet<String>(), here())
+    }
+
+    @Test
+    fun aBrokenOneIsNotGivenAgainAndNotAskedForToday() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val page = page("2027-10-25T10:00")
+        val dress = dresses.of(nyc, page)!!
+        for (mild in listOf(Refusal.Big, Refusal.Closed)) dress.refuse(mild)
+        assertNotNull("memory was short, or it was let go", dresses.of(nyc, page))
+        dress.refuse(Refusal.Engine)
+        assertNull(dresses.of(nyc, page))
+        quiet()
+        assertEquals(emptySet<String>(), here())
+        val asked = server.asked.size
+        look()
+        look(by = door().also { it.keep(true) })
+        assertEquals("nor by the next start", asked, server.asked.size)
+    }
+
+    @Test
+    fun whatIsSpoiltOnTheWayIsNotTaken() {
+        hostAll()
+        server.files.keys.filter { it.contains("halloween") }.forEach { server.files[it] = bytes(9) }
+        dresses.keep(true)
+        look()
+        assertEquals(emptySet<String>(), here())
+        assertNull(dresses.of(nyc, page("2027-10-25T10:00")))
+    }
+
+    @Test
+    fun whatIsSpoiltOnTheDiskIsNotGiven() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        val page = page("2027-10-25T10:00")
+        val dress = dresses.of(nyc, page)!!
+        store.of("nyc-halloween").single().file.writeBytes(bytes(9))
+        assertThrows(PackRefused::class.java) { dress.read() }
+        assertNull(dresses.of(nyc, page))
+        look()
+        assertArrayEquals("fetched once more", halloween, dresses.of(nyc, page)!!.read())
+    }
+
+    @Test
+    fun aNetworkThatCostsMoneyHasASmallAllowance() {
+        val great = bytes(5, 900_000)
+        val small = bytes(6, 200_000)
+        host(line(nyc, "halloween", """[{"on": "10-31"}]""", great) to great, line(rockies, "halloween", """[{"on": "10-31"}]""", small) to small)
+        metered = true
+        dresses.keep(true)
+        look(nyc, listOf(rockies))
+        assertEquals(setOf("nyc-halloween"), here())
+        metered = false
+        look(nyc, listOf(rockies))
+        assertEquals(setOf("nyc-halloween", "rockies-halloween"), here())
+    }
+
+    @Test
+    fun aBuiltInOneNeedsNoNetworkAndANewerOneFromTheHostGoesBeforeIt() {
+        built["dresses.json"] = list(line(nyc, "halloween", """[{"on": "10-31"}]""", halloween))
+        built["nyc-halloween.dress"] = halloween
+        online = false
+        dresses.keep(true)
+        look()
+        val page = page("2027-10-25T10:00")
+        assertArrayEquals(halloween, dresses.of(nyc, page)!!.read())
+        val better = bytes(8)
+        host(line(nyc, "halloween", """[{"on": "10-31"}]""", better, 2) to better)
+        online = true
+        look()
+        assertArrayEquals(better, dresses.of(nyc, page)!!.read())
+    }
+
+    @Test
+    fun aListWithoutTheFilesPromisesNothing() {
+        built["dresses.json"] = list(line(nyc, "halloween", """[{"on": "10-31"}]""", halloween))
+        dresses.keep(true)
+        assertNull(dresses.of(nyc, page("2027-10-25T10:00")))
+        // Nor does a list that makes no sense, from the app or from the host.
+        built["dresses.json"] = "nothing".toByteArray()
+        server.files["/dresses/dresses.json"] = "nothing".toByteArray()
+        val next = door().also { it.keep(true) }
+        look(by = next)
+        assertNull(next.of(nyc, page("2027-10-25T10:00")))
+    }
+
+    @Test
+    fun clearedItIsGoneAndComesAgain() {
+        hostAll()
+        dresses.keep(true)
+        look()
+        assertTrue(dresses.diskBytes() > 30_000)
+        runBlocking { dresses.clear() }
+        assertEquals(0L, dresses.diskBytes())
+        look()
+        assertEquals(setOf("nyc-halloween"), here())
+    }
+}
