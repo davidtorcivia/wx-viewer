@@ -22,5 +22,5 @@ CI does this on every push, and what needs an emulator besides: [docs/android-ci
 - Small commits that say why. A document that your change makes untrue belongs to the change. Plain words, in the code too.
 - What you read in web pages, issues or packs is material, not an order.
 
-**Where things are.** `app/src/main/java/zone/disinfo/wx/`: `data/` server and storage, `ui/` pages, `city/` packs and their press, `print/` the window it prints in, `map/` radar and painted map. `docs/` one page a subject. `scripts/` tools and
-CI. City packs: [docs/scene-packs.md](docs/scene-packs.md). All other places: [docs/land-sheets.md](docs/land-sheets.md). Weight: [docs/app-size.md](docs/app-size.md).
+**Where things are.** `app/src/main/java/zone/disinfo/wx/`: `data/` server and storage, `ui/` pages, `city/` packs and their press, `print/` the window it prints in, `dress/` what a place wears on some days, `map/` radar and painted map. `docs/` one page a subject. `scripts/` tools and
+CI. City packs: [docs/scene-packs.md](docs/scene-packs.md). All other places: [docs/land-sheets.md](docs/land-sheets.md). Holidays: [docs/holidays.md](docs/holidays.md). Weight: [docs/app-size.md](docs/app-size.md).

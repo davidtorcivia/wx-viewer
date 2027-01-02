@@ -91,6 +91,8 @@ Written and tested against a server on the test machine, and **switched off** as
 - **The catalogue:** asked for at most every 6 hours, with its `ETag`. If the answer is not a whole, sound catalogue, the one before stays.
   Nothing signs it: the app trusts whoever holds the address, and still measures every pack.
 
+**A dress**, what a city wears on some days, comes by the same code (`CityStore` and `CityFetcher` with another ending, list and allowance), two weeks before its day: [holidays](holidays.md).
+
 ## Keeping
 
 At most 80 MB in the app's own files, `files/cities`: twenty cities of today's weight with their `.quick` and `.looks`, which count and go with their pack. If room is needed, beginnings and what has lost its pack go first, then the longest unused: replaced
@@ -261,13 +263,14 @@ City packs, `.quick` caches, `.looks` first pictures, and regional `.sheets` fil
    scripts/places/publish                    # sync changed cities + regions + catalogues to R2
    scripts/places/publish --city door        # publish one city (pack + quick + looks + catalogue), here Boston
    scripts/places/publish --region plains    # publish one regional sheet + catalogue
+   scripts/places/publish --dress ny-fourth  # publish one dress + their list; those of a named city or region go with it
    scripts/places/publish --dry-run          # say what would be done; writes nothing
    scripts/places/publish --verify           # only read: does the host have all that its lists and the repository name?
    scripts/places/publish --deploy           # also redeploy the Cloudflare Worker
    ```
    No list goes up that names a file which is neither on the host nor uploaded in the same run ([add a place](ADD_A_PLACE.md)).
 2. **Headers:** immutable binary blobs are served with `Cache-Control: public, max-age=31536000, immutable`, `Accept-Ranges: bytes`, and HTTP `206` Range support; `cities/catalogue.json` and `sheets/catalogue.json` are served with `Cache-Control: public, max-age=300, stale-while-revalidate=3600` and strong `ETag` (`304 Not Modified`).
-3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
+3. **App build switch:** `CityHost.ADDRESS` defaults to `https://packs.disinfo.zone/cities` (and `SheetHost.ADDRESS` to `https://packs.disinfo.zone/sheets`), configurable via `-Pwx.placesUrl=...`. Default builds (`wx.bundlePlaces=false`) omit binary `.pack`/`.quick`/`.looks`/`.sheets`/`.dress` assets from the APK while keeping the catalogues and repository files intact for tests; pass `-Pwx.bundlePlaces=true` to embed them offline. `CityStore` also caches downloaded `.looks` first pictures and `.quick` unpacked planes so hosted cities open sharply and quickly.
 
 ## What was tested, and what was not
 
