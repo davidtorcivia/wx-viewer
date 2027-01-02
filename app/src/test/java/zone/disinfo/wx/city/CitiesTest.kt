@@ -135,7 +135,11 @@ class CitiesTest {
         assertNull(at(39.742, -105.515)) // Idaho Springs, in the mountains
         assertEquals("dallas", at(32.755, -97.331)) // Fort Worth
         assertNull(at(31.549, -97.147)) // Waco
-        for ((lat, lon) in listOf(39.95 to -75.17, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
+        assertEquals("philly", at(39.746, -75.547)) // Wilmington
+        assertEquals("philly", at(40.217, -74.743)) // Trenton
+        assertNull(at(40.336, -75.927)) // Reading
+        assertNull(at(39.364, -74.423)) // Atlantic City keeps the sea
+        for ((lat, lon) in listOf(40.44 to -79.996, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
     /** A new city needs no line above to be held here: in the middle of its circle it is the nearest, and it opens. */
