@@ -27,8 +27,26 @@ internal object SheetReader {
     fun open(file: ByteArray, sha256: String): SheetPack = open(file, sha256, SheetPictures.System)
 
     fun open(file: ByteArray, sha256: String, pictures: SheetPictures): SheetFile {
+        val (table, store) = table(file, FILE)
+        if (table.opt("kind") == "dress") wrong("this is a dress, no land")
+        val parts = parts(table, file.size - store)
+        return SheetFile(file, store, parts, TableReader(parts).land(table), sha256, pictures)
+    }
+
+    /** What a day lays [over] a land, FORMAT.md 12. Refused as a land is, and with [Refusal.Checksum] if it was made for another file. */
+    fun dress(file: ByteArray, over: SheetFile): Robe {
+        val (table, store) = table(file, DRESS)
+        if (table.opt("kind") != "dress") wrong("this is no dress")
+        val made = table.opt("over") as? JSONObject ?: wrong("a dress for nobody")
+        if (made.opt("id") != over.land || made.opt("sha256") != over.sha256) refuse(Refusal.Checksum, "this dress was made for ${made.opt("id")} ${made.opt("sha256")}, not for ${over.land} ${over.sha256}")
+        val parts = parts(table, file.size - store)
+        return TableReader(over.parts + parts, over.table).robe(table, over.parts.size, parts, store, file)
+    }
+
+    /** The head of a file and where its store begins. */
+    private fun table(file: ByteArray, most: Int): Pair<JSONObject, Int> {
         if (file.size < HEAD) refuse(Refusal.Short, "${file.size} bytes are no sheets")
-        if (file.size > FILE) refuse(Refusal.Big, "${file.size} bytes, $FILE at most")
+        if (file.size > most) refuse(Refusal.Big, "${file.size} bytes, $most at most")
         if (String(file, 0, 8, Charsets.ISO_8859_1) != "WXSHEETS") refuse(Refusal.Magic, "this is no pack of sheets")
         val head = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN)
         val version = head.getInt(8).toLong() and 0xffffffffL
@@ -42,9 +60,7 @@ internal object SheetReader {
             refuse(Refusal.Table, "the table is no text")
         }
         val table = PlainJson.read(text) ?: refuse(Refusal.Table, "the table does not read")
-        val store = (HEAD + length.toInt() + 7) / 8 * 8
-        val parts = parts(table, file.size - store)
-        return SheetFile(file, store, parts, TableReader(parts).land(table), sha256, pictures)
+        return table to (HEAD + length.toInt() + 7) / 8 * 8
     }
 
     private fun parts(table: JSONObject, room: Int): List<Part> {
@@ -73,12 +89,12 @@ internal object SheetReader {
     internal class Part(val at: Int, val size: Int, val isPicture: Boolean, val width: Int, val height: Int, val raw: Int)
 
     /** Turns the table into a [SheetLand]. Names and bounds are those of read.js; where that one lets a thing pass that no picture can be printed with, this one does not. */
-    private class TableReader(private val parts: List<Part>) {
-        private var width = 0f
-        private var height = 0f
+    private class TableReader(private val parts: List<Part>, private val over: SheetLand? = null) {
+        private var width = over?.width ?: 0f
+        private var height = over?.height ?: 0f
 
         fun land(t: JSONObject): SheetLand {
-            for (need in t.list("need", 100, "need")) if (need !in KNOWN) refuse(Refusal.Newer, "it needs \"$need\", which this app does not know")
+            known(t)
             val size = t.numbers("size", 2, 412.0, 1600.0, "size") ?: wrong("no size")
             width = size[0]
             height = size[1]
@@ -110,6 +126,49 @@ internal object SheetReader {
             )
         }
 
+        private fun known(t: JSONObject) {
+            for (need in t.list("need", 100, "need")) if (need !in KNOWN) refuse(Refusal.Newer, "it needs \"$need\", which this app does not know")
+        }
+
+        /** `wear` of read.js. [parts] of the land come first, [first] of them. */
+        fun robe(t: JSONObject, first: Int, own: List<Part>, store: Int, file: ByteArray): Robe {
+            val land = checkNotNull(over)
+            known(t)
+            val day = word(t, "day", "a dress")
+            if (!DAY.matches(day)) wrong("a dress for $day")
+            val months = months(t, "months")?.takeIf { it.isNotEmpty() } ?: wrong("a dress without months")
+            fun names(name: String) = t.list(name, 64, name).map { it as? String ?: wrong(name) }.toSet()
+            val quiet = if (t.isNull("quiet")) null else exact(t.opt("quiet"), 2, 0.0, 24.0, "quiet").let { Span(it[0], it[1]) }
+            val gone = names("gone")
+            val company = t.objects("company", 64, "company").map(::guest)
+            val ids = company.map { it.id }
+            if (ids.toSet().size != ids.size || land.company.any { it.id in ids }) wrong("one of the company is there twice")
+            for (c in company) for (q in c.whens) for (id in q.of.orEmpty() + q.unless.orEmpty()) if (id !in ids) wrong("company ${c.id}: the dress has no $id")
+            val shadows = t.objects("shadows", 24, "shadows").map { shadow(it, ids) }
+            // Who of the land can be there on that day at all; only these count, and the parts that only they ask for.
+            val there = land.company.filter { c -> c.who !in gone && c.id !in gone && c.whens.any { it.months == null || it.months.any(months::contains) } }
+            val casts = land.shadows.filter { s -> (s.of == null || there.any { it.id == s.of }) && (s.months == null || s.months.any(months::contains)) }
+            val used = (there.flatMap { it.sheets } + casts.map { it.sheet }).map { it.part }.toSet()
+            val idle = (land.company.flatMap { it.sheets } + land.shadows.map { it.sheet }).map { it.part }.toSet() - used
+            // One glass has one framing.
+            val many = Frame.entries.maxOf { f -> (there + company).count { it.frame == null || it.frame == f } }
+            if (many > 64) wrong("$many of the company, land and dress together")
+            if (first - idle.size + own.size > PARTS) wrong("${first - idle.size + own.size} parts, land and dress together")
+            if (casts.size + shadows.size > 24) wrong("${casts.size + shadows.size} shadows, land and dress together")
+            return Robe(day, company, shadows, quiet, names("stay"), gone, own, store, file)
+        }
+
+        /** One of a dress. Without a picture it is nobody, and keeps the place of its who. */
+        private fun guest(c: JSONObject): Somebody {
+            val id = word(c, "id", "one of the company")
+            val w = "company $id"
+            if (c.opt("cut").isSaid()) wrong("$w: a dress has no cuts")
+            val turns = if (c.isNull("turns")) null else c.objects("turns", 24, "$w.turns").ifEmpty { wrong("$w.turns") }.map { Turn(if (it.isNull("part")) null else laid(it, w), it.whole("beats", 1, 900, "$w.turns")) }
+            fun whole(name: String, most: Int) = if (c.isNull(name)) 0 else c.whole(name, 0, most, w)
+            val rest = if (turns == null || c.isNull("rest")) listOf(0, 0) else exact(c.opt("rest"), 2, 0.0, 9000.0, "$w.rest").map { v -> v.toInt().also { if (it.toDouble() != v) wrong("$w.rest") } }.also { if (it[0] > it[1]) wrong("$w.rest") }
+            return somebody(c, 0, if (turns != null || c.isNull("part")) null else laid(c, w), turns?.let { Turns(it, rest[0], rest[1], whole("seed", 65_535), whole("still", it.size - 1)) })
+        }
+
         private fun light(l: JSONObject): Light {
             val id = word(l, "id", "a light")
             val w = "light $id"
@@ -131,16 +190,17 @@ internal object SheetReader {
             return StripInks(ink(s.opt("ground")), ink(s.opt("far")), List(sky.length()) { ink(sky.opt(it)) })
         }
 
-        private fun somebody(c: JSONObject): Somebody {
+        private fun somebody(c: JSONObject): Somebody = somebody(c, 1, if (c.opt("cut").isSaid()) null else laid(c, "company ${word(c, "id", "one of the company")}"), null)
+
+        private fun somebody(c: JSONObject, least: Int, sheet: Laid?, turns: Turns?): Somebody {
             val id = word(c, "id", "one of the company")
             val w = "company $id"
             val grows = if (c.isNull("grows")) null else Amount.entries.filter { it in GROWS }.find { it.word == c.opt("grows") } ?: wrong("$w.grows")
-            val hangs = c.opt("cut").isSaid()
             // Without a single condition it is there as [When] says when nothing is said.
             val whens = if (c.isNull("when")) listOf(condition(JSONObject(), w)) else c.objects("when", 8, "$w.when").map { condition(it, w) }
             return Somebody(
-                id, if (c.isNull("who")) id else word(c, "who", w), if (hangs) null else laid(c, w), (c.number("step", 1.0, 3.0, "$w.step") ?: 2.0).also { if (it % 1 != 0.0) wrong("$w.step") }.toInt(), frame(c, w),
-                (c.opt("tint") as? Number)?.toDouble() == 0.0, c.opt("over").isSaid(), grows, whens,
+                id, if (c.isNull("who")) id else word(c, "who", w), sheet, (c.number("step", least.toDouble(), 3.0, "$w.step") ?: 2.0).also { if (it % 1 != 0.0) wrong("$w.step") }.toInt(), frame(c, w),
+                (c.opt("tint") as? Number)?.toDouble() == 0.0, c.opt("over").isSaid(), grows, whens, turns,
             )
         }
 
@@ -304,9 +364,12 @@ internal object SheetReader {
     private const val HEAD = 16
     private const val FILE = 4_000_000
     private const val TABLE = 262_144
+    /** A dress. */
+    private const val DRESS = 120_000
     private const val PARTS = 160
     private const val SIDE = 4096
     private const val DENSE = 3
+    private val DAY = Regex("[a-z]{1,24}")
     private val INK = Regex("#[0-9a-fA-F]{6}")
     private val KNOWN = setOf("cuts", "where", "glow", "front", "company", "shadows", "heaven", "dust", "stages", "seasons")
     private val GROWS = setOf(Amount.White, Amount.Wet, Amount.Fog, Amount.Tide)

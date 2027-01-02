@@ -13,6 +13,7 @@ import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.ProgramShelf
 import zone.disinfo.wx.print.ScenePress
+import zone.disinfo.wx.sheet.SheetDress
 import zone.disinfo.wx.sheet.SheetFraming
 import zone.disinfo.wx.sheet.SheetFront
 import zone.disinfo.wx.sheet.SheetInks
@@ -23,7 +24,7 @@ import zone.disinfo.wx.sheet.SheetState
 import zone.disinfo.wx.sheet.SheetStrip
 
 /** An opened `<land>.sheets`. What it says is checked; its parts are unpacked when somebody asks, and only as large as they said. */
-internal class SheetFile(file: ByteArray, private val store: Int, private val parts: List<SheetReader.Part>, val table: SheetLand, override val sha256: String, private val pictures: SheetPictures) : SheetPack {
+internal class SheetFile(file: ByteArray, private val store: Int, val parts: List<SheetReader.Part>, val table: SheetLand, override val sha256: String, private val pictures: SheetPictures) : SheetPack {
     @Volatile private var file: ByteArray? = file
 
     override val land: String get() = table.land
@@ -35,18 +36,62 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
 
     override fun close() {
         file = null
+        robe = null
+        laid = null
+    }
+
+    /* ------------------------------------------------------------ the dress of a day */
+
+    @Volatile private var given: SheetDress? = null
+
+    /** The dress, once somebody has read it. */
+    @Volatile var robe: Robe? = null
+        private set
+
+    /** The same for its parts: some may still be asked for after it has been taken off. */
+    @Volatile private var laid: Robe? = null
+
+    /** A picture of it is broken: the land goes on as on any day. */
+    fun undress() {
+        robe = null
+    }
+
+    fun isOfDress(part: Int): Boolean = part >= parts.size
+
+    /** There is a dress that nobody has read yet. */
+    val hasDress: Boolean get() = given != null
+
+    override fun wear(dress: SheetDress) {
+        check(given == null && laid == null) { "$land has a dress" }
+        given = dress
+    }
+
+    @Synchronized
+    override fun dressed(): Boolean {
+        if (robe != null) return true
+        val dress = given ?: return false
+        // Whatever comes of it, it is asked only once.
+        given = null
+        open()
+        robe = SheetReader.dress(dress.read(), this).also { laid = it }
+        return true
     }
 
     private fun open(): ByteArray = file ?: SheetReader.refuse(Refusal.Closed, "$land was let go")
 
     /* ------------------------------------------------------------ parts */
 
+    /** Those of the dress are numbered on behind those of the land. */
+    private fun part(i: Int): SheetReader.Part = if (i < parts.size) parts[i] else (laid ?: SheetReader.refuse(Refusal.Closed, "$land has no dress")).parts[i - parts.size]
+
+    private fun bytes(i: Int, p: SheetReader.Part): ByteArray = if (i < parts.size) open().copyOfRange(store + p.at, store + p.at + p.size) else (laid ?: SheetReader.refuse(Refusal.Closed, "$land has no dress")).run { file.copyOfRange(store + p.at, store + p.at + p.size) }
+
     /** The dots of a picture that is read at one dot for [shrink]. */
-    fun size(part: Int, shrink: Int = 1): Int = (parts[part].width / shrink) * (parts[part].height / shrink)
+    fun size(part: Int, shrink: Int = 1): Int = part(part).run { (width / shrink) * (height / shrink) }
 
     fun dots(part: Int, shrink: Int = 1): Dots {
-        val p = parts[part]
-        val bytes = open().copyOfRange(store + p.at, store + p.at + p.size)
+        val p = part(part)
+        val bytes = bytes(part, p)
         // Its own first bytes say how much room it wants. That is asked before anybody unpacks it.
         val told = SheetReader.size(bytes) ?: SheetReader.refuse(Refusal.Damaged, "part $part of $land is no picture")
         if (told != p.width to p.height) SheetReader.refuse(Refusal.Damaged, "part $part of $land has ${told.first} x ${told.second} dots, not ${p.width} x ${p.height}")
@@ -140,7 +185,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, private val pa
     /** The last few: inks, the edge and the names at the top ask for the same hour one after the other. */
     @Volatile private var mixes: List<SheetMix> = emptyList()
 
-    fun mix(hour: SheetHour, place: SheetPlace): SheetMix = mixes.find { it.place === place && it.told == hour } ?: SheetMix(table, hour, place, ::leaves).also { mixes = (listOf(it) + mixes).take(4) }
+    fun mix(hour: SheetHour, place: SheetPlace): SheetMix = robe.let { r -> mixes.find { it.place === place && it.told == hour && it.given === r } ?: SheetMix(table, hour, place, ::leaves, r).also { mixes = (listOf(it) + mixes).take(4) } }
 
     /** A map of steps at half a dot to a unit, always the nearest dot: whether a tree stands before the moon. */
     private fun leaves(part: Int): Grey {

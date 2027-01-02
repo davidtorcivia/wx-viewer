@@ -19,9 +19,9 @@ import zone.disinfo.wx.city.press.mix
  *
  * A storm, and white ground, are there or not there at a whole hour. Some lands bring them over the page with an edge, and an edge that stood still in the middle of the page would be no weather.
  *
- * [lat] is asked for nothing but the height of the sun.
+ * [lat] is asked for nothing but the height of the sun. [dress] says of any hour of the axis whether a day is kept in it; who knows the days answers, nobody here does. Never under a chosen weather, which is of no day.
  */
-internal class SheetHours(private val hours: Hours, private val lat: Double) {
+internal class SheetHours(private val hours: Hours, private val lat: Double, private val dress: (Double) -> Boolean = { false }) {
     /** One whole hour. */
     private class Told(
         val cloud: Double, val storm: Double, val rain: Double, val snow: Double, val white: Double, val fog: Double, val wind: Double, val wet: Double, val degrees: Double, val smoke: Double = 0.0,
@@ -114,7 +114,7 @@ internal class SheetHours(private val hours: Hours, private val lat: Double) {
             stormGoes = b.storm < a.storm, whiteGoes = b.white < a.white, wet = of { it.wet },
             since = if (storm != null) (h - storm.start).toFloat() else if (isStorm) 1f else null, noon = noon.toFloat(),
             after = if (isStorm) null else storms.lastOrNull { it.endInclusive < h && wish == null }?.let { h - it.endInclusive }?.takeIf { it < REMEMBERED }?.toFloat() ?: SheetState.NEVER,
-            smoke = of { it.smoke },
+            smoke = of { it.smoke }, dress = wish == null && dress(h),
         )
     }
 

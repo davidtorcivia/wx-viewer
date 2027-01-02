@@ -66,10 +66,13 @@ internal enum class Amount(val word: String, val of: (SheetHour) -> Double) {
     Tide("tide", { it.tide ?: 0.0 }),
 }
 
-/** Somebody or something that comes and goes; never two of one [who]. [sheet] is null if it hangs among the cuts. */
+/** Somebody or something that comes and goes; never two of one [who]. [sheet] is null if it hangs among the cuts, if it moves by [turns], and if a dress only keeps the place of its [who]. */
 internal class Somebody(
-    val id: String, val who: String, val sheet: Laid?, val step: Int, val frame: Frame?, val ownInk: Boolean, val isOver: Boolean, val grows: Amount?, val whens: List<When>,
-)
+    val id: String, val who: String, val sheet: Laid?, val step: Int, val frame: Frame?, val ownInk: Boolean, val isOver: Boolean, val grows: Amount?, val whens: List<When>, val turns: Turns? = null,
+) {
+    /** Every picture of it. */
+    val sheets: List<Laid> = listOfNotNull(sheet) + turns?.all.orEmpty().mapNotNull { it.sheet }
+}
 
 /** A cast shadow, or one of the moon. [turn]: y, a, b: it leans with the moon's way. */
 internal class Shadow(val sheet: Laid, val ink: FloatArray, val sunFrom: Double, val sunTo: Double, val isMorning: Boolean?, val months: Set<Int>?, val of: String?, val isMoon: Boolean, val turn: FloatArray?)
