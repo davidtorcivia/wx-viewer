@@ -125,6 +125,10 @@ class CitiesTest {
         assertEquals("sf", at(37.442, -122.143)) // Palo Alto (43 km from SF)
         assertEquals("seattle", at(47.381, -122.235)) // Kent
         assertNull(at(47.253, -122.444)) // Tacoma, 41 km from Seattle, is a town of its own
+        assertEquals("dc", at(39.083, -77.153)) // Rockville
+        assertNull(at(39.290, -76.612)) // Baltimore, 56 km from Washington
+        assertEquals("nola", at(30.275, -89.781)) // Slidell
+        assertNull(at(30.451, -91.187)) // Baton Rouge
         for ((lat, lon) in listOf(39.95 to -75.17, 37.338 to -121.886, 51.5 to -.12, 33.6 to -83.2, 0.0 to 0.0, 90.0 to 0.0)) assertNull("$lat, $lon", at(lat, lon))
     }
 
