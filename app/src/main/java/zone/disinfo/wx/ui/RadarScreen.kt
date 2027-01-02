@@ -60,7 +60,6 @@ import kotlin.math.*
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -81,6 +80,7 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.data.asPreferences
 import zone.disinfo.wx.data.normalizeServerUrl
+import zone.disinfo.wx.map.MapLibrary
 
 private const val RADAR_LOG_TAG = "RadarScreen"
 
@@ -1456,7 +1456,7 @@ private fun NativeRadarMap(
     val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     val mapView =
         remember(context, session.key) {
-            MapLibre.getInstance(context)
+            MapLibrary.open(context)
             RadarMapCache.initialize(context)
             MapView(context).apply { onCreate(Bundle()) }
         }

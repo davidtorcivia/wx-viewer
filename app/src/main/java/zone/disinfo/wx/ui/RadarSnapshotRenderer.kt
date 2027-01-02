@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.maps.Style
 import org.maplibre.android.snapshotter.MapSnapshotter
+import zone.disinfo.wx.map.MapLibrary
 
 /**
  * MapLibre 11.8 loads inline JSON synchronously inside its native constructor, before nativePtr
@@ -47,6 +48,7 @@ internal suspend fun renderRadarSnapshot(
             styleFile = file
             file.writeText(styleJson)
         }
+        withContext(Dispatchers.Default) { MapLibrary.load() }
         val bitmap = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { continuation ->
                 val renderer =

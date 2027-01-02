@@ -30,13 +30,13 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.Style
 import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 
 /** Android disk + PNG + native GL + Compose integration; no JVM mocks or fabricated cache hits. */
 @RunWith(AndroidJUnit4::class)
@@ -149,7 +149,7 @@ class RadarOfflineIntegrationTest {
     @Test
     fun jsonOnlyNativeSnapshotRetainsMapFeaturesAndPersistsActualPixels() = runBlocking {
         DisplayCache.initialize(context)
-        withContext(Dispatchers.Main) { MapLibre.getInstance(context) }
+        withContext(Dispatchers.Main) { MapLibrary.open(context) }
         // Field snapshots can have no runtime image additions. This catches a late empty
         // bootstrap replacing the actual JSON scene, which the nowcast fixture cannot expose.
         for ((index, fill) in listOf("#f8bb08", "#48a9a6").withIndex()) {
@@ -176,7 +176,7 @@ class RadarOfflineIntegrationTest {
 
     @Test
     fun transparentNativeSnapshotCannotBecomeASavedMap() = runBlocking {
-        withContext(Dispatchers.Main) { MapLibre.getInstance(context) }
+        withContext(Dispatchers.Main) { MapLibrary.open(context) }
         val failure = runCatching {
             withTimeout(15_000) {
                 renderRadarSnapshot(context, 64, 64,

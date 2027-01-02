@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
@@ -21,6 +20,7 @@ import org.maplibre.android.style.sources.ImageSource
 import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.normalizeServerUrl
+import zone.disinfo.wx.map.MapLibrary
 
 /** Only explicit instrumentation seed phases call this; these fixtures never ship in the app. */
 internal suspend fun seedOfflineRadarViewport(server: String, place: Place): Long {
@@ -73,7 +73,7 @@ internal suspend fun nativeRadarFixtureSnapshot(
 ): Bitmap =
     withContext(Dispatchers.Main) {
         val bounds = image.bounds
-        MapLibre.getInstance(context)
+        MapLibrary.open(context)
         val stripped =
             withContext(Dispatchers.Default) {
                 radarSnapshotStyle(

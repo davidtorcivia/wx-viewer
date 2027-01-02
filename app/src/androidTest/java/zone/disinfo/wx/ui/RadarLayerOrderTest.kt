@@ -20,7 +20,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
@@ -32,6 +31,7 @@ import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import zone.disinfo.wx.MainActivity
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 
 /** Actual native symbol/road pixels, with no network style, font, or tile dependency. */
 @RunWith(AndroidJUnit4::class)
@@ -60,7 +60,7 @@ class RadarLayerOrderTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 try {
-                    MapLibre.getInstance(activity)
+                    MapLibrary.open(activity)
                     val view = MapView(activity)
                     mapView.set(view)
                     view.onCreate(Bundle())

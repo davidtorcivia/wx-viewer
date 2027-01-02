@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.offline.OfflineManager
 import zone.disinfo.wx.data.DisplayCache
+import zone.disinfo.wx.map.MapLibrary
 
 /** The only raster store is the same bounded DisplayCache used by the weather pages. */
 internal object RadarAssetCache {
@@ -170,6 +171,7 @@ internal object RadarMapCache {
     fun initialize(context: Context) {
         if (initialized) return
         initialized = true
+        MapLibrary.load()
         // SDK-managed HTTP-aware ambient cache only; never create/download offline regions.
         OfflineManager.getInstance(context).setMaximumAmbientCacheSize(32L * 1024 * 1024, null)
     }

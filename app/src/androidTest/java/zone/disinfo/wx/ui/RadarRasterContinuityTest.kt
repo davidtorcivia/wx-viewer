@@ -53,7 +53,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -66,6 +65,7 @@ import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.ThemeMode
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 
 /**
  * Real RadarScreen -> NativeRadarController -> MapLibre -> Android compositor regression.
@@ -364,6 +364,7 @@ class RadarRasterContinuityTest {
             val failure = AtomicReference<String>()
             action(phase)
             instrumentation.runOnMainSync {
+                MapLibrary.load()
                 OfflineManager.getInstance(context).clearAmbientCache(object : OfflineManager.FileSourceCallback {
                     override fun onSuccess() { cleared.set(true) }
                     override fun onError(message: String) { failure.set(message) }
@@ -387,7 +388,7 @@ class RadarRasterContinuityTest {
 
         try {
             instrumentation.runOnMainSync {
-                MapLibre.getInstance(context)
+                MapLibrary.open(context)
                 // Native may return a cached style before its revalidation response. Its
                 // unrelated source can therefore retain the preceding fixture's host.
                 // Rebind only this isolated fake-host namespace to the current transport;

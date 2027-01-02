@@ -37,12 +37,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 import zone.disinfo.wx.print.Drawn
 import zone.disinfo.wx.ui.RadarBounds
 import zone.disinfo.wx.ui.RadarGrid
@@ -200,7 +200,7 @@ class PaintDeviceTest {
         val map: MapView
         val stage: PaintStage
         init {
-            MapLibre.getInstance(activity)
+            MapLibrary.open(activity)
             map = MapView(activity, PaintStage.options(activity)).apply { onCreate(Bundle()) }
             stage = PaintStage(activity, map, { apart = true }) { state = it }
             activity.setContentView(FrameLayout(activity).apply {

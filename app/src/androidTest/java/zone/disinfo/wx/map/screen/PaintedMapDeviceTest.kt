@@ -68,6 +68,7 @@ import zone.disinfo.wx.data.Place
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.data.WeatherHttpClient
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 import zone.disinfo.wx.map.paint.PaintPlan
 
 /**
@@ -106,7 +107,7 @@ class PaintedMapDeviceTest {
         worlds[host] = storm
         answerHere()
         instrumentation.runOnMainSync {
-            MapLibre.getInstance(context)
+            MapLibrary.open(context)
             // The map asks its tiles from here too, whatever the phone thinks of its network.
             MapLibre.setConnected(true)
             HttpRequestUtil.setOkHttpClient(OkHttpClient.Builder().addInterceptor(Tiles(host, land)).build())

@@ -18,7 +18,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
@@ -32,6 +31,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.ImageSource
 import zone.disinfo.wx.MainActivity
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 
 /**
  * Device integration: actual data-PNG decode -> motion/projection -> Android Bitmap -> native
@@ -229,7 +229,7 @@ class RadarNowcastIntegrationTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 try {
-                    MapLibre.getInstance(activity)
+                    MapLibrary.open(activity)
                     val view = MapView(activity)
                     viewRef.set(view)
                     phase.set("waiting for map initialization")

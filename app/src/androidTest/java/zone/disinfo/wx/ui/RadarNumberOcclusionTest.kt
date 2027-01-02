@@ -28,7 +28,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -41,6 +40,7 @@ import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import zone.disinfo.wx.MainActivity
 import zone.disinfo.wx.deviceArtifactDirectory
+import zone.disinfo.wx.map.MapLibrary
 
 /**
  * Measured Android controls -> production envelope filter -> native projected symbol pixels.
@@ -80,7 +80,7 @@ class RadarNumberOcclusionTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 try {
-                    MapLibre.getInstance(activity)
+                    MapLibrary.open(activity)
                     val container = FrameLayout(activity)
                     val view = MapView(activity).also { viewRef.set(it) }
                     val control = TextView(activity).apply {

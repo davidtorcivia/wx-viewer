@@ -15,11 +15,11 @@ import zone.disinfo.wx.data.DisplayCache
 import zone.disinfo.wx.data.SettingsStore
 import zone.disinfo.wx.data.WeatherRepository
 import zone.disinfo.wx.diag.WxDiag
+import zone.disinfo.wx.map.MapLibrary
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.screen.MapOfferWarmCache
 import zone.disinfo.wx.sheet.Sheets
 import zone.disinfo.wx.sheet.press.SheetGrain
-import zone.disinfo.wx.ui.RadarMapCache
 import zone.disinfo.wx.ui.city.Numeral
 import zone.disinfo.wx.ui.city.PaperFibres
 import zone.disinfo.wx.ui.city.SeenPictures
@@ -72,7 +72,8 @@ class WxApplication : Application(), Configuration.Provider {
             launch { runCatching { AssetStock(app).prepare() } }
             launch { runCatching { SheetGrain.prepare(app) } }
             launch { runCatching { LandStyle.read(app) } }
-            launch { runCatching { RadarMapCache.initialize(app) } }
+            // Only the library: the map sets up its store itself, on the main thread, when it opens.
+            launch { runCatching { MapLibrary.load() } }
             if (settings != null) {
                 val active = settings.currentPlace?.takeIf { settings.locationEnabled }
                     ?: settings.places.firstOrNull()

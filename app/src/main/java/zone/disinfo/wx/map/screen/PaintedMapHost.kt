@@ -33,7 +33,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdate
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -52,6 +51,7 @@ import zone.disinfo.wx.data.TemperatureUnit
 import zone.disinfo.wx.data.UnitPreferences
 import zone.disinfo.wx.diag.WxDiag
 import zone.disinfo.wx.location.isSamePlace
+import zone.disinfo.wx.map.MapLibrary
 import zone.disinfo.wx.map.land.LandStyle
 import zone.disinfo.wx.map.paint.AirInks
 import zone.disinfo.wx.map.paint.CloudSheet
@@ -305,7 +305,7 @@ internal class PaintedMapHost(
     private var stirred = SystemClock.uptimeMillis()
 
     init {
-        MapLibre.getInstance(context)
+        MapLibrary.open(context)
         RadarMapCache.initialize(context)
         map = MapView(context, PaintStage.options(context)).apply { onCreate(Bundle()) }
         stage = PaintStage(context, map, { apart = true; dress() }) { paint = it }
