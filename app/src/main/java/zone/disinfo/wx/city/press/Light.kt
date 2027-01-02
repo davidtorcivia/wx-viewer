@@ -328,7 +328,7 @@ internal class CityLight(private val numbers: CityNumbers) {
         val top = tone.sky(0)
         return Light(
             hour, wish?.clock ?: hours.clock(hour), named[name].like, tone, air, d, sun(c, sunlight), soft(.25, .7, tone[Tone.Part.lamp]),
-            numbers.story.lamps?.let { lampsBy(it, c) } ?: soft(.25, .7, tone[Tone.Part.lamp]),
+            numbers.story.lamps?.let { lampsBy(lampHours(it, numbers.story.lampsSet, sunlight), c) } ?: soft(.25, .7, tone[Tone.Part.lamp]),
             moonUp, clamp((up - night.from) / (night.to - night.from)), night.age,
             wish?.let { Beacon.of(it.weather) } ?: Beacon.ahead(hours.spells, hour),
             // It is wiped from the edge down: the place names stand on it in pale letters. In fog there is none.
@@ -406,6 +406,19 @@ internal class CityLight(private val numbers: CityNumbers) {
 
         /** How far the colours have gone over where the light has gone the part [f] of its way. A light that stands has its own colours wholly. */
         private fun turn(f: Double) = soft(.28, .72, f)
+
+        /**
+         * [times] on the day of [sun], if they were written for a sunset at [set]: whatever comes on from noon to midnight comes on as much earlier or later as the sun sets. Who puts a light on
+         * in the morning, or out, goes by the clock. A dusk after its off leaves that lamp dark. Where the sun does not set they are as written.
+         */
+        fun lampHours(times: List<Double>, set: Double?, sun: DayLight): List<Double> {
+            val by = if (set == null || !sun.ends) 0.0 else sun.sunset - set
+            if (by == 0.0) return times
+            return times.chunked(2).flatMap { (on, off) ->
+                val end = if (off < on) off + 24 else off
+                if (on < 12 || on >= 24) listOf(on, off) else if (on + by < end) listOf(on + by, end) else emptyList()
+            }
+        }
 
         /** How far lamps are on that come on and go off by the clock: [times] is on, off, on, off. */
         fun lampsBy(times: List<Double>, c: Double): Double {

@@ -267,6 +267,7 @@ internal class CityNumbers(
             val people = if (o.has("people")) o.list("people", 0..MAX_PEOPLE).map(::person) else emptyList()
             val lamps = if (o.has("lamps")) o.row("lamps").all(2..32) else null
             if (lamps != null && (lamps.size % 2 != 0 || lamps.any { it !in 0.0..48.0 })) o.wrong("lamps")
+            val lampsSet = o.realOr("lampsSet", 12.0..24.0)
             val lies = o.oneOr("lies")?.let { LiesFacts(it.wordsOr("on").orEmpty(), it.way("at", 1..1)) }
             val windows = o.oneOr("windows")?.let { w -> w.names().also { if (it.size > MAX_PANES) o.wrong("windows") }.associateWith { window(w.rowOf(it, 1..MAX_SPANS + 2)) } }.orEmpty()
             return Story(
@@ -283,6 +284,7 @@ internal class CityNumbers(
                     )
                 },
                 if (o.has("stars")) o.rows("stars", 0..Int.MAX_VALUE).take(PressFrame.STARS).map { r -> r.all(3..4).let { if (it.size == 4) it else it + 1.0 } } else emptyList(),
+                lampsSet,
             )
         }
 
@@ -487,6 +489,8 @@ internal class Story(
     val steam: SteamFacts? = null,
     /** Stars that the city has cut itself: x, y, radius, how bright. None: they are strewn. */
     val stars: List<List<Double>> = emptyList(),
+    /** The sunset for which [lamps] was written: see [CityLight.lampHours]. Null: they know the clock alone. */
+    val lampsSet: Double? = null,
 )
 
 /** The low sun in a wet street: hour, x at the horizon and how much; its lean and its colour. */

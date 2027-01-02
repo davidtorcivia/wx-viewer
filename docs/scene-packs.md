@@ -83,6 +83,11 @@ A city may say in its pack on which days of the year its leaves are out, turn, a
 the page (`Hours.day`), so nothing turns under the finger. Without a day, or for a city that says nothing, all is as drawn; the small finished pictures always are. A colour that one of the city's lights names for such an ink was said of the city as drawn: it goes as far from there as the rule of that light carries the season. An app from before passes both words over. It is not `leaves`, by which Boston's leaves turn, fall and lie about. `SeasonTest` holds it against the
 web press on five days of the year.
 
+## Lamps that know the dusk
+
+`lamps` in a story are hours of the clock: on, off, on, off. With `lampsSet` beside them, the sunset for which they were written, whatever comes on from noon to midnight comes on as much earlier or later as the sun of the day sets. Who puts a light on in the morning, or out, goes by the clock.
+Without the word, or where the sun does not set, they are as written. `LampHoursTest` holds it against the web press.
+
 ## A dress: a holiday over a city
 
 A dress is a small file in the same box, kind `dress`, that lies over one pack and names it by its checksum (`over`). It brings figures and inks of its own and says who of the usual company is away: in the hours of `quiet` everybody
