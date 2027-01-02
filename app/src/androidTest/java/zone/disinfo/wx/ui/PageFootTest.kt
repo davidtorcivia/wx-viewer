@@ -1,4 +1,4 @@
-package zone.disinfo.wx.ui.city
+package zone.disinfo.wx.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +16,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import zone.disinfo.wx.ui.city.PageLie
+import zone.disinfo.wx.ui.city.PagesRow
 
 /** The signs at the foot of a page, under a finger. */
 @RunWith(AndroidJUnit4::class)
