@@ -18,5 +18,5 @@
   {"city": "river", "name": "The river", "kind": "river", "version": 2, "engine": 1, "format": 1, "bytes": 893471, "sha256": "b01476d4e3778fd4e256762c494abee182507e5e2eb6004d3ed292101fd712fd"},
   {"city": "sandiego", "name": "San Diego", "kind": "kit", "version": 8, "engine": 4, "format": 1, "bytes": 798320, "sha256": "bc541c97079247d04edf2a42427a80286020b8c510afca2fdab2c1e243cd4f30", "lat": 32.72, "lon": -117.16, "km": 55.0},
   {"city": "seattle", "name": "Seattle", "kind": "kit", "version": 7, "engine": 4, "format": 1, "bytes": 576620, "sha256": "97ecf3d11aab62e6a62fef8cf8ebc73187bce16699b375f1796dc46ddb7f4806", "lat": 47.61, "lon": -122.33, "km": 35.0},
-  {"city": "sf", "name": "San Francisco", "kind": "kit", "version": 3, "engine": 4, "format": 1, "bytes": 513959, "sha256": "566aca6cb2bc77fb3ee32a14787a0a5386ff0917bdda661c8a16b102e340aa20", "lat": 37.76, "lon": -122.42, "km": 50.0}
+  {"city": "sf", "name": "San Francisco", "kind": "kit", "version": 4, "engine": 4, "format": 1, "bytes": 515098, "sha256": "fb934bbc9f1a48378debec2af2f11bb79aabc91377feeac506796c144f1ca40b", "lat": 37.76, "lon": -122.42, "km": 50.0}
 ]}
