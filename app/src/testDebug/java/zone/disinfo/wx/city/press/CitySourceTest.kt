@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,10 +21,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import zone.disinfo.wx.city.CityPack
 import zone.disinfo.wx.city.CityStore
+import zone.disinfo.wx.city.PackKit
 import zone.disinfo.wx.city.PackRefused
 import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.print.ChipRefused
 import zone.disinfo.wx.print.Moves
+import zone.disinfo.wx.print.PackScene
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.print.SceneSource
 
@@ -83,10 +86,10 @@ class CitySourceTest {
     private val proving = File("src/androidTest/assets/press/proving.pack").readBytes()
 
     /** The proving city, with whatever [file] is in the wardrobe, on a day that is kept. */
-    private fun kept(file: ByteArray, refused: ArrayList<Refusal>): SceneSource {
-        val told = { n: CityNumbers -> CityForecast(Hours.of(18.0, List(48) { HourSky(Weather.Clear, .7, null, 60.0) }, listOf(DayLight(n.city.sunrise, n.city.sunset)), dressed = { true })) }
+    private fun kept(file: ByteArray, refused: MutableList<Refusal>, read: () -> CityPack = { CityPack.open(file, CityStore.sha256(file)) }): SceneSource {
+        val told = { n: CityNumbers -> CityForecast(Hours.of(18.0, List(48) { HourSky(Weather.Clear, .7, null, 60.0) }, listOf(DayLight(n.city.sunrise, n.city.sunset)), dressed = { refused.isEmpty() })) }
         val wardrobe = object : Wardrobe {
-            override fun dress(over: CityPack) = CityPack.open(file, CityStore.sha256(file))
+            override fun dress(over: CityPack) = read()
             override fun refused(why: PackRefused) { refused += why.why }
         }
         return checkNotNull(CityEngine(page, temporary.root, stock, told, pictures, ::workers, wardrobe).scene(CityPack.open(proving, CityStore.sha256(proving)))).also { open += it }
@@ -123,6 +126,57 @@ class CitySourceTest {
         assertEquals(listOf(Refusal.Checksum), refused)
         assertEquals(listOf("plant0"), there())
         assertNull(page.view!!.numbers.dress)
+    }
+
+    private fun spoilt(change: (JSONObject, ByteArray) -> ByteArray) = PackKit.spoilt(checkNotNull(javaClass.getResourceAsStream("/dress-proving.dress")).readBytes(), change)
+
+    /** Nobody can tell a broken dress from a broken city but whoever reads it. If the city were blamed, its pack would be thrown away and the place would be without its page for a day. */
+    @Test
+    fun aDressThatIsBrokenInAnyOfItsPartsIsRefusedAndNeverTheCity() {
+        page.measure = window()
+        val whole = spoilt { _, b -> b }
+        val parts = PackKit.sections(PackKit.table(whole))
+        val evening = setOf("people.lantern.post", "people.lantern.walk")
+        val broken = LinkedHashMap<String, Pair<ByteArray, Boolean>>()
+        for (part in parts) {
+            val id = part.getString("id")
+            // What is not asked for this evening is not read, so nobody hears of it.
+            val isRead = part.getString("type") == "text" || PackKit.blocks(part).any { it in evening }
+            for (must in 0..1) broken["$id ends too soon, must $must"] = spoilt { p, b -> if (p["id"] == id) b.copyOf(6).also { p.put("must", must) } else b } to isRead
+            for (block in PackKit.blocks(part)) broken["$block is of another width"] = spoilt { p, b ->
+                b.also { p.optJSONArray("sheets")?.let { s -> List(s.length(), s::getJSONObject) }.orEmpty().filter { it.getString("n").substringBefore('/') == block }.forEach { it.put("w", it.getInt("w") + 1) } }
+            } to true
+        }
+        assertTrue("words and blocks: ${broken.keys}", broken.size >= 6)
+        for ((what, it) in broken + ("whole" to (whole to false))) {
+            val (file, isHeard) = it
+            val refused = java.util.concurrent.CopyOnWriteArrayList<Refusal>()
+            val blamed = ArrayList<Refusal>()
+            val scene = PackScene(kept(file, refused)) { e -> blamed += e.why }
+            val press = scene.press({ it.run() }) { woken++ }
+            press.open()
+            val end = System.nanoTime() + 60_000_000_000
+            var prints = 0
+            while (prints < 60 || isHeard && refused.isEmpty()) {
+                press.work()
+                if (press.printBetween(0f, prints.toDouble(), 824, 1450)) prints++
+                check(System.nanoTime() < end) { "$what: $prints prints, ${refused.size} refusals" }
+            }
+            assertEquals("$what: the city is blamed", emptyList<Refusal>(), blamed)
+            if (isHeard) assertEquals("$what: and the page is as on any day", listOf("plant0"), there())
+            else assertEquals(what, listOf("lantern.post", "lantern.walk"), there().sorted())
+            if (!isHeard) assertEquals(what, emptyList<Refusal>(), refused)
+            scene.close()
+        }
+    }
+
+    @Test
+    fun aPhoneThatIsShortOfMemoryHasFoundNothingWrongWithTheDress() {
+        page.measure = window()
+        val refused = ArrayList<Refusal>()
+        kept(ByteArray(0), refused) { throw OutOfMemoryError("no room") }.press({ it.run() }) { woken++ }.run { open(); whole() }
+        assertEquals(listOf(Refusal.Big), refused)
+        assertEquals(listOf("plant0"), there())
     }
 
     private fun window(width: Double = 412.0, height: Double = 725.0, foot: Double = height - 120) = CityPage.Measure { _, _ -> PressWindow(width, height, 2.0, 172.0, 46.0, foot, 1.612, 78.88) }

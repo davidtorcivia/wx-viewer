@@ -141,7 +141,7 @@ class SheetSourceTest {
     @Test
     fun aKeptHourWearsTheDressAfterTheFirstPicture() {
         val kit = SheetKit().apply { picture(20, 20, 0xff4020ff.toInt()) }
-        val dress = kit.file(SheetKit.json("""{"kind":"dress","land":"sample","day":"fourth","over":{"id":"sample","sha256":"sha"},"months":[7],"company":[{"id":"fourth.man","who":"woman","part":13,"at":[100,300,200,200],"step":3,"tint":0,"over":1}]}"""))
+        val dress = kit.file(fourth)
         var asked = 0
         val refused = ArrayList<Refusal>()
         // The days on the wall are made by another worker meanwhile.
@@ -170,6 +170,50 @@ class SheetSourceTest {
         broken.dot(0f)
         assertNotEquals("one that cannot be worn is none", "ff4020", broken.dot(1f))
         assertEquals("and whoever keeps it hears of it once", 1, refused.size)
+    }
+
+    private val fourth = SheetKit.json("""{"kind":"dress","land":"sample","day":"fourth","over":{"id":"sample","sha256":"sha"},"months":[7],"company":[{"id":"fourth.man","who":"woman","part":13,"at":[100,300,200,200],"step":3,"tint":0,"over":1}]}""")
+
+    /** Its table is sound, and only when it is printed does it show that a picture is not. The land must not be blamed, and the dress must hear of it. */
+    @Test
+    fun aDressWithABrokenPictureIsRefusedWhenAFinishedPictureIsMade() {
+        val dress = SheetKit().apply { picture(20, 20, 0xff4020ff.toInt()) }.file(fourth) { getJSONArray("parts").getJSONObject(0).put("len", 39) }
+        val refused = ArrayList<Refusal>()
+        val blamed = ArrayList<Refusal>()
+        val s = SheetSource("sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, pictures, dress = { SheetDress("", { synchronized(refused) { refused += it.why } }) { dress } }, kept = { { true } }).also { open += it }
+        val scene = zone.disinfo.wx.print.PackScene(s) { blamed += it.why }
+        page.measure = window()
+        for (h in 0..3) assertNotNull(scene.still(scene.still(h.toFloat())))
+        assertEquals(listOf(Refusal.Damaged), synchronized(refused) { refused.toList() })
+        assertEquals(emptyList<Refusal>(), blamed)
+    }
+
+    /** The prints of the days stay on the page when a new forecast comes. They must know what was worn, or a dress that is switched off hangs there until tomorrow. */
+    @Test
+    fun aDayIsHungAgainWhenItsDressGoesOrComes() {
+        val dress = SheetKit().apply { picture(20, 20, 0xff4020ff.toInt()) }.file(fourth)
+        var isOn = true
+        // The day at the end of the page is not kept, so its print need not change.
+        val s = SheetSource("sample", 40.0, { SheetKit.open(SheetKit.sample()) }, page, { told() }, pictures, dress = { SheetDress("d1", { throw it }) { dress } }, kept = { { h -> isOn && h < 46 } }).also { open += it }
+        page.measure = window()
+        val press = s.press({ it.run() }) {}
+        press.open()
+        press.whole()
+        fun worn(day: Long) = page.prints[day]?.look?.dress
+        fun both(day: Long) = page.prints[day]?.look?.copy(dress = null)
+        until("the days are not dressed: ${page.prints.mapValues { it.value.look.dress }}") { page.prints.size == 3 && worn(20_000) == "d1" && worn(20_001) == "d1" }
+        assertNull(worn(DayAt.EVE))
+        val before = page.prints.toMap()
+        isOn = false
+        page.forecast = told()
+        press.whole(1f)
+        until("the dress still hangs there") { worn(20_000) == null && worn(20_001) == null }
+        assertEquals("nothing else is other than it was", before.getValue(20_000).look.copy(dress = null), both(20_000))
+        assertSame(before[DayAt.EVE], page.prints[DayAt.EVE])
+        isOn = true
+        page.forecast = told()
+        press.whole(2f)
+        until("it does not come back") { worn(20_000) == "d1" && worn(20_001) == "d1" }
     }
 
     /** What the letters ask of the first hour is read before the page has the land, and that of every other hour by a worker soon after, with a press or without one: the page itself never waits for it. */

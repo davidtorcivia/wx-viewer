@@ -73,6 +73,9 @@ internal class PlaneShelf(private val pack: CityPack, private val numbers: CityN
 
     override fun figure(figure: Int): PressBlock? = notNeeded(FIGURE + numbers.figures[figure].name)
 
+    /** The same, but it says so if there should be one and the pack cannot give it. */
+    fun sure(figure: Int): PressBlock? = (FIGURE + numbers.figures[figure].name).let { if (it in partOf) block(it) else null }
+
     /** The city goes on without somebody, or a cloud, that only comes in some weather: null if the pack cannot give it and does not say that it must. */
     private fun notNeeded(name: String): PressBlock? {
         val part = partOf[name] ?: return null

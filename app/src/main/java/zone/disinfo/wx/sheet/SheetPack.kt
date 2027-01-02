@@ -54,6 +54,9 @@ internal interface SheetPack : AutoCloseable {
     /** Reads the dress, if there is one, so that [still] wears it too; the press does it by itself. True if it can be worn. For a worker, and only when a picture stands already. A [zone.disinfo.wx.city.PackRefused] comes once. */
     fun dressed(): Boolean = false
 
+    /** Takes the dress off for good, for a picture that could not be made with it can be made without. [why] goes to whoever gave it. */
+    fun undress(why: zone.disinfo.wx.city.PackRefused) {}
+
     /** Reads what [inks] and [front] ask for at this hour, a few hundredths of a second for each light. For a worker. */
     fun ready(state: SheetState, place: SheetPlace)
 

@@ -22,7 +22,11 @@ internal class DayAt(val day: Long, val noon: Int) {
 }
 
 /** What makes two prints of a day the same picture. */
-internal data class DayLook(val weather: Weather, val amount: Double, val wind: Double, val clock: Double, val rise: Double, val set: Double, val folk: List<Int>, val lay: List<Float>)
+internal data class DayLook(
+    val weather: Weather, val amount: Double, val wind: Double, val clock: Double, val rise: Double, val set: Double, val folk: List<Int>, val lay: List<Float>,
+    /** The checksum of what is worn then. Who is there does not tell it: a dress may bring nothing but things, or only take some away. */
+    val dress: String? = null,
+)
 
 /** A day and the [hour] of the axis at which it is printed. */
 internal class CityDay(val day: Long, val hour: Int, val look: DayLook)
@@ -85,6 +89,7 @@ internal object CityDays {
         return DayLook(
             air.weather, listOf(air.few, air.lid, air.fog, air.rain, air.drizzle, air.fall, air.lie, air.wet).fold(0.0) { a, b -> a * 7 + (b * 100).roundToInt() }, air.wind, hours.clock(h), sun.sunrise, sun.sunset,
             folk(CityCast(numbers), hours, company, hour), listOf(lay.width.toFloat(), lay.height.toFloat(), lay.x0, lay.y0, lay.dots),
+            numbers.dress?.sha256?.takeIf { hours.isDressed(h) },
         )
     }
 

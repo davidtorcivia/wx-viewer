@@ -45,7 +45,7 @@ internal class CityNumbers(
             if (place == places.size) places += dress.inks[i]
             else shares.getOrPut(place) { ArrayList() } += Worn.Guest(dress.inks[i], dress.printed[i].mapTo(HashSet()) { figures.size + it })
         }
-        return with(places, figures + dress.figures, flats, Worn(dress.day, dress.quiet, dress.stay, dress.gone, dress.people, figures.size, shares))
+        return with(places, figures + dress.figures, flats, Worn(dress.day, dress.quiet, dress.stay, dress.gone, dress.people, figures.size, shares, dress.pack.sha256))
     }
 
     /** For a shelf on which nothing else lies. */

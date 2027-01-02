@@ -48,6 +48,8 @@ internal class CityMind(
     private var paletteTurn = 0
     /** What the palette holds now. */
     private var laid: Light? = null
+    /** Whether that was a kept hour. It may change while the light stays, when the dress is switched off. */
+    private var laidDressed = false
     private var laidTop = 0.0
     private var laidSlide = 1.0
     private var laidBeacon = 0.0
@@ -503,10 +505,12 @@ internal class CityMind(
         val beacon = beaconOn(before, step, moving)
         val beaconBehind = if (behind == null) 0.0 else beaconOn(behind, step, moving)
         val slides = facts.moves && slide != laidSlide
-        val isNew = a !== laid || slides || skyTop != laidTop || beacon != laidBeacon || beaconBehind != laidBeaconBehind
+        val isDressed = seats.isNotEmpty() && hours.isDressed(a.hour)
+        val isNew = a !== laid || isDressed != laidDressed || slides || skyTop != laidTop || beacon != laidBeacon || beaconBehind != laidBeaconBehind
         if (isNew) {
             val first = laid == null
             laid = a
+            laidDressed = isDressed
             laidTop = skyTop
             laidBeacon = beacon
             laidBeaconBehind = beaconBehind

@@ -13,6 +13,7 @@ import zone.disinfo.wx.city.Refusal
 import zone.disinfo.wx.city.press.Grey
 import zone.disinfo.wx.city.press.Pixels
 import zone.disinfo.wx.city.press.ProgramShelf
+import zone.disinfo.wx.city.press.ofDress
 import zone.disinfo.wx.print.ScenePress
 import zone.disinfo.wx.sheet.SheetDress
 import zone.disinfo.wx.sheet.SheetFraming
@@ -53,10 +54,10 @@ internal class SheetFile(file: ByteArray, private val store: Int, val parts: Lis
     /** The same for its parts: some may still be asked for after it has been taken off. */
     @Volatile private var laid: Robe? = null
 
-    /** A picture of it is broken: the land goes on as on any day. */
-    fun undress() {
+    /** A picture of it cannot be had: the land goes on as on any day. [why] is handed on as it is, for a phone that was short of memory has found nothing wrong with the dress. */
+    override fun undress(why: PackRefused) {
         robe = null
-        worn?.refused(PackRefused(Refusal.Damaged, "a picture of the dress of $land"))
+        worn?.refused(why)
         worn = null
     }
 
@@ -78,7 +79,7 @@ internal class SheetFile(file: ByteArray, private val store: Int, val parts: Lis
         given = null
         open()
         robe = try {
-            SheetReader.dress(dress.read(), this).also { laid = it }
+            ofDress { SheetReader.dress(dress.read(), this) }.also { laid = it }
         } catch (e: PackRefused) {
             dress.refused(e)
             throw e

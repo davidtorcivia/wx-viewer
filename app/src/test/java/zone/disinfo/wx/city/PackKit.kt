@@ -75,6 +75,23 @@ internal object PackKit {
         return JSONObject(String(raw))
     }
 
+    fun sections(table: JSONObject): List<JSONObject> = table.getJSONArray("sections").let { List(it.length(), it::getJSONObject) }
+
+    /** The blocks that lie in this part of a table. */
+    fun blocks(part: JSONObject): Set<String> = part.optJSONArray("sheets")?.let { s -> List(s.length()) { s.getJSONObject(it).getString("n").substringBefore('/') } }.orEmpty().toSet()
+
+    /** The same pack with other parts in it: [change] is given the line of each and its bytes. Lengths and checksums are right again, as they are when somebody has built a broken one with a whole kit. */
+    fun spoilt(file: ByteArray, change: (JSONObject, ByteArray) -> ByteArray): ByteArray {
+        val (table, body) = table(file) to body(file)
+        var all = ByteArray(0)
+        for (p in sections(table)) {
+            val bytes = change(p, body.copyOfRange(p.getInt("at"), p.getInt("at") + p.getInt("len")))
+            p.put("at", all.size).put("len", bytes.size).put("crc", crc(bytes))
+            all += bytes
+        }
+        return file(table.toString(), all)
+    }
+
     class Piece(val id: String, val type: String, val bytes: ByteArray, val more: JSONObject.() -> Unit = {})
 
     fun words(id: String, text: String) = Piece(id, "text", squeeze(text.toByteArray())) { put("n", text.toByteArray().size) }
