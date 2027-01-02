@@ -56,11 +56,11 @@ class ManualRefreshLifecycleE2eTest {
     private val server = "https://wx-refresh-lifecycle-e2e.invalid"
     private val otherServer = "https://wx-refresh-lifecycle-other-e2e.invalid"
     private val current = Place("here", "Current location", PUEBLO_LAT, PUEBLO_LON, true, System.currentTimeMillis() - 60_000)
-    /** It and [angeles] have the picture of a city, [current] and [denver] that of a land. */
+    /** It and [angeles] have the picture of a city, [current] and [bozeman] that of a land. */
     private val boston = Place("refresh-boston", "Boston", BOSTON_LAT, BOSTON_LON)
-    private val denver = Place("refresh-denver", "Denver", DENVER_LAT, DENVER_LON)
+    private val bozeman = Place("refresh-bozeman", "Bozeman", BOZEMAN_LAT, BOZEMAN_LON)
     private val angeles = Place("refresh-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON)
-    private val places = listOf(current, boston, denver, angeles)
+    private val places = listOf(current, boston, bozeman, angeles)
     private val savedPayloads = linkedMapOf<Pair<String, String>, CachedPayload?>()
     private val savedLegacy = linkedMapOf<String, String?>()
     private var originalPlumes: Map<String, *> = emptyMap<String, Any>()
@@ -110,7 +110,7 @@ class ManualRefreshLifecycleE2eTest {
         SettingsStore(context).save(
             AppSettings(
                 serverUrl = server,
-                places = listOf(boston, denver, angeles),
+                places = listOf(boston, bozeman, angeles),
                 currentPlace = current,
                 locationEnabled = true,
             )
@@ -237,7 +237,7 @@ class ManualRefreshLifecycleE2eTest {
 
     @Test
     fun placeAndServerChangesCancelOldRefreshesAndKeepOnlyFinalTargetData() =
-        changePlaceAndServer(current, denver)
+        changePlaceAndServer(current, bozeman)
 
     @Test
     fun placeAndServerChangesKeepOnlyFinalTargetDataOnThePageOfACity() =
@@ -249,7 +249,7 @@ class ManualRefreshLifecycleE2eTest {
 
     @Test
     fun fromACityToALandPlaceAndServerChangesKeepOnlyFinalTargetData() =
-        changePlaceAndServer(boston, denver)
+        changePlaceAndServer(boston, bozeman)
 
     /** With a refresh of [from] on its way to [to], and with one of that on its way to the other server. */
     private fun changePlaceAndServer(from: Place, to: Place) {

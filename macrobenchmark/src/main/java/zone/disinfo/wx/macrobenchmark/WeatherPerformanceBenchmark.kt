@@ -180,7 +180,7 @@ class WeatherPerformanceBenchmark {
             start("zone.disinfo.wx.benchmark.BenchmarkFixtureActivity")
             awaitObject(By.text("Benchmark fixture ready"))
             start("zone.disinfo.wx.MainActivity")
-            hero("Denver", "68°")
+            hero("Bozeman", "68°")
             pages.openPlainRadar()
             awaitObject(By.desc("Radar frame time"))
             pages.openTab("Plumes")
@@ -190,7 +190,7 @@ class WeatherPerformanceBenchmark {
             awaitObject(By.text("Close")).click()
             until("the charts to be gone") { !device.hasObject(By.text("REFS")) }
             pages.openTab("Weather")
-            hero("Denver", "68°")
+            hero("Bozeman", "68°")
             awaitObject(By.desc("Settings")).click()
             openTemperature()
             choose("Celsius")
@@ -199,9 +199,9 @@ class WeatherPerformanceBenchmark {
             awaitObject(By.text("Close")).click()
             device.executeShellCommand("am force-stop $target")
             start("zone.disinfo.wx.MainActivity")
-            hero("Denver", "20°")
+            hero("Bozeman", "20°")
             awaitObject(By.desc("Settings")).click()
-            awaitObject(By.textStartsWith("It is 20°C in Denver"))
+            awaitObject(By.textStartsWith("It is 20°C in Bozeman"))
             awaitObject(By.text("The page turns dark always."))
             openTemperature()
             chosen("Celsius")
@@ -282,7 +282,7 @@ class WeatherPerformanceBenchmark {
 
     /** The loading shell says no degrees, so it is no result. */
     private fun awaitLoadedHero() =
-        until("the cached 68-degree hero of Denver") { pages.saysNow("Denver", "68°") }
+        until("the cached 68-degree hero of Bozeman") { pages.saysNow("Bozeman", "68°") }
 
     private fun awaitObject(selector: BySelector, matches: (UiObject2) -> Boolean = { true }): UiObject2 {
         var found: UiObject2? = null
@@ -295,7 +295,7 @@ class WeatherPerformanceBenchmark {
 
     /** One stroke over the picture, held before it lifts, so that it is a stroke and not a throw. The hour must change with it. */
     private fun turnHours(forward: Boolean) {
-        val before = pages.weatherOf("Denver")
+        val before = pages.weatherOf("Bozeman")
         val y = (device.displayHeight * .45).toInt()
         val right = Point((device.displayWidth * .85).toInt(), y)
         val left = Point((device.displayWidth * .15).toInt(), y)
@@ -305,7 +305,7 @@ class WeatherPerformanceBenchmark {
         }
         var last: String? = null
         until("another hour than \"$before\", and at rest, after a stroke") {
-            val now = pages.weatherOf("Denver")
+            val now = pages.weatherOf("Bozeman")
             (now != null && now != before && now == last).also { last = now }
         }
     }

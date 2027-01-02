@@ -75,7 +75,7 @@ class CurrentPlaceIntegrationTest {
         assertFalse(model.state.locating)
 
         model.setLocating(true)
-        model.locationReceived(39.7392, -104.9903, measuredAt + 2)
+        model.locationReceived(45.6770, -111.0429, measuredAt + 2)
         assertEquals("Current location", model.state.place!!.name)
         assertNull(model.state.forecast)
         assertTrue(model.state.loading)
@@ -84,9 +84,9 @@ class CurrentPlaceIntegrationTest {
     @Test
     fun aQuietFixNeverLeavesThePlaceBeingReadOrTurnsLocationBackOn() = onMain {
         model.selectPlace("b")
-        model.locationRefreshed(39.7392, -104.9903, measuredAt + 1)
+        model.locationRefreshed(45.6770, -111.0429, measuredAt + 1)
         assertEquals("b", model.state.place!!.id)
-        assertEquals(39.7392, store.load().currentPlace!!.lat, 0.0)
+        assertEquals(45.6770, store.load().currentPlace!!.lat, 0.0)
 
         model.setLocating(true)
         model.disableLocation()

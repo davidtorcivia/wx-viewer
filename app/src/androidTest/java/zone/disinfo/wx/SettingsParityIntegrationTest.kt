@@ -62,10 +62,10 @@ class SettingsParityIntegrationTest {
                 serverUrl = "https://wx-settings-e2e.invalid",
                 places =
                     listOf(
-                        Place("denver", "Denver, CO", DENVER_LAT, DENVER_LON),
+                        Place("bozeman", "Bozeman, MT", BOZEMAN_LAT, BOZEMAN_LON),
                         Place("pueblo", "Pueblo, CO", PUEBLO_LAT, PUEBLO_LON),
                     ),
-                alerts = AlertSettings(enabled = alertsOn, enabledPlaceIds = setOf("denver", "pueblo")),
+                alerts = AlertSettings(enabled = alertsOn, enabledPlaceIds = setOf("bozeman", "pueblo")),
             )
         )
         scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -150,11 +150,11 @@ class SettingsParityIntegrationTest {
         compose.onNodeWithTag("confirm_rename_place").performClick()
         assertEquals("Home", store.load().places.last().name)
         compose.onNodeWithTag("move_up_pueblo").performScrollTo().performClick()
-        assertEquals(listOf("pueblo", "denver"), store.load().places.map { it.id })
-        assertEquals(setOf("denver", "pueblo"), store.load().alerts.enabledPlaceIds)
+        assertEquals(listOf("pueblo", "bozeman"), store.load().places.map { it.id })
+        assertEquals(setOf("bozeman", "pueblo"), store.load().alerts.enabledPlaceIds)
         compose.onNodeWithTag("sheet_done").performClick()
-        manage("denver")
-        compose.onNodeWithTag("remove_denver").performScrollTo().performClick()
+        manage("bozeman")
+        compose.onNodeWithTag("remove_bozeman").performScrollTo().performClick()
         assertEquals(listOf("pueblo"), store.load().places.map { it.id })
         assertEquals(setOf("pueblo"), store.load().alerts.enabledPlaceIds)
         assertFalse(store.load().alerts.enabled)
@@ -164,9 +164,9 @@ class SettingsParityIntegrationTest {
     fun undoRestoresPlaceOrderAndAlertChoiceUntilSomethingElseChanges() {
         val before = store.load()
         openWall()
-        manage("denver")
-        compose.onNodeWithTag("remove_denver").performScrollTo().performClick()
-        compose.onNodeWithText("Removed Denver").assertExists()
+        manage("bozeman")
+        compose.onNodeWithTag("remove_bozeman").performScrollTo().performClick()
+        compose.onNodeWithText("Removed Bozeman").assertExists()
         assertEquals(listOf("pueblo"), store.load().places.map { it.id })
         compose.onNodeWithTag("undo_remove_place").performScrollTo().performClick()
         assertEquals(before.places, store.load().places)
@@ -176,8 +176,8 @@ class SettingsParityIntegrationTest {
         manage("pueblo")
         compose.onNodeWithTag("remove_pueblo").performScrollTo().performClick()
         compose.onNodeWithTag("removed_place").assertExists()
-        manage("denver")
-        compose.onNodeWithTag("rename_denver").performClick()
+        manage("bozeman")
+        compose.onNodeWithTag("rename_bozeman").performClick()
         compose.onNodeWithTag("rename_place_name").performTextReplacement("Home")
         compose.onNodeWithTag("confirm_rename_place").performClick()
         compose.onNodeWithTag("removed_place").assertDoesNotExist()

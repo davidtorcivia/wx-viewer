@@ -19,7 +19,7 @@ class CurrentPlaceTest {
         assertEquals("Hoboken, New Jersey", nearby.name)
         assertEquals(40.7501, nearby.lat, 0.0)
         assertEquals(2_000, nearby.updatedAt)
-        assertEquals(UNNAMED_CURRENT_PLACE, currentPlace(39.7392, -104.9903, 2_000, hoboken).name)
+        assertEquals(UNNAMED_CURRENT_PLACE, currentPlace(45.6770, -111.0429, 2_000, hoboken).name)
         assertEquals(UNNAMED_CURRENT_PLACE, currentPlace(40.7440, -74.0324, 2_000, null).name)
     }
 

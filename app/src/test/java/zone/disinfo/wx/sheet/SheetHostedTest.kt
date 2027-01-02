@@ -89,7 +89,7 @@ class SheetHostedTest {
     private fun sample(land: String, edition: Int = 1) = SheetKit.sample { put("land", land); put("note", "$edition") }
 
     private val kansas = Place("kansas", "Kansas", 39.0, -98.0)
-    private val denver = Place("denver", "Denver", 39.7392, -104.9903)
+    private val bozeman = Place("bozeman", "Bozeman", 45.6770, -111.0429)
     private val milwaukee = Place("milwaukee", "Milwaukee", 43.04, -87.91)
 
     @Test
@@ -350,7 +350,7 @@ class SheetHostedTest {
         val text = server.files.getValue("/sheets/catalogue.json")
         val small = SheetStore(folder, limit = all[0].second.size + all[2].second.size + text.size + 50L, free = { 1_000_000_000L })
         val s = sheets(mapOf("catalogue.json" to text), small)
-        s.look(kansas, listOf(denver))
+        s.look(kansas, listOf(bozeman))
         settle()
         assertEquals(listOf(1, 1, 0), all.map { small.of(it.first).size })
         assertEquals(Fetched.Here, s.download("lakes"))

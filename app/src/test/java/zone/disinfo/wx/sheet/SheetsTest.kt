@@ -96,7 +96,7 @@ class SheetsTest {
         for ((name, at) in mapOf("Boston" to (42.3601 to -71.0589), "New York" to (40.7128 to -74.006), "Los Angeles" to (34.0522 to -118.2437), "Atlanta" to (33.749 to -84.388), "Augusta" to (33.474 to -81.975))) {
             assertNull(name, land(name, at.first, at.second))
         }
-        assertEquals("rockies", land("Denver", 39.7392, -104.9903))
+        assertEquals("rockies", land("Bozeman", 45.6770, -111.0429))
         assertEquals("southwest", land("Marfa", 30.309, -104.021))
         assertNotNull(land("Worcester", 42.263, -71.802))
         scope.cancel()

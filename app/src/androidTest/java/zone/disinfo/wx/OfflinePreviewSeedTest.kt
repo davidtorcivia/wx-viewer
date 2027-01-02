@@ -18,7 +18,7 @@ import zone.disinfo.wx.ui.seedOfflineRadarViewport
 
 internal object OfflinePreviewFixtures {
     const val SERVER = "https://wx-offline-preview-fixture.invalid"
-    val DENVER = Place("offline-denver", "Denver", DENVER_LAT, DENVER_LON)
+    val BOZEMAN = Place("offline-bozeman", "Bozeman", BOZEMAN_LAT, BOZEMAN_LON)
     val BOSTON = Place("offline-boston", "Boston", 42.3601, -71.0589)
 }
 
@@ -32,7 +32,7 @@ class OfflinePreviewSeedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val server = OfflinePreviewFixtures.SERVER
-        val places = listOf(OfflinePreviewFixtures.DENVER, OfflinePreviewFixtures.BOSTON)
+        val places = listOf(OfflinePreviewFixtures.BOZEMAN, OfflinePreviewFixtures.BOSTON)
         val now = System.currentTimeMillis()
         val fetchedAt = now - 20 * 60_000L
         val saved = JSONArray()
@@ -115,7 +115,7 @@ class OfflinePreviewSeedTest {
             instrumentation.sendStatus(0, Bundle().apply {
                 putString("wxSeedPid", Process.myPid().toString())
                 putString("wxSeedServer", server)
-                putString("wxSeedExpected", "Denver 68°F; Boston 55°F; JFK/BOS saved plumes; saved radar")
+                putString("wxSeedExpected", "Bozeman 68°F; Boston 55°F; JFK/BOS saved plumes; saved radar")
             })
         }
     }

@@ -15,8 +15,8 @@ internal const val BOSTON_LAT = 42.3601
 internal const val BOSTON_LON = -71.0589
 internal const val LOS_ANGELES_LAT = 34.0522
 internal const val LOS_ANGELES_LON = -118.2437
-internal const val DENVER_LAT = 39.7392
-internal const val DENVER_LON = -104.9903
+internal const val BOZEMAN_LAT = 45.6770
+internal const val BOZEMAN_LON = -111.0429
 internal const val PUEBLO_LAT = 38.2544
 internal const val PUEBLO_LON = -104.6091
 

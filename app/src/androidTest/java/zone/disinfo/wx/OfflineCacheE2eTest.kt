@@ -117,8 +117,8 @@ class OfflineCacheE2eTest {
     @Test
     fun savedPlaceNamesStayOnScreenAsEachIsChosen() {
         val pueblo = Place("offline-strip-pueblo", "Pueblo", PUEBLO_LAT, PUEBLO_LON)
-        val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
-        savePlaces(listOf(pueblo, denver))
+        val bozeman = Place("offline-strip-bozeman", "Bozeman", BOZEMAN_LAT, BOZEMAN_LON)
+        savePlaces(listOf(pueblo, bozeman))
         cityPageHasNodded(context)
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.assertShows(pueblo, 68, 20_000)
@@ -127,20 +127,20 @@ class OfflineCacheE2eTest {
             hasText(place.name) and hasText(degrees) and hasText("saved") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
         fun top() = compose.onNodeWithTag("radar_field").fetchSemanticsNode().boundsInRoot.top
         fun assertChosen(place: Place) {
-            val chosen = chip(pueblo, "68°") to chip(denver, "55°")
+            val chosen = chip(pueblo, "68°") to chip(bozeman, "55°")
             compose.waitUntil(5_000) {
-                listOf(chosen.first to pueblo, chosen.second to denver).all { (chip, its) ->
+                listOf(chosen.first to pueblo, chosen.second to bozeman).all { (chip, its) ->
                     runCatching { chip.fetchSemanticsNode().config[SemanticsProperties.Selected] == (its === place) }.getOrDefault(false)
                 }
             }
             compose.waitForIdle()
             for (chip in chosen.toList()) chip.assertIsDisplayed()
-            for (name in listOf(pueblo.name, denver.name))
+            for (name in listOf(pueblo.name, bozeman.name))
                 compose.onNode(hasText(name) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)), useUnmergedTree = true).assertIsDisplayed()
         }
         assertChosen(pueblo)
         val fieldTop = top()
-        for ((next, degrees) in listOf(denver to "55°", pueblo to "68°")) {
+        for ((next, degrees) in listOf(bozeman to "55°", pueblo to "68°")) {
             chip(next, degrees).performClick()
             assertChosen(next)
             assertEquals(fieldTop, top(), .5f)
@@ -152,8 +152,8 @@ class OfflineCacheE2eTest {
     fun savedPlacesAndNamesStayOnScreenOnThePageOfACityToo() {
         val boston = Place("offline-strip-boston", "Boston", BOSTON_LAT, BOSTON_LON)
         val angeles = Place("offline-strip-angeles", "Los Angeles", LOS_ANGELES_LAT, LOS_ANGELES_LON)
-        val denver = Place("offline-strip-denver", "Denver", DENVER_LAT, DENVER_LON)
-        val places = listOf(boston, angeles, denver)
+        val bozeman = Place("offline-strip-bozeman", "Bozeman", BOZEMAN_LAT, BOZEMAN_LON)
+        val places = listOf(boston, angeles, bozeman)
         // Old enough for the page of the city to say so, and to give what was expected of this hour instead of what was
         // measured hours ago.
         savePlaces(places, ageMillis = 3 * 3_600_000L)
@@ -181,8 +181,8 @@ class OfflineCacheE2eTest {
                 goTo(angeles)
                 shows(angeles, 48)
                 // The page of a land is the page of a city.
-                goTo(denver)
-                shows(denver, 48)
+                goTo(bozeman)
+                shows(bozeman, 48)
                 goTo(boston)
                 shows(boston, 61)
             }
